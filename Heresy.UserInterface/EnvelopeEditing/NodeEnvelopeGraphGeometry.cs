@@ -298,7 +298,7 @@ public sealed class NodeEnvelopeGraphGeometry
 		return new(modified.ToArray(),
 			sustainStart >= index ? sustainStart + 1 : sustainStart,
 			sustainEnd >= index ? sustainEnd + 1 : sustainEnd,
-			index);
+			index) { InsertedIndex = index };
 	}
 
 	public static NodeEnvelopeGraphEdit? Delete(
@@ -326,43 +326,77 @@ public sealed class NodeEnvelopeGraphGeometry
 		int Map(int old) => old < index ? old
 			: old > index ? old - 1 : Math.Min(index, modified.Count - 1);
 		return new(modified.ToArray(), Map(sustainStart), Map(sustainEnd),
-			-1);
+			-1) { DeletedIndex = index };
 	}
 
-	/// <summary>Moves the node in the *fixed* drag viewport. First
-	/// node's time remains zero. Neighbour crossing is clamped rather
-	/// than reordering node identities or sustain references.</summary>
-	/// <summary>Keyboard: 10 ms horizontally, 1% of display range vertically.</summary>
-	public static EnvelopeNode Nudge(
-		IReadOnlyList<EnvelopeNode> nodes, int index,
-		int timeDirection, int valueDirection, double vmin, double vmax)
+	/// <summary>Choose the nearest node in the requested screen direction.
+	/// Cardinal directions prefer a 90-degree sector, then fall back to
+	/// the forward half-plane. Diagonals require both signed axes.
+	/// Ties are stable in node order; no candidate leaves selection alone.</summary>
+	public int DirectionalNeighbor(int index, int dx, int dy)
 	{
-		ArgumentNullException.ThrowIfNull(nodes);
-		NodeEnvelopeDefinition.ValidateDisplayRange(vmin, vmax);
-		if (index < 0 || index >= nodes.Count
-			|| Math.Abs(timeDirection) > 1 || Math.Abs(valueDirection) > 1)
+		if (index < 0 || index >= Count || Math.Abs(dx) > 1
+			|| Math.Abs(dy) > 1 || (dx == 0 && dy == 0))
 			throw new ArgumentOutOfRangeException(nameof(index));
-		EnvelopeNode node = nodes[index];
-		long ticks = node.Time.Ticks;
-		if (index != 0 && timeDirection != 0)
+		(double x, double y) = Point(index);
+		int nearest = -1, preferred = -1;
+		double nearestDistance = double.PositiveInfinity;
+		double preferredDistance = double.PositiveInfinity;
+		for (int i = 0; i < Count; i++)
 		{
-			long min = nodes[index - 1].Time.Ticks + 1;
-			long max = index + 1 < nodes.Count
-				? nodes[index + 1].Time.Ticks - 1
-				: TimeSpan.MaxValue.Ticks;
-			long step = TimeSpan.TicksPerMillisecond * 10;
-			long candidate = timeDirection > 0
-				? ticks > max - step ? max : ticks + step
-				: ticks < min + step ? min : ticks - step;
-			ticks = Math.Clamp(candidate, min, max);
+			if (i == index) continue;
+			(double px, double py) = Point(i);
+			double vx = px - x, vy = py - y;
+			if ((dx != 0 && vx * dx <= 0) || (dy != 0 && vy * dy <= 0))
+				continue;
+			double distance = Math.Sqrt(vx * vx + vy * vy);
+			if (distance < nearestDistance)
+			{
+				nearest = i;
+				nearestDistance = distance;
+			}
+			bool sector = dx != 0 && dy != 0
+				|| (dx != 0 ? Math.Abs(vy) <= Math.Abs(vx)
+					: Math.Abs(vx) <= Math.Abs(vy));
+			if (sector && distance < preferredDistance)
+			{
+				preferred = i;
+				preferredDistance = distance;
+			}
 		}
-		double value = node.Value
-			+ valueDirection * (vmax - vmin) * 0.01;
-		if (!double.IsFinite(value))
-			return node;
-		return new EnvelopeNode(TimeSpan.FromTicks(ticks), value);
+		return preferred >= 0 ? preferred : nearest;
 	}
 
+	/// <summary>Keyboard displacement in graph DIPs. Use a delta rather
+	/// than round-tripping the other coordinate, preserve node zero and
+	/// strict time order, and retain the existing unbounded value policy.</summary>
+	public EnvelopeNode NudgePixels(int index, int dx, int dy, double pixels)
+	{
+		if (index < 0 || index >= Count || Math.Abs(dx) > 1
+			|| Math.Abs(dy) > 1 || !double.IsFinite(pixels)
+			|| pixels < 0 || pixels > 25)
+			throw new ArgumentOutOfRangeException(nameof(index));
+		EnvelopeNode node = _nodes[index];
+		long ticks = node.Time.Ticks;
+		if (index != 0 && dx != 0 && pixels > 0)
+		{
+			long min = _nodes[index - 1].Time.Ticks + 1;
+			long max = index + 1 < Count
+				? _nodes[index + 1].Time.Ticks - 1 : TimeSpan.MaxValue.Ticks;
+			// Decimal arithmetic preserves the exact long endpoints,
+			// including TimeSpan.MaxValue, beyond double's tick precision.
+			decimal step = (decimal)Math.Clamp(Math.Round(pixels * _ticksPerPixel),
+				1, (double)long.MaxValue);
+			ticks = (long)Math.Clamp((decimal)ticks + dx * step, min, max);
+		}
+		double value = dy == 0 ? node.Value
+			: node.Value - dy * pixels * _valuePerPixel;
+		return double.IsFinite(value)
+			? new EnvelopeNode(TimeSpan.FromTicks(ticks), value) : node;
+	}
+
+	/// <summary>Moves the node in the fixed drag viewport. Node zero stays
+	/// at time zero and neighbour crossing is clamped.</summary>
 	public static EnvelopeNode Move(
 		IReadOnlyList<EnvelopeNode> nodes, int index,
 		NodeEnvelopeGraphGeometry layout, double x, double y,
@@ -389,7 +423,11 @@ public sealed record NodeEnvelopeGraphEdit(
 	IReadOnlyList<EnvelopeNode> Nodes,
 	int SustainStartIndex,
 	int SustainEndIndex,
-	int SelectedNodeIndex);
+	int SelectedNodeIndex)
+{
+	public int? InsertedIndex { get; init; }
+	public int? DeletedIndex { get; init; }
+}
 
 
 /// <summary>Precise decimal tick/value formatting shared by Envelope axis

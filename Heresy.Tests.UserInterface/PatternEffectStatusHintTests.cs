@@ -121,8 +121,8 @@ public sealed class PatternEffectStatusHintTests
 		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
 		TextBlock hint = Field<TextBlock>(editor, "_effectHint");
 		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
-		DockPanel root = (DockPanel)editor.Content!;
-		Border status = root.Children.OfType<Border>()
+		Grid body = Field<Grid>(editor, "_gridAndStatus");
+		Border status = body.Children.OfType<Border>()
 			.Single(b => b.Child is ScrollViewer viewer
 				&& viewer.Content is StackPanel p
 				&& p.Children.Contains(diagnostic));

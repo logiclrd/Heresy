@@ -11,6 +11,7 @@ using Avalonia.Media;
 
 using Heresy.Core.Filters;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.Views;
 
@@ -50,6 +51,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 		new(StringComparer.OrdinalIgnoreCase);
 	private FilterStageDefinition? _loadedStage;
 	private bool _loading;
+	private readonly FocusScopedDefaultButton _applyScope;
 
 	public FilterInstanceEditorControl(
 		FilterInstanceEditSession session, Action<string> changed,
@@ -73,6 +75,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 		};
 		_stages.SelectionChanged += (_, _) => OnStageSelected();
 		_apply.Click += (_, _) => ApplyDraft();
+		_applyScope = FocusScopedDefaultButton.Bind(_apply);
 		_reload.Click += (_, _) => Reload();
 		Content = BuildView();
 		RefreshStages();
@@ -203,6 +206,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 		try
 		{
 			_loadedStage = stage;
+			_applyScope.SetFields();
 			_parameters.Children.Clear();
 			_parameters.RowDefinitions.Clear();
 			_editors.Clear();
@@ -336,6 +340,8 @@ public sealed class FilterInstanceEditorControl : UserControl
 				AddFullWidthRow(_batchChanges);
 			AddFullWidthRow(_apply);
 			AddFullWidthRow(_reload);
+			_applyScope.SetFields(_overrideToggles.Values.Cast<Control>()
+				.Concat(_editors.Values).ToArray());
 			_message.Text = "";
 		}
 		finally { _loading = false; }
@@ -368,7 +374,9 @@ public sealed class FilterInstanceEditorControl : UserControl
 		return false;
 	}
 
-	private void ApplyDraft() => TryApplyDraft();
+	private void ApplyDraft()
+		=> TryApplyDraft(keepControls: _editors.Values.Any(c => c.IsKeyboardFocusWithin)
+			|| _overrideToggles.Values.Any(c => c.IsKeyboardFocusWithin));
 
 	private bool TryApplyDraft(bool keepControls = false)
 	{

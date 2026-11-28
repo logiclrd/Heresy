@@ -19,6 +19,7 @@ using Heresy.Playback;
 using Heresy.Core.Sequences;
 using Heresy.Scripting.Analysis;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.Views;
 
@@ -86,8 +87,6 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 
 	private readonly TextBox? _rowCount;
 	private readonly TextBox? _channelCount;
-	private readonly TextBox? _minorHighlight;
-	private readonly TextBox? _majorHighlight;
 
 	private ScriptReferenceAnalysisSnapshot? _syntaxSnapshot;
 
@@ -230,8 +229,6 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		{
 			_rowCount = NumberBox(pattern.RowCount);
 			_channelCount = NumberBox(pattern.ChannelCount);
-			_minorHighlight = NumberBox(pattern.MinorHighlightRows);
-			_majorHighlight = NumberBox(pattern.MajorHighlightRows);
 		}
 
 		_sourceView = BuildContent();
@@ -379,7 +376,13 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				Content = _backLabel,
 				MinWidth = 110,
 			};
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close, () =>
+		{
+			if (IsGenerationTraceVisible)
+				ReturnFromGenerationTrace(focusSource: true);
+			else
+				_close();
+		});
 
 		TextBlock title =
 			new()
@@ -433,7 +436,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		});
 		if (_pattern is not null)
 		{
-			Button trace = new() { Content = "Generation Trace", Margin = new Thickness(8, 0) };
+			Button trace = new() { Content = "_Generation Trace", Margin = new Thickness(8, 0) };
 			trace.Click += async (_, _) => await StartGenerationTraceAsync();
 			ToolTip.SetTip(trace, "Inspect generated events from the current draft without saving or playing audio.");
 			DockPanel.SetDock(trace, Dock.Right);
@@ -577,13 +580,11 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		grid.ColumnDefinitions.Add(
 			new ColumnDefinition(new GridLength(90)));
 
-		for (int row = 0; row < 3; row++)
+		for (int row = 0; row < 2; row++)
 			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
 		AddField(grid, "Rows", _rowCount!, 0, 0);
 		AddField(grid, "Channels", _channelCount!, 0, 2);
-		AddField(grid, "Minor highlight", _minorHighlight!, 1, 0);
-		AddField(grid, "Major highlight", _majorHighlight!, 1, 2);
 
 		Button applyLayout =
 			new()
@@ -592,7 +593,8 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				MinWidth = 110,
 			};
 		applyLayout.Click += (_, _) => ApplyPatternLayout();
-		Grid.SetRow(applyLayout, 2);
+		FocusScopedDefaultButton.Bind(applyLayout, _rowCount!, _channelCount!);
+		Grid.SetRow(applyLayout, 1);
 		Grid.SetColumn(applyLayout, 0);
 		Grid.SetColumnSpan(applyLayout, 4);
 		grid.Children.Add(applyLayout);
@@ -639,6 +641,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				MinWidth = 110,
 			};
 		insert.Click += (_, _) => InsertReference();
+		FocusScopedDefaultButton.Bind(insert, _reference);
 
 		StackPanel panel =
 			new()
@@ -648,9 +651,10 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				VerticalAlignment = VerticalAlignment.Center,
 			};
 		panel.Children.Add(
-			new TextBlock
+			new Label
 			{
-				Text = "Object reference:",
+				Content = "Object _reference:",
+				Target = _reference,
 				VerticalAlignment = VerticalAlignment.Center,
 			});
 		panel.Children.Add(_reference);
@@ -677,7 +681,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		int caret =
 			start + option.ReferenceText.Length;
 		_source.Select(caret, 0);
-		_source.Focus();
+		_source.TextArea.Focus();
 		_message.Text =
 			$"Inserted {option.DisplayName} as {option.ReferenceText}.";
 	}
@@ -988,8 +992,8 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		{
 			int rows = ParseInt(_rowCount!, "Rows");
 			int channels = ParseInt(_channelCount!, "Channels");
-			int minor = ParseInt(_minorHighlight!, "Minor highlight");
-			int major = ParseInt(_majorHighlight!, "Major highlight");
+			int minor = _pattern!.MinorHighlightRows;
+			int major = _pattern.MajorHighlightRows;
 
 			ScriptDocumentEditor.UpdatePatternLayout(
 				_workspace,
@@ -1004,12 +1008,6 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 					CultureInfo.CurrentCulture);
 			_channelCount!.Text =
 				_pattern.ChannelCount.ToString(
-					CultureInfo.CurrentCulture);
-			_minorHighlight!.Text =
-				_pattern.MinorHighlightRows.ToString(
-					CultureInfo.CurrentCulture);
-			_majorHighlight!.Text =
-				_pattern.MajorHighlightRows.ToString(
 					CultureInfo.CurrentCulture);
 
 			_message.Text = "Script-pattern layout updated.";

@@ -102,6 +102,8 @@ public sealed class PatternEditorControl : UserControl
 	private readonly TextBlock _message;
 	private readonly ScrollViewer _statusScroll = new()
 	{
+		Focusable = true,
+		IsTabStop = true,
 		HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
 		VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 		// The bar itself should not disappear while overflowing content
@@ -109,6 +111,14 @@ public sealed class PatternEditorControl : UserControl
 		AllowAutoHide = false,
 	};
 	private const double StatusViewportTextRows = 2.25;
+	private const double StatusPanePadding = 6;
+	private const double StatusSplitterHeight = 5;
+	private const double MinimumGridHeight = 56;
+	private readonly RowDefinition _statusRow = new() { MinHeight = 24 };
+	private Grid? _gridAndStatus;
+	private bool _statusResized;
+	private bool _settingStatusHeight;
+	private double _statusLineHeight = 16;
 	// Context guidance is independent of the diagnostic/status message:
 	// cursor movement and mouse hover must never erase actual failures.
 	private readonly TextBlock _effectHint = new()
@@ -376,7 +386,7 @@ public sealed class PatternEditorControl : UserControl
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			};
 		_message =
-			new TextBlock
+			new SelectableTextBlock
 			{
 				Text =
 					"Arrow keys move the tracker cursor. Shift+Arrow extends the marked block; Alt+B/Alt+E set its corners, Alt+D marks/expands by the major highlight, Alt+L marks the channel then pattern, and Alt+U unmarks. Ctrl+C/Ctrl+X copy or cut the marked block, Ctrl+V merge-pastes it, Shift+Ctrl+V overwrite-pastes it, and Ctrl+Delete clears it. Ctrl+Alt+Z/X/C/V/B/N/M chooses a chord; Ctrl+Alt+-/+ rotates it, Ctrl+Alt+Numpad */ changes its tone count, Ctrl+Alt+1..9 toggles tones and Ctrl+Alt+= enables all. Follow centers the highlighted playback row when enabled (NumPad Period, Ctrl+F, Scroll Lock); main Period and backtick retain their tracker edits. Type notes directly in the note field; the edit mask controls which Note/Source/Volume fields are stamped, and comma toggles the mask bit for the current field. Hold Shift while pressing tracker piano keys in the Note column to preview without editing; repeats are ignored and key release sends Note Off. Alt+0–9 selects the note-entry skip (default 1; 0 stays on the row); ordinary held-key repeats enter notes at successive skipped rows. Top-row 4 auditions the current note and 8 auditions the current row, advancing one row. Enter opens detailed note editing or expands a stacked effect strip.",
@@ -414,6 +424,19 @@ public sealed class PatternEditorControl : UserControl
 		{
 			UpdateStatusViewportHeight();
 			RequestPlaybackFollow();
+			// The constructor's grid is not attached when it first asks
+			// for focus. Give the real cursor cell focus after attachment.
+			FocusCursorCell();
+			var initialFocus = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (TopLevel.GetTopLevel(this) is { } top
+					&& !GridHasKeyboardFocus
+					&& (top.FocusManager?.GetFocusedElement() is null
+						|| ReferenceEquals(top.FocusManager.GetFocusedElement(), initialFocus)))
+					FocusCursorCell();
+				RefreshCursorVisuals();
+			}, DispatcherPriority.Loaded);
 		};
 		UpdateChordStatus();
 		_owner.Deactivated += OnOwnerDeactivated;
@@ -555,12 +578,13 @@ public sealed class PatternEditorControl : UserControl
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 
 		UpdateCurrentPatternControls();
 
 		Button applyLayout = new() { Content = "Apply layout" };
 		applyLayout.Click += async (_, _) => await ApplyLayoutAsync();
+		FocusScopedDefaultButton.Bind(applyLayout, _rowCount, _channelCount, _minorHighlight, _majorHighlight);
 
 		StackPanel layout =
 			new()
@@ -683,9 +707,61 @@ public sealed class PatternEditorControl : UserControl
 			Padding = new Thickness(10, 3),
 			Child = _statusScroll,
 		};
-		DockPanel.SetDock(messageBorder, Dock.Bottom);
-		root.Children.Add(messageBorder);
-		root.Children.Add(_scroll);
+		Grid body = new();
+		_gridAndStatus = body;
+		body.RowDefinitions.Add(new RowDefinition(GridLength.Star) { MinHeight = MinimumGridHeight });
+		body.RowDefinitions.Add(new RowDefinition(new GridLength(StatusSplitterHeight)));
+		body.RowDefinitions.Add(_statusRow);
+		body.Children.Add(_scroll);
+		GridSplitter splitter = new()
+		{
+			Name = "PatternStatusSplitter",
+			ResizeDirection = GridResizeDirection.Rows,
+			ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			VerticalAlignment = VerticalAlignment.Stretch,
+			Background = Brushes.Gray,
+			Focusable = false,
+			IsTabStop = false,
+		};
+		Grid.SetRow(splitter, 1);
+		body.Children.Add(splitter);
+		Grid.SetRow(messageBorder, 2);
+		body.Children.Add(messageBorder);
+		root.Children.Add(body);
+
+		_statusRow.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == RowDefinition.HeightProperty && !_settingStatusHeight)
+				_statusResized = true;
+		};
+		body.SizeChanged += (_, _) =>
+		{
+			if (_statusRow.Height.IsAbsolute)
+				SetStatusPaneHeight(_statusRow.Height.Value);
+		};
+		// Ctrl+Tab crosses the whole grid as one region, rather than
+		// traversing each focusable cell. Ordinary field navigation is
+		// unchanged. The immediate preceding toolbar control is Apply.
+		root.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (!e.Handled && GridHasKeyboardFocus && e.Key == Key.Tab
+				&& e.KeyModifiers is KeyModifiers.Control
+					or (KeyModifiers.Control | KeyModifiers.Shift))
+			{
+				e.Handled = true;
+				if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+					applyLayout.Focus(NavigationMethod.Tab);
+				else
+					_statusScroll.Focus(NavigationMethod.Tab);
+			}
+		}, RoutingStrategies.Tunnel);
+		_statusScroll.AddHandler(InputElement.KeyDownEvent, OnStatusKeyDown,
+			RoutingStrategies.Tunnel);
+		// A selectable diagnostic supports copying error text. Use one
+		// tab stop for the pane; clicking the text may still focus it.
+		if (_message is SelectableTextBlock selectable)
+			selectable.IsTabStop = false;
 
 		root.PointerMoved += OnRootPointerMoved;
 		root.AddHandler(
@@ -714,8 +790,9 @@ public sealed class PatternEditorControl : UserControl
 	}
 
 	/// <summary>
-	/// Hold the bottom status *content viewport* at 2.25 actual font lines.
-	/// A separate unwrapped probe measures the themed TextBlock line metrics:
+	/// Default the bottom status content viewport to 2.25 actual font lines.
+	/// After manual resizing, retain the chosen height. A separate unwrapped
+	/// probe measures the themed TextBlock line metrics:
 	/// the diagnostic itself can contain arbitrary wrapped/multiline text.
 	/// The surrounding border's padding is intentionally outside this
 	/// content-height contract.
@@ -737,7 +814,46 @@ public sealed class PatternEditorControl : UserControl
 			double.PositiveInfinity, double.PositiveInfinity));
 		double lineHeight = probe.DesiredSize.Height;
 		if (double.IsFinite(lineHeight) && lineHeight > 0)
-			_statusScroll.Height = lineHeight * StatusViewportTextRows;
+		{
+			_statusLineHeight = lineHeight;
+			if (!_statusResized)
+				SetStatusPaneHeight(lineHeight * StatusViewportTextRows + StatusPanePadding);
+		}
+	}
+
+	private void SetStatusPaneHeight(double height)
+	{
+		double maximum = _gridAndStatus is { Bounds.Height: > 0 } body
+			? Math.Max(_statusRow.MinHeight,
+				body.Bounds.Height - MinimumGridHeight - StatusSplitterHeight)
+			: double.PositiveInfinity;
+		height = Math.Clamp(height, _statusRow.MinHeight, maximum);
+		if (_statusRow.Height.IsAbsolute && Math.Abs(_statusRow.Height.Value - height) < 0.01)
+			return;
+		_settingStatusHeight = true;
+		try { _statusRow.Height = new GridLength(height); }
+		finally { _settingStatusHeight = false; }
+	}
+
+	private void OnStatusKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Handled || e.Key is not (Key.Up or Key.Down))
+			return;
+		double direction = e.Key == Key.Up ? -1 : 1;
+		if (e.KeyModifiers == KeyModifiers.None)
+		{
+			e.Handled = true;
+			_statusScroll.Offset = new Vector(_statusScroll.Offset.X,
+				Math.Clamp(_statusScroll.Offset.Y + direction * _statusLineHeight,
+					0, _statusScroll.ScrollBarMaximum.Y));
+		}
+		else if (e.KeyModifiers == KeyModifiers.Alt)
+		{
+			e.Handled = true;
+			_statusResized = true;
+			// Up moves the top edge upward; Down moves it downward.
+			SetStatusPaneHeight(_statusRow.ActualHeight - direction * _statusLineHeight);
+		}
 	}
 
 	private void OnTitlePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -913,6 +1029,12 @@ public sealed class PatternEditorControl : UserControl
 
 		Grid grid = new();
 		_patternGrid = grid;
+		grid.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == InputElement.IsKeyboardFocusWithinProperty
+				&& ReferenceEquals(_patternGrid, grid))
+				RefreshCursorVisuals();
+		};
 		int channelCount = _context.MaxChannelCount;
 		grid.ColumnDefinitions.Add(
 			new ColumnDefinition(new GridLength(RowHeaderWidth)));
@@ -4366,8 +4488,19 @@ public sealed class PatternEditorControl : UserControl
 		return brush;
 	}
 
+	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
+
 	private void RefreshCursorVisuals()
 	{
+		bool focused = GridHasKeyboardFocus;
+		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;
+		Color selectedColor = _configuration.PatternSelectionHighlight;
+		if (!focused)
+		{
+			byte gray = (byte)Math.Round(0.2126 * selectedColor.R
+				+ 0.7152 * selectedColor.G + 0.0722 * selectedColor.B);
+			selectedColor = Color.FromArgb(selectedColor.A, gray, gray, gray);
+		}
 		foreach (((int row, int channel), Border border) in _cellBorders)
 		{
 			bool active =
@@ -4387,14 +4520,14 @@ public sealed class PatternEditorControl : UserControl
 							_configuration.PatternPlaybackRowHighlight)
 						: selected
 							? new SolidColorBrush(
-								_configuration.PatternSelectionHighlight)
+								selectedColor)
 							: GetRowBackground(
 								editorRow.Pattern,
 								editorRow.PatternRow)
 								?? Brushes.Transparent;
 			}
 			border.BorderBrush =
-				active ? Brushes.DeepSkyBlue : Brushes.Gray;
+				active ? cursorBrush : Brushes.Gray;
 			border.BorderThickness =
 				active ? new Thickness(2) : new Thickness(1);
 			if (_noteFields.TryGetValue(
@@ -4404,7 +4537,7 @@ public sealed class PatternEditorControl : UserControl
 				bool noteActive =
 					active && _cursor.Field == PatternCellField.Note;
 				noteField.BorderBrush =
-					noteActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					noteActive ? cursorBrush : Brushes.Transparent;
 				noteField.BorderThickness =
 					noteActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4414,7 +4547,7 @@ public sealed class PatternEditorControl : UserControl
 				bool octaveActive =
 					active && _cursor.Field == PatternCellField.Octave;
 				octaveField.BorderBrush =
-					octaveActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					octaveActive ? cursorBrush : Brushes.Transparent;
 				octaveField.BorderThickness =
 					octaveActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4425,7 +4558,7 @@ public sealed class PatternEditorControl : UserControl
 				bool sourceActive =
 					active && _cursor.Field == PatternCellField.Source;
 				sourceField.BorderBrush =
-					sourceActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					sourceActive ? cursorBrush : Brushes.Transparent;
 				sourceField.BorderThickness =
 					sourceActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4436,7 +4569,7 @@ public sealed class PatternEditorControl : UserControl
 				bool volumeActive =
 					active && _cursor.Field == PatternCellField.Volume;
 				volumeField.BorderBrush =
-					volumeActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					volumeActive ? cursorBrush : Brushes.Transparent;
 				volumeField.BorderThickness =
 					volumeActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4597,7 +4730,8 @@ public sealed class PatternEditorControl : UserControl
 				: -1,
 			keyboardActive && _cursor.IsExpanded
 				? _cursor.ExpandedField
-				: default);
+				: default,
+			GridHasKeyboardFocus);
 	}
 
 	private void FocusCursorCell()

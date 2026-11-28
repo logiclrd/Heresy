@@ -203,7 +203,8 @@ public sealed class PatternOctaveKeyboardTests
 
 		cursor.SetPosition(0, 0, PatternCellField.Octave);
 		Invoke(editor, "RefreshCursorVisuals");
-		octaveFields[(0, 0)].BorderBrush.Should().Be(Brushes.DeepSkyBlue);
+		octaveFields[(0, 0)].BorderBrush.Should().Be(Brushes.Gray,
+			"this detached editor has a logical cursor but no keyboard focus");
 		noteFields[(0, 0)].BorderBrush.Should().Be(Brushes.Transparent);
 		uint revision = workspace.Document.AudioRevision;
 		foreach (var (physical, key, symbol) in new[]

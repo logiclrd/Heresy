@@ -535,35 +535,78 @@ public sealed class NodeEnvelopeGraphControlTests
 		DocumentWorkspace workspace = new();
 		NodeEnvelopeDefinition env =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Keyboard");
+		EnvelopeDocumentEditor.UpdateNodeEnvelope(workspace, env,
+			new EnvelopeNode[]
+			{
+				new(TimeSpan.Zero, 0),
+				new(TimeSpan.FromSeconds(1), 1),
+				new(TimeSpan.FromSeconds(2), 0.5),
+				new(TimeSpan.FromSeconds(3), 0),
+			}, 1, 2, EnvelopeSustainLoopMode.Forward);
 		NodeEnvelopeGraphControl graph = new(workspace, env);
-		object surface = typeof(NodeEnvelopeGraphControl)
+		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
 			.GetField("_surface", BindingFlags.Instance
 				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		MethodInfo handle = surface.GetType().GetMethod(
-			"HandleGraphKey", BindingFlags.Instance
-				| BindingFlags.NonPublic)!;
-		bool Press(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers = 0)
-			=> (bool)handle.Invoke(surface, [key, modifiers])!;
-		Press(Avalonia.Input.Key.Tab).Should().BeTrue();
-		graph.SelectedNodeIndex.Should().Be(0);
-		Press(Avalonia.Input.Key.Tab).Should().BeTrue();
-		graph.SelectedNodeIndex.Should().Be(1);
-		Press(Avalonia.Input.Key.Tab,
-			Avalonia.Input.KeyModifiers.Shift).Should().BeTrue();
-		graph.SelectedNodeIndex.Should().Be(0);
-		Press(Avalonia.Input.Key.Tab,
-			Avalonia.Input.KeyModifiers.Control).Should().BeFalse();
-		Press(Avalonia.Input.Key.Tab,
-			Avalonia.Input.KeyModifiers.Control
-				| Avalonia.Input.KeyModifiers.Shift).Should().BeFalse();
-		Press(Avalonia.Input.Key.Tab).Should().BeTrue();
-		graph.SelectedNodeIndex.Should().Be(1);
-		uint initial = workspace.Document.AudioRevision;
-		Press(Avalonia.Input.Key.Up).Should().BeTrue();
-		env.Nodes[1].Value.Should().Be(1.01);
-		Press(Avalonia.Input.Key.Right).Should().BeTrue();
-		env.Nodes[1].Time.Should().Be(TimeSpan.FromMilliseconds(20));
-		workspace.Document.AudioRevision.Should().Be(initial + 2);
+		Button before = new() { Content = "Before" };
+		Button after = new() { Content = "After" };
+		Window host = new() { Width = 650, Height = 500,
+			Content = new StackPanel { Children = { before, graph, after } } };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			Assert.That(surface.Focus(), Is.True);
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(0));
+			uint revision = workspace.Document.AudioRevision;
+			void Press(Key key, RawInputModifiers mods, PhysicalKey physical)
+			{
+				host.KeyPress(key, mods, physical, null);
+				host.KeyRelease(key, mods, physical, null);
+			}
+			Press(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight);
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
+			Press(Key.PageDown, RawInputModifiers.None, PhysicalKey.NumPad3);
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(2));
+			Press(Key.Home, RawInputModifiers.None, PhysicalKey.NumPad7);
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			var layout = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod(
+				"Layout", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(surface, [])!;
+			var expected = layout.NudgePixels(1, 0, -1, 1);
+			Press(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp);
+			Assert.That(env.Nodes[1], Is.EqualTo(expected));
+			layout = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod(
+				"Layout", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(surface, [])!;
+			expected = layout.NudgePixels(1, 1, 1, 25);
+			Press(Key.NumPad3, RawInputModifiers.Shift, PhysicalKey.NumPad3);
+			Assert.That(env.Nodes[1], Is.EqualTo(expected));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
+			Assert.That(env.SustainStartIndex, Is.EqualTo(1));
+			Assert.That(env.SustainEndIndex, Is.EqualTo(2));
+			Press(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab);
+			Assert.That(surface.IsFocused, Is.False);
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
+			Assert.That(surface.Focus(), Is.True);
+			Press(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab);
+			Assert.That(before.IsFocused, Is.True);
+		}
+		finally { host.Close(); }
+	}
+
+	[TestCase(Key.NumPad2, Key.Down, PhysicalKey.NumPad2, 0, 1)]
+	[TestCase(Key.NumPad4, Key.Left, PhysicalKey.NumPad4, -1, 0)]
+	[TestCase(Key.NumPad6, Key.Right, PhysicalKey.NumPad6, 1, 0)]
+	[TestCase(Key.NumPad8, Key.Up, PhysicalKey.NumPad8, 0, -1)]
+	public void CardinalKeypadDirectionsAreIndependentOfNumLock(
+		Key numeric, Key navigation, PhysicalKey physical, int x, int y)
+	{
+		MethodInfo direction = typeof(NodeEnvelopeGraphControl).Assembly
+			.GetType("Heresy.UserInterface.Views.NodeEnvelopeGraphSurface")!
+			.GetMethod("Direction", BindingFlags.Static | BindingFlags.NonPublic)!;
+		Assert.That(direction.Invoke(null, [numeric, physical]), Is.EqualTo((x, y)));
+		Assert.That(direction.Invoke(null, [navigation, physical]), Is.EqualTo((x, y)));
+		Assert.That(direction.Invoke(null, [numeric, default(PhysicalKey)]),
+			Is.EqualTo((x, y)));
 	}
 
 	[AvaloniaTest]

@@ -2,6 +2,12 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -24,6 +30,134 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class InstrumentToneGridBatchEditorTests
 {
+	[AvaloniaTest]
+	public async Task KeyboardPopupOwnsNavigationAndEditsInsideOrOutsideRange()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Popup");
+		ObjectId sound = AddSource(workspace);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		var window = new Window { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(
+				editor, "_visibleCells");
+
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+
+			ComboBox Box(int tone)
+			{
+				Assert.That(visible[new(tone, 2)].TryGetTarget(out Border? surface), Is.True);
+				return (ComboBox)surface!.Child!;
+			}
+
+			async Task KeyChord(Key key, RawInputModifiers mods, PhysicalKey physical)
+			{
+				window.KeyPress(key, mods, physical, null);
+				window.KeyRelease(key, mods, physical, null);
+				await Drain();
+			}
+
+			async Task Open(ComboBox box)
+			{
+				window.KeyPress(Key.LeftAlt, RawInputModifiers.Alt, PhysicalKey.AltLeft, null);
+				window.KeyPress(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+				window.KeyRelease(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+				window.KeyRelease(Key.LeftAlt, RawInputModifiers.None, PhysicalKey.AltLeft, null);
+				await Drain();
+				Assert.That(box.IsDropDownOpen, Is.True);
+				Assert.That(box.ContainerFromIndex(box.SelectedIndex), Is.InstanceOf<ComboBoxItem>());
+				Assert.That(((ComboBoxItem)box.ContainerFromIndex(box.SelectedIndex)!).IsKeyboardFocusWithin,
+					Is.True, "popup item must own keyboard focus");
+			}
+
+			async Task ChooseSource(ComboBox box)
+			{
+				var choices = box.ItemsSource!.Cast<object>().ToArray();
+				int destination = Array.FindIndex(choices, choice =>
+					(ObjectId?)choice.GetType().GetProperty("Id")!.GetValue(choice) == sound);
+				Assert.That(destination, Is.GreaterThanOrEqualTo(0));
+				int start = box.SelectedIndex;
+				int delta = Math.Sign(destination - start);
+				for (int i = start; i != destination; i += delta)
+					await KeyChord(delta > 0 ? Key.Down : Key.Up, RawInputModifiers.None,
+						delta > 0 ? PhysicalKey.ArrowDown : PhysicalKey.ArrowUp);
+				Assert.That(((ComboBoxItem)box.ContainerFromIndex(destination)!).IsKeyboardFocusWithin,
+					Is.True, "navigate to the named source, not an assumed item index");
+				await KeyChord(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter);
+			}
+
+			list.ScrollIntoView(1);
+			await Drain();
+			Assert.That(Box(84).Focus(), Is.True);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			await KeyChord(Key.Right, RawInputModifiers.Control, PhysicalKey.ArrowRight);
+			await KeyChord(Key.Left, RawInputModifiers.Control, PhysicalKey.ArrowLeft);
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)));
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			uint revision = workspace.Document.AudioRevision;
+			var inside = Box(82);
+			await Open(inside);
+			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)),
+				"popup arrows must not move the grid cursor");
+			await KeyChord(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape);
+			Assert.That(inside.IsDropDownOpen, Is.False);
+			Assert.That(list.IsKeyboardFocusWithin, Is.True);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+
+			await Open(inside);
+			await ChooseSource(inside);
+			Assert.That(inside.IsDropDownOpen, Is.False);
+			foreach (int tone in new[] { 84, 83, 82 })
+				Assert.That(model.Rows.Single(r => r.Index == tone).Cells.SourceId, Is.EqualTo(sound));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+
+			await KeyChord(Key.Down, RawInputModifiers.Control, PhysicalKey.ArrowDown);
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(81, 2)));
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(selection.Contains(new(81, 2), model.Rows.ToArray()), Is.False);
+			var outside = Box(81);
+			await Open(outside);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(81)));
+			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
+			await ChooseSource(outside);
+			Assert.That(model.Rows.Single(r => r.Index == 81).Cells.SourceId, Is.EqualTo(sound));
+			Assert.That(model.Rows.Single(r => r.Index == 80).Cells.SourceId, Is.Null);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
+
+			// Leaving and returning by ordinary row focus preserves the
+			// range until the next unmodified navigation gesture.
+			rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			selection.BeginAt(new(84, 2), rows);
+			selection.Extend(new(82, 2), rows);
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 83);
+			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
+		}
+		finally { window.Close(); }
+	}
+
 	[AvaloniaTest]
 	public void SourceSelectionAcrossRowsPublishesMultipleDraftsInOneRevision()
 	{

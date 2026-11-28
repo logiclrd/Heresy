@@ -52,18 +52,21 @@ public sealed class PianoTestControl : UserControl
         _testArea = new Border
         {
             Focusable = true,
+            IsTabStop = true,
             Background = Brushes.DimGray,
             BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(2),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(22, 9),
-            Child = new TextBlock
-            {
-                Text = "Test",
-                FontSize = 17,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-            },
+        };
+        _testArea.Child = new Label
+        {
+            Content = "_Test",
+            Target = _testArea,
+            FontSize = 17,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = Brushes.White,
+            Padding = new Thickness(0),
         };
         _testArea.PointerPressed += (_, e) =>
         {

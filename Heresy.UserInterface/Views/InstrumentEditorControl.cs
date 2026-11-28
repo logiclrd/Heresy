@@ -19,6 +19,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
@@ -53,6 +54,10 @@ public sealed class InstrumentEditorControl : UserControl
 	private readonly Dictionary<InstrumentToneGridSelection.Cell,
 		WeakReference<Border>> _visibleCells = [];
 	private bool _movingGridFocus;
+	private InstrumentToneGridSelection.Cell? _pendingGridCell;
+	private ComboBox? _openGridDropDown;
+	private int? _deferredBatchRefresh;
+	private bool GridDropDownOpen => _openGridDropDown?.IsDropDownOpen == true;
 	private InstrumentToneGridSelection.Row? _shiftPointerAnchor;
 	private InstrumentToneGridSelection.Cell? _shiftPointerTarget;
 	private readonly TextBlock _message = new()
@@ -94,6 +99,7 @@ public sealed class InstrumentEditorControl : UserControl
 				? "Use Tone NNA" : action.ToString() });
 		_rows = new ListBox
 		{
+			Focusable = true,
 			MinWidth = ColumnWidths.Sum(),
 			// Avalonia may invoke the template with null while clearing or
 			// recycling a virtualized ListBox item container.
@@ -104,6 +110,10 @@ public sealed class InstrumentEditorControl : UserControl
 		// editing and open popups to their native handlers when appropriate.
 		_rows.AddHandler(InputElement.KeyDownEvent, OnGridKeyDown,
 			RoutingStrategies.Tunnel, handledEventsToo: true);
+		// Selection is changed by explicit navigation and edit gestures,
+		// not by transient ListBox focus/selection notifications. In
+		// particular, Tab re-entry and virtualized row recycling must not
+		// replace a previously selected range.
 		// Capture a Shift-range's original anchor *before* Avalonia's
 		// ListBoxItem selection/focus handlers can replace it.
 		_rows.AddHandler(InputElement.PointerPressedEvent,
@@ -117,7 +127,7 @@ public sealed class InstrumentEditorControl : UserControl
 	private Control BuildContent()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 		TextBlock title = new()
 		{
 			Text = _instrument.Name,
@@ -132,6 +142,7 @@ public sealed class InstrumentEditorControl : UserControl
 
 		Button apply = new() { Content = "Apply lookup" };
 		apply.Click += (_, _) => ApplyLookup();
+		FocusScopedDefaultButton.Bind(apply, _divisions, _offset);
 		StackPanel lookup = new()
 		{
 			Orientation = Orientation.Horizontal,
@@ -154,6 +165,7 @@ public sealed class InstrumentEditorControl : UserControl
 		nnaHeader.Children.Add(_nnaFadeMilliseconds);
 		Button applyNna = new() { Content = "Apply Fade" };
 		applyNna.Click += (_, _) => ApplyNnaOverride();
+		FocusScopedDefaultButton.Bind(applyNna, _nnaFadeMilliseconds);
 		applyNna.IsVisible =
 			_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
 		_nnaOverride.SelectionChanged += (_, _) =>
@@ -353,9 +365,13 @@ public sealed class InstrumentEditorControl : UserControl
 					UpdateEntry();
 					return true;
 				}
-				IReadOnlyList<int> targets = _selection.EditTargetRows(
-					new InstrumentToneGridSelection.Cell(index!.Value, column),
-					_projectedRows);
+				var edited = new InstrumentToneGridSelection.Cell(index!.Value, column);
+				if (!_selection.Contains(edited, _projectedRows))
+				{
+					_selection.PrepareEdit(edited, _projectedRows);
+					RefreshSelectionVisuals();
+				}
+				IReadOnlyList<int> targets = _selection.EditTargetRows(edited, _projectedRows);
 				if (targets.Count == 0)
 					targets = [index.Value];
 				bool changed = _model.EditRows(targets,
@@ -373,8 +389,11 @@ public sealed class InstrumentEditorControl : UserControl
 					// Rebuild edited rows after the active control event
 					// finishes, preserving the semantic row range and
 					// avoiding transient ComboBox re-entrancy.
-					Dispatcher.UIThread.Post(
-						() => RefreshRows(index), DispatcherPriority.Loaded);
+					if (GridDropDownOpen)
+						_deferredBatchRefresh = index;
+					else
+						Dispatcher.UIThread.Post(
+							() => RefreshRows(index), DispatcherPriority.Loaded);
 				}
 				return true;
 			}
@@ -444,6 +463,7 @@ public sealed class InstrumentEditorControl : UserControl
 			}
 		}
 
+		string? lastCommittedFadeText = toneFade.Text;
 		void CommitToneNna()
 		{
 			try
@@ -451,7 +471,8 @@ public sealed class InstrumentEditorControl : UserControl
 				InstrumentNnaAction action = (InstrumentNnaAction)toneNna.SelectedItem!;
 				InstrumentNnaSetting setting = InstrumentNnaEditorValues.ToneSetting(
 					action, toneFade.Text);
-				CommitField(5, old => old with { Nna = setting });
+				if (CommitField(5, old => old with { Nna = setting }))
+					lastCommittedFadeText = toneFade.Text;
 			}
 			catch (Exception ex) { _message.Text = ex.Message; }
 		}
@@ -463,7 +484,10 @@ public sealed class InstrumentEditorControl : UserControl
 		};
 		toneFade.LostFocus += (_, _) =>
 		{
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade)
+			// Focus parking is not an edit. Only an actual fade draft
+			// should publish or change the edit target selection.
+			if (toneNna.SelectedItem is InstrumentNnaAction.Fade
+				&& toneFade.Text != lastCommittedFadeText)
 				CommitToneNna();
 		};
 		toneFade.KeyDown += (_, e) =>
@@ -726,7 +750,10 @@ public sealed class InstrumentEditorControl : UserControl
 
 	private void OnGridKeyDown(object? sender, KeyEventArgs e)
 	{
-		if (e.Handled)
+		// A popup item's visual ancestors do not include its ComboBox.
+		// Its logical event route can still pass through this ListBox.
+		// Never interpret popup keys as tone-grid navigation.
+		if (e.Handled || GridDropDownOpen)
 			return;
 		if (e.Key == Key.A
 			&& e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
@@ -786,12 +813,35 @@ public sealed class InstrumentEditorControl : UserControl
 			InstrumentToneGridRow[] projected = _model.Rows.ToArray();
 			_projectedRows = projected;
 			_selection.Reconcile(projected);
-			_visibleCells.Clear();
-			_rows.ItemsSource = projected;
-			if (selectedIndex.HasValue)
-				_rows.SelectedItem = projected.FirstOrDefault(
-					r => r.Index == selectedIndex);
-			RefreshSelectionVisuals();
+			bool restoreFocus = _rows.IsKeyboardFocusWithin;
+			var focusedCell = _selection.Focused;
+			bool previousMove = _movingGridFocus;
+			_movingGridFocus = true;
+			try
+			{
+				if (restoreFocus) _rows.Focus();
+				_visibleCells.Clear();
+				_rows.ItemsSource = projected;
+				if (selectedIndex.HasValue)
+					_rows.SelectedItem = projected.FirstOrDefault(
+						r => r.Index == selectedIndex);
+				if (restoreFocus && focusedCell is { } cell)
+				{
+					int position = InstrumentToneGridSelection.RowPosition(projected, cell.ToneIndex);
+					if (position >= 0)
+					{
+						_rows.SelectedIndex = position;
+						_rows.ScrollIntoView(position);
+						Dispatcher.UIThread.Post(() =>
+						{
+							if (_rows.IsKeyboardFocusWithin && _selection.Focused == cell)
+								FocusSelectedCell(cell);
+						}, DispatcherPriority.Loaded);
+					}
+				}
+				RefreshSelectionVisuals();
+			}
+			finally { _movingGridFocus = previousMove; }
 		}
 		catch (Exception ex)
 		{
@@ -830,12 +880,15 @@ public sealed class InstrumentEditorControl : UserControl
 			surface.Tag = cell;
 			surface.AddHandler(InputElement.GotFocusEvent, (_, _) =>
 			{
-				if (_movingGridFocus || _shiftPointerAnchor.HasValue)
+				if (_movingGridFocus || _shiftPointerAnchor.HasValue || GridDropDownOpen)
 					return;
 				if (InstrumentToneGridSelection.RowPosition(
 					_projectedRows, projected.Index) < 0)
 					return;
-				_selection.Focus(cell, _projectedRows);
+				if (_selection.Anchor is null)
+					_selection.BeginAt(cell, _projectedRows);
+				else
+					_selection.FocusOnly(cell, _projectedRows);
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Bubble, handledEventsToo: true);
 			surface.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
@@ -846,7 +899,9 @@ public sealed class InstrumentEditorControl : UserControl
 				if (_shiftPointerAnchor is { } anchor)
 					_selection.ExtendFrom(anchor, cell, _projectedRows);
 				else if ((e.KeyModifiers & KeyModifiers.Shift) == 0)
+				{
 					_selection.Focus(cell, _projectedRows);
+				}
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Tunnel, handledEventsToo: true);
 			surface.AttachedToVisualTree += (_, _) =>
@@ -861,6 +916,11 @@ public sealed class InstrumentEditorControl : UserControl
 					&& ReferenceEquals(active, surface))
 					_visibleCells.Remove(cell);
 			};
+			if (content is ComboBox directBox)
+				BindGridDropDown(directBox, cell);
+			else if (content is Panel panel)
+				foreach (ComboBox box in panel.Children.OfType<ComboBox>())
+					BindGridDropDown(box, cell);
 			// Templates built in unit tests (or prior to layout) must
 			// already reflect the semantic selection state.
 			PaintSelection(surface, cell);
@@ -884,12 +944,69 @@ public sealed class InstrumentEditorControl : UserControl
 		InstrumentToneGridSelection.Cell cell)
 	{
 		bool selected = _selection.Contains(cell, _projectedRows);
-		bool focused = selected && _selection.Focused == cell;
+		bool focused = _selection.Focused == cell;
 		surface.Background = selected
 			? new SolidColorBrush(Color.FromArgb(78, 45, 131, 245))
 			: Brushes.Transparent;
 		surface.BorderBrush = focused ? Brushes.DeepSkyBlue
 			: selected ? Brushes.SteelBlue : Brushes.Transparent;
+	}
+
+	// Native ComboBox owns its popup keyboard semantics. Track the open
+	// popup explicitly because its visual root is separate from the grid.
+	private void BindGridDropDown(ComboBox box, InstrumentToneGridSelection.Cell cell)
+	{
+		box.DropDownOpened += (_, _) =>
+		{
+			_openGridDropDown = box;
+			_selection.PrepareEdit(cell, _projectedRows);
+			RefreshSelectionVisuals();
+			// Avalonia attempts item focus during Popup.Opened, sometimes
+			// before its selected container has been realized. Retry after
+			// layout; do not substitute grid arrow handling for popup input.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (!ReferenceEquals(_openGridDropDown, box) || !box.IsDropDownOpen)
+					return;
+				int index = box.SelectedIndex >= 0 ? box.SelectedIndex : 0;
+				if (index >= box.ItemCount) return;
+				box.ScrollIntoView(index);
+				if (box.ContainerFromIndex(index) is Control item)
+					item.Focus(NavigationMethod.Directional);
+				else
+					box.Focus();
+			}, DispatcherPriority.Loaded);
+		};
+		box.DropDownClosed += (_, _) =>
+		{
+			if (!ReferenceEquals(_openGridDropDown, box)) return;
+			_openGridDropDown = null;
+			int? refresh = _deferredBatchRefresh;
+			_deferredBatchRefresh = null;
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (GridDropDownOpen || TopLevel.GetTopLevel(box) is not { } top)
+					return;
+				var focused = top.FocusManager?.GetFocusedElement();
+				// Do not steal focus from an outside control clicked to
+				// dismiss the popup.
+				if (focused is null || _rows.IsKeyboardFocusWithin
+					|| focused is ComboBoxItem)
+				{
+					FocusSelectedCell(cell);
+				}
+				if (refresh.HasValue)
+					RefreshRows(refresh);
+			}, DispatcherPriority.Loaded);
+		};
+		box.DetachedFromVisualTree += (_, _) =>
+		{
+			if (ReferenceEquals(_openGridDropDown, box))
+			{
+				_openGridDropDown = null;
+				_deferredBatchRefresh = null;
+			}
+		};
 	}
 
 	private static Control PreferredFocusControl(Border cell)
@@ -903,57 +1020,127 @@ public sealed class InstrumentEditorControl : UserControl
 		return cell;
 	}
 
-	private void FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
+	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
 	{
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
 		{
-			PreferredFocusControl(target).Focus();
+			if (TopLevel.GetTopLevel(target) is null) return false;
+			bool wasMoving = _movingGridFocus;
+			_movingGridFocus = true;
+			try
+			{
+				return PreferredFocusControl(target).Focus() || target.Focus();
+			}
+			finally { _movingGridFocus = wasMoving; }
 		}
+		return false;
 	}
 
 	private bool HandleGridNavigation(KeyEventArgs e)
 	{
-		if (_selection.Focused is not InstrumentToneGridSelection.Cell current)
-			return false;
-		if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt |
-			KeyModifiers.Meta)) != 0)
-			return false;
-		if (e.Source is ComboBox box && box.IsDropDownOpen)
+		bool rowBoundary = e.Key is Key.Home or Key.End
+			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
+		bool focusOnly = e.KeyModifiers == KeyModifiers.Control
+			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right;
+		if (GridDropDownOpen
+			|| (e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
+			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary && !focusOnly)
+			|| _projectedRows.Length == 0)
 			return false;
 
+		var source = e.Source as Visual;
+		var route = source is null ? Array.Empty<Visual>()
+			: new[] { source }.Concat(source.GetVisualAncestors()).ToArray();
+		if (route.OfType<ComboBox>().Any(box => box.IsDropDownOpen))
+			return false;
+		var input = route.OfType<TextBox>().FirstOrDefault();
+		var cellSurface = route.OfType<Border>()
+			.FirstOrDefault(border => border.Tag is InstrumentToneGridSelection.Cell);
+		// Native list selection is authoritative when focus is on the list
+		// or row container, not on a cell. A prior cell is not current focus.
+		bool rowOnly = route.Contains(_rows) && cellSurface is null
+			&& _pendingGridCell is null;
+		InstrumentToneGridSelection.Cell? current =
+			cellSurface?.Tag is InstrumentToneGridSelection.Cell actual ? actual
+			: rowOnly ? null : _pendingGridCell ?? _selection.Focused;
+		int position = current is { } cell
+			? InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex)
+			: _rows.SelectedIndex;
+		if (position < 0 || position >= _projectedRows.Length)
+			position = 0;
+		int column = current?.Column ?? 0;
+		bool rowOnlyVertical = rowOnly && !focusOnly && e.Key is Key.Up or Key.Down;
 		int rowDelta = 0, columnDelta = 0;
-		switch (e.Key)
+		if (rowBoundary)
 		{
-			case Key.Up: rowDelta = -1; break;
-			case Key.Down: rowDelta = 1; break;
-			case Key.Left: columnDelta = -1; break;
-			case Key.Right: columnDelta = 1; break;
-			default: return false;
+			int boundary = e.Key == Key.Home ? 0 : _projectedRows.Length - 1;
+			if (rowOnly || current is null)
+			{
+				// A virtualized container may disappear during ScrollIntoView.
+				// Keep focus on the stable list, never on a recycled row.
+				if (_rows.IsKeyboardFocusWithin)
+					_rows.Focus();
+				_selection.BeginAt(new(_projectedRows[boundary].Index, 0), _projectedRows);
+				_rows.SelectedIndex = boundary;
+				_rows.ScrollIntoView(boundary);
+				RefreshSelectionVisuals();
+				Dispatcher.UIThread.Post(() =>
+				{
+					if (_rows.IsKeyboardFocusWithin && _rows.SelectedIndex == boundary)
+						(_rows.ContainerFromIndex(boundary) as Control ?? _rows)
+							.Focus(NavigationMethod.Directional);
+				}, DispatcherPriority.Loaded);
+				return true;
+			}
+			rowDelta = boundary - position;
 		}
-
-		if (e.Source is TextBox input && columnDelta != 0)
+		else
 		{
-			// Do not hijack normal caret movement or Shift+Arrow text
-			// selection. Only a zero-length selection at the boundary
-			// can transfer keyboard focus to the neighbouring cell.
-			if (!InstrumentToneGridSelection.CanTransferTextBoundary(
+			switch (e.Key)
+			{
+				case Key.Home: columnDelta = -column; break;
+				case Key.End: columnDelta = InstrumentToneGridSelection.ColumnCount - 1 - column; break;
+				case Key.Left: columnDelta = current is null ? -column : -1; break;
+				case Key.Right: columnDelta = current is null
+					? InstrumentToneGridSelection.ColumnCount - 1 - column : 1; break;
+				case Key.Up: rowDelta = -1; break;
+				case Key.Down: rowDelta = 1; break;
+				default: return false;
+			}
+		}
+		// Only ordinary horizontal arrows respect caret boundaries. Home/End
+		// are explicitly reserved for grid navigation in this editor.
+		if (!focusOnly && input is not null && e.Key is Key.Left or Key.Right
+			&& !InstrumentToneGridSelection.CanTransferTextBoundary(
 				input.CaretIndex, input.Text?.Length ?? 0,
 				input.SelectionStart != input.SelectionEnd, columnDelta))
-				return false;
-		}
-		InstrumentToneGridSelection.Cell? neighbor =
-			_selection.Neighbor(rowDelta, columnDelta, _projectedRows);
-		if (neighbor is not InstrumentToneGridSelection.Cell next)
 			return false;
+		int nextRow = position + rowDelta, nextColumn = column + columnDelta;
+		if ((uint)nextRow >= (uint)_projectedRows.Length
+			|| (uint)nextColumn >= InstrumentToneGridSelection.ColumnCount)
+			return false;
+		var next = new InstrumentToneGridSelection.Cell(
+			_projectedRows[nextRow].Index, nextColumn);
 
 		_movingGridFocus = true;
 		try
 		{
-			if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+			// Park focus before changing the selection/scroll position:
+			// Ctrl+Home/End can recycle the focused row synchronously.
+			// A deferred focus request alone is too late in that case.
+			if (rowDelta != 0 && _rows.IsKeyboardFocusWithin)
+				_rows.Focus();
+			if (focusOnly)
+				_selection.FocusOnly(next, _projectedRows);
+			else if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
 			{
 				if (rowDelta != 0)
+				{
+					if (_selection.Anchor is null)
+						_selection.BeginAt(new(_projectedRows[position].Index, column), _projectedRows);
 					_selection.Extend(next, _projectedRows);
+				}
 				else
 					// Shift+Left/Right moves keyboard focus within the row;
 					// selection is row-only, so it must not collapse the
@@ -962,15 +1149,40 @@ public sealed class InstrumentEditorControl : UserControl
 			}
 			else
 				_selection.BeginAt(next, _projectedRows);
-			int position = InstrumentToneGridSelection.RowPosition(
+			int destination = InstrumentToneGridSelection.RowPosition(
 				_projectedRows, next.ToneIndex);
 			// Selecting the projected item requests its realization in the
 			// virtualizing ListBox. If not realized yet, focus after layout.
-			_rows.SelectedItem = _projectedRows[position];
-			_rows.ScrollIntoView(position);
+			_rows.SelectedItem = _projectedRows[destination];
+			_rows.ScrollIntoView(destination);
 			RefreshSelectionVisuals();
-			Dispatcher.UIThread.Post(() =>
-				FocusSelectedCell(next), DispatcherPriority.Loaded);
+			if (rowOnlyVertical)
+			{
+				// Stay in native row-only mode. The semantic range is
+				// nevertheless updated by the same arrow gesture.
+				_pendingGridCell = null;
+				if (_rows.ContainerFromIndex(destination) is Control row)
+					row.Focus(NavigationMethod.Directional);
+				else
+					_rows.Focus();
+			}
+			else
+			{
+				// Nearby cells are usually already realized; avoid a
+				// dispatcher round trip. If realization is pending, a
+				// repeated key must still act on the pending logical cell.
+				_pendingGridCell = next;
+				if (FocusSelectedCell(next))
+					_pendingGridCell = null;
+				else
+					Dispatcher.UIThread.Post(() =>
+					{
+						if (_pendingGridCell != next) return;
+						_pendingGridCell = null;
+						if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
+							FocusSelectedCell(next);
+					}, DispatcherPriority.Loaded);
+			}
 		}
 		finally
 		{

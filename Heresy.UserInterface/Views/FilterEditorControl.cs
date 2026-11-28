@@ -13,6 +13,7 @@ using Avalonia.VisualTree;
 using Heresy.Core.Filters;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.Views;
 
@@ -43,6 +44,7 @@ public sealed class FilterEditorControl : UserControl
 	private string _loadedName = "";
 	private bool _loading;
 	private bool _checkingDocumentChange;
+	private FocusScopedDefaultButton? _applyScope;
 
 	public FilterEditorControl(
 		DocumentWorkspace workspace, FilterDefinition filter,
@@ -75,7 +77,7 @@ public sealed class FilterEditorControl : UserControl
 	private Control BuildView()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 		DockPanel header = new() { Margin = new Thickness(12, 8) };
 		DockPanel.SetDock(back, Dock.Left);
 		header.Children.Add(back);
@@ -139,6 +141,7 @@ public sealed class FilterEditorControl : UserControl
 
 		Button apply = new() { Content = "Apply stage", MinWidth = 130 };
 		apply.Click += (_, _) => ApplyDraft();
+		_applyScope = FocusScopedDefaultButton.Bind(apply, _name, _kind);
 		Button reload = new() { Content = "Reload shared stage" };
 		reload.Click += (_, _) => ReloadStage();
 		StackPanel actions = new()
@@ -292,6 +295,7 @@ public sealed class FilterEditorControl : UserControl
 		FilterKind kind,
 		IReadOnlyDictionary<string, FilterParameterValue>? values)
 	{
+		_applyScope?.SetFields(_name, _kind);
 		_parameters.Children.Clear();
 		_editors.Clear();
 		_loadedTexts.Clear();
@@ -347,6 +351,7 @@ public sealed class FilterEditorControl : UserControl
 			field.Children.Add(control);
 			_parameters.Children.Add(field);
 		}
+		_applyScope?.SetFields(new Control[] { _name, _kind }.Concat(_editors.Values).ToArray());
 	}
 
 	private bool HasUnsavedDraft()
@@ -422,7 +427,10 @@ public sealed class FilterEditorControl : UserControl
 			bool changed = FilterDocumentEditor.ApplyStage(
 				_workspace, _filter, stageId, _baseline,
 				_name.Text ?? "", kind, defaults);
+			string? focusedParameter = _editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
 			RefreshStageList(stageId);
+			if (focusedParameter is not null && _editors.TryGetValue(focusedParameter, out Control? next))
+				next.Focus();
 			_message.Text = changed ? "Shared Filter stage updated." : "No changes.";
 			if (changed)
 				_changed($"Updated Filter {_filter.Name}");

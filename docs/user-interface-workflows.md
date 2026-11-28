@@ -76,6 +76,120 @@ load directly. Saving writes six sections, and migration itself does not
 increment audio or document revisions. See
 [document panes](document-panes.md).
 
+## Object-tree keyboard interaction
+
+In any of the six document trees, unmodified **F2** opens the same
+Rename dialog as the row's context menu. On acceptance, keep the exact
+selected occurrence and return keyboard focus to its rebuilt row (or
+the originating tree if the row cannot be focused). Cancel also returns
+focus without modifying the document. Renaming does not change audio
+revision.
+
+Unmodified **Enter** activates the selected live object through the same
+default editor dispatcher used by double-click and the default context-menu
+action, including after ordinary mouse or keyboard selection when focus
+lands in a tree template or ancestor. Folders and missing references have
+no default editor; modified or already-handled keys, unrelated panes,
+dialogs and other editing controls retain their own key handling.
+
+In embedded object editors, unhandled unmodified **Escape** takes the
+same back-navigation action as the displayed back button (including
+returning to a parent Sequence, rather than always to Document). Local
+cancel actions such as an inline Pattern rename or Synth field revert
+take precedence. In Generation Trace, Escape first returns to Source.
+The existing pending-field and unsaved-script confirmation rules apply
+equally to keyboard and pointer navigation. The modal Sample editor's
+Close action also responds to Escape.
+
+When returning to the Document view, the existing selected occurrence
+and pane are restored and keyboard focus goes to the rebuilt row, with a
+guarded fallback to the tree after layout. Sample-dialog closure likewise
+restores focus to the selected occurrence.
+
+In Document, pane accelerators are Alt+S (Sequences), Alt+P (Patterns),
+Alt+A (Patches), Alt+I (Filters), Alt+N (Envelopes), and Alt+U
+(Instruments); File/Edit/Options/View retain their existing menu keys.
+Pane mnemonics use Avalonia's native access-key dispatch, including
+its Alt-release bookkeeping, and target the tree directly, never a
+header/action button. Entering a nonempty pane retains its selected row
+or selects its first row, then focuses that row. Empty panes receive
+focus themselves. Home/End select and reveal the first/last currently
+visible tree row, traversing expanded folders without opening collapsed
+ones. Alt alone retains ordinary menu activation.
+
+For Pattern and Script Pattern layout, Instrument lookup/NNA fade,
+Script Instrument NNA fade, Script Envelope release metadata, and Sample
+metadata, the applicable Apply action is default only while the relevant
+fields have keyboard focus. A closed dropdown accepts its scoped action
+on Enter; an open dropdown retains its own selection gesture.
+Script Pattern layout exposes only Rows and Channels; obsolete grid
+highlight metadata remains unchanged for persisted compatibility.
+In the Script Pattern/Sequence editor, Alt+R focuses Object reference,
+Enter on its closed dropdown inserts at the source caret/selection and
+returns focus to the editable TextArea, and Alt+G opens Generation Trace
+for Script Patterns. Alt+T focuses the common Synth/Sample Test area.
+
+In the Instrument grid, Left/Right from row-only focus enter the first/last
+cell of the selected row. Home/End jump to the first/last cell;
+Ctrl+Home/End jump to the first/last displayed row, retaining the current
+column when a cell is focused (row-only focus remains row-only). During
+virtualized row jumps, focus is temporarily held by the stable list
+before moving to the realized destination, never falling back to the menu.
+Horizontal arrows in text inputs still respect the caret boundary.
+Unmodified arrows replace selection with the destination row; Shift+vertical
+arrows extend the inclusive row range from its anchor. Ctrl+arrows move
+only the focused cell, without changing either selection endpoint, even
+outside the selected range; Ctrl+horizontal arrows bypass text caret
+boundaries. Tab re-entry preserves the existing range, including when
+focus returns to the list rather than a cell. The next ordinary Up/Down
+or horizontal cell-navigation gesture replaces the range with its
+destination row; Shift+Up/Down extends from the retained anchor.
+Row-only vertical navigation uses the same explicit selection rules;
+transient native focus and selection events do not own the range.
+Opening a grid dropdown (including Alt+Down) transfers keyboard ownership
+to the popup. Popup arrows and Escape belong to that popup, not the grid.
+If the editing cell is in the selected range, its choice applies to
+all selected data rows; if outside, first replace the range with its
+own row, so only that row receives the choice. The insertion row
+remains separate from batch edits. Native popup closing and deferred
+batch refresh preserve the logical cursor and selection. In the Pattern grid, the initial
+cursor cell receives actual keyboard focus on opening. The logical cursor,
+block selection and effect selection are gray while the grid is unfocused,
+and use their normal active colors when focused; playback row colors
+are unchanged. Ctrl+Tab and Ctrl+Shift+Tab from the Pattern grid skip
+the entire grid, focusing the instructions/status pane or the preceding
+toolbar control respectively without moving the logical cursor.
+The status pane has a single tab stop and selectable diagnostic text.
+Up/Down scroll it by a text line, Alt+Up/Down enlarge/shrink the pane by
+a line, and its horizontal splitter supports pointer resizing. The
+default viewport is 2.25 themed font lines until manually resized;
+manual size survives font changes and is clamped to keep the grid usable.
+
+### Contextual Apply actions
+
+An editor's Apply button is the Enter default only while a field in
+its own group has keyboard focus. This includes Filter stage name,
+type and current dynamic parameters; Filter override toggles and
+enabled values; and each Data Sequence entry's replacement and start
+row fields. Rebuilding a Filter stage replaces the registered field
+set, rather than retaining handlers for removed controls. Applying
+from a field preserves the corresponding field focus after normalization
+or reconstruction. Data Sequence Apply updates only the edited row in
+place, retaining its caret and selection and other rows' uncommitted
+replacement/start-row drafts. Each entry's Apply button is enabled only
+while its replacement or start-row text differs from the committed entry.
+The trailing grid row immediately after the final order contains only
+Apply All in the Actions column; it scrolls with the orders, is not a
+real sequence entry and is disabled when no drafts remain. Apply All
+validates all outstanding edits before publishing a single document/audio
+revision and updates the affected rows in place. Invalid start-row text
+leaves all drafts intact and focuses the first invalid field. Returning a
+draft to its committed representation disables its Apply button. Enter in an open dropdown selects/closes it
+without applying the group; Ctrl+Enter in a contextual dropdown popup is
+a no-op, rather than Avalonia's native selection toggle. Multiline text
+retains newline editing. Modified Enter does not invoke a contextual
+Apply, leaving explicit application shortcuts available. Ordinary modal accept/cancel roles remain unchanged.
+
 ## New-object and import destination
 
 All six panes use the same creation-parent rule (issue #41): if the
@@ -842,9 +956,20 @@ release and cancel if pointer capture is lost. When one of two distinct
 sustain endpoints is selected, **Match** appears below the graph and
 copies the opposite endpoint's value only when they differ.
 
-Tab/Shift-Tab while the graph is focused cycles nodes; arrow keys
-nudge time (10 ms) and value (1% of Vmax-Vmin), without clamping
-values. Ctrl-Tab/Ctrl-Shift-Tab navigates to controls outside the graph.
+The graph is one focusable tab stop. It selects node zero on first
+keyboard entry; subsequent entry retains its selected node. Arrow keys
+select a spatial neighbor (nearest in the requested 90-degree sector,
+falling back to the forward half-plane for cardinal directions;
+diagonals require both axes). At an edge selection stays put.
+Alt+arrows nudge by one graph DIP and Shift+arrows by 25 graph DIPs
+on the current transform; physical keypad 2/4/6/8 are cardinal equivalents
+and 7/9/1/3 are diagonals, with either Num Lock state. Dedicated
+Home/End/Page keys are not aliases.
+Horizontal nudges preserve node zero, strict neighboring time bounds,
+and the sticky domain; vertical nudges preserve the existing unrestricted
+finite-value policy. Tab/Shift+Tab leave the graph normally.
+The compact open brackets remain visible for text-driven selection,
+with a contrasting theme-aware stroke. Selection alone creates no revision.
 
 The node-list editor accepts one `timeSeconds, value` pair per line, using
 invariant-culture decimals. Node 0 must begin at zero and all later times
@@ -1169,10 +1294,50 @@ and compatibility tick timing. See
 The standalone editor, FM graph inspector and modeless shared Volume
 window can reference the same node Envelope object. Every accepted model
 change notifies its mounted editors immediately. **Last accepted commit
-wins:** if two views contain unsaved raw node text, clicking **Set nodes**
-in one replaces the other's pending text with the newly accepted values.
-There is no Reload button or stale-draft refusal. **Set nodes** lives
-directly below the raw node textbox and commits only the node list.
+wins:** if two views contain unsaved raw node text, accepting a valid
+node edit in one replaces the other's pending text with the newly accepted
+values. There is no Set nodes button. Node text commits on focus loss,
+Save, or leaving the editor. Each node slot retains its full-precision
+accepted coordinates and the last displayed tokens; ordinary formatting
+uses up to four decimal places, with extra precision for colliding times
+and tiny nonzero values. An unchanged coordinate token reuses the exact
+accepted coordinate, even if the other coordinate was edited. Times are
+stored at TimeSpan tick precision. On acceptance the records sort by time;
+sustain indices follow surviving endpoint identities and are normalized
+to ascending order. Duplicate times and a missing zero-time node are
+invalid. Blank lines and lines whose first non-space character is # are
+inert; routine synchronization preserves their positions between node
+slots. This presentation state is editor-local, not saved song metadata.
+
+When the number of node entries matches the accepted graph, invalid
+lines retain their raw input and last valid coordinate baseline while
+other valid edits commit as one validated curve. A graph edit of an
+invalid node is refused; its text line is selected/scrolled into view,
+red for one second and then fades to gray over one second. Changing
+selection or focusing the text ends the flash. Other graph nodes remain
+editable, including insert/delete, with the exception of deleting node
+zero while any invalid line remains (rebasing would indirectly move an
+invalid node). When structural changes leave an invalid list that cannot
+be mapped, the graph dims and disables editing; **Replace invalid node
+data** explicitly restores the accepted graph projection, discarding
+the unmapped draft and inert lines. Correcting the entire text list
+instead also restores synchronization. Save/leave/accept is refused
+while invalid data remains, including the modeless Volume editor. On
+refusal, focus the node textbox and select the first invalid line.
+For unmapped text this uses the first parsing failure in source order,
+or a relevant entry for a semantic curve error; an empty list has no
+line to select. Hold the focused selection red for one second, then
+fade over one second to the captured normal theme selection color
+(typically the accent). The original brush is restored when the timer
+expires or selection/focus changes. Graph edit refusal remains inactive
+red-to-gray.
+
+Double-click a valid node line to accept and focus its mapped graph node,
+even if another line remains invalid. Text caret movement selects the
+corresponding graph node without moving focus; graph selection highlights
+its full line, excluding the newline. Inert lines do not select nodes.
+Selection is inactive gray while text is unfocused and uses the
+theme's normal brush while focused.
 
 The Sustain indices and Loop mode retain their four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally
