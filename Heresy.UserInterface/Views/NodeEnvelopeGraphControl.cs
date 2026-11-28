@@ -758,7 +758,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	}
 
 	// Use physical keypad positions even when Num Lock changes the
-	// logical key to Home/PgUp/End/PgDn. Dedicated navigation keys
+	// logical key to Home/PgUp/End/PgDn or an arrow. Dedicated navigation keys
 	// are not diagonal aliases.
 	private static (int X, int Y) Direction(Key key, PhysicalKey physical) =>
 		physical switch
@@ -767,10 +767,16 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			PhysicalKey.NumPad9 => (1, -1),
 			PhysicalKey.NumPad1 => (-1, 1),
 			PhysicalKey.NumPad3 => (1, 1),
+			PhysicalKey.NumPad8 => (0, -1),
+			PhysicalKey.NumPad2 => (0, 1),
+			PhysicalKey.NumPad4 => (-1, 0),
+			PhysicalKey.NumPad6 => (1, 0),
 			_ => key switch
 			{
 				Key.NumPad7 => (-1, -1), Key.NumPad9 => (1, -1),
 				Key.NumPad1 => (-1, 1), Key.NumPad3 => (1, 1),
+				Key.NumPad8 => (0, -1), Key.NumPad2 => (0, 1),
+				Key.NumPad4 => (-1, 0), Key.NumPad6 => (1, 0),
 				Key.Left => (-1, 0), Key.Right => (1, 0),
 				Key.Up => (0, -1), Key.Down => (0, 1),
 				_ => (0, 0),

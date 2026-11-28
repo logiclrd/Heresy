@@ -937,8 +937,9 @@ select a spatial neighbor (nearest in the requested 90-degree sector,
 falling back to the forward half-plane for cardinal directions;
 diagonals require both axes). At an edge selection stays put.
 Alt+arrows nudge by one graph DIP and Shift+arrows by 25 graph DIPs
-on the current transform; physical keypad 7/9/1/3 are diagonal equivalents
-with either Num Lock state. Dedicated Home/End/Page keys are not aliases.
+on the current transform; physical keypad 2/4/6/8 are cardinal equivalents
+and 7/9/1/3 are diagonals, with either Num Lock state. Dedicated
+Home/End/Page keys are not aliases.
 Horizontal nudges preserve node zero, strict neighboring time bounds,
 and the sticky domain; vertical nudges preserve the existing unrestricted
 finite-value policy. Tab/Shift+Tab leave the graph normally.

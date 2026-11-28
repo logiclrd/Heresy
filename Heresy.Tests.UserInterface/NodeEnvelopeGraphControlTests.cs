@@ -593,6 +593,22 @@ public sealed class NodeEnvelopeGraphControlTests
 		finally { host.Close(); }
 	}
 
+	[TestCase(Key.NumPad2, Key.Down, PhysicalKey.NumPad2, 0, 1)]
+	[TestCase(Key.NumPad4, Key.Left, PhysicalKey.NumPad4, -1, 0)]
+	[TestCase(Key.NumPad6, Key.Right, PhysicalKey.NumPad6, 1, 0)]
+	[TestCase(Key.NumPad8, Key.Up, PhysicalKey.NumPad8, 0, -1)]
+	public void CardinalKeypadDirectionsAreIndependentOfNumLock(
+		Key numeric, Key navigation, PhysicalKey physical, int x, int y)
+	{
+		MethodInfo direction = typeof(NodeEnvelopeGraphControl).Assembly
+			.GetType("Heresy.UserInterface.Views.NodeEnvelopeGraphSurface")!
+			.GetMethod("Direction", BindingFlags.Static | BindingFlags.NonPublic)!;
+		Assert.That(direction.Invoke(null, [numeric, physical]), Is.EqualTo((x, y)));
+		Assert.That(direction.Invoke(null, [navigation, physical]), Is.EqualTo((x, y)));
+		Assert.That(direction.Invoke(null, [numeric, default(PhysicalKey)]),
+			Is.EqualTo((x, y)));
+	}
+
 	[AvaloniaTest]
 	public void SharedGraphValueGuidesRefreshAfterChangingDisplayLimitsAndResize()
 	{

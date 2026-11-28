@@ -157,7 +157,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				+ "Double-click a guide away from its dot to sustain one node. "
 				+ "A loop mode of None plays straight through the curve. "
 				+ "Arrows select nodes; Alt+arrows nudge 1 pixel, "
-				+ "Shift+arrows nudge 25 pixels. Keypad 7/9/1/3 are diagonals. "
+				+ "Shift+arrows nudge 25 pixels. Keypad 1–4/6–9 provide eight directions. "
 				+ "Tab/Shift-Tab leave the graph. "
 				+ "Select a sustain endpoint to use Match below the graph. "
 				+ "Node zero remains at time 0.",
