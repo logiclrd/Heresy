@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -285,6 +288,68 @@ public sealed class InstrumentToneGridSelectionTests
 		selection.EditTargetRows(new(80, 2), rows)
 			.Should().BeEquivalentTo(rows.Where(r => r.Index.HasValue)
 				.Select(r => r.Index!.Value));
+	}
+
+	[AvaloniaTest]
+	public async Task RowFocusEntersCellsAndHomeEndUseCellOrRowBoundaries()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Navigation");
+		InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
+		Window window = new() { Content = editor, Width = 1700, Height = 750 };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			uint revision = workspace.Document.AudioRevision;
+			async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
+			{
+				Control focused = (Control)window.FocusManager!.GetFocusedElement()!;
+				KeyEventArgs e = new()
+				{
+					Key = key, KeyModifiers = modifiers,
+					RoutedEvent = InputElement.KeyDownEvent,
+				};
+				focused.RaiseEvent(e);
+				Assert.That(e.Handled, Is.True, key.ToString());
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			void AssertCell(int row, int column)
+			{
+				var expected = new InstrumentToneGridSelection.Cell(rows[row].Index, column);
+				Assert.That(selection.Focused, Is.EqualTo(expected));
+				Assert.That(list.SelectedIndex, Is.EqualTo(row));
+				var focused = (Visual)window.FocusManager!.GetFocusedElement()!;
+				Assert.That(new[] { focused }.Concat(focused.GetVisualAncestors())
+					.OfType<Border>().Any(b => Equals(b.Tag, expected)), Is.True,
+					"Actual keyboard focus must reach the selected cell");
+			}
+			list.SelectedIndex = 2;
+			list.ScrollIntoView(2);
+			window.UpdateLayout();
+			Assert.That(list.Focus(), Is.True);
+			await Press(Key.Left);
+			AssertCell(2, 0);
+			await Press(Key.End);
+			AssertCell(2, InstrumentToneGridSelection.ColumnCount - 1);
+			await Press(Key.Home);
+			AssertCell(2, 0);
+			await Press(Key.End, KeyModifiers.Control);
+			AssertCell(rows.Length - 1, 0);
+			await Press(Key.Home, KeyModifiers.Control);
+			AssertCell(0, 0);
+			list.SelectedIndex = 3;
+			list.ScrollIntoView(3);
+			window.UpdateLayout();
+			Assert.That(list.Focus(), Is.True);
+			await Press(Key.Right);
+			AssertCell(3, InstrumentToneGridSelection.ColumnCount - 1);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
 	}
 
 	[AvaloniaTest]

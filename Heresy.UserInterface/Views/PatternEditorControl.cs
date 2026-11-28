@@ -416,10 +416,14 @@ public sealed class PatternEditorControl : UserControl
 			RequestPlaybackFollow();
 			// The constructor's grid is not attached when it first asks
 			// for focus. Give the real cursor cell focus after attachment.
+			FocusCursorCell();
+			var initialFocus = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
 			Dispatcher.UIThread.Post(() =>
 			{
-				if (TopLevel.GetTopLevel(this) is not null
-					&& !IsKeyboardFocusWithin)
+				if (TopLevel.GetTopLevel(this) is { } top
+					&& !GridHasKeyboardFocus
+					&& (top.FocusManager?.GetFocusedElement() is null
+						|| ReferenceEquals(top.FocusManager.GetFocusedElement(), initialFocus)))
 					FocusCursorCell();
 				RefreshCursorVisuals();
 			}, DispatcherPriority.Loaded);

@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Avalonia.Threading;
 
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -23,6 +26,38 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternEditorToolbarTests
 {
+	[AvaloniaTest]
+	public async Task InitialGridFocusAndInactiveCursorColorsFollowActualFocus()
+	{
+		DocumentWorkspace workspace = new();
+		var pattern = PatternDocumentEditor.CreateDataPattern(
+			workspace, "Focus", rowCount: 4, channelCount: 1);
+		Window window = new() { Width = 1300, Height = 800 };
+		PatternEditorControl editor = new(window, workspace, pattern, () => { }, _ => { });
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
+			var notes = Field<Dictionary<(int, int), Border>>(editor, "_noteFields");
+			var first = cells[(0, 0)];
+			Assert.That(first.IsKeyboardFocusWithin, Is.True);
+			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			var rows = Field<TextBox>(editor, "_rowCount");
+			Assert.That(rows.Focus(), Is.True);
+			Assert.That(first.IsKeyboardFocusWithin, Is.False);
+			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.Gray));
+			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.Gray));
+			Assert.That(first.Focus(), Is.True);
+			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+		}
+		finally { window.Close(); }
+	}
+
 	[AvaloniaTest]
 	public void BackButtonIsOutsideAutoScrollingToolbarContainingTitleThroughApplyLayout()
 	{

@@ -129,6 +129,17 @@ Enter on its closed dropdown inserts at the source caret/selection and
 returns focus to the editable TextArea, and Alt+G opens Generation Trace
 for Script Patterns. Alt+T focuses the common Synth/Sample Test area.
 
+In the Instrument grid, Left/Right from row-only focus enter the first/last
+cell of the selected row. Home/End jump to the first/last cell;
+Ctrl+Home/End jump to the first/last displayed row, retaining the current
+column when a cell is focused (row-only focus remains row-only).
+Horizontal arrows in text inputs still respect the caret boundary;
+open dropdowns keep their own navigation. In the Pattern grid, the initial
+cursor cell receives actual keyboard focus on opening. The logical cursor,
+block selection and effect selection are gray while the grid is unfocused,
+and use their normal active colors when focused; playback row colors
+are unchanged.
+
 ## New-object and import destination
 
 All six panes use the same creation-parent rule (issue #41): if the
