@@ -19,6 +19,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
@@ -132,6 +133,7 @@ public sealed class InstrumentEditorControl : UserControl
 
 		Button apply = new() { Content = "Apply lookup" };
 		apply.Click += (_, _) => ApplyLookup();
+		FocusScopedDefaultButton.Bind(apply, _divisions, _offset);
 		StackPanel lookup = new()
 		{
 			Orientation = Orientation.Horizontal,
@@ -154,6 +156,7 @@ public sealed class InstrumentEditorControl : UserControl
 		nnaHeader.Children.Add(_nnaFadeMilliseconds);
 		Button applyNna = new() { Content = "Apply Fade" };
 		applyNna.Click += (_, _) => ApplyNnaOverride();
+		FocusScopedDefaultButton.Bind(applyNna, _nnaFadeMilliseconds);
 		applyNna.IsVisible =
 			_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
 		_nnaOverride.SelectionChanged += (_, _) =>

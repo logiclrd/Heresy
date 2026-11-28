@@ -561,6 +561,7 @@ public sealed class PatternEditorControl : UserControl
 
 		Button applyLayout = new() { Content = "Apply layout" };
 		applyLayout.Click += async (_, _) => await ApplyLayoutAsync();
+		FocusScopedDefaultButton.Bind(applyLayout, _rowCount, _channelCount, _minorHighlight, _majorHighlight);
 
 		StackPanel layout =
 			new()

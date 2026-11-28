@@ -430,10 +430,20 @@ public sealed class MainWindow : Window
 			}
 		};
 
-		TextBlock title =
-			new()
+		var title =
+			new Avalonia.Controls.Primitives.AccessText
 			{
-				Text = SongTreeSections.GetName(section),
+				Text = section switch
+				{
+					SongTreeSection.Sequences => "_Sequences",
+					SongTreeSection.Patterns => "_Patterns",
+					SongTreeSection.Samples => "P_atches",
+					SongTreeSection.Filters => "F_ilters",
+					SongTreeSection.Envelopes => "E_nvelopes",
+					SongTreeSection.Instruments => "Instr_uments",
+					_ => SongTreeSections.GetName(section),
+				},
+				IsHitTestVisible = false,
 				FontSize = 17,
 				FontWeight = FontWeight.SemiBold,
 				VerticalAlignment = VerticalAlignment.Center,
@@ -2041,7 +2051,7 @@ public sealed class MainWindow : Window
 		{
 			if (ReferenceEquals(visual, tree)) return true;
 			if (visual is Button or TextBox or ComboBox or MenuItem
-				or Menu or ContextMenu or Avalonia.Controls.Primitives.ScrollBar)
+				or Menu or Avalonia.Controls.ContextMenu or Avalonia.Controls.Primitives.ScrollBar)
 				return false;
 		}
 		return false;
@@ -3651,10 +3661,42 @@ public sealed class MainWindow : Window
 	/// internal TextArea and button template children. F6 tests the active
 	/// Script Pattern/Sequence without relying on those controls bubbling.
 	/// </summary>
+	private static SongTreeSection? PaneAccelerator(Key key) => key switch
+	{
+		Key.S => SongTreeSection.Sequences,
+		Key.P => SongTreeSection.Patterns,
+		Key.A => SongTreeSection.Samples,
+		Key.I => SongTreeSection.Filters,
+		Key.N => SongTreeSection.Envelopes,
+		Key.U => SongTreeSection.Instruments,
+		_ => null,
+	};
+
 	private void OnNavigationAndScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled)
 			return;
+
+		if (e.KeyModifiers == KeyModifiers.Alt
+			&& !_renamePromptInProgress && !_dragInProgress
+			&& ReferenceEquals(_mainContent.Content, _documentView)
+			&& PaneAccelerator(e.Key) is SongTreeSection section)
+		{
+			TreeView target = _trees[section];
+			e.Handled = true;
+			if (target.SelectedItem is not TreeViewItem
+				&& target.ItemsSource?.OfType<TreeViewItem>().FirstOrDefault() is { } first)
+				target.SelectedItem = first;
+			if (target.SelectedItem is TreeViewItem row
+				&& row.Tag is SongTreeItemViewModel item)
+			{
+				SelectTreeItem(item, target);
+				RestoreTreeSelectionFocus(target, item.Node);
+			}
+			else
+				target.Focus();
+			return;
+		}
 
 		if (e.KeyModifiers == KeyModifiers.None
 			&& e.Key is Key.F2 or Key.Enter
