@@ -477,3 +477,16 @@ zero/single/multiple event counts and caret-only return with no capture mapping.
 The preceding ListBox compatibility fix at `1a69fc52aa87` passed all 4,859 tests
 and both CI jobs (#46103528240). Four additional cases accompany this refinement;
 exact-head CI and owner recheck remain outstanding.
+
+## Owner pitch display refinement (2026-11-28)
+
+Trace note starts use nearest 12-TET pitch names with C4 = multiplier 1,
+sharp spellings and lower-note midpoint ties. Within 0.1 cent of the nearest
+chromatic pitch, display the note alone. Otherwise display e.g.
+`pitch ~G#2 (×0.39624)`. Prefer four fractional digits, but use significant
+digits when needed to keep the displayed ratio within 0.1 cent of its actual
+value; very small/large ratios can use exponent notation. Preserve the exact
+captured multiplier and all musical semantics. Thirteen regression cases cover
+chromatic examples, microtonal and midpoint examples, tolerance, all projections,
+exact command retention and extreme-ratio precision. Previous refinement passed
+4,863 tests and both CI jobs at `2ffee43a613d` (#46156206100).
