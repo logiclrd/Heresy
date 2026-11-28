@@ -6,6 +6,8 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -81,8 +83,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			_changed($"Updated envelope {_envelope.Name}");
 		};
 
-		// The raw node textbox is intentionally the *only* explicit batch.
-		// Every other control commits its own value on focus loss.
+		// The complete node text is one atomic field, independent of
+		// the adjacent parameter fields. Accept it on focus loss.
+		_nodesInput.LostFocus += (_, _) => TryCommitNodes();
+		_nodesInput.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
+		{
+			int index = NodeIndexAtCaret();
+			if (index < 0)
+				return;
+			e.Handled = true;
+			// Save the ordinal before canonical formatting removes blank
+			// lines or changes the length of the numeric strings.
+			if (TryCommitNodes())
+				_graph.FocusNode(index);
+		}, RoutingStrategies.Bubble, handledEventsToo: true);
 		_sustainStart.LostFocus += (_, _) => TryCommitField(_sustainStart);
 		_sustainEnd.LostFocus += (_, _) => TryCommitField(_sustainEnd);
 		_loopMode.LostFocus += (_, _) => TryCommitField(_loopMode);
@@ -137,14 +151,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			TextWrapping = TextWrapping.Wrap,
 		});
 		form.Children.Add(_nodesInput);
-		Button setNodes = new() { Content = "Set nodes", MinWidth = 115,
-			HorizontalAlignment = HorizontalAlignment.Left };
-		setNodes.Click += (_, _) => SetNodes();
-		form.Children.Add(setNodes);
 		form.Children.Add(new TextBlock
 		{
-			Text = "The node list remains available for precise numeric editing "
-				+ "while graphical editing is being completed.",
+			Text = "Node text is applied when it loses focus. Double-click a node line to edit that node in the graph.",
 			FontStyle = FontStyle.Italic,
 			TextWrapping = TextWrapping.Wrap,
 			Foreground = Brushes.Gray,
@@ -213,8 +222,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 
 	private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
 	{
-		// Commit independent parameter fields before a view is removed,
-		// whether or not the focus system sent each field LostFocus.
+		// Commit independent fields before a view is removed, whether
+		// or not the focus system sent each field LostFocus.
 		TryCommitPendingFields();
 		_envelope.Changed -= OnEnvelopeChanged;
 	}
@@ -240,18 +249,18 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			|| _loopMode.SelectedItem is not EnvelopeSustainLoopMode mode
 			|| mode != _loadedMode;
 
-	/// <summary>Commit focus-loss parameters independently before a view
-	/// transition or song Save. A second pass permits related valid bounds
-	/// or sustain indices to be entered in either order.</summary>
+	/// <summary>Commit the node batch and focus-loss parameters independently
+	/// before a view transition or song Save. A second pass permits related
+	/// valid bounds or sustain indices to be entered in either order.</summary>
 	public bool TryCommitPendingFields()
 	{
-		bool valid = true;
+		bool valid = TryCommitNodes();
 		Control[] fields = [_sustainStart, _sustainEnd, _loopMode, _vmin, _vmax];
 		foreach (Control field in fields)
 			valid = TryCommitField(field) && valid;
 		if (!valid)
 		{
-			valid = true;
+			valid = TryCommitNodes();
 			foreach (Control field in fields)
 				valid = TryCommitField(field) && valid;
 		}
@@ -425,12 +434,30 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		finally { _loadingFields = false; }
 	}
 
-	/// <summary>Explicitly accept *only* the raw node list, never the
-	/// Sustain, Loop, Vmin or Vmax drafts adjacent to it.</summary>
-	private void SetNodes()
+	// Blank lines are not nodes. Count nonblank lines before the caret
+	// using the same convention as ParseNodes (including CRLF input).
+	private int NodeIndexAtCaret()
 	{
-		if (_nodesInput.Text == _loadedNodesText)
-			return;
+		string text = _nodesInput.Text ?? "";
+		int caret = Math.Clamp(_nodesInput.CaretIndex, 0, text.Length);
+		int offset = 0, node = 0;
+		foreach (string line in text.Split('\n'))
+		{
+			bool nonblank = !string.IsNullOrWhiteSpace(line);
+			if (caret <= offset + line.Length)
+				return nonblank ? node : -1;
+			if (nonblank) node++;
+			offset += line.Length + 1;
+		}
+		return -1;
+	}
+
+	/// <summary>Accept only the raw node list; never the adjacent drafts.
+	/// Invalid text remains editable and never modifies the accepted graph.</summary>
+	private bool TryCommitNodes()
+	{
+		if (_loadingFields || _publishing || _nodesInput.Text == _loadedNodesText)
+			return true;
 		try
 		{
 			List<EnvelopeNode> nodes = ParseNodes(_nodesInput.Text);
@@ -455,13 +482,16 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 						+ node.Value.ToString("G17", CultureInfo.InvariantCulture)));
 			}
 			finally { _loadingFields = false; }
+			_graph.RefreshFromEnvelope();
 			_message.Text = "Envelope nodes updated.";
 			if (_workspace.Document.DocumentRevision != before)
 				_changed($"Updated envelope {_envelope.Name}");
+			return true;
 		}
 		catch (Exception ex)
 		{
 			_message.Text = ex.Message;
+			return false;
 		}
 	}
 

@@ -42,6 +42,12 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	public event EventHandler? SelectionChanged;
 	public int SelectedNodeIndex => _surface.SelectedNodeIndex;
 
+	internal void FocusNode(int index)
+	{
+		_surface.Select(index);
+		_surface.Focus();
+	}
+
 	public NodeEnvelopeGraphControl(
 		DocumentWorkspace workspace, NodeEnvelopeDefinition envelope)
 	{

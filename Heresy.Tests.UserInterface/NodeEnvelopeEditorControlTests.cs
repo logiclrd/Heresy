@@ -23,7 +23,7 @@ namespace Heresy.Tests.UserInterface;
 public sealed class NodeEnvelopeEditorControlTests
 {
 	[AvaloniaTest]
-	public void SetNodesOnlyCommitsRawNodeListAndLeavesParameterDraftsUntouched()
+	public void NodeFocusLossOnlyCommitsRawNodeListAndLeavesParameterDraftsUntouched()
 	{
 		DocumentWorkspace workspace = new();
 		NodeEnvelopeDefinition envelope =
@@ -41,7 +41,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		start.Text = "1";
 		end.Text = "3";
 		mode.SelectedItem = EnvelopeSustainLoopMode.PingPong;
-		Invoke(editor, "SetNodes");
+		FocusLoss(nodes);
 
 		workspace.Document.AudioRevision.Should().Be(initial + 1);
 		envelope.Nodes.Should().HaveCount(4);
@@ -49,7 +49,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		envelope.Nodes[1].Value.Should().Be(1.5);
 		envelope.Nodes[0].Value.Should().Be(-0.5);
 		envelope.SustainStartIndex.Should().Be(2,
-			"Set nodes must not commit pending sustain fields");
+			"node focus loss must not commit pending sustain fields");
 		envelope.SustainEndIndex.Should().Be(2);
 		envelope.SustainLoopMode.Should().Be(EnvelopeSustainLoopMode.Forward);
 		start.Text.Should().Be("1",
@@ -66,10 +66,10 @@ public sealed class NodeEnvelopeEditorControlTests
 		envelope.SustainLoopMode.Should().Be(EnvelopeSustainLoopMode.PingPong);
 		workspace.Document.AudioRevision.Should().Be(initial + 4);
 
-		Invoke(editor, "SetNodes");
+		FocusLoss(nodes);
 		workspace.Document.AudioRevision.Should().Be(initial + 4);
 		nodes.Text = "0, 0\n0, 1\n0.1, 0.4\n0.4, 0";
-		Invoke(editor, "SetNodes");
+		FocusLoss(nodes);
 		workspace.Document.AudioRevision.Should().Be(initial + 4);
 		envelope.Nodes[1].Value.Should().Be(1.5);
 		Field<TextBlock>(editor, "_message").Text.Should()
@@ -227,7 +227,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			"committing a field here does not implicitly accept the raw text");
 		workspace.Document.AudioRevision.Should().Be(audio);
 		workspace.Document.DocumentRevision.Should().Be(document + 1);
-		Invoke(editor, "SetNodes");
+		FocusLoss(nodes);
 		workspace.Document.DocumentRevision.Should().Be(document + 1);
 		Field<TextBlock>(editor, "_message").Text.Should()
 			.Contain("Invalid node");
@@ -292,7 +292,7 @@ public sealed class NodeEnvelopeEditorControlTests
 
 			// A raw-node acceptance on one editor updates the other.
 			fmNodes.Text = "0, 0\n0.01, 0.8\n0.11, 0.2\n0.41, 0";
-			Invoke(sharedInspector, "SetNodes");
+			FocusLoss(fmNodes);
 			standaloneNodes.Text.Should().Contain("0.8");
 			envelope.Nodes[1].Value.Should().Be(0.8);
 			signals.Should().Be(3);
@@ -322,7 +322,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			current.Text = "0, 0\n0.01, 0.25\n0.11, 0.7\n0.41, 0";
 			uint revision = workspace.Document.AudioRevision;
 
-			Invoke(second, "SetNodes");
+			FocusLoss(current);
 			workspace.Document.AudioRevision.Should().Be(revision + 1);
 			draft.Text.Should().Contain("0.25");
 			draft.Text.Should().NotContain("1.25",
@@ -330,14 +330,14 @@ public sealed class NodeEnvelopeEditorControlTests
 			Field<TextBlock>(first, "_message").Text.Should()
 				.Contain("replaced");
 
-			Invoke(first, "SetNodes");
+			FocusLoss(draft);
 			envelope.Nodes[1].Value.Should().Be(0.25);
 			workspace.Document.AudioRevision.Should().Be(revision + 1);
 
 			// Reversing the winning view works too.
 			draft.Text = "0, 0\n0.01, 0.9\n0.11, 0.7\n0.41, 0";
 			current.Text = "0, 0\n0.01, 0.3\n0.11, 0.7\n0.41, 0";
-			Invoke(first, "SetNodes");
+			FocusLoss(draft);
 			current.Text.Should().Contain("0.9");
 			current.Text.Should().NotContain("0.3");
 			envelope.Nodes[1].Value.Should().Be(0.9);
@@ -347,7 +347,7 @@ public sealed class NodeEnvelopeEditorControlTests
 	}
 
 	[AvaloniaTest]
-	public void DetachingEditorCommitsParameterFieldButNotRawNodeDraft()
+	public void DetachingEditorCommitsParameterFieldAndRawNodeDraft()
 	{
 		DocumentWorkspace workspace = new();
 		NodeEnvelopeDefinition envelope =
@@ -365,15 +365,15 @@ public sealed class NodeEnvelopeEditorControlTests
 			uint document = workspace.Document.DocumentRevision;
 			host.Content = new TextBlock { Text = "Different view" };
 			envelope.Vmin.Should().Be(-3);
-			envelope.Nodes[1].Value.Should().Be(1.0);
-			workspace.Document.AudioRevision.Should().Be(audio);
-			workspace.Document.DocumentRevision.Should().Be(document + 1);
+			envelope.Nodes[1].Value.Should().Be(1.8);
+			workspace.Document.AudioRevision.Should().Be(audio + 1);
+			workspace.Document.DocumentRevision.Should().Be(document + 2);
 		}
 		finally { host.Close(); }
 	}
 
 	[AvaloniaTest]
-	public void NodeButtonIsDirectlyBelowTextareaAndGridHasRequestedColumns()
+	public void NodeTextHasNoSetButtonAndGridHasRequestedColumns()
 	{
 		DocumentWorkspace workspace = new();
 		NodeEnvelopeDefinition envelope =
@@ -381,8 +381,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		NodeEnvelopeEditorControl editor = new(workspace, envelope, _ => { });
 		StackPanel body = (StackPanel)editor.Content!;
 		TextBox nodes = Field<TextBox>(editor, "_nodesInput");
-		int index = body.Children.IndexOf(nodes);
-		((Button)body.Children[index + 1]).Content.Should().Be("Set nodes");
+		body.Children.Should().Contain(nodes);
+		body.Children.OfType<Button>().Select(b => b.Content)
+			.Should().NotContain("Set nodes");
 		body.Children.OfType<Button>().Select(b => b.Content)
 			.Should().NotContain("Reload shared envelope");
 		Grid grid = body.Children.OfType<Grid>().Single();
@@ -406,6 +407,37 @@ public sealed class NodeEnvelopeEditorControlTests
 			.SelectMany(x => x.Children.OfType<TextBox>())
 			.Should().Equal(Field<TextBox>(editor, "_vmin"),
 				Field<TextBox>(editor, "_vmax"));
+	}
+
+	[AvaloniaTest]
+	public void ActualNodeTextFocusLossCommitsValidTextAndInvalidTextIsNotApplied()
+	{
+		DocumentWorkspace workspace = new();
+		NodeEnvelopeDefinition envelope =
+			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Focus");
+		NodeEnvelopeEditorControl editor = new(workspace, envelope, _ => { });
+		Window host = new() { Width = 900, Height = 900, Content = editor };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			TextBox nodes = Field<TextBox>(editor, "_nodesInput");
+			TextBox min = Field<TextBox>(editor, "_vmin");
+			Assert.That(nodes.Focus(), Is.True);
+			uint audio = workspace.Document.AudioRevision;
+			nodes.Text = "0, 0\n0.01, 0.8\n0.11, 0.2\n0.41, 0";
+			Assert.That(min.Focus(), Is.True);
+			Assert.That(envelope.Nodes[1].Value, Is.EqualTo(0.8));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
+			Assert.That(nodes.Focus(), Is.True);
+			nodes.Text = "invalid";
+			Assert.That(min.Focus(), Is.True);
+			Assert.That(envelope.Nodes[1].Value, Is.EqualTo(0.8));
+			Assert.That(nodes.Text, Is.EqualTo("invalid"));
+			Assert.That(editor.TryCommitPendingFields(), Is.False);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
+		}
+		finally { host.Close(); }
 	}
 
 	[AvaloniaTest]

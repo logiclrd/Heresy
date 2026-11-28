@@ -1222,10 +1222,14 @@ and compatibility tick timing. See
 The standalone editor, FM graph inspector and modeless shared Volume
 window can reference the same node Envelope object. Every accepted model
 change notifies its mounted editors immediately. **Last accepted commit
-wins:** if two views contain unsaved raw node text, clicking **Set nodes**
-in one replaces the other's pending text with the newly accepted values.
-There is no Reload button or stale-draft refusal. **Set nodes** lives
-directly below the raw node textbox and commits only the node list.
+wins:** if two views contain unsaved raw node text, accepting a valid
+node edit in one replaces the other's pending text with the newly accepted
+values. There is no Reload or Set nodes button. The complete node list
+commits as one independent field on focus loss, Save or leaving the view;
+invalid text does not change the accepted envelope or graph. Double-click
+a nonblank node line to validate and commit the text, then transfer focus
+to that graph node. Invalid text prevents this transfer. Blank lines
+do not identify nodes, and the index is captured before formatting.
 
 The Sustain indices and Loop mode retain their four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally
