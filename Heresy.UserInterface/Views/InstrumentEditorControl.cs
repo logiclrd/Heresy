@@ -95,6 +95,7 @@ public sealed class InstrumentEditorControl : UserControl
 				? "Use Tone NNA" : action.ToString() });
 		_rows = new ListBox
 		{
+			Focusable = true,
 			MinWidth = ColumnWidths.Sum(),
 			// Avalonia may invoke the template with null while clearing or
 			// recycling a virtualized ListBox item container.
@@ -911,7 +912,8 @@ public sealed class InstrumentEditorControl : UserControl
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
 		{
-			if (!PreferredFocusControl(target).Focus())
+			if (TopLevel.GetTopLevel(target) is not null
+				&& !PreferredFocusControl(target).Focus())
 				target.Focus();
 		}
 	}
@@ -951,6 +953,10 @@ public sealed class InstrumentEditorControl : UserControl
 			int boundary = e.Key == Key.Home ? 0 : _projectedRows.Length - 1;
 			if (rowOnly || current is null)
 			{
+				// A virtualized container may disappear during ScrollIntoView.
+				// Keep focus on the stable list, never on a recycled row.
+				if (_rows.IsKeyboardFocusWithin)
+					_rows.Focus();
 				_selection.Clear();
 				_rows.SelectedIndex = boundary;
 				_rows.ScrollIntoView(boundary);
@@ -996,6 +1002,11 @@ public sealed class InstrumentEditorControl : UserControl
 		_movingGridFocus = true;
 		try
 		{
+			// Park focus before changing the selection/scroll position:
+			// Ctrl+Home/End can recycle the focused row synchronously.
+			// A deferred focus request alone is too late in that case.
+			if (rowDelta != 0 && _rows.IsKeyboardFocusWithin)
+				_rows.Focus();
 			if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
 			{
 				if (rowDelta != 0)

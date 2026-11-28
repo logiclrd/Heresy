@@ -3678,8 +3678,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 Assert.That(factory.OlderAudioCount, Is.Zero,
                     "the sticky older count clears only after A retires");
             });
-            apply.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(
-                Button.ClickEvent));
+            nodes.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(
+                Avalonia.Input.InputElement.LostFocusEvent));
             await Task.WhenAll(pending.ToArray());
             await transport.PublishSharedObjectEditAsync(
                 workspace.Document, volume.Id);
