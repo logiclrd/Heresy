@@ -40,6 +40,12 @@ public sealed class PatternCellIndicatorLayoutTests
         Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
         // The headless cell is not attached to a LayoutManager. Explicitly
         // request a pass, as the live window would after a layout invalidation.
+        if (cell.Child is Grid content)
+        {
+            foreach (Control child in content.Children)
+                child.InvalidateMeasure();
+            content.InvalidateMeasure();
+        }
         cell.InvalidateMeasure();
         cell.Measure(new Size(CellWidth, 28));
         cell.Arrange(new Rect(0, 0, CellWidth, 28));
@@ -326,18 +332,37 @@ public sealed class PatternCellIndicatorLayoutTests
             Set(pitch);
             Assert.That(note.Text, Is.EqualTo(name));
             Assert.That(octave.Text, Is.EqualTo(number));
-            Assert.That(nameField.Bounds.Width, Is.LessThan(lifecycleWidth));
+            Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+            Assert.That(nameField.Bounds.Width, Is.EqualTo(66).Within(1.1));
+            Assert.That(nameField.Bounds.Right, Is.EqualTo(octaveField.Bounds.Right).Within(1.1));
             Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
-            double nameRight = nameField.Bounds.Left + note.Bounds.Right;
-            double octaveLeft = octaveField.Bounds.Left + octave.Bounds.Left;
-            Assert.That(octaveLeft - nameRight, Is.InRange(0.0, 4.0),
-                "only the independent cursor-border clearance may separate the glyphs");
+            Assert.That(note.FontFamily, Is.EqualTo(octave.FontFamily));
+            Assert.That(octave.Bounds.Left - note.Bounds.Right, Is.EqualTo(0).Within(0.1),
+                "no cursor padding separates the two glyph runs");
+            Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
             Assert.That(octave.Bounds.Width, Is.GreaterThanOrEqualTo(octave.TextLayout.Width - 0.1));
             double inset = cell.BorderThickness.Left;
-            Assert.That(FieldAt(editor, 0, nameField.Bounds.Left + note.Bounds.Center.X + inset),
+            Assert.That(FieldAt(editor, 0, note.Bounds.Center.X + inset),
                 Is.EqualTo(PatternCellField.Note));
-            Assert.That(FieldAt(editor, 0, octaveField.Bounds.Left + octave.Bounds.Center.X + inset),
+            Assert.That(FieldAt(editor, 0, octave.Bounds.Center.X + inset),
                 Is.EqualTo(PatternCellField.Octave));
+            var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
+                .GetField("_cursor", PrivateInstance)!.GetValue(editor)!;
+            MethodInfo refresh = typeof(PatternEditorControl).GetMethod("RefreshCursorVisuals", PrivateInstance)!;
+            cursor.SetPosition(0, 0, PatternCellField.Note);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Rect beforeNote = note.Bounds, beforeOctave = octave.Bounds;
+            Assert.That(nameField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.BorderBrush, Is.EqualTo(Brushes.Transparent));
+            cursor.SetPosition(0, 0, PatternCellField.Octave);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Assert.That(nameField.BorderBrush, Is.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.Bounds.Width, Is.LessThan(nameField.Bounds.Width));
+            Assert.That(note.Bounds, Is.EqualTo(beforeNote));
+            Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
         }
 
         Set("G#12 s×0.75 [mix]", "↳ ⏱ ");
@@ -349,6 +374,7 @@ public sealed class PatternCellIndicatorLayoutTests
         Set("OFF", "⚠ ");
         Assert.That(note.Text, Is.EqualTo("OFF"));
         Assert.That(octave.Text, Is.Empty);
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(1));
         Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
         Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
         Set("CUT");

@@ -944,11 +944,16 @@ therefore change the mapped channel's remembered source before a later parent
 row, even when the child merely selects a source without starting a note.
 Source changes in skipped rows do not execute; standalone raw-note generator
 callers retain their previous eager resolution behavior.
-Pitched names and octave digits are aligned at their shared field boundary.
-Pitched rows use a narrower Note region and a wider Octave region (including
-multi-digit/signed octaves); CUT/OFF retain the wider Note region. The
-combined width stays constant, so Source layout and optional indicator
-space remain unchanged. Pointer hits use the arranged Octave bounds.
+Pitched names and octave digits share the script editor's installed
+monospace font selection and meet at their shared field boundary without
+inter-field padding. Their text layout is independent of the cursor
+outlines. Note focus outlines the entire pitched note; Octave focus
+outlines just the octave region, without moving either text label.
+Pitched rows use a narrower Note input region and wider Octave region
+(including multi-digit/signed octaves); CUT/OFF retain the wider Note
+region. The combined width stays constant, so Source layout and optional
+indicator space remain unchanged. Pointer hits use the arranged Octave
+bounds, not the spanning Note cursor.
 
 The cursor order is **Note-name → Octave → Source → Volume → Effect
 Command → Effect Parameter**. The Octave digit is a separately focusable

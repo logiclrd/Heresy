@@ -1093,7 +1093,6 @@ public sealed class PatternEditorControl : UserControl
 			BorderBrush = Brushes.Transparent,
 			BorderThickness = new Thickness(1),
 			Background = Brushes.Transparent,
-			Child = note,
 		};
 		TextBlock octaveText = new()
 		{
@@ -1109,8 +1108,13 @@ public sealed class PatternEditorControl : UserControl
 			BorderBrush = Brushes.Transparent,
 			BorderThickness = new Thickness(1),
 			Background = Brushes.Transparent,
-			Child = octaveText,
 		};
+		// Both text labels share the same installed fixed-width family.
+		// Their layout is independent of the cursor overlays.
+		ScriptEditorFonts.ApplyTo(note);
+		ScriptEditorFonts.ApplyTo(octaveText);
+		note.UseLayoutRounding = false;
+		octaveText.UseLayoutRounding = false;
 		TextBlock noteSuffix = new()
 		{
 			VerticalAlignment = VerticalAlignment.Center,
@@ -1268,10 +1272,6 @@ public sealed class PatternEditorControl : UserControl
 			(displayRow, channel), out FlattenedSourceEditorIndication? indication);
 		_seekIndications.TryGetValue(
 			(displayRow, channel), out ReplayRequiredSeekIndication? seek);
-		ApplyEditorIndications(note, octaveText, noteSuffix,
-			noteField, octaveField, volumeField,
-			effects, view.NoteText, indication, seek);
-
 		// The cell parent retains the theme/row/selection shade. Its child
 		// provides the source tint across Note, Source, Volume and the effect
 		// edge, while the effect tabs remain opaque independently coloured
@@ -1303,6 +1303,8 @@ public sealed class PatternEditorControl : UserControl
 		Grid.SetColumnSpan(rangeLayer, 6);
 		PopulateRangeOverlays(rangeLayer, _flattenedRanges!,
 			(displayRow, channel));
+		Grid.SetColumn(note, 0);
+		Grid.SetColumn(octaveText, 1);
 		Grid.SetColumn(noteField, 0);
 		Grid.SetColumn(octaveField, 1);
 		Grid.SetColumn(indicatorArea, 2);
@@ -1311,12 +1313,20 @@ public sealed class PatternEditorControl : UserControl
 		Grid.SetColumn(effects, 0);
 		Grid.SetColumnSpan(effects, 6);
 		content.Children.Add(rangeLayer);
+		content.Children.Add(note);
+		content.Children.Add(octaveText);
+		// Draw independent cursor overlays above the labels. A Note
+		// cursor spans both pitch components; the Octave cursor spans
+		// only its own region. Neither border contributes text padding.
 		content.Children.Add(noteField);
 		content.Children.Add(octaveField);
 		content.Children.Add(indicatorArea);
 		content.Children.Add(sourceField);
 		content.Children.Add(volumeField);
 		content.Children.Add(effects);
+		ApplyEditorIndications(note, octaveText, noteSuffix,
+			noteField, octaveField, volumeField,
+			effects, view.NoteText, indication, seek);
 
 		Border cell =
 			new()
@@ -4213,27 +4223,26 @@ public sealed class PatternEditorControl : UserControl
 			octave.Text = string.Empty;
 			suffix.Text = indicators + mixdown;
 		}
-		// Align the pitch glyphs at the common field boundary rather
-		// than leaving a full CUT-sized space between them. Keep the
-		// border clearance for the independent Note/Octave cursors.
+		// Align the glyph advances at their shared boundary with no
+		// artificial inter-field margin. The separate cursor overlays
+		// never change the measured glyph positions as focus moves.
 		note.HorizontalAlignment = pitched ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
-		note.Margin = pitched ? new Thickness(0) : new Thickness(2, 0);
+		note.Margin = pitched ? new Thickness(0) : new Thickness(3, 0);
 		octave.HorizontalAlignment = pitched ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-		if (note.Parent is Border noteField && octave.Parent is Border octaveField)
+		if (note.Parent is Grid pitchGrid)
 		{
 			double nameWidth = pitched ? PitchedNoteNameWidth : NoteNameWidth;
 			double octaveWidth = pitched ? PitchedNoteOctaveWidth : NoteOctaveWidth;
-			if (noteField.Width != nameWidth || octaveField.Width != octaveWidth)
-			{
-				noteField.Width = nameWidth;
-				octaveField.Width = octaveWidth;
-				if (noteField.Parent is Grid grid)
-				{
-					grid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
-					grid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
-					grid.InvalidateMeasure();
-				}
-			}
+			pitchGrid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
+			pitchGrid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
+			Border noteCursor = pitchGrid.Children.OfType<Border>()
+				.First(field => Grid.GetColumn(field) == 0);
+			Border octaveCursor = pitchGrid.Children.OfType<Border>()
+				.First(field => Grid.GetColumn(field) == 1);
+			Grid.SetColumnSpan(noteCursor, pitched ? 2 : 1);
+			noteCursor.Width = pitched ? NoteNameWidth + NoteOctaveWidth : nameWidth;
+			octaveCursor.Width = octaveWidth;
+			pitchGrid.InvalidateMeasure();
 		}
 		// Collapsing the wrapper is essential: its 3-DIP padding must
 		// disappear when there is no text to show.
