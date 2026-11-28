@@ -18,6 +18,7 @@ using Heresy.Core.Filters;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Views;
+using Heresy.UserInterface.ViewModels;
 
 using NUnit.Framework;
 
@@ -315,7 +316,8 @@ public sealed class EditorAcceleratorAndDefaultTests
             var untouchedInput = Start(0);
             var editedInput = Start(1);
             untouchedInput.Text = "19";
-            Replacement(0).SelectedIndex = 1;
+            Replacement(0).SelectedItem = Replacement(0).Items.Cast<SequencePatternOption>()
+                .Single(option => option.Id == otherPattern.Id);
             var pendingChoice = Replacement(0).SelectedItem;
             Replacement(1).SelectedItem = Replacement(1).Items.Cast<SequencePatternOption>()
                 .Single(option => option.Id == otherPattern.Id);
