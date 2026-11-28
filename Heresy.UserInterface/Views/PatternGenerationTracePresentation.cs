@@ -79,7 +79,10 @@ public sealed class PatternGenerationTracePresentation
         }
         _lineStarts = starts.ToArray();
         BuildLabels();
-        _navigationSpans = ScriptCompiler.GetPatternInvocationSpans(trace.Source)
+        // Only source spans actually associated with retained musical
+        // events qualify for selection. Nested non-emitting expressions
+        // (such as _O) are not separate navigation targets.
+        _navigationSpans = trace.Events.SelectMany(EventSpans)
             .Distinct().OrderBy(s => s.Length).ThenByDescending(s => s.Start).ToArray();
     }
 
@@ -135,7 +138,7 @@ public sealed class PatternGenerationTracePresentation
     public bool IsStale(string liveSource) => !string.Equals(_trace.Source, liveSource, StringComparison.Ordinal);
 
     /// <summary>Canonical UTF-16 offsets, half-open call spans. Prefer the
-    /// innermost known authored call; never apply a stale offset to new text.</summary>
+    /// innermost event-mapped span; never apply a stale offset to new text.</summary>
     public PatternTraceNavigation? Navigate(string liveSource, int clickedOffset)
     {
         if (IsStale(liveSource)) return null;
@@ -161,9 +164,11 @@ public sealed class PatternGenerationTracePresentation
     public string GroupLabel(long id) => _groupLabels.TryGetValue(id, out var label)
         ? label : "Note group";
 
+    public string EventCountText => $"{_trace.Events.Count} {(_trace.Events.Count == 1 ? "event" : "events")}";
+
     public string StatusText => _trace.Status switch
     {
-        PatternGenerationTraceStatus.Completed => "Generation completed — no audio published.",
+        PatternGenerationTraceStatus.Completed => "",
         PatternGenerationTraceStatus.Failed => "Generation failed — retained prefix only; no audio published.",
         PatternGenerationTraceStatus.Canceled => "Generation canceled — retained prefix only; no audio published.",
         PatternGenerationTraceStatus.Truncated => "Generation truncated — retained prefix only; no audio published.",
@@ -252,12 +257,15 @@ public sealed class PatternGenerationTracePresentation
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(order));
         }
-        string status = StatusText + (string.IsNullOrWhiteSpace(_trace.Detail) ? "" : " " + _trace.Detail);
-        var context = _trace.FailureContext;
-        if (context is not null)
-            status += context.IsInvocationFailure ? " Failing invocation." : " Last known source context.";
-        rows.Add(new(PatternTraceRowKind.Status, status, 0,
-            SourceSpan: IsValidSpan(context?.SourceSpan) ? context!.SourceSpan : null));
+        if (_trace.Status != PatternGenerationTraceStatus.Completed)
+        {
+            string status = StatusText + (string.IsNullOrWhiteSpace(_trace.Detail) ? "" : " " + _trace.Detail);
+            var context = _trace.FailureContext;
+            if (context is not null)
+                status += context.IsInvocationFailure ? " Failing invocation." : " Last known source context.";
+            rows.Add(new(PatternTraceRowKind.Status, status, 0,
+                SourceSpan: IsValidSpan(context?.SourceSpan) ? context!.SourceSpan : null));
+        }
         return _projections[order] = rows.AsReadOnly();
     }
 
