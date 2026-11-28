@@ -49,6 +49,19 @@ public sealed class InstrumentToneGridSelection
 		Focused = cell;
 	}
 
+	/// <summary>Explicit Ctrl+arrow navigation changes only the editing
+	/// cursor, even when it moves beyond the selected row range.</summary>
+	public void FocusOnly(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)
+	{
+		Validate(cell, rows);
+		Focused = cell;
+	}
+
+	/// <summary>Starting an edit within the range preserves all targets;
+	/// starting one outside it selects only that row (including entry).</summary>
+	public void PrepareEdit(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)
+		=> Focus(cell, rows);
+
 	/// <summary>Shift+click and vertical Shift+Arrow extend the inclusive
 	/// row span from its original anchor. The endpoint's column is focus-only.</summary>
 	public void Extend(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)

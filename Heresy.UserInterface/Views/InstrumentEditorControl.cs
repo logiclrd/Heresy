@@ -54,6 +54,10 @@ public sealed class InstrumentEditorControl : UserControl
 	private readonly Dictionary<InstrumentToneGridSelection.Cell,
 		WeakReference<Border>> _visibleCells = [];
 	private bool _movingGridFocus;
+	private bool _resetSelectionOnEntry;
+	private ComboBox? _openGridDropDown;
+	private int? _deferredBatchRefresh;
+	private bool GridDropDownOpen => _openGridDropDown?.IsDropDownOpen == true;
 	private InstrumentToneGridSelection.Row? _shiftPointerAnchor;
 	private InstrumentToneGridSelection.Cell? _shiftPointerTarget;
 	private readonly TextBlock _message = new()
@@ -106,6 +110,43 @@ public sealed class InstrumentEditorControl : UserControl
 		// editing and open popups to their native handlers when appropriate.
 		_rows.AddHandler(InputElement.KeyDownEvent, OnGridKeyDown,
 			RoutingStrategies.Tunnel, handledEventsToo: true);
+		_rows.PropertyChanged += (_, e) =>
+		{
+			if (e.Property != InputElement.IsKeyboardFocusWithinProperty
+				|| _movingGridFocus || GridDropDownOpen || _rows.IsKeyboardFocusWithin)
+				return;
+			// LostFocus commits must finish before a future re-entry starts
+			// a new selection. A separate popup root is not a grid exit.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (!_movingGridFocus && !GridDropDownOpen && !_rows.IsKeyboardFocusWithin)
+					_resetSelectionOnEntry = true;
+			}, DispatcherPriority.Loaded);
+		};
+		_rows.AddHandler(InputElement.GotFocusEvent, (_, e) =>
+		{
+			if (_movingGridFocus || GridDropDownOpen || PointerCell(e.Source) is not null)
+				return;
+			if (_rows.IsKeyboardFocusWithin)
+			{
+				_selection.Clear();
+				_resetSelectionOnEntry = false;
+				RefreshSelectionVisuals();
+			}
+		}, RoutingStrategies.Bubble, handledEventsToo: true);
+		_rows.SelectionChanged += (_, e) =>
+		{
+			// Ignore SelectionChanged bubbling from nested ComboBoxes.
+			if (!ReferenceEquals(e.Source, _rows) || _movingGridFocus || GridDropDownOpen
+				|| !_rows.IsKeyboardFocusWithin)
+				return;
+			var focused = TopLevel.GetTopLevel(_rows)?.FocusManager?.GetFocusedElement();
+			if (PointerCell(focused) is null)
+			{
+				_selection.Clear();
+				RefreshSelectionVisuals();
+			}
+		};
 		// Capture a Shift-range's original anchor *before* Avalonia's
 		// ListBoxItem selection/focus handlers can replace it.
 		_rows.AddHandler(InputElement.PointerPressedEvent,
@@ -357,9 +398,10 @@ public sealed class InstrumentEditorControl : UserControl
 					UpdateEntry();
 					return true;
 				}
-				IReadOnlyList<int> targets = _selection.EditTargetRows(
-					new InstrumentToneGridSelection.Cell(index!.Value, column),
-					_projectedRows);
+				var edited = new InstrumentToneGridSelection.Cell(index!.Value, column);
+				_selection.PrepareEdit(edited, _projectedRows);
+				RefreshSelectionVisuals();
+				IReadOnlyList<int> targets = _selection.EditTargetRows(edited, _projectedRows);
 				if (targets.Count == 0)
 					targets = [index.Value];
 				bool changed = _model.EditRows(targets,
@@ -377,8 +419,11 @@ public sealed class InstrumentEditorControl : UserControl
 					// Rebuild edited rows after the active control event
 					// finishes, preserving the semantic row range and
 					// avoiding transient ComboBox re-entrancy.
-					Dispatcher.UIThread.Post(
-						() => RefreshRows(index), DispatcherPriority.Loaded);
+					if (GridDropDownOpen)
+						_deferredBatchRefresh = index;
+					else
+						Dispatcher.UIThread.Post(
+							() => RefreshRows(index), DispatcherPriority.Loaded);
 				}
 				return true;
 			}
@@ -730,7 +775,10 @@ public sealed class InstrumentEditorControl : UserControl
 
 	private void OnGridKeyDown(object? sender, KeyEventArgs e)
 	{
-		if (e.Handled)
+		// A popup item's visual ancestors do not include its ComboBox.
+		// Its logical event route can still pass through this ListBox.
+		// Never interpret popup keys as tone-grid navigation.
+		if (e.Handled || GridDropDownOpen)
 			return;
 		if (e.Key == Key.A
 			&& e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
@@ -790,12 +838,35 @@ public sealed class InstrumentEditorControl : UserControl
 			InstrumentToneGridRow[] projected = _model.Rows.ToArray();
 			_projectedRows = projected;
 			_selection.Reconcile(projected);
-			_visibleCells.Clear();
-			_rows.ItemsSource = projected;
-			if (selectedIndex.HasValue)
-				_rows.SelectedItem = projected.FirstOrDefault(
-					r => r.Index == selectedIndex);
-			RefreshSelectionVisuals();
+			bool restoreFocus = _rows.IsKeyboardFocusWithin;
+			var focusedCell = _selection.Focused;
+			bool previousMove = _movingGridFocus;
+			_movingGridFocus = true;
+			try
+			{
+				if (restoreFocus) _rows.Focus();
+				_visibleCells.Clear();
+				_rows.ItemsSource = projected;
+				if (selectedIndex.HasValue)
+					_rows.SelectedItem = projected.FirstOrDefault(
+						r => r.Index == selectedIndex);
+				if (restoreFocus && focusedCell is { } cell)
+				{
+					int position = InstrumentToneGridSelection.RowPosition(projected, cell.ToneIndex);
+					if (position >= 0)
+					{
+						_rows.SelectedIndex = position;
+						_rows.ScrollIntoView(position);
+						Dispatcher.UIThread.Post(() =>
+						{
+							if (_rows.IsKeyboardFocusWithin && _selection.Focused == cell)
+								FocusSelectedCell(cell);
+						}, DispatcherPriority.Loaded);
+					}
+				}
+				RefreshSelectionVisuals();
+			}
+			finally { _movingGridFocus = previousMove; }
 		}
 		catch (Exception ex)
 		{
@@ -834,12 +905,16 @@ public sealed class InstrumentEditorControl : UserControl
 			surface.Tag = cell;
 			surface.AddHandler(InputElement.GotFocusEvent, (_, _) =>
 			{
-				if (_movingGridFocus || _shiftPointerAnchor.HasValue)
+				if (_movingGridFocus || _shiftPointerAnchor.HasValue || GridDropDownOpen)
 					return;
 				if (InstrumentToneGridSelection.RowPosition(
 					_projectedRows, projected.Index) < 0)
 					return;
-				_selection.Focus(cell, _projectedRows);
+				if (_resetSelectionOnEntry)
+					_selection.BeginAt(cell, _projectedRows);
+				else
+					_selection.Focus(cell, _projectedRows);
+				_resetSelectionOnEntry = false;
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Bubble, handledEventsToo: true);
 			surface.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
@@ -850,7 +925,13 @@ public sealed class InstrumentEditorControl : UserControl
 				if (_shiftPointerAnchor is { } anchor)
 					_selection.ExtendFrom(anchor, cell, _projectedRows);
 				else if ((e.KeyModifiers & KeyModifiers.Shift) == 0)
-					_selection.Focus(cell, _projectedRows);
+				{
+					if (_resetSelectionOnEntry)
+						_selection.BeginAt(cell, _projectedRows);
+					else
+						_selection.Focus(cell, _projectedRows);
+					_resetSelectionOnEntry = false;
+				}
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Tunnel, handledEventsToo: true);
 			surface.AttachedToVisualTree += (_, _) =>
@@ -865,6 +946,11 @@ public sealed class InstrumentEditorControl : UserControl
 					&& ReferenceEquals(active, surface))
 					_visibleCells.Remove(cell);
 			};
+			if (content is ComboBox directBox)
+				BindGridDropDown(directBox, cell);
+			else if (content is Panel panel)
+				foreach (ComboBox box in panel.Children.OfType<ComboBox>())
+					BindGridDropDown(box, cell);
 			// Templates built in unit tests (or prior to layout) must
 			// already reflect the semantic selection state.
 			PaintSelection(surface, cell);
@@ -888,12 +974,70 @@ public sealed class InstrumentEditorControl : UserControl
 		InstrumentToneGridSelection.Cell cell)
 	{
 		bool selected = _selection.Contains(cell, _projectedRows);
-		bool focused = selected && _selection.Focused == cell;
+		bool focused = _selection.Focused == cell;
 		surface.Background = selected
 			? new SolidColorBrush(Color.FromArgb(78, 45, 131, 245))
 			: Brushes.Transparent;
 		surface.BorderBrush = focused ? Brushes.DeepSkyBlue
 			: selected ? Brushes.SteelBlue : Brushes.Transparent;
+	}
+
+	// Native ComboBox owns its popup keyboard semantics. Track the open
+	// popup explicitly because its visual root is separate from the grid.
+	private void BindGridDropDown(ComboBox box, InstrumentToneGridSelection.Cell cell)
+	{
+		box.DropDownOpened += (_, _) =>
+		{
+			_openGridDropDown = box;
+			_resetSelectionOnEntry = false;
+			_selection.PrepareEdit(cell, _projectedRows);
+			RefreshSelectionVisuals();
+			// Avalonia attempts item focus during Popup.Opened, sometimes
+			// before its selected container has been realized. Retry after
+			// layout; do not substitute grid arrow handling for popup input.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (!ReferenceEquals(_openGridDropDown, box) || !box.IsDropDownOpen)
+					return;
+				int index = box.SelectedIndex >= 0 ? box.SelectedIndex : 0;
+				if (index >= box.ItemCount) return;
+				box.ScrollIntoView(index);
+				if (box.ContainerFromIndex(index) is Control item)
+					item.Focus(NavigationMethod.Directional);
+				else
+					box.Focus();
+			}, DispatcherPriority.Loaded);
+		};
+		box.DropDownClosed += (_, _) =>
+		{
+			if (!ReferenceEquals(_openGridDropDown, box)) return;
+			_openGridDropDown = null;
+			int? refresh = _deferredBatchRefresh;
+			_deferredBatchRefresh = null;
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (GridDropDownOpen || TopLevel.GetTopLevel(box) is not { } top)
+					return;
+				var focused = top.FocusManager?.GetFocusedElement();
+				// Do not steal focus from an outside control clicked to
+				// dismiss the popup.
+				if (focused is null || _rows.IsKeyboardFocusWithin
+					|| focused is ComboBoxItem)
+				{
+					FocusSelectedCell(cell);
+				}
+				if (refresh.HasValue)
+					RefreshRows(refresh);
+			}, DispatcherPriority.Loaded);
+		};
+		box.DetachedFromVisualTree += (_, _) =>
+		{
+			if (ReferenceEquals(_openGridDropDown, box))
+			{
+				_openGridDropDown = null;
+				_deferredBatchRefresh = null;
+			}
+		};
 	}
 
 	private static Control PreferredFocusControl(Border cell)
@@ -912,9 +1056,16 @@ public sealed class InstrumentEditorControl : UserControl
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
 		{
-			if (TopLevel.GetTopLevel(target) is not null
-				&& !PreferredFocusControl(target).Focus())
-				target.Focus();
+			if (TopLevel.GetTopLevel(target) is null) return;
+			bool wasMoving = _movingGridFocus;
+			_movingGridFocus = true;
+			try
+			{
+				_resetSelectionOnEntry = false;
+				if (!PreferredFocusControl(target).Focus())
+					target.Focus();
+			}
+			finally { _movingGridFocus = wasMoving; }
 		}
 	}
 
@@ -922,8 +1073,11 @@ public sealed class InstrumentEditorControl : UserControl
 	{
 		bool rowBoundary = e.Key is Key.Home or Key.End
 			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
-		if ((e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
-			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary)
+		bool focusOnly = e.KeyModifiers == KeyModifiers.Control
+			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right;
+		if (GridDropDownOpen
+			|| (e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
+			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary && !focusOnly)
 			|| _projectedRows.Length == 0)
 			return false;
 
@@ -980,14 +1134,14 @@ public sealed class InstrumentEditorControl : UserControl
 				case Key.Left: columnDelta = current is null ? -column : -1; break;
 				case Key.Right: columnDelta = current is null
 					? InstrumentToneGridSelection.ColumnCount - 1 - column : 1; break;
-				case Key.Up when current is not null: rowDelta = -1; break;
-				case Key.Down when current is not null: rowDelta = 1; break;
+				case Key.Up when current is not null || focusOnly: rowDelta = -1; break;
+				case Key.Down when current is not null || focusOnly: rowDelta = 1; break;
 				default: return false;
 			}
 		}
 		// Only ordinary horizontal arrows respect caret boundaries. Home/End
 		// are explicitly reserved for grid navigation in this editor.
-		if (input is not null && e.Key is Key.Left or Key.Right
+		if (!focusOnly && input is not null && e.Key is Key.Left or Key.Right
 			&& !InstrumentToneGridSelection.CanTransferTextBoundary(
 				input.CaretIndex, input.Text?.Length ?? 0,
 				input.SelectionStart != input.SelectionEnd, columnDelta))
@@ -1007,7 +1161,9 @@ public sealed class InstrumentEditorControl : UserControl
 			// A deferred focus request alone is too late in that case.
 			if (rowDelta != 0 && _rows.IsKeyboardFocusWithin)
 				_rows.Focus();
-			if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+			if (focusOnly)
+				_selection.FocusOnly(next, _projectedRows);
+			else if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
 			{
 				if (rowDelta != 0)
 					_selection.Extend(next, _projectedRows);
