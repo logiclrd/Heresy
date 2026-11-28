@@ -172,7 +172,7 @@ public sealed class PatternGenerationTracePresentationTests
     }
 
     [Test]
-    public void NavigationSelectsOnlyEventMappedCallsAndOtherwisePlacesCaret()
+    public void NavigationSelectsAuthoredCallsEvenIfTheyDoNotEmitAndOtherwisePlacesCaret()
     {
         const string source = "#order relaxed\r\nNote(0, 0, _O(17));\r\nvar pitch = Semitone(7);\r\nif (false) Off(4, 0);\r\nCut(8, 0);\r\n";
         var model = Model(source);
@@ -182,13 +182,45 @@ public sealed class PatternGenerationTracePresentationTests
         int helper = source.IndexOf("Semitone(", StringComparison.Ordinal);
         int cut = source.IndexOf("Cut(", StringComparison.Ordinal);
         Assert.That(model.Navigate(source, note + 1), Is.EqualTo(new PatternTraceNavigation(note, "Note(0, 0, _O(17))".Length)));
-        Assert.That(model.Navigate(source, token + 1), Is.EqualTo(new PatternTraceNavigation(note, "Note(0, 0, _O(17))".Length)));
-        Assert.That(model.Navigate(source, off + 2), Is.EqualTo(new PatternTraceNavigation(off + 2, 0)));
-        Assert.That(model.Navigate(source, helper + 2), Is.EqualTo(new PatternTraceNavigation(helper + 2, 0)));
+        Assert.That(model.Navigate(source, token + 1), Is.EqualTo(new PatternTraceNavigation(token, "_O(17)".Length)));
+        Assert.That(model.Navigate(source, off + 2), Is.EqualTo(new PatternTraceNavigation(off, "Off(4, 0)".Length)));
+        Assert.That(model.Navigate(source, helper + 2), Is.EqualTo(new PatternTraceNavigation(helper, "Semitone(7)".Length)));
         Assert.That(model.Navigate(source, cut + 2), Is.EqualTo(new PatternTraceNavigation(cut, "Cut(8, 0)".Length)));
         Assert.That(model.Navigate(source, 0), Is.EqualTo(new PatternTraceNavigation(0, 0)));
         Assert.That(model.Navigate(source, source.Length), Is.EqualTo(new PatternTraceNavigation(source.Length, 0)));
         Assert.That(model.Navigate(source + " ", note), Is.Null);
+    }
+
+    [TestCase("using var group = NewNoteGroup();", "NewNoteGroup()", 2, "NewNoteGroup()")]
+    [TestCase("group += NoteVirtual(0, _O(17));", "+=", 0, "group += NoteVirtual(0, _O(17))")]
+    [TestCase("group += NoteVirtual(0, _O(17));", "NoteVirtual(", 2, "NoteVirtual(0, _O(17))")]
+    [TestCase("group += NoteVirtual(0, _O(17));", "_O(", 1, "_O(17)")]
+    [TestCase("note.Dispose();", "Dispose", 2, "note.Dispose()")]
+    [TestCase("pitch = Random();", "pitch", 1, "pitch = Random()")]
+    [TestCase("pitch = Random();", "Random", 1, "Random()")]
+    [TestCase("pitch *= 2;", "*=", 0, "pitch *= 2")]
+    [TestCase("if (false) FutureUserFunction(1);", "FutureUserFunction", 2, "FutureUserFunction(1)")]
+    [TestCase("var values = rows.Where(row => row > 0).ToList();", "ToList", 1, "rows.Where(row => row > 0).ToList()")]
+    [TestCase("var values = rows.Where(row => row > 0).ToList();", "Where", 1, "rows.Where(row => row > 0)")]
+    public void SyntaxNavigationDoesNotRequireExecutionOrBinding(string source, string hit, int delta, string expected)
+    {
+        int offset = source.IndexOf(hit, StringComparison.Ordinal) + delta;
+        int start = source.IndexOf(expected, StringComparison.Ordinal);
+        Assert.That(PatternGenerationTracePresentation.NavigateSource(source, offset),
+            Is.EqualTo(new PatternTraceNavigation(start, expected.Length)));
+    }
+
+    [Test]
+    public void TraceListHighlightStillUsesActualEventSpanNotNestedUtilityCall()
+    {
+        const string source = "Note(0, 0, _O(17), Semitone(7));";
+        var model = Model(source);
+        model.SelectOccurrences(new long[] { 0 });
+        var span = model.SelectedSourceSpans.Single();
+        Assert.That(source.Substring(span.Start, span.Length), Is.EqualTo(source.TrimEnd(';')));
+        int helper = source.IndexOf("Semitone", StringComparison.Ordinal);
+        Assert.That(model.Navigate(source, helper + 1),
+            Is.EqualTo(new PatternTraceNavigation(helper, "Semitone(7)".Length)));
     }
 
     [TestCase("var pitch = Semitone(7);", "0 events")]
