@@ -296,7 +296,12 @@ public sealed class InstrumentToneGridSelectionTests
 		DocumentWorkspace workspace = new();
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Navigation");
 		InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
-		Window window = new() { Content = editor, Width = 1700, Height = 750 };
+		Menu menu = new() { ItemsSource = new[] { new MenuItem { Header = "_File" } } };
+		DockPanel host = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		host.Children.Add(menu);
+		host.Children.Add(editor);
+		Window window = new() { Content = host, Width = 1700, Height = 750 };
 		window.Show();
 		try
 		{
@@ -306,6 +311,9 @@ public sealed class InstrumentToneGridSelectionTests
 			uint revision = workspace.Document.AudioRevision;
 			async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
 			{
+				bool ctrl = (modifiers & KeyModifiers.Control) != 0;
+				if (ctrl)
+					window.KeyPress(Key.LeftCtrl, RawInputModifiers.Control, PhysicalKey.ControlLeft, null);
 				Control focused = (Control)window.FocusManager!.GetFocusedElement()!;
 				KeyEventArgs e = new()
 				{
@@ -316,6 +324,15 @@ public sealed class InstrumentToneGridSelectionTests
 				Assert.That(e.Handled, Is.True, key.ToString());
 				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 				window.UpdateLayout();
+				if (ctrl)
+				{
+					window.KeyRelease(Key.LeftCtrl, RawInputModifiers.None, PhysicalKey.ControlLeft, null);
+					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+					Assert.That(menu.IsKeyboardFocusWithin, Is.False);
+					Assert.That(menu.IsOpen, Is.False);
+					Assert.That(list.IsKeyboardFocusWithin, Is.True,
+						"Ctrl release must not steal focus from the grid");
+				}
 			}
 			void AssertCell(int row, int column)
 			{

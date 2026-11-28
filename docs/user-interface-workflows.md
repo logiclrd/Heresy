@@ -132,13 +132,22 @@ for Script Patterns. Alt+T focuses the common Synth/Sample Test area.
 In the Instrument grid, Left/Right from row-only focus enter the first/last
 cell of the selected row. Home/End jump to the first/last cell;
 Ctrl+Home/End jump to the first/last displayed row, retaining the current
-column when a cell is focused (row-only focus remains row-only).
+column when a cell is focused (row-only focus remains row-only). During
+virtualized row jumps, focus is temporarily held by the stable list
+before moving to the realized destination, never falling back to the menu.
 Horizontal arrows in text inputs still respect the caret boundary;
 open dropdowns keep their own navigation. In the Pattern grid, the initial
 cursor cell receives actual keyboard focus on opening. The logical cursor,
 block selection and effect selection are gray while the grid is unfocused,
 and use their normal active colors when focused; playback row colors
-are unchanged.
+are unchanged. Ctrl+Tab and Ctrl+Shift+Tab from the Pattern grid skip
+the entire grid, focusing the instructions/status pane or the preceding
+toolbar control respectively without moving the logical cursor.
+The status pane has a single tab stop and selectable diagnostic text.
+Up/Down scroll it by a text line, Alt+Up/Down enlarge/shrink the pane by
+a line, and its horizontal splitter supports pointer resizing. The
+default viewport is 2.25 themed font lines until manually resized;
+manual size survives font changes and is clamped to keep the grid usable.
 
 ## New-object and import destination
 
