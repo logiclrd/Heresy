@@ -344,8 +344,6 @@ public sealed class SequenceEditorControl : UserControl
 			};
 
 		Button apply = new() { Content = "Apply" };
-		apply.Click += (_, _) =>
-			ApplyEntry(index, view.PatternId, replacement, startRow);
 		FocusScopedDefaultButton.Bind(apply, replacement, startRow);
 
 		Button open = new()
@@ -353,7 +351,8 @@ public sealed class SequenceEditorControl : UserControl
 			Content = "Open",
 			IsEnabled = !view.IsMissing,
 		};
-		open.Click += (_, _) => _openPattern(index, view.PatternId);
+		open.Click += (_, _) => _openPattern(index, _sequence.Entries[index].PatternId);
+		apply.Click += (_, _) => ApplyEntry(index, replacement, startRow, current, open);
 
 		Button up = new()
 		{
@@ -443,9 +442,10 @@ public sealed class SequenceEditorControl : UserControl
 
 	private void ApplyEntry(
 		int index,
-		ObjectId currentPatternId,
 		ComboBox replacement,
-		TextBox startRowBox)
+		TextBox startRowBox,
+		TextBlock current,
+		Button open)
 	{
 		if (!TryParseStartRow(startRowBox, out int startRow))
 			return;
@@ -453,7 +453,7 @@ public sealed class SequenceEditorControl : UserControl
 		ObjectId patternId =
 			replacement.SelectedItem is SequencePatternOption option
 				? option.Id
-				: currentPatternId;
+				: _sequence.Entries[index].PatternId;
 
 		try
 		{
@@ -463,12 +463,23 @@ public sealed class SequenceEditorControl : UserControl
 				index,
 				patternId,
 				startRow);
-			int focusColumn = replacement.IsKeyboardFocusWithin ? 2
-				: startRowBox.IsKeyboardFocusWithin ? 3 : -1;
-			RefreshRows();
-			if (focusColumn >= 0 && _entryRows.TryGetValue(index, out Border? wrapper)
-				&& wrapper.Child is Grid row)
-				row.Children.FirstOrDefault(c => Grid.GetColumn(c) == focusColumn)?.Focus();
+			// The order count and position did not change. Update only
+			// this row's committed projection, keeping all other drafts
+			// and the focused editor (including its caret) alive.
+			var view = SequenceEntryViewModel.Create(_workspace.Document, _sequence, index);
+			current.Text = view.PatternText;
+			open.IsEnabled = !view.IsMissing;
+			string normalized = view.StartRow.ToString(CultureInfo.CurrentCulture);
+			if (startRowBox.Text != normalized)
+			{
+				int caret = startRowBox.CaretIndex;
+				int start = startRowBox.SelectionStart;
+				int end = startRowBox.SelectionEnd;
+				startRowBox.Text = normalized;
+				startRowBox.CaretIndex = Math.Min(caret, normalized.Length);
+				startRowBox.SelectionStart = Math.Min(start, normalized.Length);
+				startRowBox.SelectionEnd = Math.Min(end, normalized.Length);
+			}
 			_changed($"Updated sequence order {index}");
 		}
 		catch (Exception ex)

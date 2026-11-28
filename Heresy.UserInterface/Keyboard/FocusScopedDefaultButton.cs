@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -14,6 +15,24 @@ namespace Heresy.UserInterface.Keyboard;
 /// Open ComboBoxes and multiline input retain native key handling.</summary>
 internal sealed class FocusScopedDefaultButton
 {
+    // Popup items have their own visual root. Handle the modified key
+    // at the item itself, before native toggle-selection processing.
+    private static readonly ConditionalWeakTable<ComboBox, FocusScopedDefaultButton> ScopedBoxes = new();
+
+    static FocusScopedDefaultButton()
+    {
+        InputElement.KeyDownEvent.AddClassHandler<ComboBoxItem>((item, e) =>
+        {
+            if (item.Parent is ComboBox box && box.IsDropDownOpen
+                && ScopedBoxes.TryGetValue(box, out _)
+                && IsControlEnter(e))
+                e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private static bool IsControlEnter(KeyEventArgs e)
+        => e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Control) != 0;
+
     private readonly Button _button;
     private Control[] _fields = [];
     private bool _suppressDefault;
@@ -38,12 +57,14 @@ internal sealed class FocusScopedDefaultButton
     {
         foreach (Control field in _fields)
         {
+            if (field is ComboBox oldBox) ScopedBoxes.Remove(oldBox);
             field.PropertyChanged -= OnStateChanged;
             field.RemoveHandler(InputElement.KeyDownEvent, OnFieldKeyDown);
         }
         _fields = fields.Distinct().ToArray();
         foreach (Control field in _fields)
         {
+            if (field is ComboBox box) ScopedBoxes.AddOrUpdate(box, this);
             field.PropertyChanged += OnStateChanged;
             field.AddHandler(InputElement.KeyDownEvent, OnFieldKeyDown,
                 RoutingStrategies.Tunnel);
@@ -76,8 +97,14 @@ internal sealed class FocusScopedDefaultButton
 
     private void OnFieldKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key != Key.Enter || sender is not Control field
-            || !Eligible(field) || !_button.IsEffectivelyEnabled
+        if (e.Handled || e.Key != Key.Enter || sender is not Control field)
+            return;
+        if (field is ComboBox { IsDropDownOpen: true } && IsControlEnter(e))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (!Eligible(field) || !_button.IsEffectivelyEnabled
             || !_button.IsEffectivelyVisible
             || _fields.OfType<ComboBox>().Any(box => box.IsDropDownOpen))
             return;

@@ -182,14 +182,14 @@ public sealed class EditorAcceleratorAndDefaultTests
             var old = (TextBox)fields["CutoffHz"];
             Assert.That(name.Focus(), Is.True);
             Assert.That(apply.IsDefault, Is.True);
-            name.Text = "Renamed stage";
+            name.Text = "Renamed_stage";
             uint revision = work.Document.AudioRevision;
             Press(name, Key.Enter, KeyModifiers.Control);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(apply.IsDefault, Is.True);
             Assert.That(Press(name, Key.Enter).Handled, Is.True);
-            Assert.That(filter.GetStage(1).Name, Is.EqualTo("Renamed stage"));
+            Assert.That(filter.GetStage(1).Name, Is.EqualTo("Renamed_stage"));
 
             Assert.That(kind.Focus(), Is.True);
             kind.SelectedItem = kind.Items.OfType<ComboBoxItem>()
@@ -203,6 +203,13 @@ public sealed class EditorAcceleratorAndDefaultTests
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(apply.IsDefault, Is.False);
+            object? selected = phase.SelectedItem;
+            window.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(phase.SelectedItem, Is.EqualTo(selected), "Ctrl+Enter must not deselect the current choice");
+            Assert.That(phase.IsDropDownOpen, Is.True);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -219,7 +226,8 @@ public sealed class EditorAcceleratorAndDefaultTests
             window.UpdateLayout();
             Assert.That(fields["TapCount"].IsKeyboardFocusWithin, Is.True);
             Assert.That(apply.IsDefault, Is.True);
-            Assert.That(Field<ListBox>(editor, "_stages").Focus(), Is.True);
+            Assert.That(editor.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "Reload shared stage")).Focus(), Is.True);
             Assert.That(apply.IsDefault, Is.False);
             Assert.That(Press(old, Key.Enter).Handled, Is.False, "removed controls no longer own Apply");
         }
@@ -264,7 +272,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(publishes, Is.EqualTo(2));
             Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(2400));
             Assert.That(cutoff.IsFocused, Is.True);
-            Assert.That(stages.Focus(), Is.True);
+            Assert.That(Field<Button>(editor, "_reload").Focus(), Is.True);
             Assert.That(apply.IsDefault, Is.False);
             stages.SelectedIndex = 1;
             window.UpdateLayout();
@@ -287,10 +295,12 @@ public sealed class EditorAcceleratorAndDefaultTests
     {
         DocumentWorkspace work = new();
         var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern");
+        var otherPattern = PatternDocumentEditor.CreateDataPattern(work, "Other");
         var sequence = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
         SequenceDocumentEditor.InsertEntry(work, sequence, 0, pattern.Id, 0);
         SequenceDocumentEditor.InsertEntry(work, sequence, 1, pattern.Id, 1);
-        var editor = new SequenceEditorControl(work, sequence, () => { }, _ => { }, (_, _) => { });
+        ObjectId opened = ObjectId.None;
+        var editor = new SequenceEditorControl(work, sequence, () => { }, _ => { }, (_, id) => opened = id);
         var window = new Window { Content = editor, Width = 1300, Height = 800 };
         window.Show();
         try
@@ -300,14 +310,38 @@ public sealed class EditorAcceleratorAndDefaultTests
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Apply"));
+            ComboBox Replacement(int index) => ((Grid)rows[index].Child!).Children.OfType<ComboBox>().Single();
+            var untouchedRow = rows[0];
+            var untouchedInput = Start(0);
+            var editedInput = Start(1);
+            untouchedInput.Text = "19";
+            Replacement(0).SelectedIndex = 1;
+            var pendingChoice = Replacement(0).SelectedItem;
+            Replacement(1).SelectedItem = Replacement(1).Items.Cast<SequencePatternOption>()
+                .Single(option => option.Id == otherPattern.Id);
             Assert.That(Start(1).Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.False);
             Assert.That(Apply(1).IsDefault, Is.True);
-            Start(1).Text = "7";
+            Start(1).Text = "17";
+            Start(1).CaretIndex = 1;
+            Start(1).SelectionStart = Start(1).SelectionEnd = 1;
             uint revision = work.Document.AudioRevision;
             Assert.That(Press(Start(1), Key.Enter).Handled, Is.True);
             Assert.That(sequence.Entries[0].StartRow, Is.Zero);
-            Assert.That(sequence.Entries[1].StartRow, Is.EqualTo(7));
+            Assert.That(sequence.Entries[1].StartRow, Is.EqualTo(17));
+            Assert.That(sequence.Entries[1].PatternId, Is.EqualTo(otherPattern.Id));
+            Assert.That(rows[0], Is.SameAs(untouchedRow));
+            Assert.That(Start(0), Is.SameAs(untouchedInput));
+            Assert.That(Start(0).Text, Is.EqualTo("19"));
+            Assert.That(Replacement(0).SelectedItem, Is.SameAs(pendingChoice));
+            Assert.That(Start(1), Is.SameAs(editedInput));
+            Assert.That(Start(1).CaretIndex, Is.EqualTo(1));
+            Assert.That(Start(1).SelectionStart, Is.EqualTo(1));
+            Assert.That(Start(1).SelectionEnd, Is.EqualTo(1));
+            rows[1].GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "Open"))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.That(opened, Is.EqualTo(otherPattern.Id), "Open must use the new committed Pattern");
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
             window.UpdateLayout();
             Assert.That(Start(1).IsFocused, Is.True);

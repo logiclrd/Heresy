@@ -174,10 +174,13 @@ enabled values; and each Data Sequence entry's replacement and start
 row fields. Rebuilding a Filter stage replaces the registered field
 set, rather than retaining handlers for removed controls. Applying
 from a field preserves the corresponding field focus after normalization
-or reconstruction. Enter in an open dropdown selects/closes it without
-applying the group; multiline text retains newline editing. Modified
-Enter does not invoke a contextual Apply, leaving explicit application
-shortcuts available. Ordinary modal accept/cancel roles remain unchanged.
+or reconstruction. Data Sequence Apply updates only the edited row in
+place, retaining its caret and selection and other rows' uncommitted
+replacement/start-row drafts. Enter in an open dropdown selects/closes it
+without applying the group; Ctrl+Enter in a contextual dropdown popup is
+a no-op, rather than Avalonia's native selection toggle. Multiline text
+retains newline editing. Modified Enter does not invoke a contextual
+Apply, leaving explicit application shortcuts available. Ordinary modal accept/cancel roles remain unchanged.
 
 ## New-object and import destination
 
