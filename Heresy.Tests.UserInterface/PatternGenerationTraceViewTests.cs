@@ -86,7 +86,7 @@ public sealed class PatternGenerationTraceViewTests
     }
 
     [AvaloniaTest]
-    public async Task UnmappedHelperDoubleClickReturnsWithCaretOnly()
+    public async Task UnmappedHelperDoubleClickSelectsItsInvocation()
     {
         DocumentWorkspace workspace = new();
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Trace");
@@ -94,12 +94,11 @@ public sealed class PatternGenerationTraceViewTests
         var source = Field<TextEditor>(editor, "_source");
         source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
         await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-        int offset = source.Text.IndexOf("Semitone", StringComparison.Ordinal) + 2;
-        Invoke(editor, "NavigateFromGenerationTrace", offset);
+        int offset = source.Text.IndexOf("Semitone", StringComparison.Ordinal);
+        Invoke(editor, "NavigateFromGenerationTrace", offset + 2);
         Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
         Assert.That(source.SelectionStart, Is.EqualTo(offset));
-        Assert.That(source.SelectionLength, Is.Zero);
-        Assert.That(source.CaretOffset, Is.EqualTo(offset));
+        Assert.That(source.SelectionLength, Is.EqualTo("Semitone(7)".Length));
     }
 
     [AvaloniaTest]
@@ -114,29 +113,37 @@ public sealed class PatternGenerationTraceViewTests
         {
             var source = Field<TextEditor>(editor, "_source");
             source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
-            foreach (string clicked in new[] { "Note", "Semitone" })
+            foreach (string clicked in new[] { "Note", "Semitone", "var pitch" })
             {
                 await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
                 var view = Field<object>(editor, "_generationTrace");
-                var snapshot = Field<TextEditor>(view, "_snapshot");
+                var selector = Field<ComboBox>(view, "_order");
                 window.UpdateLayout();
-                snapshot.TextArea.Focus();
-                Assert.That(snapshot.TextArea.IsFocused, Is.True);
+                selector.Focus();
+                // The read-only TextArea need not accept programmatic focus.
+                // Begin outside the editable area, then verify the actual
+                // editable keyboard target after return.
+                Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.False);
                 int offset = source.Text.IndexOf(clicked, StringComparison.Ordinal);
                 Invoke(editor, "NavigateFromGenerationTrace", offset + 1);
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                Assert.That(source.TextArea.IsFocused, Is.True,
+                Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True,
                     "The restored editable TextArea must receive keyboard focus.");
-                Assert.That(source.SelectionStart, Is.EqualTo(clicked == "Note" ? offset : offset + 1));
-                Assert.That(source.SelectionLength, Is.EqualTo(clicked == "Note"
-                    ? "Note(0, 0, _O(17), pitch)".Length : 0));
+                int length = clicked switch
+                {
+                    "Note" => "Note(0, 0, _O(17), pitch)".Length,
+                    "Semitone" => "Semitone(7)".Length,
+                    _ => 0,
+                };
+                Assert.That(source.SelectionStart, Is.EqualTo(length > 0 ? offset : offset + 1));
+                Assert.That(source.SelectionLength, Is.EqualTo(length));
             }
 
             // Returning with the Source button uses the same focus handoff.
             await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
             Invoke(editor, "ReturnFromGenerationTrace", true);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            Assert.That(source.TextArea.IsFocused, Is.True);
+            Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True);
         }
         finally { window.Close(); }
     }
@@ -173,8 +180,8 @@ public sealed class PatternGenerationTraceViewTests
         Assert.That(Field<TextBlock>(view, "_status").Text, Does.Contain("Compilation failed"));
         Assert.That(pattern.Source, Is.EqualTo(original));
         Invoke(editor, "NavigateFromGenerationTrace", 2);
-        Assert.That(Field<TextEditor>(editor, "_source").SelectionStart, Is.EqualTo(2));
-        Assert.That(Field<TextEditor>(editor, "_source").SelectionLength, Is.Zero);
+        Assert.That(Field<TextEditor>(editor, "_source").SelectionStart, Is.Zero);
+        Assert.That(Field<TextEditor>(editor, "_source").SelectionLength, Is.EqualTo("MissingUnknownFunction()".Length));
 
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence");
         ScriptEditorControl seq = new(workspace, sequence, () => { }, _ => { });
