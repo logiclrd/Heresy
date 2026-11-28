@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using AvaloniaEdit;
 
 using Heresy.UserInterface.Documents;
@@ -99,6 +100,45 @@ public sealed class PatternGenerationTraceViewTests
         Assert.That(source.SelectionStart, Is.EqualTo(offset));
         Assert.That(source.SelectionLength, Is.Zero);
         Assert.That(source.CaretOffset, Is.EqualTo(offset));
+    }
+
+    [AvaloniaTest]
+    public async Task ReturningFromTraceFocusesEditableTextAreaForMappedAndUnmappedNavigation()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Trace");
+        ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
+        Window window = new() { Content = editor, Width = 1200, Height = 900 };
+        window.Show();
+        try
+        {
+            var source = Field<TextEditor>(editor, "_source");
+            source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
+            foreach (string clicked in new[] { "Note", "Semitone" })
+            {
+                await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+                var view = Field<object>(editor, "_generationTrace");
+                var snapshot = Field<TextEditor>(view, "_snapshot");
+                window.UpdateLayout();
+                snapshot.TextArea.Focus();
+                Assert.That(snapshot.TextArea.IsFocused, Is.True);
+                int offset = source.Text.IndexOf(clicked, StringComparison.Ordinal);
+                Invoke(editor, "NavigateFromGenerationTrace", offset + 1);
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                Assert.That(source.TextArea.IsFocused, Is.True,
+                    "The restored editable TextArea must receive keyboard focus.");
+                Assert.That(source.SelectionStart, Is.EqualTo(clicked == "Note" ? offset : offset + 1));
+                Assert.That(source.SelectionLength, Is.EqualTo(clicked == "Note"
+                    ? "Note(0, 0, _O(17), pitch)".Length : 0));
+            }
+
+            // Returning with the Source button uses the same focus handoff.
+            await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+            Invoke(editor, "ReturnFromGenerationTrace", true);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(source.TextArea.IsFocused, Is.True);
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]
