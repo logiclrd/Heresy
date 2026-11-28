@@ -229,11 +229,10 @@ Read-only source reflects exact trace snapshot. On selection highlight full
 source invocation, including multiline span; scroll to primary selection
 without moving editable caret. Multiple events with same source span
 deduplicate overlays, not identities. Double-click source anywhere returns
-to editable view: hit inside a captured musical event's mapped source span
-selects that complete invocation (prefer the innermost mapped span); otherwise
-place the caret at the canonical clicked offset. Unmapped helpers and unexecuted
-calls do not select source; a nested _O expression inside a mapped Note selects
-the containing mapped Note.
+to editable view: hit inside an authored invocation or assignment expression
+selects the smallest enclosing such expression; otherwise place the caret at the
+canonical clicked offset. Selection is syntax-based regardless of capture,
+execution or semantic binding. List selection still highlights event provenance.
 Use underlying document offset hit-testing with visual token mappings.
 If source changed since capture, mark result stale; never apply old offsets
 to different text. Return to live editor without stale selection and offer
@@ -615,3 +614,31 @@ keyboard input in the editable source without Tab. Result pending.
 - Final engineering gate: normalized production/F6 generated code/IL
   equivalence, security and playback/export regression; exact-head CI,
   explicit owner approval before merge.
+
+## Owner navigation refinement (2026-11-28)
+
+Owner reconsidered the event-only navigation restriction. The final rule is
+syntax-based double-click selection of any authored invocation expression
+or assignment expression (including simple and compound assignments, such
+as +=), whether or not executed or even semantically resolved. Choose the
+smallest enclosing eligible span, excluding trailing semicolon and unrelated
+statement syntax; otherwise caret-only. Thus clicking += selects the whole
+transfer expression, clicking the nested NoteVirtual selects that invocation,
+and clicking _O or Cent selects that inner call. NewNoteGroup, Dispose,
+Random, LINQ and future user-defined calls are covered without a helper-name
+allow-list or additional runtime instrumentation. This is an editing rule,
+not a change to trace-list event highlighting, sandbox policy or playback.
+Works even when compilation fails or capture is pending; stale-source guard
+and restored editable keyboard focus remain. Ordinary declarations and
+control-flow keywords outside eligible expressions remain caret-only.
+
+This supersedes the earlier event-only navigation refinement and the relevant
+Test A expectations: standalone Semitone now selects its invocation, nested
+_O selects its own invocation, and continue still places the caret only.
+For Test B also check NewNoteGroup, +=, nested NoteVirtual and explicit
+Dispose. Twelve additional regression cases, revised existing navigation
+and focus tests. Prior focus CI #46158039831 built successfully but failed
+one headless test in its setup (read-only TextArea did not take focus);
+ARM64 passed. The revised test starts outside the editable area and asserts
+actual editable keyboard focus after the handoff. Exact-head CI and owner
+recheck remain pending.
