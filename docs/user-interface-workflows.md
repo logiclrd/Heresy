@@ -135,8 +135,20 @@ Ctrl+Home/End jump to the first/last displayed row, retaining the current
 column when a cell is focused (row-only focus remains row-only). During
 virtualized row jumps, focus is temporarily held by the stable list
 before moving to the realized destination, never falling back to the menu.
-Horizontal arrows in text inputs still respect the caret boundary;
-open dropdowns keep their own navigation. In the Pattern grid, the initial
+Horizontal arrows in text inputs still respect the caret boundary.
+Unmodified arrows replace selection with the destination row; Shift+vertical
+arrows extend the inclusive row range from its anchor. Ctrl+arrows move
+only the focused cell, without changing either selection endpoint, even
+outside the selected range; Ctrl+horizontal arrows bypass text caret
+boundaries. Ordinary focus re-entry starts a fresh selection; row-only
+ListBox navigation does not retain a stale cell range.
+Opening a grid dropdown (including Alt+Down) transfers keyboard ownership
+to the popup. Popup arrows and Escape belong to that popup, not the grid.
+If the editing cell is in the selected range, its choice applies to
+all selected data rows; if outside, first replace the range with its
+own row, so only that row receives the choice. The insertion row
+remains separate from batch edits. Native popup closing and deferred
+batch refresh preserve the logical cursor and selection. In the Pattern grid, the initial
 cursor cell receives actual keyboard focus on opening. The logical cursor,
 block selection and effect selection are gray while the grid is unfocused,
 and use their normal active colors when focused; playback row colors

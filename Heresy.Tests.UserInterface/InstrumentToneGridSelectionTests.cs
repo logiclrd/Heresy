@@ -72,6 +72,29 @@ public sealed class InstrumentToneGridSelectionTests
 	}
 
 	[Test]
+	public void ExplicitFocusOnlyNavigationDoesNotChangeRangeUntilOutsideEditStarts()
+	{
+		var (rows, selection) = NewSelection();
+		selection.BeginAt(new(84, 2), rows);
+		selection.Extend(new(82, 2), rows);
+		selection.FocusOnly(new(83, 6), rows);
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+		selection.PrepareEdit(new(83, 6), rows);
+		selection.EditTargetRows(new(83, 6), rows).Should().Equal(84, 83, 82);
+
+		selection.FocusOnly(new(81, 6), rows);
+		selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(81, 6));
+		selection.Contains(new(81, 6), rows).Should().BeFalse();
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+		selection.PrepareEdit(new(81, 6), rows);
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(81));
+		selection.Extent.Should().Be(selection.Anchor);
+		selection.EditTargetRows(new(81, 6), rows).Should().Equal(81);
+	}
+
+	[Test]
 	public void ShiftClickExtendsFromOriginalAnchorAndCanReverseBounds()
 	{
 		var (rows, selection) = NewSelection();
