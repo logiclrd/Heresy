@@ -1271,20 +1271,40 @@ window can reference the same node Envelope object. Every accepted model
 change notifies its mounted editors immediately. **Last accepted commit
 wins:** if two views contain unsaved raw node text, accepting a valid
 node edit in one replaces the other's pending text with the newly accepted
-values. There is no Reload or Set nodes button. The complete node list
-commits as one independent field on focus loss, Save or leaving the view;
-invalid text does not change the accepted envelope or graph. Double-click
-a nonblank node line to validate and commit the text, then transfer focus
-to that graph node. Invalid text prevents this transfer. Blank lines
-do not identify nodes, and the index is captured before formatting.
-Text caret movement selects the corresponding graph node without taking
-focus from the text. Graph selection highlights the corresponding full
-line (excluding its newline), using inactive gray selection when text
-is unfocused and the normal themed selection brush when focused.
-A draft maps to the accepted graph only if its complete parsed ordered
-time identities still match; otherwise the graph selection is cleared
-while typing, and new identities are resolved on successful commit.
-An invalid local draft prevents graph edits from silently overwriting it.
+values. There is no Set nodes button. Node text commits on focus loss,
+Save, or leaving the editor. Each node slot retains its full-precision
+accepted coordinates and the last displayed tokens; ordinary formatting
+uses up to four decimal places, with extra precision for colliding times
+and tiny nonzero values. An unchanged coordinate token reuses the exact
+accepted coordinate, even if the other coordinate was edited. Times are
+stored at TimeSpan tick precision. On acceptance the records sort by time;
+sustain indices follow surviving endpoint identities and are normalized
+to ascending order. Duplicate times and a missing zero-time node are
+invalid. Blank lines and lines whose first non-space character is # are
+inert; routine synchronization preserves their positions between node
+slots. This presentation state is editor-local, not saved song metadata.
+
+When the number of node entries matches the accepted graph, invalid
+lines retain their raw input and last valid coordinate baseline while
+other valid edits commit as one validated curve. A graph edit of an
+invalid node is refused; its text line is selected/scrolled into view,
+red for one second and then fades to gray over one second. Changing
+selection or focusing the text ends the flash. Other graph nodes remain
+editable, including insert/delete, with the exception of deleting node
+zero while any invalid line remains (rebasing would indirectly move an
+invalid node). When structural changes leave an invalid list that cannot
+be mapped, the graph dims and disables editing; **Replace invalid node
+data** explicitly restores the accepted graph projection, discarding
+the unmapped draft and inert lines. Correcting the entire text list
+instead also restores synchronization. Save/leave/accept is refused
+while invalid data remains, including the modeless Volume editor.
+
+Double-click a valid node line to accept and focus its mapped graph node,
+even if another line remains invalid. Text caret movement selects the
+corresponding graph node without moving focus; graph selection highlights
+its full line, excluding the newline. Inert lines do not select nodes.
+Selection is inactive gray while text is unfocused and uses the
+theme's normal brush while focused.
 
 The Sustain indices and Loop mode retain their four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally

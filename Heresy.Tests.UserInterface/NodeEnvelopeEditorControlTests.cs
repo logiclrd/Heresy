@@ -5,6 +5,7 @@ using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Headless.NUnit;
 
 using AwesomeAssertions;
@@ -13,6 +14,7 @@ using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.EnvelopeEditing;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -479,9 +481,9 @@ public sealed class NodeEnvelopeEditorControlTests
 			nodes.Text = "invalid";
 			nodes.CaretIndex = 3;
 			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(-1));
-			Assert.That(surface.Focus(), Is.True);
-			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
-				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
+			Assert.That(Field<TextBox>(editor, "_vmin").Focus(), Is.True);
+			Assert.That(surface.IsEnabled, Is.False);
+			Assert.That(GraphField<Button>(graph, "_replaceInvalid").IsVisible, Is.True);
 			Assert.That(nodes.Text, Is.EqualTo("invalid"));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(nodes.Focus(), Is.True);
@@ -489,6 +491,139 @@ public sealed class NodeEnvelopeEditorControlTests
 		}
 		finally { host.Close(); }
 	}
+
+	[AvaloniaTest]
+	public void CompactTextPreservesExactUnchangedCoordinatesAndSortsWithInertSlots()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Precision");
+		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
+		var nodes = Field<TextBox>(editor, "_nodesInput");
+		nodes.Text = "# attack\n0, 0\n0.1234567, 0.987654321\n\n# rest\n0.11, 0.7\n0.41, 0";
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(envelope.Nodes[2].Time.Ticks, Is.EqualTo(1234567));
+		Assert.That(envelope.Nodes[2].Value, Is.EqualTo(0.987654321));
+		Assert.That(nodes.Text, Is.EqualTo("# attack\n0, 0\n0.11, 0.7\n\n# rest\n0.1235, 0.9877\n0.41, 0"));
+		Assert.That(envelope.SustainStartIndex, Is.EqualTo(1));
+		Assert.That(envelope.SustainEndIndex, Is.EqualTo(1));
+		uint revision = workspace.Document.AudioRevision;
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		nodes.Text = nodes.Text!.Replace("0.1235, 0.9877", "0.1235, 0.543210987");
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(envelope.Nodes[2].Time.Ticks, Is.EqualTo(1234567));
+		Assert.That(envelope.Nodes[2].Value, Is.EqualTo(0.543210987));
+		nodes.Text = nodes.Text!.Replace("0.1235, 0.5432", "0.2, 0.5432");
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(envelope.Nodes[2].Time, Is.EqualTo(TimeSpan.FromSeconds(0.2)));
+		Assert.That(envelope.Nodes[2].Value, Is.EqualTo(0.543210987));
+	}
+
+	[AvaloniaTest]
+	public void PartialInvalidLineRetainsBaselineAndSurvivesOtherGraphEdits()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Partial");
+		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
+		var nodes = Field<TextBox>(editor, "_nodesInput");
+		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
+		var surface = GraphField<Control>(graph, "_surface");
+		Window host = new() { Width = 900, Height = 900, Content = editor };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			nodes.Text = "0, 0\n0.0123456, 0.987654321\n# hold\n0.11, 0.7\n0.41, 0";
+			Assert.That(editor.TryCommitPendingFields(), Is.True);
+			nodes.Text = nodes.Text!.Replace("0.0123, 0.9877", "0.0123, abc")
+				.Replace("0.11, 0.7", "0.11, 0.4");
+			uint revision = workspace.Document.AudioRevision;
+			Assert.That(editor.TryCommitPendingFields(), Is.False);
+			Assert.That(envelope.Nodes[1].Time.Ticks, Is.EqualTo(123456));
+			Assert.That(envelope.Nodes[1].Value, Is.EqualTo(0.987654321));
+			Assert.That(envelope.Nodes[2].Value, Is.EqualTo(0.4));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+			Assert.That(surface.IsEnabled, Is.True);
+			Assert.That(surface.Focus(), Is.True);
+			GraphSelect(graph, 1);
+			revision = workspace.Document.AudioRevision;
+			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(nodes.SelectedText, Is.EqualTo("0.0123, abc"));
+			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
+			GraphSelect(graph, 2);
+			Assert.That(nodes.SelectionBrush, Is.EqualTo(Brushes.Gray));
+			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+			Assert.That(nodes.Text, Does.Contain("0.0123, abc\n# hold"));
+			Assert.That(editor.TryCommitPendingFields(), Is.False);
+			nodes.Text = nodes.Text!.Replace("0.0123, abc", "0.0123, 0.75");
+			Assert.That(editor.TryCommitPendingFields(), Is.True);
+			Assert.That(envelope.Nodes[1].Time.Ticks, Is.EqualTo(123456));
+			Assert.That(envelope.Nodes[1].Value, Is.EqualTo(0.75));
+		}
+		finally { host.Close(); }
+	}
+
+	[AvaloniaTest]
+	public void StructuralRecoveryRequiresValidTextOrExplicitReplacement()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Recovery");
+		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
+		var nodes = Field<TextBox>(editor, "_nodesInput");
+		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
+		var surface = GraphField<Control>(graph, "_surface");
+		var replace = GraphField<Button>(graph, "_replaceInvalid");
+		uint revision = workspace.Document.AudioRevision;
+		string original = nodes.Text!;
+		nodes.Text = original + "\n# draft\nbroken";
+		Assert.That(editor.TryCommitPendingFields(), Is.False);
+		Assert.That(surface.IsEnabled, Is.False);
+		Assert.That(replace.IsVisible, Is.True);
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		nodes.Text = nodes.Text!.Replace("broken", "0.5, 1");
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(surface.IsEnabled, Is.True);
+		Assert.That(replace.IsVisible, Is.False);
+		Assert.That(envelope.Nodes.Count, Is.EqualTo(5));
+		Assert.That(nodes.Text, Does.Contain("# draft\n0.5, 1"));
+		nodes.Text += "\ninvalid";
+		Assert.That(editor.TryCommitPendingFields(), Is.False);
+		revision = workspace.Document.AudioRevision;
+		replace.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		Assert.That(nodes.Text, Does.Not.Contain("invalid").And.Not.Contain("# draft"));
+		Assert.That(surface.IsEnabled, Is.True);
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+	}
+
+	[AvaloniaTest]
+	public void DuplicateAndMissingZeroKeepInvalidLineWithoutPublishingInvalidCurve()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Ordering");
+		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
+		var nodes = Field<TextBox>(editor, "_nodesInput");
+		nodes.Text = "0.005, 0\n0.11, 1\n0.11, 0.7\n0.41, 0.2";
+		Assert.That(editor.TryCommitPendingFields(), Is.False);
+		Assert.That(envelope.Nodes[0].Time, Is.EqualTo(TimeSpan.Zero));
+		Assert.That(envelope.Nodes[1].Time, Is.EqualTo(TimeSpan.FromSeconds(0.01)));
+		Assert.That(envelope.Nodes[3].Value, Is.EqualTo(0.2));
+		Assert.That(nodes.Text, Does.Contain("0.005, 0\n0.11, 1"));
+		nodes.Text = nodes.Text!.Replace("0.005, 0", "0, 0").Replace("0.11, 1", "0.01, 1");
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+	}
+
+	private static T GraphField<T>(NodeEnvelopeGraphControl graph, string name)
+		=> (T)typeof(NodeEnvelopeGraphControl).GetField(name,
+			BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(graph)!;
+
+	private static void GraphSelect(NodeEnvelopeGraphControl graph, int index)
+		=> typeof(NodeEnvelopeGraphControl).GetMethod("SelectNode",
+			BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(graph, [index]);
 
 	[AvaloniaTest]
 	public void StandaloneEditorBackButtonReturnsToDocumentNavigation()

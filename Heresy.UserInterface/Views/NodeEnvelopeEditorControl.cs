@@ -523,7 +523,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_syncingNodeSelection = true;
 		try
 		{
-			int offset = 0, ordinal = 0, lineIndex = 0;
+			int offset = 0, ordinal = 0;
 			foreach (string line in (_nodesInput.Text ?? "").Split('\n'))
 			{
 				if (!NodeEnvelopeTextState.IsInert(line) && ordinal++ == index)
@@ -532,12 +532,13 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 					_nodesInput.CaretIndex = offset + length;
 					_nodesInput.SelectionStart = offset;
 					_nodesInput.SelectionEnd = offset + length;
-					_nodesInput.ScrollToLine(lineIndex);
+					// Updating CaretIndex uses the TextPresenter's native
+					// BringIntoView path, without moving the caret again
+					// (ScrollToLine would collapse the selection).
 					return;
 				}
 				offset += line.Length + 1;
-				lineIndex++;
-			}
+ 			}
 			_nodesInput.SelectionStart = _nodesInput.SelectionEnd = _nodesInput.CaretIndex;
 		}
 		finally { _syncingNodeSelection = false; }

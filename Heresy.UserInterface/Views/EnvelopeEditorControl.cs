@@ -31,7 +31,10 @@ public sealed class EnvelopeEditorControl : UserControl
 		ArgumentNullException.ThrowIfNull(changed);
 
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, close);
+		EditorBackNavigation.Bind(this, back, () =>
+		{
+			if (TryCommitPendingFields()) close();
+		});
 		TextBlock title = new()
 		{
 			Text = envelope.Name,
