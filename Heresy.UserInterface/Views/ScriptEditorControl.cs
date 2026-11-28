@@ -379,7 +379,13 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				Content = _backLabel,
 				MinWidth = 110,
 			};
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close, () =>
+		{
+			if (IsGenerationTraceVisible)
+				ReturnFromGenerationTrace(focusSource: true);
+			else
+				_close();
+		});
 
 		TextBlock title =
 			new()

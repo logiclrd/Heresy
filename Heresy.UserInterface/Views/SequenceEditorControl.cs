@@ -159,7 +159,7 @@ public sealed class SequenceEditorControl : UserControl
 				Content = "← Document",
 				MinWidth = 100,
 			};
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 
 		TextBlock title =
 			new()

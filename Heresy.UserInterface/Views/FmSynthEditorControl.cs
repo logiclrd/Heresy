@@ -144,7 +144,7 @@ public sealed class FmSynthEditorControl : UserControl
 				Content = "← Document",
 				MinWidth = 100,
 			};
-		back.Click += (_, _) =>
+		EditorBackNavigation.Bind(this, back, () =>
 		{
 			if (TryDeferScriptSourceNavigation(() =>
 			{
@@ -154,7 +154,7 @@ public sealed class FmSynthEditorControl : UserControl
 				return;
 			if (TryCommitPendingFilterChanges())
 				_close();
-		};
+		});
 
 		TextBlock title =
 			new()

@@ -238,7 +238,7 @@ public sealed class SampleEditorDialog : Window
 		Button apply = new() { Content = "Apply" };
 		apply.Click += (_, _) => ApplyMetadata();
 
-		Button close = new() { Content = "Close" };
+		Button close = new() { Content = "Close", IsCancel = true };
 		close.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(apply, close);
 

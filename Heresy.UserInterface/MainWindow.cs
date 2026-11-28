@@ -394,17 +394,12 @@ public sealed class MainWindow : Window
 		int columnSpan)
 	{
 		TreeView tree = new() { Background = Brushes.Transparent };
-		tree.KeyDown += async (_, e) =>
+		tree.KeyDown += (_, e) =>
 		{
 			if (_dragInProgress && e.Key == Key.Escape)
 			{
 				CancelTreeDrag();
 				e.Handled = true;
-			}
-			else
-			{
-				OnTreeRenameKeyDown(tree, e);
-				await OnTreeActivationKeyDownAsync(section, tree, e);
 			}
 		};
 		_trees.Add(section, tree);
@@ -1926,7 +1921,7 @@ public sealed class MainWindow : Window
 		finally
 		{
 			_renamePromptInProgress = false;
-			RestoreTreeRenameFocus(origin, selected.Node);
+			RestoreTreeSelectionFocus(origin, selected.Node);
 		}
 	}
 
@@ -1934,7 +1929,7 @@ public sealed class MainWindow : Window
 	// container by occurrence identity instead of focusing the detached row
 	// or looking up a possibly duplicated name/ObjectId. The same path handles
 	// Cancel, for which the original container remains selected.
-	private void RestoreTreeRenameFocus(TreeView origin, SongTreeNode node)
+	private void RestoreTreeSelectionFocus(TreeView origin, SongTreeNode node)
 	{
 		bool StillSelected()
 			=> !_renamePromptInProgress
@@ -2031,16 +2026,32 @@ public sealed class MainWindow : Window
 		_ = RenameSelectedAsync();
 	}
 
-	// Restrict Enter to the document tree itself or its row containers.
-	// In particular, do not claim Enter from a text editor, button, dialog,
-	// context menu, or a modified/previously handled keyboard gesture.
+	// Tree templates and focus scopes may put focus on an ancestor or
+	// descendant rather than on the selected TreeViewItem itself. Route
+	// from the window preview before TreeViewItem can consume Enter.
+	private static bool IsTreeNavigationSource(TreeView tree, Visual? source)
+	{
+		if (source is null) return false;
+		if (ReferenceEquals(source, tree)
+			|| tree.GetVisualAncestors().Any(v => ReferenceEquals(v, source)))
+			return true;
+		foreach (Visual visual in new[] { source }.Concat(source.GetVisualAncestors()))
+		{
+			if (ReferenceEquals(visual, tree)) return true;
+			if (visual is Button or TextBox or ComboBox or MenuItem
+				or MenuBase or Avalonia.Controls.Primitives.ScrollBar)
+				return false;
+		}
+		return false;
+	}
+
 	private async Task OnTreeActivationKeyDownAsync(
 		SongTreeSection section, TreeView tree, KeyEventArgs e)
 	{
 		if (e.Handled || e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None
 			|| _renamePromptInProgress || _dragInProgress
 			|| !ReferenceEquals(_mainContent.Content, _documentView)
-			|| !(ReferenceEquals(e.Source, tree) || e.Source is TreeViewItem)
+			|| !IsTreeNavigationSource(tree, e.Source as Visual)
 			|| tree.SelectedItem is not TreeViewItem row
 			|| row.Tag is not SongTreeItemViewModel item
 			|| !ReferenceEquals(_selectedTree, tree)
@@ -2249,6 +2260,7 @@ public sealed class MainWindow : Window
 		string status,
 		SongTreeNode? selectNode = null)
 	{
+		bool returningFromEditor = !ReferenceEquals(_mainContent.Content, _documentView);
 		if (_documentView is not null && !TrySetEditorContent(_documentView,
 			() => RefreshDocumentView(status, selectNode)))
 			return;
@@ -2309,6 +2321,8 @@ public sealed class MainWindow : Window
 		{
 			selectedTree.SelectedItem = selectedControl;
 			SelectTreeItem(selectedItem, selectedTree);
+			if (returningFromEditor)
+				RestoreTreeSelectionFocus(selectedTree, selectedItem.Node);
 		}
 
 		SetStatus(status);
@@ -3102,6 +3116,8 @@ public sealed class MainWindow : Window
 				? null : () => _playbackTransport.StopAsync());
 		await dialog.ShowDialog(this);
 		RefreshDocumentView($"Updated sample {sample.Name}", selectNode);
+		if (selectNode is not null && _selectedTree is TreeView origin)
+			RestoreTreeSelectionFocus(origin, selectNode);
 	}
 
 	private static SongTreeObject? FindTreeObject(
@@ -3638,6 +3654,22 @@ public sealed class MainWindow : Window
 		if (e.Handled)
 			return;
 
+		if (e.KeyModifiers == KeyModifiers.None
+			&& e.Key is Key.F2 or Key.Enter
+			&& !_dragInProgress
+			&& !_renamePromptInProgress
+			&& ReferenceEquals(_mainContent.Content, _documentView)
+			&& _selectedTree is TreeView tree
+			&& IsTreeNavigationSource(tree, e.Source as Visual))
+		{
+			if (e.Key == Key.F2)
+				OnTreeRenameKeyDown(tree, e);
+			else
+				_ = OnTreeActivationKeyDownAsync(
+					_trees.Single(pair => ReferenceEquals(pair.Value, tree)).Key, tree, e);
+			if (e.Handled) return;
+		}
+
 		if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control
 			&& CurrentScriptSourceEditor is IScriptSourceShortcutTarget script)
 		{
@@ -3668,6 +3700,20 @@ public sealed class MainWindow : Window
 			base.OnKeyDown(e);
 			return;
 		}
+		// Bubble, not tunnel: a local editor, open dropdown or inline
+		// rename gets the first opportunity to cancel its own operation.
+		if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None
+			&& _mainContent.Content is Control editor
+			&& e.Source is Visual source
+			&& (ReferenceEquals(source, editor)
+				|| source.GetVisualAncestors().Any(v => ReferenceEquals(v, editor))
+				|| editor.GetVisualAncestors().Any(v => ReferenceEquals(v, source)))
+			&& EditorBackNavigation.TryNavigate(editor))
+		{
+			e.Handled = true;
+			return;
+		}
+
 		if (e.KeyModifiers == KeyModifiers.None
 			&& e.Key is
 				Key.F5

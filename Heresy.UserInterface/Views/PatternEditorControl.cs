@@ -555,7 +555,7 @@ public sealed class PatternEditorControl : UserControl
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 
 		UpdateCurrentPatternControls();
 

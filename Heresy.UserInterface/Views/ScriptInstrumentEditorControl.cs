@@ -280,7 +280,7 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         Button back = new() { Content = "← Document" };
-        back.Click += (_, _) => _close();
+        EditorBackNavigation.Bind(this, back, _close);
         panel.Children.Add(back);
         panel.Children.Add(new TextBlock
         {

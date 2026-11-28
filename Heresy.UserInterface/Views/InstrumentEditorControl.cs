@@ -117,7 +117,7 @@ public sealed class InstrumentEditorControl : UserControl
 	private Control BuildContent()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 		TextBlock title = new()
 		{
 			Text = _instrument.Name,

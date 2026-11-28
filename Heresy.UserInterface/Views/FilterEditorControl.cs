@@ -75,7 +75,7 @@ public sealed class FilterEditorControl : UserControl
 	private Control BuildView()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 		DockPanel header = new() { Margin = new Thickness(12, 8) };
 		DockPanel.SetDock(back, Dock.Left);
 		header.Children.Add(back);

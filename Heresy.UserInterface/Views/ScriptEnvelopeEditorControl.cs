@@ -117,7 +117,7 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 	private Control Build()
 	{
 		Button back = new() { Content = "← Document" };
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 		// Applying an expression together with its release limit remains an
 		// atomic, existing authoring action. The new source-only Save above
 		// is independent of the release metadata.
