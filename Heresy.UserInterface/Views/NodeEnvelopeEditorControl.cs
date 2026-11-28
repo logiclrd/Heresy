@@ -41,6 +41,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private readonly DispatcherTimer _invalidFlashTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
 	private readonly Stopwatch _invalidFlashClock = new();
 	private int _flashingNode = -1;
+	private bool _flashFocused;
+	private Color _flashTarget = Colors.Gray;
 	private string? _loadedNodesText;
 	private string? _loadedStartText;
 	private string? _loadedEndText;
@@ -106,9 +108,15 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		{
 			Setters = { new Setter(TextBox.SelectionBrushProperty, _invalidSelectionBrush) },
 		});
+		Styles.Add(new Style(x => x.OfType<TextBox>()
+			.Class("envelope-node-list").Class("envelope-invalid-flash")
+			.Class(":focus"))
+		{
+			Setters = { new Setter(TextBox.SelectionBrushProperty, _invalidSelectionBrush) },
+		});
 		_graph.SelectionChanged += (_, _) =>
 		{
-			if (_flashingNode != _graph.SelectedNodeIndex) StopInvalidFlash();
+			if (!_flashFocused && _flashingNode != _graph.SelectedNodeIndex) StopInvalidFlash();
 			HighlightSelectedNodeLine();
 		};
 		_nodesInput.PropertyChanged += (_, e) =>
@@ -138,6 +146,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		// the adjacent parameter fields. Accept it on focus loss.
 		_nodesInput.LostFocus += (_, _) =>
 		{
+			StopInvalidFlash();
 			TryCommitNodes();
 			HighlightSelectedNodeLine();
 		};
@@ -284,7 +293,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	{
 		// Commit independent fields before a view is removed, whether
 		// or not the focus system sent each field LostFocus.
-		TryCommitPendingFields();
+		CommitPendingFields(showError: false);
 		StopInvalidFlash();
 		_envelope.Changed -= OnEnvelopeChanged;
 	}
@@ -313,7 +322,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	/// <summary>Commit the node batch and focus-loss parameters independently
 	/// before a view transition or song Save. A second pass permits related
 	/// valid bounds or sustain indices to be entered in either order.</summary>
-	public bool TryCommitPendingFields()
+	public bool TryCommitPendingFields() => CommitPendingFields(showError: true);
+
+	private bool CommitPendingFields(bool showError)
 	{
 		bool valid = TryCommitNodes();
 		Control[] fields = [_sustainStart, _sustainEnd, _loopMode, _vmin, _vmax];
@@ -326,7 +337,12 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				valid = TryCommitField(field) && valid;
 		}
 		if (_lineState.HasErrors)
-			_message.Text = "Invalid node data. Correct it before saving or leaving.";
+		{
+			_message.Text = "Invalid node data. Correct it before saving or leaving."
+				+ (_lineState.StructuralError is string reason ? " " + reason : "");
+			if (showError && TopLevel.GetTopLevel(_nodesInput) is not null)
+				FocusFirstInvalidLine();
+		}
 		return valid && !_lineState.HasErrors;
 	}
 
@@ -608,8 +624,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			{
 				ShowLineState(result.State);
 				_graph.SelectNode(-1);
-				_message.Text = "Invalid node data: the text cannot be mapped to a valid curve. "
-					+ "Correct the text or replace it with the graph.";
+				_message.Text = "Invalid node data: " + result.State.StructuralError
+					+ " Correct the text or replace it with the graph.";
 				return false;
 			}
 			uint before = _workspace.Document.DocumentRevision;
@@ -693,6 +709,25 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_message.Text = "Node text replaced from the accepted graph.";
 	}
 
+	private void FocusFirstInvalidLine()
+	{
+		int ordinal = _lineState.FirstErrorOrdinal;
+		StopInvalidFlash();
+		// Focus first, so :focus has resolved the theme's normal brush.
+		// A structural error has no corresponding graph node.
+		_nodesInput.Focus();
+		if (!_lineState.IsDesynchronized && ordinal >= 0)
+			_graph.SelectNode(ordinal);
+		if (ordinal < 0)
+		{
+			// An empty/comment-only list has no offending node line.
+			_nodesInput.CaretIndex = 0;
+			return;
+		}
+		SelectTextLine(ordinal);
+		StartInvalidFlash(ordinal, _nodesInput.IsFocused);
+	}
+
 	private void FlashInvalidNode(int index)
 	{
 		StopInvalidFlash();
@@ -700,27 +735,40 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		if (!_nodesInput.IsFocused)
 		{
 			SelectTextLine(index);
-			_flashingNode = index;
-			_invalidSelectionBrush.Color = Colors.Red;
-			_nodesInput.Classes.Add("envelope-invalid-flash");
-			_invalidFlashClock.Restart();
-			_invalidFlashTimer.Start();
+			StartInvalidFlash(index, focused: false);
 		}
 		_message.Text = "Invalid node data: correct the highlighted line first.";
 	}
 
-	private void AdvanceInvalidFlash()
+	private void StartInvalidFlash(int ordinal, bool focused)
 	{
-		double seconds = _invalidFlashClock.Elapsed.TotalSeconds;
-		if (seconds >= 2 || _nodesInput.IsFocused)
+		_flashingNode = ordinal;
+		_flashFocused = focused;
+		// Capture the ordinary effective brush, not an assumed accent.
+		// The normal theme brush is restored by removing the style class.
+		_flashTarget = _nodesInput.SelectionBrush is ISolidColorBrush brush
+			? brush.Color : Colors.Gray;
+		_invalidSelectionBrush.Color = Colors.Red;
+		_nodesInput.Classes.Add("envelope-invalid-flash");
+		_invalidFlashClock.Restart();
+		_invalidFlashTimer.Start();
+	}
+
+	private void AdvanceInvalidFlash()
+		=> AdvanceInvalidFlashAt(_invalidFlashClock.Elapsed.TotalSeconds);
+
+	private void AdvanceInvalidFlashAt(double seconds)
+	{
+		if (_flashingNode < 0 || seconds >= 2 || _nodesInput.IsFocused != _flashFocused)
 		{
 			StopInvalidFlash();
 			return;
 		}
 		double t = Math.Clamp(seconds - 1, 0, 1);
-		_invalidSelectionBrush.Color = Color.FromRgb(
-			(byte)Math.Round(255 + (128 - 255) * t),
-			(byte)Math.Round(128 * t), (byte)Math.Round(128 * t));
+		byte Mix(byte from, byte to) => (byte)Math.Round(from + (to - from) * t);
+		_invalidSelectionBrush.Color = Color.FromArgb(
+			Mix(255, _flashTarget.A), Mix(255, _flashTarget.R),
+			Mix(0, _flashTarget.G), Mix(0, _flashTarget.B));
 	}
 
 	private void StopInvalidFlash()
@@ -728,6 +776,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_invalidFlashTimer.Stop();
 		_invalidFlashClock.Reset();
 		_flashingNode = -1;
+		_flashFocused = false;
 		_nodesInput.Classes.Remove("envelope-invalid-flash");
 	}
 

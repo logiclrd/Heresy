@@ -19,16 +19,23 @@ internal sealed class NodeEnvelopeTextState
 
 	private readonly Line[] _lines;
 	private readonly string? _unmappedText;
+	private readonly int _unmappedErrorOrdinal;
+	internal string? StructuralError { get; }
+	public int FirstErrorOrdinal => IsDesynchronized ? _unmappedErrorOrdinal
+		: Array.FindIndex(_lines.Where(l => l.Node is not null).ToArray(), l => l.Invalid);
 	public bool IsDesynchronized => _unmappedText is not null;
 	public bool HasErrors => IsDesynchronized || _lines.Any(l => l.Invalid);
 	public string Text => _unmappedText ?? string.Join("\n", _lines.Select(l => l.Text));
 	public int Count => _lines.Count(l => l.Node is not null);
 	public bool IsInvalid(int ordinal) => !IsDesynchronized && ordinal >= 0
 		&& ordinal < Count && _lines.Where(l => l.Node is not null).ElementAt(ordinal).Invalid;
-	private NodeEnvelopeTextState(Line[] lines, string? unmappedText = null)
+	private NodeEnvelopeTextState(Line[] lines, string? unmappedText = null,
+		int errorOrdinal = -1, string? structuralError = null)
 	{
 		_lines = lines;
 		_unmappedText = unmappedText;
+		_unmappedErrorOrdinal = errorOrdinal;
+		StructuralError = structuralError;
 	}
 
 	public static bool IsInert(string line) => string.IsNullOrWhiteSpace(line)
@@ -147,14 +154,18 @@ internal sealed class NodeEnvelopeTextState
 			candidate[i] = Parse(input[i], map[i] < 0 ? null : old[map[i]]);
 			invalid[i] = candidate[i] is null;
 		}
-		Acceptance Desync() => new(new NodeEnvelopeTextState(_lines, text ?? ""),
-			old.Select(l => l.Node!).ToArray(), sustainStart, sustainEnd, -1);
+		Acceptance Desync(int errorOrdinal, string reason) =>
+			new(new NodeEnvelopeTextState(_lines, text ?? "", errorOrdinal, reason),
+				old.Select(l => l.Node!).ToArray(), sustainStart, sustainEnd, -1);
 		void Revert(int i)
 		{
 			invalid[i] = true;
 			candidate[i] = old[map[i]].Node;
 		}
-		if (!sameCount && invalid.Any(b => b)) return Desync();
+		if (!sameCount && invalid.Any(b => b))
+			return Desync(Array.FindIndex(invalid, b => b),
+				"Expected a finite time,value pair with a nonnegative time.");
+
 		if (sameCount)
 		{
 			for (int i = 0; i < invalid.Length; i++)
@@ -186,7 +197,22 @@ internal sealed class NodeEnvelopeTextState
 		int start = MapEndpoint(sustainStart), end = MapEndpoint(sustainEnd);
 		if (start > end) (start, end) = (end, start);
 		try { NodeEnvelopeDefinition.Validate(nodes, start, end, mode); }
-		catch (ArgumentException) { return Desync(); }
+		catch (ArgumentException ex)
+		{
+			// All entries parsed, but the complete curve is invalid.
+			// Point to the second occurrence of a duplicate time in
+			// source order, or the first chronological node if zero is
+			// missing. A sustain-index/count error has no exact node,
+			// so select the last available entry as a useful anchor.
+			var seen = new HashSet<TimeSpan>();
+			int duplicate = Array.FindIndex(candidate, n => !seen.Add(n!.Time));
+			int error = duplicate >= 0 ? duplicate
+				: nodes.Length == 0 ? -1
+				: nodes[0].Time != TimeSpan.Zero ? order[0]
+				: Array.FindIndex(invalid, b => b);
+			if (error < 0 && nodes.Length > 0) error = order[^1];
+			return Desync(error, ex.Message);
+		}
 		Line[] formatted = FormatLines(nodes);
 		for (int j = 0; j < order.Length; j++)
 		{

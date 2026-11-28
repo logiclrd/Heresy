@@ -72,10 +72,14 @@ public sealed class NodeEnvelopeEditorControlTests
 		workspace.Document.AudioRevision.Should().Be(initial + 4);
 		nodes.Text = "0, 0\n0, 1\n0.1, 0.4\n0.4, 0";
 		FocusLoss(nodes);
-		workspace.Document.AudioRevision.Should().Be(initial + 4);
-		envelope.Nodes[1].Value.Should().Be(1.5);
+		workspace.Document.AudioRevision.Should().Be(initial + 5,
+			"the independent valid rows publish together, while the duplicate-time row is retained");
+		envelope.Nodes[1].Value.Should().Be(0.4);
+		envelope.Nodes[2].Value.Should().Be(1.5,
+			"the invalid node retains its previously accepted coordinates and sorts with the valid edits");
+		nodes.Text.Should().Contain("0, 1");
 		Field<TextBlock>(editor, "_message").Text.Should()
-			.Contain("increase strictly");
+			.Contain("Invalid node");
 	}
 
 	[AvaloniaTest]
@@ -624,6 +628,70 @@ public sealed class NodeEnvelopeEditorControlTests
 	private static void GraphSelect(NodeEnvelopeGraphControl graph, int index)
 		=> typeof(NodeEnvelopeGraphControl).GetMethod("SelectNode",
 			BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(graph, [index]);
+
+	[AvaloniaTest]
+	public void SaveAndBackFocusAndFlashFirstInvalidLineUsingFocusedThemeBrush()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Feedback");
+		int backCount = 0;
+		var standalone = new EnvelopeEditorControl(workspace, envelope, () => backCount++, _ => { });
+		var editor = (NodeEnvelopeEditorControl)typeof(EnvelopeEditorControl)
+			.GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(standalone)!;
+		var nodes = Field<TextBox>(editor, "_nodesInput");
+		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
+		var surface = GraphField<Control>(graph, "_surface");
+		var back = (Button)((DockPanel)((DockPanel)standalone.Content!).Children[0]).Children[0];
+		Window host = new() { Width = 900, Height = 900, Content = standalone };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			Assert.That(nodes.Focus(), Is.True);
+			var normal = nodes.SelectionBrush;
+			var target = ((ISolidColorBrush)normal!).Color;
+			string accepted = nodes.Text!;
+			nodes.Text = "# attack\n0, 0\n0.01, broken\n\n0.11, invalid\n0.41, 0";
+			Assert.That(surface.Focus(), Is.True);
+			uint revision = workspace.Document.AudioRevision;
+			Assert.That(standalone.TryCommitPendingFields(), Is.False);
+			Assert.That(nodes.IsFocused, Is.True);
+			Assert.That(nodes.SelectedText, Is.EqualTo("0.01, broken"));
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
+			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
+			void Advance(double seconds) => typeof(NodeEnvelopeEditorControl)
+				.GetMethod("AdvanceInvalidFlashAt", BindingFlags.Instance | BindingFlags.NonPublic)!
+				.Invoke(editor, [seconds]);
+			Advance(0.5);
+			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
+			Advance(1.5);
+			byte Half(byte a, byte b) => (byte)Math.Round((a + b) / 2.0);
+			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color,
+				Is.EqualTo(Color.FromArgb(Half(255, target.A), Half(255, target.R),
+					Half(0, target.G), Half(0, target.B))));
+			Advance(2);
+			Assert.That(nodes.SelectionBrush, Is.EqualTo(normal));
+			Assert.That(nodes.SelectedText, Is.EqualTo("0.01, broken"));
+
+			nodes.Text = accepted + "\n# unmapped\nfirst broken\nsecond broken";
+			Assert.That(back.Focus(), Is.True);
+			back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(backCount, Is.Zero);
+			Assert.That(nodes.IsFocused, Is.True);
+			Assert.That(nodes.SelectedText, Is.EqualTo("first broken"));
+			Assert.That(surface.IsEnabled, Is.False);
+			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
+			nodes.CaretIndex = 0;
+			Assert.That(nodes.SelectionBrush, Is.EqualTo(normal),
+				"changing selection cancels the focused flash");
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			nodes.Text = accepted;
+			Assert.That(back.Focus(), Is.True);
+			back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(backCount, Is.EqualTo(1));
+		}
+		finally { host.Close(); }
+	}
 
 	[AvaloniaTest]
 	public void StandaloneEditorBackButtonReturnsToDocumentNavigation()

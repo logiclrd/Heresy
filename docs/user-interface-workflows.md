@@ -1297,7 +1297,15 @@ be mapped, the graph dims and disables editing; **Replace invalid node
 data** explicitly restores the accepted graph projection, discarding
 the unmapped draft and inert lines. Correcting the entire text list
 instead also restores synchronization. Save/leave/accept is refused
-while invalid data remains, including the modeless Volume editor.
+while invalid data remains, including the modeless Volume editor. On
+refusal, focus the node textbox and select the first invalid line.
+For unmapped text this uses the first parsing failure in source order,
+or a relevant entry for a semantic curve error; an empty list has no
+line to select. Hold the focused selection red for one second, then
+fade over one second to the captured normal theme selection color
+(typically the accent). The original brush is restored when the timer
+expires or selection/focus changes. Graph edit refusal remains inactive
+red-to-gray.
 
 Double-click a valid node line to accept and focus its mapped graph node,
 even if another line remains invalid. Text caret movement selects the
