@@ -242,6 +242,46 @@ public sealed class SongTreeKeyboardInteractionTests
     }
 
     [AvaloniaTest]
+    public void HomeEndNavigateVisibleTreeBoundariesAndRevealSelectedHeader()
+    {
+        MainWindow window = new() { Width = 1200, Height = 650 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var root = workspace.Document.GetSectionRoot(SongTreeSection.Patterns);
+        for (int i = 0; i < 40; i++)
+            SongTreeEditor.CreateFolder(workspace.Document, root, "Folder " + i);
+        var final = (SongTreeFolder)root.Children.Last();
+        var child = SongTreeEditor.CreateFolder(workspace.Document, final, "Nested");
+        Refresh(window, root.Children[0]);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var tree = Tree(window, SongTreeSection.Patterns);
+            var first = tree.ItemsSource!.Cast<TreeViewItem>().First();
+            var last = tree.ItemsSource!.Cast<TreeViewItem>().Last();
+            var nested = Row(last);
+            Assert.That(first.Focus(), Is.True);
+            Assert.That(Press(first, Key.End).Handled, Is.True);
+            window.UpdateLayout();
+            Assert.That(tree.SelectedItem, Is.SameAs(nested));
+            Assert.That(((SongTreeItemViewModel)nested.Tag!).Node, Is.SameAs(child));
+            Assert.That(nested.IsKeyboardFocusWithin, Is.True);
+            var viewer = tree.GetVisualDescendants().OfType<ScrollViewer>().First();
+            Assert.That(viewer.Offset.Y, Is.GreaterThan(0));
+            Assert.That(Press(nested, Key.Home).Handled, Is.True);
+            window.UpdateLayout();
+            Assert.That(tree.SelectedItem, Is.SameAs(first));
+            Assert.That(first.IsKeyboardFocusWithin, Is.True);
+            Assert.That(viewer.Offset.Y, Is.LessThan(1));
+            last.IsExpanded = false;
+            Assert.That(Press(first, Key.End).Handled, Is.True);
+            Assert.That(tree.SelectedItem, Is.SameAs(last));
+            Assert.That(last.IsExpanded, Is.False);
+        }
+        finally { workspace.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task EscapeUsesBackButInlineRenameRetainsItsOwnCancellation()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };

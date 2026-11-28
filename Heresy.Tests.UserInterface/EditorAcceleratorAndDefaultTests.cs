@@ -32,6 +32,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             RoutedEvent = InputElement.KeyDownEvent,
             Key = key,
             KeyModifiers = modifiers,
+            KeySymbol = key >= Key.A && key <= Key.Z ? key.ToString().ToLowerInvariant() : null,
         };
         source.RaiseEvent(args);
         return args;
@@ -51,6 +52,7 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
+            var menu = window.GetVisualDescendants().OfType<Menu>().Single();
             foreach (var (key, section) in new[]
             {
                 (Key.S, SongTreeSection.Sequences),
@@ -61,8 +63,20 @@ public sealed class EditorAcceleratorAndDefaultTests
                 (Key.U, SongTreeSection.Instruments),
             })
             {
-                Assert.That(Press(window, key, KeyModifiers.Alt).Handled, Is.True);
+                Control origin = window.FocusManager?.GetFocusedElement() as Control ?? window;
+                Press(origin, Key.LeftAlt, KeyModifiers.Alt);
+                Assert.That(Press(origin, key, KeyModifiers.Alt).Handled, Is.True);
                 var tree = trees[section];
+                var focused = window.FocusManager?.GetFocusedElement() as Control ?? window;
+                focused.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyUpEvent,
+                    Key = Key.LeftAlt,
+                    KeyModifiers = KeyModifiers.None,
+                });
+                Assert.That(menu.IsOpen, Is.False, "Alt release must not arm the menu");
+                Press(focused, Key.Down);
+                Assert.That(menu.IsOpen, Is.False, "Down must stay in the list");
                 Assert.That(tree.IsKeyboardFocusWithin, Is.True, section.ToString());
                 Assert.That(tree.SelectedItem, Is.InstanceOf<TreeViewItem>());
             }
@@ -75,6 +89,17 @@ public sealed class EditorAcceleratorAndDefaultTests
                     .Invoke(window, new object[] { window, args });
                 Assert.That(args.Handled, Is.False);
             }
+            // Alt alone must still open the native menu.
+            Control prior = window.FocusManager?.GetFocusedElement() as Control ?? window;
+            Press(prior, Key.LeftAlt, KeyModifiers.Alt);
+            prior.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyUpEvent,
+                Key = Key.LeftAlt,
+                KeyModifiers = KeyModifiers.None,
+            });
+            Assert.That(menu.IsOpen, Is.True);
+            menu.Close();
         }
         finally { work.New(); window.Close(); }
     }

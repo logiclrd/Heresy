@@ -394,7 +394,8 @@ public sealed class MainWindow : Window
 		int column,
 		int columnSpan)
 	{
-		TreeView tree = new() { Background = Brushes.Transparent };
+		SongObjectTree tree = new() { Background = Brushes.Transparent, Focusable = true, IsTabStop = true };
+		tree.AccessKeyAction = () => FocusDocumentTree(tree);
 		tree.KeyDown += (_, e) =>
 		{
 			if (_dragInProgress && e.Key == Key.Escape)
@@ -430,10 +431,11 @@ public sealed class MainWindow : Window
 			}
 		};
 
-		var title =
-			new Avalonia.Controls.Primitives.AccessText
+		Label title =
+			new()
 			{
-				Text = section switch
+				Target = tree,
+				Content = section switch
 				{
 					SongTreeSection.Sequences => "_Sequences",
 					SongTreeSection.Patterns => "_Patterns",
@@ -444,6 +446,7 @@ public sealed class MainWindow : Window
 					_ => SongTreeSections.GetName(section),
 				},
 				IsHitTestVisible = false,
+				Padding = new Thickness(0),
 				FontSize = 17,
 				FontWeight = FontWeight.SemiBold,
 				VerticalAlignment = VerticalAlignment.Center,
@@ -3661,55 +3664,83 @@ public sealed class MainWindow : Window
 	/// internal TextArea and button template children. F6 tests the active
 	/// Script Pattern/Sequence without relying on those controls bubbling.
 	/// </summary>
-	private static SongTreeSection? PaneAccelerator(Key key) => key switch
+	// Native access-key dispatch owns the Alt press/release state. Never
+	// intercept an Alt-letter before the framework has seen the chord.
+	private void FocusDocumentTree(TreeView tree)
 	{
-		Key.S => SongTreeSection.Sequences,
-		Key.P => SongTreeSection.Patterns,
-		Key.A => SongTreeSection.Samples,
-		Key.I => SongTreeSection.Filters,
-		Key.N => SongTreeSection.Envelopes,
-		Key.U => SongTreeSection.Instruments,
-		_ => null,
-	};
+		if (_renamePromptInProgress || _dragInProgress
+			|| !ReferenceEquals(_mainContent.Content, _documentView))
+			return;
+		if (tree.SelectedItem is not TreeViewItem
+			&& tree.ItemsSource?.OfType<TreeViewItem>().FirstOrDefault() is { } first)
+			tree.SelectedItem = first;
+		if (tree.SelectedItem is TreeViewItem row
+			&& row.Tag is SongTreeItemViewModel item)
+		{
+			SelectTreeItem(item, tree);
+			RestoreTreeSelectionFocus(tree, item.Node);
+		}
+		else
+		{
+			foreach (TreeView other in _trees.Values)
+				if (!ReferenceEquals(other, tree)) other.SelectedItem = null;
+			_selectedTree = tree;
+			_selectedItem = null;
+			tree.Focus();
+		}
+	}
+
+	// Use visual tree order, not object IDs or names. End stops at the
+	// last visible row, descending into expanded folders but never
+	// expanding a collapsed folder as a side effect of navigation.
+	private static TreeViewItem? TreeBoundary(TreeView tree, bool last)
+	{
+		var rows = tree.ItemsSource?.OfType<TreeViewItem>();
+		TreeViewItem? row = last ? rows?.LastOrDefault() : rows?.FirstOrDefault();
+		if (last)
+			while (row is { IsExpanded: true }
+				&& row.ItemsSource?.OfType<TreeViewItem>().LastOrDefault() is { } child)
+				row = child;
+		return row;
+	}
+
+	private void NavigateTreeBoundary(TreeView tree, bool last)
+	{
+		if (TreeBoundary(tree, last) is not { } row
+			|| row.Tag is not SongTreeItemViewModel item)
+			return;
+		tree.SelectedItem = row;
+		SelectTreeItem(item, tree);
+		RestoreTreeSelectionFocus(tree, item.Node);
+		// A folder container includes its subtree. Reveal its actual row
+		// header rather than requesting the entire subtree be visible.
+		if (row.Header is Control header)
+			header.BringIntoView();
+	}
 
 	private void OnNavigationAndScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled)
 			return;
 
-		if (e.KeyModifiers == KeyModifiers.Alt
-			&& !_renamePromptInProgress && !_dragInProgress
-			&& ReferenceEquals(_mainContent.Content, _documentView)
-			&& e.Source is Visual acceleratorSource
-			&& !new[] { acceleratorSource }.Concat(acceleratorSource.GetVisualAncestors())
-				.Any(v => v is Menu or MenuItem or Avalonia.Controls.ContextMenu)
-			&& PaneAccelerator(e.Key) is SongTreeSection section)
-		{
-			TreeView target = _trees[section];
-			e.Handled = true;
-			if (target.SelectedItem is not TreeViewItem
-				&& target.ItemsSource?.OfType<TreeViewItem>().FirstOrDefault() is { } first)
-				target.SelectedItem = first;
-			if (target.SelectedItem is TreeViewItem row
-				&& row.Tag is SongTreeItemViewModel item)
-			{
-				SelectTreeItem(item, target);
-				RestoreTreeSelectionFocus(target, item.Node);
-			}
-			else
-				target.Focus();
-			return;
-		}
-
 		if (e.KeyModifiers == KeyModifiers.None
-			&& e.Key is Key.F2 or Key.Enter
+			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End
 			&& !_dragInProgress
 			&& !_renamePromptInProgress
 			&& ReferenceEquals(_mainContent.Content, _documentView)
-			&& _selectedTree is TreeView tree
-			&& IsTreeNavigationSource(tree, e.Source as Visual))
+			&& e.Source is Visual treeSource
+			&& (_trees.Values.FirstOrDefault(candidate =>
+				ReferenceEquals(candidate, treeSource)
+				|| treeSource.GetVisualAncestors().Any(v => ReferenceEquals(v, candidate)))
+				?? _selectedTree) is TreeView tree
+			&& IsTreeNavigationSource(tree, treeSource))
 		{
-			if (e.Key == Key.F2)
+			if (e.Key is Key.Home or Key.End)
+			{
+				e.Handled = true;
+				NavigateTreeBoundary(tree, e.Key == Key.End);
+			}
+			else if (e.Key == Key.F2)
 				OnTreeRenameKeyDown(tree, e);
 			else
 				_ = OnTreeActivationKeyDownAsync(

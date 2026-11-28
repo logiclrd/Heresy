@@ -109,8 +109,13 @@ restores focus to the selected occurrence.
 In Document, pane accelerators are Alt+S (Sequences), Alt+P (Patterns),
 Alt+A (Patches), Alt+I (Filters), Alt+N (Envelopes), and Alt+U
 (Instruments); File/Edit/Options/View retain their existing menu keys.
-Entering a nonempty pane without a selected row selects its first row
-and focuses it. Empty panes can still receive focus.
+Pane mnemonics use Avalonia's native access-key dispatch, including
+its Alt-release bookkeeping, and target the tree directly, never a
+header/action button. Entering a nonempty pane retains its selected row
+or selects its first row, then focuses that row. Empty panes receive
+focus themselves. Home/End select and reveal the first/last currently
+visible tree row, traversing expanded folders without opening collapsed
+ones. Alt alone retains ordinary menu activation.
 
 For Pattern and Script Pattern layout, Instrument lookup/NNA fade,
 Script Instrument NNA fade, Script Envelope release metadata, and Sample

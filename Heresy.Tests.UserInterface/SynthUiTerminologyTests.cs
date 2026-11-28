@@ -34,12 +34,13 @@ public sealed class SynthUiTerminologyTests
                     && Grid.GetColumn(border) == 0);
             StackPanel header = ((Grid)patches.Child!).Children
                 .OfType<StackPanel>().Single();
-            TextBlock title = (TextBlock)((Grid)header.Children.OfType<Border>().Single().Child!).Children[0];
+            Label title = (Label)((Grid)header.Children.OfType<Border>().Single().Child!).Children[0];
             WrapPanel actions = header.Children.OfType<WrapPanel>().Single();
 
             Assert.Multiple(() =>
             {
-                Assert.That(title.Text, Is.EqualTo("Patches"));
+                Assert.That(title.Content, Is.EqualTo("P_atches"));
+                Assert.That(title.Target, Is.SameAs(((Grid)patches.Child!).Children.OfType<TreeView>().Single()));
                 Assert.That(actions.Children.OfType<Button>()
                     .Select(button => button.Content?.ToString()), Is.EqualTo(new[]
                     {
