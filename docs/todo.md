@@ -147,15 +147,6 @@ Do not reintroduce completed-task checklists here.
 
 ## Script objects and editor UX
 
-- [ ] **Add opt-in Script Pattern generation trace (#68).** See
-  [discovery and design](script-generation-trace-design.md) and the
-  [owner-approved UI/instrumentation contract](https://github.com/logiclrd/Heresy/issues/68).
-  Three ordering projections, stable event selection and authored-source
-  navigation; capture loop and group provenance and partial failed generation
-  without publishing any audio. No diagnostic-specific instructions or
-  bookkeeping in ordinary or F6 playback. Discovery committed; compiler/
-  collector proof, provenance, projection model, UI and acceptance remain.
-
 - [ ] **Polish script-object editors and generated return behavior.**
   Apply consistently to Script Sequences, Script Patterns, Script Envelopes,
   Script Instruments and every applicable script-source field. For scripts

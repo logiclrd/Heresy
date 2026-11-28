@@ -711,5 +711,9 @@ for emitted assemblies; trace compilation shares that noncollectible
 assembly-loading strategy. Repeated new compilations can therefore retain
 generated assemblies for the process lifetime, as in the pre-existing
 compiler. This slice does not change assembly lifetime or claim a bound on
-all process memory. Explicit owner merge approval and exact-head verification
-of the added regressions remain required.
+all process memory. Owner merge approval was received. Exact head `d44d7b2751fd48572b5a4d1bdda0fcbe0eed2c06`, CI
+[#46167336243](https://github.com/logiclrd/Heresy/actions/runs/46167336243):
+4,908/4,908 tests passed, including the eleven additional security/lifecycle
+cases; all 26 historical IL probes and release/ARM64 checks passed. PR #75
+merged as `b35e644422d25ed89dc5681d2dbf201244287692` and issue #68 closed.
+No further acceptance is required for this feature.
