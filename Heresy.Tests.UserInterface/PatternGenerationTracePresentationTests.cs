@@ -24,6 +24,50 @@ public sealed class PatternGenerationTracePresentationTests
     private static long[] EventIds(PatternGenerationTracePresentation model)
         => model.Rows.Where(r => r.OccurrenceId.HasValue).Select(r => r.OccurrenceId!.Value).ToArray();
 
+    [TestCase(1.0, "C4")]
+    [TestCase(0.5, "C3")]
+    [TestCase(2.0, "C5")]
+    [TestCase(1.4983070768766815, "G4")]
+    [TestCase(0.396240625180289, "~G#2 (×0.39624)")]
+    [TestCase(2.7479072949161782, "~F5 (×2.7479)")]
+    [TestCase(0.25, "C2")]
+    public void PitchUsesChromaticNamesAndCompactMicrotonalRatios(double multiplier, string expected)
+        => Assert.That(PatternGenerationTracePresentation.FormatPitch(multiplier), Is.EqualTo(expected));
+
+    [Test]
+    public void PitchToleranceIsMeasuredInCentsAndDoesNotAlterCapturedCommand()
+    {
+        double within = Math.Pow(2, 0.09 / 1200);
+        double outside = Math.Pow(2, 0.11 / 1200);
+        Assert.That(PatternGenerationTracePresentation.FormatPitch(within), Is.EqualTo("C4"));
+        Assert.That(PatternGenerationTracePresentation.FormatPitch(outside), Does.StartWith("~C4 (×"));
+        var model = Model("Note(0, 0, _O(17), 0.396240625180289);");
+        foreach (var order in Enum.GetValues<PatternTraceOrder>())
+        {
+            model.SetOrder(order);
+            Assert.That(model.Rows.Single(r => r.OccurrenceId.HasValue).Text,
+                Does.Contain("pitch ~G#2 (×0.39624)"));
+        }
+        var command = (StartNoteCommand)model.Trace.Events.Single().Note.Commands.Single();
+        Assert.That(command.PitchMultiplier, Is.EqualTo(0.396240625180289));
+    }
+
+    [TestCase(0.0000396240625180289)]
+    [TestCase(0.00396240625180289)]
+    [TestCase(123456.789)]
+    [TestCase(double.MaxValue)]
+    [TestCase(3 * double.Epsilon)]
+    public void MicrotonalRatioRoundingStaysWithinATenthOfACent(double multiplier)
+    {
+        string text = PatternGenerationTracePresentation.FormatPitch(multiplier);
+        Assert.That(text, Does.StartWith("~").And.EndWith(")"));
+        int start = text.IndexOf('×') + 1;
+        double displayed = double.Parse(text[start..^1], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.That(double.IsFinite(displayed) && displayed > 0, Is.True);
+        Assert.That(Math.Abs(Math.Log2(displayed) - Math.Log2(multiplier)) * 1200,
+            Is.LessThanOrEqualTo(0.1));
+    }
+
     [Test]
     public void ThreeOrdersRetainSameEventsStableTiesAndChannelHeaders()
     {
