@@ -211,8 +211,10 @@ internal sealed class PatternGenerationTraceView : UserControl
             }
             _events.ItemsSource = _model.Rows;
             _order.IsEnabled = true;
-            _status.Text = _model.StatusText + $" {_model.Trace.Events.Count} events."
-                + (string.IsNullOrWhiteSpace(_model.Trace.Detail) ? "" : " " + _model.Trace.Detail);
+            _status.Text = _model.Trace.Status == PatternGenerationTraceStatus.Completed
+                ? _model.EventCountText
+                : _model.StatusText + " " + _model.EventCountText
+                    + (string.IsNullOrWhiteSpace(_model.Trace.Detail) ? "" : " — " + _model.Trace.Detail);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
