@@ -165,6 +165,20 @@ a line, and its horizontal splitter supports pointer resizing. The
 default viewport is 2.25 themed font lines until manually resized;
 manual size survives font changes and is clamped to keep the grid usable.
 
+### Contextual Apply actions
+
+An editor's Apply button is the Enter default only while a field in
+its own group has keyboard focus. This includes Filter stage name,
+type and current dynamic parameters; Filter override toggles and
+enabled values; and each Data Sequence entry's replacement and start
+row fields. Rebuilding a Filter stage replaces the registered field
+set, rather than retaining handlers for removed controls. Applying
+from a field preserves the corresponding field focus after normalization
+or reconstruction. Enter in an open dropdown selects/closes it without
+applying the group; multiline text retains newline editing. Modified
+Enter does not invoke a contextual Apply, leaving explicit application
+shortcuts available. Ordinary modal accept/cancel roles remain unchanged.
+
 ## New-object and import destination
 
 All six panes use the same creation-parent rule (issue #41): if the

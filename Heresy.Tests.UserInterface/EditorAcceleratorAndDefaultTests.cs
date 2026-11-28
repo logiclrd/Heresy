@@ -1,4 +1,9 @@
+using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+
+using Avalonia.Headless;
+using Avalonia.Threading;
 using System.Linq;
 using System.Reflection;
 
@@ -9,6 +14,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Filters;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Views;
@@ -157,4 +163,163 @@ public sealed class EditorAcceleratorAndDefaultTests
         }
         finally { window.Close(); }
     }
+    [AvaloniaTest]
+    public async Task FilterStageApplyFollowsRebuiltFieldsAndNativePopupOwnership()
+    {
+        DocumentWorkspace work = new();
+        var filter = FilterDocumentEditor.CreateFilter(work, "Dynamic defaults");
+        var editor = new FilterEditorControl(work, filter, () => { }, _ => { });
+        var window = new Window { Content = editor, Width = 1100, Height = 900 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var fields = Field<Dictionary<string, Control>>(editor, "_editors");
+            var name = Field<TextBox>(editor, "_name");
+            var kind = Field<ComboBox>(editor, "_kind");
+            var apply = editor.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "Apply stage"));
+            var old = (TextBox)fields["CutoffHz"];
+            Assert.That(name.Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.True);
+            name.Text = "Renamed stage";
+            uint revision = work.Document.AudioRevision;
+            Press(name, Key.Enter, KeyModifiers.Control);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(apply.IsDefault, Is.True);
+            Assert.That(Press(name, Key.Enter).Handled, Is.True);
+            Assert.That(filter.GetStage(1).Name, Is.EqualTo("Renamed stage"));
+
+            Assert.That(kind.Focus(), Is.True);
+            kind.SelectedItem = kind.Items.OfType<ComboBoxItem>()
+                .Single(item => item.Tag is FilterKind k && k == FilterKind.FirBandPass);
+            window.UpdateLayout();
+            var phase = (ComboBox)fields["PhaseResponse"];
+            Assert.That(phase.Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.True);
+            revision = work.Document.AudioRevision;
+            phase.IsDropDownOpen = true;
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(apply.IsDefault, Is.False);
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(phase.IsDropDownOpen, Is.False);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision),
+                "Enter in an open popup chooses an item, not Apply stage");
+            var taps = (TextBox)fields["TapCount"];
+            taps.Text = "255";
+            Assert.That(taps.Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.True);
+            Assert.That(Press(taps, Key.Enter).Handled, Is.True);
+            Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.FirBandPass));
+            Assert.That(filter.GetStage(1).DefaultParameters["TapCount"].NumericValue, Is.EqualTo(255));
+            window.UpdateLayout();
+            Assert.That(fields["TapCount"].IsKeyboardFocusWithin, Is.True);
+            Assert.That(apply.IsDefault, Is.True);
+            Assert.That(Field<ListBox>(editor, "_stages").Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.False);
+            Assert.That(Press(old, Key.Enter).Handled, Is.False, "removed controls no longer own Apply");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void FilterOverrideEnterAppliesOnlyCurrentStageAndRetainsInputFocus()
+    {
+        FilterDefinition definition = new((ObjectId)48U, "Two stages", new[] {
+            new FilterStageDefinition(1, "low", FilterKind.OnePole),
+            new FilterStageDefinition(2, "peak", FilterKind.BiquadPeaking),
+        });
+        FilterInstance current = new(definition);
+        int publishes = 0;
+        var editor = new FilterInstanceEditorControl(
+            new FilterInstanceEditSession(() => current, next =>
+            {
+                current = next;
+                publishes++;
+            }), _ => { }, synthBatchMode: true, initialBatchChanges: true);
+        var window = new Window { Content = editor, Width = 900, Height = 950 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
+            var values = Field<Dictionary<string, Control>>(editor, "_editors");
+            var apply = Field<Button>(editor, "_apply");
+            var stages = Field<ListBox>(editor, "_stages");
+            var toggle = toggles["CutoffHz"];
+            var cutoff = (TextBox)values["CutoffHz"];
+            Assert.That(toggle.Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.True);
+            toggle.IsChecked = true;
+            Assert.That(Press(toggle, Key.Enter).Handled, Is.True);
+            Assert.That(publishes, Is.EqualTo(1));
+            Assert.That(toggle.IsChecked, Is.True, "Enter applies instead of toggling the checkbox");
+            Assert.That(cutoff.Focus(), Is.True);
+            cutoff.Text = "2400";
+            Assert.That(Press(cutoff, Key.Enter).Handled, Is.True);
+            Assert.That(publishes, Is.EqualTo(2));
+            Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(2400));
+            Assert.That(cutoff.IsFocused, Is.True);
+            Assert.That(stages.Focus(), Is.True);
+            Assert.That(apply.IsDefault, Is.False);
+            stages.SelectedIndex = 1;
+            window.UpdateLayout();
+            var gainToggle = toggles["GainDb"];
+            gainToggle.IsChecked = true;
+            var gain = (TextBox)values["GainDb"];
+            Assert.That(gain.Focus(), Is.True);
+            gain.Text = "3";
+            Assert.That(Press(gain, Key.Enter).Handled, Is.True);
+            Assert.That(publishes, Is.EqualTo(3));
+            Assert.That(current.GetStageParameters(2).GetParameter("GainDb").NumericValue, Is.EqualTo(3));
+            Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(2400));
+            Assert.That(Press(cutoff, Key.Enter).Handled, Is.False);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void SequenceEntryDefaultsAreRowScopedAndRestoreTheEditedField()
+    {
+        DocumentWorkspace work = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern");
+        var sequence = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
+        SequenceDocumentEditor.InsertEntry(work, sequence, 0, pattern.Id, 0);
+        SequenceDocumentEditor.InsertEntry(work, sequence, 1, pattern.Id, 1);
+        var editor = new SequenceEditorControl(work, sequence, () => { }, _ => { }, (_, _) => { });
+        var window = new Window { Content = editor, Width = 1300, Height = 800 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
+            Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "Apply"));
+            Assert.That(Start(1).Focus(), Is.True);
+            Assert.That(Apply(0).IsDefault, Is.False);
+            Assert.That(Apply(1).IsDefault, Is.True);
+            Start(1).Text = "7";
+            uint revision = work.Document.AudioRevision;
+            Assert.That(Press(Start(1), Key.Enter).Handled, Is.True);
+            Assert.That(sequence.Entries[0].StartRow, Is.Zero);
+            Assert.That(sequence.Entries[1].StartRow, Is.EqualTo(7));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            window.UpdateLayout();
+            Assert.That(Start(1).IsFocused, Is.True);
+            Assert.That(Apply(1).IsDefault, Is.True);
+            Assert.That(Start(0).Focus(), Is.True);
+            Assert.That(Apply(0).IsDefault, Is.True);
+            Assert.That(Apply(1).IsDefault, Is.False);
+            Assert.That(Field<TextBox>(editor, "_addStartRow").Focus(), Is.True);
+            Assert.That(Apply(0).IsDefault, Is.False);
+            Assert.That(Apply(1).IsDefault, Is.False);
+        }
+        finally { window.Close(); }
+    }
+
 }
