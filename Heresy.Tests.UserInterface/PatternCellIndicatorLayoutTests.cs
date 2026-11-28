@@ -61,9 +61,12 @@ public sealed class PatternCellIndicatorLayoutTests
     {
         double sourceWidthForHitTest =
             CellWidth - 34 - 54 - SourceLeft(editor, row);
+        Border octave = Fields<Border>(editor, "_octaveFields")[(row, 0)];
+        Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
         return PatternCellFieldGeometry.HitTest(
             x, CellWidth, sourceWidthForHitTest, 34, 54, 0, true,
-            octaveLeft: 44, octaveWidth: 22);
+            octaveLeft: octave.Bounds.Left + cell.BorderThickness.Left,
+            octaveWidth: octave.Bounds.Width);
     }
 
     [AvaloniaTest]
@@ -289,4 +292,67 @@ public sealed class PatternCellIndicatorLayoutTests
                 Does.Contain("12345678901234567890123456789"));
         });
     }
+    [AvaloniaTest]
+    public void PitchedGlyphsMeetAtIndependentStopsAndLifecycleLabelsRetainWidth()
+    {
+        DocumentWorkspace workspace = new();
+        DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
+            workspace, "Pitch spacing", rowCount: 2, channelCount: 1);
+        PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
+        TextBlock note = Fields<TextBlock>(editor, "_noteTexts")[(0, 0)];
+        TextBlock octave = Fields<TextBlock>(editor, "_octaveTexts")[(0, 0)];
+        TextBlock suffix = Fields<TextBlock>(editor, "_noteSuffixTexts")[(0, 0)];
+        Border nameField = Fields<Border>(editor, "_noteFields")[(0, 0)];
+        Border octaveField = Fields<Border>(editor, "_octaveFields")[(0, 0)];
+        Border cell = Fields<Border>(editor, "_cellBorders")[(0, 0)];
+        MethodInfo setParts = typeof(PatternEditorControl).GetMethod(
+            "SetNoteParts", BindingFlags.NonPublic | BindingFlags.Static)!;
+        void Set(string text, string prefix = "")
+        {
+            setParts.Invoke(null, [note, octave, suffix, text, prefix]);
+            ArrangeCell(editor, 0);
+        }
+
+        Set("CUT");
+        double baselineSource = SourceLeft(editor, 0);
+        double lifecycleWidth = nameField.Bounds.Width;
+        Assert.That(note.Text, Is.EqualTo("CUT"));
+        Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+        foreach (var (pitch, name, number) in new[]
+        {
+            ("G-3", "G-", "3"), ("F#10", "F#", "10"), ("C--1", "C-", "-1"),
+        })
+        {
+            Set(pitch);
+            Assert.That(note.Text, Is.EqualTo(name));
+            Assert.That(octave.Text, Is.EqualTo(number));
+            Assert.That(nameField.Bounds.Width, Is.LessThan(lifecycleWidth));
+            Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
+            double nameRight = nameField.Bounds.Left + note.Bounds.Right;
+            double octaveLeft = octaveField.Bounds.Left + octave.Bounds.Left;
+            Assert.That(octaveLeft - nameRight, Is.InRange(0.0, 4.0),
+                "only the independent cursor-border clearance may separate the glyphs");
+            Assert.That(octave.Bounds.Width, Is.GreaterThanOrEqualTo(octave.TextLayout.Width - 0.1));
+            double inset = cell.BorderThickness.Left;
+            Assert.That(FieldAt(editor, 0, nameField.Bounds.Left + note.Bounds.Center.X + inset),
+                Is.EqualTo(PatternCellField.Note));
+            Assert.That(FieldAt(editor, 0, octaveField.Bounds.Left + octave.Bounds.Center.X + inset),
+                Is.EqualTo(PatternCellField.Octave));
+        }
+
+        Set("G#12 s×0.75 [mix]", "↳ ⏱ ");
+        Assert.That(note.Text, Is.EqualTo("G#"));
+        Assert.That(octave.Text, Is.EqualTo("12"));
+        Assert.That(suffix.Text, Is.EqualTo("↳⏱ [mix] s×0.75"));
+        Assert.That(IndicatorArea(editor, 0).Bounds.Right,
+            Is.LessThanOrEqualTo(Fields<Border>(editor, "_sourceFields")[(0, 0)].Bounds.Left + 0.01));
+        Set("OFF", "⚠ ");
+        Assert.That(note.Text, Is.EqualTo("OFF"));
+        Assert.That(octave.Text, Is.Empty);
+        Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
+        Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+        Set("CUT");
+        Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
+    }
+
 }

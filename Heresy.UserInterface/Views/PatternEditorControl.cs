@@ -43,6 +43,8 @@ public sealed class PatternEditorControl : UserControl
 	private const double EffectWidth = 54;
 	private const double NoteNameWidth = 44;
 	private const double NoteOctaveWidth = 22;
+	private const double PitchedNoteNameWidth = 26;
+	private const double PitchedNoteOctaveWidth = NoteNameWidth + NoteOctaveWidth - PitchedNoteNameWidth;
 
 	private readonly Window _owner;
 	private readonly DocumentWorkspace _workspace;
@@ -1279,12 +1281,12 @@ public sealed class PatternEditorControl : UserControl
 			Background = GetSourceTintBrush(displayRow, channel),
 			ClipToBounds = true,
 		};
-		// Fixed Note/Octave stops followed by an Auto-sized optional
+		// Fixed combined Note/Octave area followed by an Auto-sized optional
 		// indicator and a star-sized Source; Volume/Effect stay at right.
 		content.ColumnDefinitions.Add(
-			new ColumnDefinition(new GridLength(NoteNameWidth)));
+			new ColumnDefinition(new GridLength(noteField.Width)));
 		content.ColumnDefinitions.Add(
-			new ColumnDefinition(new GridLength(NoteOctaveWidth)));
+			new ColumnDefinition(new GridLength(octaveField.Width)));
 		content.ColumnDefinitions.Add(
 			new ColumnDefinition(GridLength.Auto));
 		content.ColumnDefinitions.Add(
@@ -1384,6 +1386,16 @@ public sealed class PatternEditorControl : UserControl
 			_sourceFields.TryGetValue((row, channel), out Border? arrangedSource)
 				? arrangedSource.Bounds.Left + cell.BorderThickness.Left
 				: NoteNameWidth + NoteOctaveWidth;
+		// The pitched name uses a narrower stop than CUT/OFF, but the
+		// combined width is invariant. Use the actual octave rectangle,
+		// including the cell border, so clicks on either glyph agree
+		// with the independently highlighted keyboard fields.
+		_octaveFields.TryGetValue((row, channel), out Border? arrangedOctave);
+		double octaveLeft = arrangedOctave is { Bounds.Width: > 0 }
+			? arrangedOctave.Bounds.Left + cell.BorderThickness.Left
+			: NoteNameWidth;
+		double octaveWidth = arrangedOctave is { Bounds.Width: > 0 }
+			? arrangedOctave.Bounds.Width : NoteOctaveWidth;
 		PatternCellField field =
 			PatternCellFieldGeometry.HitTest(
 				point.X,
@@ -1393,8 +1405,8 @@ public sealed class PatternEditorControl : UserControl
 				EffectWidth,
 				effectCount,
 				singleTrackerStyle,
-				octaveLeft: NoteNameWidth,
-				octaveWidth: NoteOctaveWidth);
+				octaveLeft: octaveLeft,
+				octaveWidth: octaveWidth);
 
 		if (_expandedCell == (row, channel))
 			CollapseVisualEffects(collapseCursor: true);
@@ -4159,7 +4171,7 @@ public sealed class PatternEditorControl : UserControl
 		SetNoteParts(note, octave, suffix, noteText, prefix);
 	}
 
-	/// <summary>Keep Note/Octave keyboard stops fixed and place indicators,
+	/// <summary>Keep the combined Note/Octave width fixed and place indicators,
 	/// Mixdown and musical suffixes directly after the pitch or CUT/OFF.
 	/// The Auto-sized indicator yields all unused space to Source. Long
 	/// combinations can ellipsize, with complete text in the tooltip.</summary>
@@ -4181,12 +4193,14 @@ public sealed class PatternEditorControl : UserControl
 		ToolTip.SetTip(suffix, string.IsNullOrEmpty(indicators)
 			? fullText : indicators + " " + fullText);
 		string mixdown = isMixdown ? mixdownSuffix : string.Empty;
-		if (noteText.Length >= 3
+		int octaveStart = noteText.Length > 2 && noteText[2] == '-' ? 3 : 2;
+		bool pitched = noteText.Length > octaveStart
 			&& noteText[0] is >= 'A' and <= 'G'
 			&& noteText[1] is '-' or '#'
-			&& char.IsDigit(noteText[2]))
+			&& char.IsDigit(noteText[octaveStart]);
+		if (pitched)
 		{
-			int end = 2;
+			int end = octaveStart;
 			while (end < noteText.Length && char.IsDigit(noteText[end]))
 				end++;
 			note.Text = noteText[..2];
@@ -4198,6 +4212,28 @@ public sealed class PatternEditorControl : UserControl
 			note.Text = noteText;
 			octave.Text = string.Empty;
 			suffix.Text = indicators + mixdown;
+		}
+		// Align the pitch glyphs at the common field boundary rather
+		// than leaving a full CUT-sized space between them. Keep the
+		// border clearance for the independent Note/Octave cursors.
+		note.HorizontalAlignment = pitched ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+		note.Margin = pitched ? new Thickness(0) : new Thickness(2, 0);
+		octave.HorizontalAlignment = pitched ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+		if (note.Parent is Border noteField && octave.Parent is Border octaveField)
+		{
+			double nameWidth = pitched ? PitchedNoteNameWidth : NoteNameWidth;
+			double octaveWidth = pitched ? PitchedNoteOctaveWidth : NoteOctaveWidth;
+			if (noteField.Width != nameWidth || octaveField.Width != octaveWidth)
+			{
+				noteField.Width = nameWidth;
+				octaveField.Width = octaveWidth;
+				if (noteField.Parent is Grid grid)
+				{
+					grid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
+					grid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
+					grid.InvalidateMeasure();
+				}
+			}
 		}
 		// Collapsing the wrapper is essential: its 3-DIP padding must
 		// disappear when there is no text to show.
