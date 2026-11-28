@@ -6,7 +6,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 
 namespace Heresy.UserInterface.Keyboard;
 
@@ -35,7 +34,6 @@ internal sealed class FocusScopedDefaultButton
 
     private readonly Button _button;
     private Control[] _fields = [];
-    private bool _suppressDefault;
 
     private FocusScopedDefaultButton(Button button)
     {
@@ -79,8 +77,7 @@ internal sealed class FocusScopedDefaultButton
             && field is not TextBox { AcceptsReturn: true };
 
     private void Refresh()
-        => _button.IsDefault = !_suppressDefault
-            && TopLevel.GetTopLevel(_button) is not null
+        => _button.IsDefault = TopLevel.GetTopLevel(_button) is not null
             && _button.IsEffectivelyVisible && _button.IsEffectivelyEnabled
             && !_fields.OfType<ComboBox>().Any(box => box.IsDropDownOpen)
             && _fields.Any(Eligible);
@@ -110,16 +107,11 @@ internal sealed class FocusScopedDefaultButton
             return;
         if (e.KeyModifiers != KeyModifiers.None)
         {
-            // Avalonia's root default-button handler also accepts modified
-            // Enter. Temporarily disarm it for this routed event without
-            // swallowing an application's explicit modified shortcut.
-            _suppressDefault = true;
-            Refresh();
-            Dispatcher.UIThread.Post(() =>
-            {
-                _suppressDefault = false;
-                Refresh();
-            }, DispatcherPriority.Input);
+            // The route already captured the root's default handler;
+            // disarming IsDefault mid-route cannot remove that invocation.
+            // Consume modified Enter here (window preview shortcuts have
+            // already had their opportunity to handle it).
+            e.Handled = true;
             return;
         }
         e.Handled = true;
