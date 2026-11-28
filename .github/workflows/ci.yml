@@ -37,6 +37,10 @@ jobs:
     - name: Verify C5(f) SDL qualification CSV analyzer
       run: python3 -m unittest discover -s build -p 'test_c5f_*.py' -v
 
+    - name: Compare production Script Pattern IL against pre-trace baseline
+      shell: bash
+      run: bash build/compare-generation-trace-il.sh
+
     - name: Execute test suite
       run: dotnet test -p:Configuration=Release --logger "console;verbosity=normal"
 
