@@ -931,9 +931,19 @@ release and cancel if pointer capture is lost. When one of two distinct
 sustain endpoints is selected, **Match** appears below the graph and
 copies the opposite endpoint's value only when they differ.
 
-Tab/Shift-Tab while the graph is focused cycles nodes; arrow keys
-nudge time (10 ms) and value (1% of Vmax-Vmin), without clamping
-values. Ctrl-Tab/Ctrl-Shift-Tab navigates to controls outside the graph.
+The graph is one focusable tab stop. It selects node zero on first
+keyboard entry; subsequent entry retains its selected node. Arrow keys
+select a spatial neighbor (nearest in the requested 90-degree sector,
+falling back to the forward half-plane for cardinal directions;
+diagonals require both axes). At an edge selection stays put.
+Alt+arrows nudge by one graph DIP and Shift+arrows by 25 graph DIPs
+on the current transform; physical keypad 7/9/1/3 are diagonal equivalents
+with either Num Lock state. Dedicated Home/End/Page keys are not aliases.
+Horizontal nudges preserve node zero, strict neighboring time bounds,
+and the sticky domain; vertical nudges preserve the existing unrestricted
+finite-value policy. Tab/Shift+Tab leave the graph normally.
+The compact open brackets remain visible for text-driven selection,
+with a contrasting theme-aware stroke. Selection alone creates no revision.
 
 The node-list editor accepts one `timeSeconds, value` pair per line, using
 invariant-culture decimals. Node 0 must begin at zero and all later times
@@ -1266,6 +1276,14 @@ invalid text does not change the accepted envelope or graph. Double-click
 a nonblank node line to validate and commit the text, then transfer focus
 to that graph node. Invalid text prevents this transfer. Blank lines
 do not identify nodes, and the index is captured before formatting.
+Text caret movement selects the corresponding graph node without taking
+focus from the text. Graph selection highlights the corresponding full
+line (excluding its newline), using inactive gray selection when text
+is unfocused and the normal themed selection brush when focused.
+A draft maps to the accepted graph only if its complete parsed ordered
+time identities still match; otherwise the graph selection is cleared
+while typing, and new identities are resolved on successful commit.
+An invalid local draft prevents graph edits from silently overwriting it.
 
 The Sustain indices and Loop mode retain their four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally

@@ -113,7 +113,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 
 	private void MatchSelected()
 	{
-		if (!_match.IsEnabled || !_match.IsVisible || PrepareEdit?.Invoke() == false)
+		if (PrepareEdit?.Invoke() == false || !_match.IsEnabled || !_match.IsVisible)
 			return;
 		int selected = SelectedNodeIndex;
 		int opposite = selected == _envelope.SustainStartIndex
@@ -153,11 +153,14 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	{
 		try
 		{
+			int previous = SelectedNodeIndex;
 			EnvelopeDocumentEditor.UpdateNodeEnvelope(
 				_workspace, _envelope, edited.Nodes,
 				edited.SustainStartIndex, edited.SustainEndIndex,
 				_envelope.SustainLoopMode);
-			_surface.Select(edited.SelectedNodeIndex);
+			_surface.Select(edited.SelectedNodeIndex < 0 && _surface.IsFocused
+				? Math.Clamp(previous, 0, _envelope.Nodes.Count - 1)
+				: edited.SelectedNodeIndex);
 			RefreshFromEnvelope();
 			EnvelopeChanged?.Invoke(this, EventArgs.Empty);
 		}

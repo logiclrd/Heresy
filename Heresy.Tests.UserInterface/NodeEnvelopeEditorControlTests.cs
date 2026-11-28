@@ -441,6 +441,56 @@ public sealed class NodeEnvelopeEditorControlTests
 	}
 
 	[AvaloniaTest]
+	public void TextCaretAndGraphSelectionSynchronizeWithoutCommittingSelection()
+	{
+		DocumentWorkspace workspace = new();
+		NodeEnvelopeDefinition envelope =
+			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Synchronization");
+		NodeEnvelopeEditorControl editor = new(workspace, envelope, _ => { });
+		Window host = new() { Width = 900, Height = 900, Content = editor };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
+			var surface = (Control)typeof(NodeEnvelopeGraphControl)
+				.GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!
+				.GetValue(graph)!;
+			var nodes = Field<TextBox>(editor, "_nodesInput");
+			uint revision = workspace.Document.AudioRevision;
+			Assert.That(nodes.Focus(), Is.True);
+			string accepted = nodes.Text!;
+			int start = accepted.IndexOf('\n') + 1;
+			int end = accepted.IndexOf('\n', start);
+			nodes.CaretIndex = start + 1;
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
+			Assert.That(surface.Focus(), Is.True);
+			Assert.That(nodes.SelectionStart, Is.EqualTo(start));
+			Assert.That(nodes.SelectionEnd, Is.EqualTo(end));
+			Assert.That(nodes.IsInactiveSelectionHighlightEnabled, Is.True);
+			Assert.That(nodes.SelectionBrush, Is.EqualTo(Avalonia.Media.Brushes.Gray));
+			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.Right, PhysicalKey = PhysicalKey.ArrowRight });
+			Assert.That(graph.SelectedNodeIndex, Is.GreaterThan(1));
+			Assert.That(nodes.SelectionStart, Is.GreaterThan(start));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(nodes.Focus(), Is.True);
+			Assert.That(nodes.SelectionBrush, Is.Not.EqualTo(Avalonia.Media.Brushes.Gray));
+			nodes.Text = "invalid";
+			nodes.CaretIndex = 3;
+			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(-1));
+			Assert.That(surface.Focus(), Is.True);
+			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
+			Assert.That(nodes.Text, Is.EqualTo("invalid"));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(nodes.Focus(), Is.True);
+			nodes.Text = accepted;
+		}
+		finally { host.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void StandaloneEditorBackButtonReturnsToDocumentNavigation()
 	{
 		DocumentWorkspace workspace = new();

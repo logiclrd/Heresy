@@ -455,27 +455,43 @@ public sealed class NodeEnvelopeGraphGeometryTests
 	}
 
 	[Test]
-	public void KeyboardNudgesDoNotCrossNeighboursOrClampValues()
+	public void KeyboardPixelNudgesRespectScaleAndDoNotCrossNeighboursOrClampValues()
 	{
 		EnvelopeNode[] nodes = Nodes();
-		EnvelopeNode left = NodeEnvelopeGraphGeometry.Nudge(
-			nodes, 1, -1, 0, -10, 10);
-		Assert.That(left.Time, Is.EqualTo(TimeSpan.FromMilliseconds(990)));
-		EnvelopeNode up = NodeEnvelopeGraphGeometry.Nudge(
-			nodes, 1, 0, +1, -10, 10);
-		Assert.That(up.Value, Is.EqualTo(1.2).Within(1e-12));
-		EnvelopeNode zero = NodeEnvelopeGraphGeometry.Nudge(
-			nodes, 0, +1, -1, -10, 10);
+		var g = new NodeEnvelopeGraphGeometry(nodes, 440, 250, -10, 10);
+		EnvelopeNode left = g.NudgePixels(1, -1, 0, 1);
+		Assert.That(g.X(left.Time.Ticks), Is.EqualTo(g.Point(1).X - 1).Within(0.001));
+		Assert.That(left.Value, Is.EqualTo(nodes[1].Value));
+		EnvelopeNode diagonal = g.NudgePixels(1, 1, -1, 25);
+		Assert.That(g.X(diagonal.Time.Ticks), Is.EqualTo(g.Point(1).X + 25).Within(0.001));
+		Assert.That(g.Y(diagonal.Value), Is.EqualTo(g.Point(1).Y - 25).Within(1e-10));
+		EnvelopeNode zero = g.NudgePixels(0, 1, 1, 25);
 		Assert.That(zero.Time, Is.EqualTo(TimeSpan.Zero));
-		Assert.That(zero.Value, Is.EqualTo(-0.2).Within(1e-12));
-		EnvelopeNode[] tight =
-		[
+		Assert.That(zero.Value, Is.LessThan(0));
+		var tight = new NodeEnvelopeGraphGeometry(new EnvelopeNode[]
+		{
 			new(TimeSpan.Zero, 0),
 			new(TimeSpan.FromTicks(2), 5),
 			new(TimeSpan.FromTicks(3), 0),
-		];
-		Assert.That(NodeEnvelopeGraphGeometry.Nudge(
-			tight, 1, +1, 0, 0, 1).Time.Ticks, Is.EqualTo(2));
+		}, 440, 250);
+		Assert.That(tight.NudgePixels(1, 1, 0, 25).Time.Ticks, Is.EqualTo(2));
+		Assert.That(tight.NudgePixels(1, 0, -1, 25).Value, Is.GreaterThan(5));
+		var wide = new NodeEnvelopeGraphGeometry(nodes, 840, 250, -10, 10);
+		Assert.That(wide.NudgePixels(1, 1, 0, 1).Time - nodes[1].Time,
+			Is.LessThan(g.NudgePixels(1, 1, 0, 1).Time - nodes[1].Time));
+	}
+
+	[Test]
+	public void DirectionalSelectionUsesScreenGeometryAndStopsAtEdges()
+	{
+		var g = Layout();
+		Assert.That(g.DirectionalNeighbor(1, 1, 0), Is.EqualTo(2));
+		Assert.That(g.DirectionalNeighbor(2, -1, -1), Is.EqualTo(1));
+		Assert.That(g.DirectionalNeighbor(1, 1, 1), Is.EqualTo(2));
+		Assert.That(g.DirectionalNeighbor(1, -1, 1), Is.EqualTo(0));
+		Assert.That(g.DirectionalNeighbor(0, -1, 0), Is.EqualTo(-1));
+		Assert.That(g.DirectionalNeighbor(1, 0, -1), Is.EqualTo(-1));
+		Assert.That(g.DirectionalNeighbor(3, 1, 0), Is.EqualTo(-1));
 	}
 
 	[Test]
