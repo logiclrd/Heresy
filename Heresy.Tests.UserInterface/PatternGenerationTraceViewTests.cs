@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
 using AvaloniaEdit;
 
@@ -108,6 +109,10 @@ public sealed class PatternGenerationTraceViewTests
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Trace");
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
         Window window = new() { Content = editor, Width = 1200, Height = 900 };
+        // The shared headless host has FluentTheme, but not the
+        // AvaloniaEdit template that attaches the inner TextArea.
+        Uri theme = new("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml");
+        window.Styles.Add(new StyleInclude(theme) { Source = theme });
         window.Show();
         try
         {
@@ -120,9 +125,7 @@ public sealed class PatternGenerationTraceViewTests
                 var selector = Field<ComboBox>(view, "_order");
                 window.UpdateLayout();
                 selector.Focus();
-                // The read-only TextArea need not accept programmatic focus.
-                // Begin outside the editable area, then verify the actual
-                // editable keyboard target after return.
+                Assert.That(selector.IsKeyboardFocusWithin, Is.True);
                 Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.False);
                 int offset = source.Text.IndexOf(clicked, StringComparison.Ordinal);
                 Invoke(editor, "NavigateFromGenerationTrace", offset + 1);
