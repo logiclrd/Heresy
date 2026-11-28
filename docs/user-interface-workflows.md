@@ -76,6 +76,21 @@ load directly. Saving writes six sections, and migration itself does not
 increment audio or document revisions. See
 [document panes](document-panes.md).
 
+## Object-tree keyboard interaction
+
+In any of the six document trees, unmodified **F2** opens the same
+Rename dialog as the row's context menu. On acceptance, keep the exact
+selected occurrence and return keyboard focus to its rebuilt row (or
+the originating tree if the row cannot be focused). Cancel also returns
+focus without modifying the document. Renaming does not change audio
+revision.
+
+Unmodified **Enter** on the tree or a row activates the selected live
+object through the same default editor dispatcher used by double-click
+and the default context-menu action. Folders and missing references have
+no default editor; modified or already-handled keys, dialogs and other
+editing controls retain their own key handling.
+
 ## New-object and import destination
 
 All six panes use the same creation-parent rule (issue #41): if the

@@ -394,7 +394,7 @@ public sealed class MainWindow : Window
 		int columnSpan)
 	{
 		TreeView tree = new() { Background = Brushes.Transparent };
-		tree.KeyDown += (_, e) =>
+		tree.KeyDown += async (_, e) =>
 		{
 			if (_dragInProgress && e.Key == Key.Escape)
 			{
@@ -404,6 +404,7 @@ public sealed class MainWindow : Window
 			else
 			{
 				OnTreeRenameKeyDown(tree, e);
+				await OnTreeActivationKeyDownAsync(section, tree, e);
 			}
 		};
 		_trees.Add(section, tree);
@@ -1914,7 +1915,8 @@ public sealed class MainWindow : Window
 		if (_renamePromptInProgress)
 			return;
 		SongTreeItemViewModel? selected = _selectedItem;
-		if (selected is null || !CanRenameTreeItem(selected))
+		TreeView? origin = _selectedTree;
+		if (selected is null || origin is null || !CanRenameTreeItem(selected))
 			return;
 		_renamePromptInProgress = true;
 		try
@@ -1924,7 +1926,42 @@ public sealed class MainWindow : Window
 		finally
 		{
 			_renamePromptInProgress = false;
+			RestoreTreeRenameFocus(origin, selected.Node);
 		}
+	}
+
+	// RefreshDocumentView replaces every row control. Find the new selected
+	// container by occurrence identity instead of focusing the detached row
+	// or looking up a possibly duplicated name/ObjectId. The same path handles
+	// Cancel, for which the original container remains selected.
+	private void RestoreTreeRenameFocus(TreeView origin, SongTreeNode node)
+	{
+		bool StillSelected()
+			=> !_renamePromptInProgress
+				&& ReferenceEquals(_mainContent.Content, _documentView)
+				&& ReferenceEquals(_selectedTree, origin)
+				&& ReferenceEquals(_selectedItem?.Node, node)
+				&& ReferenceEquals(TopLevel.GetTopLevel(origin), this);
+
+		bool TryFocus()
+		{
+			if (!StillSelected()) return true;
+			if (origin.SelectedItem is TreeViewItem row
+				&& row.Tag is SongTreeItemViewModel item
+				&& ReferenceEquals(item.Node, node)
+				&& ReferenceEquals(TopLevel.GetTopLevel(row), this)
+				&& row.Focus())
+				return true;
+			return false;
+		}
+
+		UpdateLayout();
+		if (TryFocus()) return;
+		Dispatcher.UIThread.Post(() =>
+		{
+			if (!TryFocus() && StillSelected())
+				origin.Focus();
+		}, DispatcherPriority.Loaded);
 	}
 
 	private async Task RenameSelectedCoreAsync(SongTreeItemViewModel selected)
@@ -1992,6 +2029,31 @@ public sealed class MainWindow : Window
 
 		e.Handled = true;
 		_ = RenameSelectedAsync();
+	}
+
+	// Restrict Enter to the document tree itself or its row containers.
+	// In particular, do not claim Enter from a text editor, button, dialog,
+	// context menu, or a modified/previously handled keyboard gesture.
+	private async Task OnTreeActivationKeyDownAsync(
+		SongTreeSection section, TreeView tree, KeyEventArgs e)
+	{
+		if (e.Handled || e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None
+			|| _renamePromptInProgress || _dragInProgress
+			|| !ReferenceEquals(_mainContent.Content, _documentView)
+			|| !(ReferenceEquals(e.Source, tree) || e.Source is TreeViewItem)
+			|| tree.SelectedItem is not TreeViewItem row
+			|| row.Tag is not SongTreeItemViewModel item
+			|| !ReferenceEquals(_selectedTree, tree)
+			|| !ReferenceEquals(_selectedItem, item))
+			return;
+
+		SongTreeActivationKind activation = SongTreeDefaultActivation.Resolve(section, item);
+		if (activation == SongTreeActivationKind.None)
+			return;
+
+		e.Handled = true;
+		ClearDragCandidate(item);
+		await ActivateTreeItemAsync(activation, item);
 	}
 
 	private static bool CanRenameTreeItem(SongTreeItemViewModel item)
