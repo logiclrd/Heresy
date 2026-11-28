@@ -56,6 +56,7 @@ public sealed class PatternGenerationTracePresentation
     private readonly Dictionary<PatternTraceOrder, IReadOnlyList<PatternTraceRow>> _projections = [];
     private readonly HashSet<long> _selection = [];
     private readonly int[] _lineStarts;
+    private readonly SequenceCallsite[] _eventNavigationSpans;
     private readonly SequenceCallsite[] _navigationSpans;
 
     public PatternGenerationTracePresentation(PatternGenerationTraceResult trace)
@@ -79,7 +80,10 @@ public sealed class PatternGenerationTracePresentation
         }
         _lineStarts = starts.ToArray();
         BuildLabels();
-        // Navigation is syntax-based, independently of event highlighting.
+        // A captured event's mapped operation takes precedence over nested
+        // utility calls. Everywhere else use ordinary authored syntax.
+        _eventNavigationSpans = trace.Events.SelectMany(EventSpans)
+            .Distinct().OrderBy(s => s.Length).ThenByDescending(s => s.Start).ToArray();
         _navigationSpans = NavigationSpans(trace.Source);
     }
 
@@ -134,12 +138,15 @@ public sealed class PatternGenerationTracePresentation
 
     public bool IsStale(string liveSource) => !string.Equals(_trace.Source, liveSource, StringComparison.Ordinal);
 
-    /// <summary>Canonical UTF-16 offsets, half-open call spans. Prefer the
-    /// innermost authored invocation or assignment expression; never apply a stale offset to new text.</summary>
+    /// <summary>Canonical UTF-16 offsets, half-open spans. Prefer a captured
+    /// event's mapped operation, then the innermost authored invocation or
+    /// assignment. Never apply a stale offset to new text.</summary>
     public PatternTraceNavigation? Navigate(string liveSource, int clickedOffset)
     {
         if (IsStale(liveSource)) return null;
-        return NavigateWithinSpans(_trace.Source, clickedOffset, _navigationSpans);
+        var mapped = NavigateWithinSpans(_trace.Source, clickedOffset, _eventNavigationSpans);
+        return mapped.Length > 0 ? mapped
+            : NavigateWithinSpans(_trace.Source, clickedOffset, _navigationSpans);
     }
 
     private static SequenceCallsite[] NavigationSpans(string source)
