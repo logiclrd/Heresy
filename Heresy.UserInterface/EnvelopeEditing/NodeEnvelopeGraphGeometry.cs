@@ -298,7 +298,7 @@ public sealed class NodeEnvelopeGraphGeometry
 		return new(modified.ToArray(),
 			sustainStart >= index ? sustainStart + 1 : sustainStart,
 			sustainEnd >= index ? sustainEnd + 1 : sustainEnd,
-			index);
+			index) { InsertedIndex = index };
 	}
 
 	public static NodeEnvelopeGraphEdit? Delete(
@@ -326,7 +326,7 @@ public sealed class NodeEnvelopeGraphGeometry
 		int Map(int old) => old < index ? old
 			: old > index ? old - 1 : Math.Min(index, modified.Count - 1);
 		return new(modified.ToArray(), Map(sustainStart), Map(sustainEnd),
-			-1);
+			-1) { DeletedIndex = index };
 	}
 
 	/// <summary>Choose the nearest node in the requested screen direction.
@@ -423,7 +423,11 @@ public sealed record NodeEnvelopeGraphEdit(
 	IReadOnlyList<EnvelopeNode> Nodes,
 	int SustainStartIndex,
 	int SustainEndIndex,
-	int SelectedNodeIndex);
+	int SelectedNodeIndex)
+{
+	public int? InsertedIndex { get; init; }
+	public int? DeletedIndex { get; init; }
+}
 
 
 /// <summary>Precise decimal tick/value formatting shared by Envelope axis

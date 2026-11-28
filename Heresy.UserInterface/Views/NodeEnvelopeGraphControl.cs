@@ -22,6 +22,14 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	private readonly DocumentWorkspace _workspace;
 	private readonly NodeEnvelopeDefinition _envelope;
 	private readonly NodeEnvelopeGraphSurface _surface;
+	private readonly Grid _graphButtons;
+	private readonly Button _replaceInvalid = new()
+	{
+		Content = "Replace invalid node data",
+		HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+		VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+		IsVisible = false,
+	};
 	private readonly Button _fit = new()
 	{
 		Content = "↔",
@@ -42,7 +50,18 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	public event EventHandler? SelectionChanged;
 	public int SelectedNodeIndex => _surface.SelectedNodeIndex;
 	internal Func<bool>? PrepareEdit { get => _surface.PrepareEdit; set => _surface.PrepareEdit = value; }
+	internal Func<int, bool>? CanEditNode { get => _surface.CanEditNode; set => _surface.CanEditNode = value; }
+	internal Func<NodeEnvelopeGraphEdit, bool>? CommitEdit { get; set; }
+	internal event Action? ReplaceInvalidRequested;
 	internal void SelectNode(int index) => _surface.Select(index);
+	internal void SetRecoveryState(bool desynchronized)
+	{
+		if (desynchronized) _surface.CancelDrag();
+		_surface.IsEnabled = !desynchronized;
+		_surface.Opacity = desynchronized ? 0.3 : 1;
+		_graphButtons.IsEnabled = !desynchronized;
+		_replaceInvalid.IsVisible = desynchronized;
+	}
 
 	internal void FocusNode(int index)
 	{
@@ -72,7 +91,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		_surface.DomainChanged += UpdateFit;
 		_match.Click += (_, _) => MatchSelected();
 		_fit.Click += (_, _) => _surface.FitTimeDomain();
-		Grid buttons = new()
+		Grid buttons = _graphButtons = new()
 		{
 			ColumnDefinitions = new ColumnDefinitions("*,Auto"),
 		};
@@ -80,7 +99,11 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		Grid.SetColumn(_fit, 1);
 		buttons.Children.Add(_fit);
 		StackPanel content = new() { Spacing = 5 };
-		content.Children.Add(_surface);
+		Grid overlay = new();
+		overlay.Children.Add(_surface);
+		overlay.Children.Add(_replaceInvalid);
+		_replaceInvalid.Click += (_, _) => ReplaceInvalidRequested?.Invoke();
+		content.Children.Add(overlay);
 		content.Children.Add(buttons);
 		Content = content;
 		UpdateMatch();
@@ -116,6 +139,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		if (PrepareEdit?.Invoke() == false || !_match.IsEnabled || !_match.IsVisible)
 			return;
 		int selected = SelectedNodeIndex;
+		if (CanEditNode?.Invoke(selected) == false) return;
 		int opposite = selected == _envelope.SustainStartIndex
 			? _envelope.SustainEndIndex : _envelope.SustainStartIndex;
 		EnvelopeNode[] nodes = _envelope.Nodes.ToArray();
@@ -154,10 +178,19 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		try
 		{
 			int previous = SelectedNodeIndex;
-			EnvelopeDocumentEditor.UpdateNodeEnvelope(
-				_workspace, _envelope, edited.Nodes,
-				edited.SustainStartIndex, edited.SustainEndIndex,
-				_envelope.SustainLoopMode);
+			if (CommitEdit is { } commit)
+			{
+				if (!commit(edited))
+				{
+					RefreshFromEnvelope();
+					return;
+				}
+			}
+			else
+				EnvelopeDocumentEditor.UpdateNodeEnvelope(
+					_workspace, _envelope, edited.Nodes,
+					edited.SustainStartIndex, edited.SustainEndIndex,
+					_envelope.SustainLoopMode);
 			_surface.Select(edited.SelectedNodeIndex < 0 && _surface.IsFocused
 				? Math.Clamp(previous, 0, _envelope.Nodes.Count - 1)
 				: edited.SelectedNodeIndex);
@@ -228,6 +261,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private int _previewSustainStart;
 	private int _previewSustainEnd;
 	private bool _dragMoved;
+	private bool _blockedDrag;
 	private Point _press;
 	private Point _dragPointer;
 	private bool _dragControlHeld;
@@ -236,6 +270,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private long _timeDomainTicks;
 
 	public Func<bool>? PrepareEdit { get; set; }
+	public Func<int, bool>? CanEditNode { get; set; }
 	public event Action<NodeEnvelopeGraphEdit>? CommitRequested;
 	public event Action? SelectionChanged;
 	public event Action? DomainChanged;
@@ -565,6 +600,12 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 				Select(-1);
 			if (selected >= 0)
 			{
+				if (CanEditNode?.Invoke(selected) == false)
+				{
+					Select(selected);
+					e.Handled = true;
+					return;
+				}
 				NodeEnvelopeGraphEdit? edited = NodeEnvelopeGraphGeometry.Delete(
 					_previewNodes, selected, _previewSustainStart,
 					_previewSustainEnd);
@@ -611,6 +652,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			_dragControlHeld =
 				(e.KeyModifiers & KeyModifiers.Control) != 0;
 			_dragMoved = false;
+			_blockedDrag = false;
 			_fixedLayout = graph;
 			// Keep this image unchanged until capture is released.
 			Cursor = guide < 0 ? NormalCursor
@@ -674,6 +716,12 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		if (!_dragMoved && Math.Abs(pointer.X - _press.X) < 3
 			&& Math.Abs(pointer.Y - _press.Y) < 3)
 			return;
+		if (_blockedDrag) return;
+		if (_dragNode >= 0 && CanEditNode?.Invoke(_dragNode) == false)
+		{
+			_blockedDrag = true;
+			return;
+		}
 		_dragMoved = true;
 		if (_dragNode >= 0)
 		{
@@ -807,6 +855,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			if (next >= 0) Select(next);
 			return true;
 		}
+		if (CanEditNode?.Invoke(_selected) == false) return true;
 		EnvelopeNode updated = graph.NudgePixels(_selected, dx, dy,
 			modifiers == KeyModifiers.Alt ? 1 : 25);
 		if (updated != _previewNodes[_selected])
