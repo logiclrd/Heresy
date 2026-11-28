@@ -38,6 +38,16 @@ internal sealed class NodeEnvelopeTextState
 
 	public static NodeEnvelopeTextState FromNodes(IReadOnlyList<EnvelopeNode> nodes)
 		=> new(FormatLines(nodes));
+
+	// An external accepted update wins over invalid local data, as in the
+	// existing shared-editor contract. Keep inert slots when count permits.
+	public NodeEnvelopeTextState ReplaceAccepted(IReadOnlyList<EnvelopeNode> nodes)
+	{
+		if (IsDesynchronized || nodes.Count != Count) return FromNodes(nodes);
+		Line[] formatted = FormatLines(nodes);
+		int slot = 0;
+		return new(_lines.Select(l => l.Node is null ? l : formatted[slot++]).ToArray());
+	}
 	private static Line[] FormatLines(IReadOnlyList<EnvelopeNode> nodes)
 	{
 		string[] times = nodes.Select(n => ((decimal)n.Time.Ticks / TimeSpan.TicksPerSecond)

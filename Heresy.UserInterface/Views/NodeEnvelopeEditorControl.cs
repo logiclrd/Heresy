@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 
@@ -11,11 +11,13 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.EnvelopeEditing;
 
 namespace Heresy.UserInterface.Views;
 
@@ -34,6 +36,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private bool _loadingFields;
 	private bool _publishing;
 	private bool _syncingNodeSelection;
+	private NodeEnvelopeTextState _lineState;
+	private readonly SolidColorBrush _invalidSelectionBrush = new(Colors.Red);
+	private readonly DispatcherTimer _invalidFlashTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
+	private readonly Stopwatch _invalidFlashClock = new();
+	private int _flashingNode = -1;
 	private string? _loadedNodesText;
 	private string? _loadedStartText;
 	private string? _loadedEndText;
@@ -78,8 +85,13 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			throw new InvalidOperationException(
 				"The envelope is not part of the current song document.");
 
+		_lineState = NodeEnvelopeTextState.FromNodes(envelope.Nodes);
 		_graph = new NodeEnvelopeGraphControl(workspace, envelope);
-		_graph.PrepareEdit = TryCommitNodes;
+		_graph.PrepareEdit = PrepareGraphEdit;
+		_graph.CanEditNode = CanEditGraphNode;
+		_graph.CommitEdit = CommitGraphEdit;
+		_graph.ReplaceInvalidRequested += ReplaceInvalidNodeData;
+		_invalidFlashTimer.Tick += (_, _) => AdvanceInvalidFlash();
 		_nodesInput.Classes.Add("envelope-node-list");
 		// Override only the inactive brush. The normal focused brush
 		// continues to come from the active Avalonia theme.
@@ -88,18 +100,37 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		{
 			Setters = { new Setter(TextBox.SelectionBrushProperty, Brushes.Gray) },
 		});
-		_graph.SelectionChanged += (_, _) => HighlightSelectedNodeLine();
+		Styles.Add(new Style(x => x.OfType<TextBox>()
+			.Class("envelope-node-list").Class("envelope-invalid-flash")
+			.Not(y => y.Class(":focus")))
+		{
+			Setters = { new Setter(TextBox.SelectionBrushProperty, _invalidSelectionBrush) },
+		});
+		_graph.SelectionChanged += (_, _) =>
+		{
+			if (_flashingNode != _graph.SelectedNodeIndex) StopInvalidFlash();
+			HighlightSelectedNodeLine();
+		};
 		_nodesInput.PropertyChanged += (_, e) =>
 		{
+			if (!_syncingNodeSelection && (e.Property == TextBox.SelectionStartProperty
+				|| e.Property == TextBox.SelectionEndProperty || e.Property == TextBox.TextProperty))
+				StopInvalidFlash();
 			if (e.Property == TextBox.CaretIndexProperty
 				|| e.Property == TextBox.TextProperty)
 				SyncGraphSelectionFromCaret();
 		};
-		_nodesInput.GotFocus += (_, _) => SyncGraphSelectionFromCaret();
+		_nodesInput.GotFocus += (_, _) =>
+		{
+			StopInvalidFlash();
+			SyncGraphSelectionFromCaret();
+		};
 		_graph.EnvelopeChanged += (_, _) =>
 		{
-			RefreshFromEnvelope();
-			_message.Text = "Envelope updated from graph.";
+			HighlightSelectedNodeLine();
+			_message.Text = _lineState.HasErrors
+				? "Envelope updated from graph. Correct invalid node text before saving."
+				: "Envelope updated from graph.";
 			_changed($"Updated envelope {_envelope.Name}");
 		};
 
@@ -107,7 +138,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		// the adjacent parameter fields. Accept it on focus loss.
 		_nodesInput.LostFocus += (_, _) =>
 		{
-			if (TryCommitNodes()) HighlightSelectedNodeLine();
+			TryCommitNodes();
+			HighlightSelectedNodeLine();
 		};
 		_nodesInput.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
 		{
@@ -115,10 +147,13 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			if (index < 0)
 				return;
 			e.Handled = true;
-			// Save the ordinal before canonical formatting removes blank
-			// lines or changes the length of the numeric strings.
-			if (TryCommitNodes())
-				_graph.FocusNode(index);
+			// Commit maps this input ordinal to its sorted node identity.
+			// A valid target is usable even if another line is invalid.
+			bool changedText = _nodesInput.Text != _loadedNodesText || _lineState.IsDesynchronized;
+			TryCommitNodes();
+			int target = changedText ? _graph.SelectedNodeIndex : index;
+			if (!_lineState.IsDesynchronized && target >= 0 && !_lineState.IsInvalid(target))
+				_graph.FocusNode(target);
 		}, RoutingStrategies.Bubble, handledEventsToo: true);
 		_sustainStart.LostFocus += (_, _) => TryCommitField(_sustainStart);
 		_sustainEnd.LostFocus += (_, _) => TryCommitField(_sustainEnd);
@@ -170,8 +205,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		});
 		form.Children.Add(new TextBlock
 		{
-			Text = "One time,value pair per line; start at time 0, with strictly "
-				+ "increasing times. Values may be negative or greater than 1.",
+			Text = "One time,value pair per line; times are sorted on commit, "
+				+ "must include zero, and must be unique. Blank lines and # comments are allowed. "
+				+ "Values may be negative or greater than 1.",
 			TextWrapping = TextWrapping.Wrap,
 		});
 		form.Children.Add(_nodesInput);
@@ -249,6 +285,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		// Commit independent fields before a view is removed, whether
 		// or not the focus system sent each field LostFocus.
 		TryCommitPendingFields();
+		StopInvalidFlash();
 		_envelope.Changed -= OnEnvelopeChanged;
 	}
 
@@ -265,7 +302,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	}
 
 	private bool HasPendingChanges()
-		=> _nodesInput.Text != _loadedNodesText
+		=> _nodesInput.Text != _loadedNodesText || _lineState.HasErrors
 			|| _sustainStart.Text != _loadedStartText
 			|| _sustainEnd.Text != _loadedEndText
 			|| _vmin.Text != _loadedVminText
@@ -288,7 +325,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			foreach (Control field in fields)
 				valid = TryCommitField(field) && valid;
 		}
-		return valid;
+		if (_lineState.HasErrors)
+			_message.Text = "Invalid node data. Correct it before saving or leaving.";
+		return valid && !_lineState.HasErrors;
 	}
 
 	/// <summary>Each field commits against the currently accepted shared
@@ -435,13 +474,10 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_loadingFields = true;
 		try
 		{
+			_lineState = _lineState.ReplaceAccepted(_envelope.Nodes);
+			_loadedNodesText = _nodesInput.Text = _lineState.Text;
+			_graph.SetRecoveryState(false);
 			_graph.RefreshFromEnvelope();
-			_loadedNodesText = _nodesInput.Text = string.Join("\n",
-				_envelope.Nodes.Select(node =>
-					node.Time.TotalSeconds.ToString("G17",
-						CultureInfo.InvariantCulture)
-					+ ", "
-					+ node.Value.ToString("G17", CultureInfo.InvariantCulture)));
 			_loadedStartText = _sustainStart.Text =
 				_envelope.SustainStartIndex.ToString(CultureInfo.InvariantCulture);
 			_loadedEndText = _sustainEnd.Text =
@@ -459,30 +495,18 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		HighlightSelectedNodeLine();
 	}
 
-	// A draft maps to the accepted graph only when its complete parsed
-	// list still has the same ordered time identities. New/moved/deleted
-	// nodes acquire their graph identity only on successful acceptance.
-	private bool HasNodeLineMapping()
-	{
-		if (_nodesInput.Text == _loadedNodesText) return true;
-		try
-		{
-			var draft = ParseNodes(_nodesInput.Text);
-			return draft.Count == _envelope.Nodes.Count
-				&& draft.Select(n => n.Time).SequenceEqual(_envelope.Nodes.Select(n => n.Time));
-		}
-		catch (ArgumentException) { return false; }
-	}
+	// Within a synchronized list, non-inert slots retain ordinal identity
+	// even when the user has typed invalid coordinates. Structural changes
+	// acquire a new mapping only after acceptance.
+	private bool HasNodeLineMapping() => !_lineState.IsDesynchronized
+		&& NodeEnvelopeTextState.EntryCount(_nodesInput.Text) == _lineState.Count;
 
 	private void SyncGraphSelectionFromCaret()
 	{
 		if (_loadingFields || _publishing || _syncingNodeSelection || !_nodesInput.IsFocused)
 			return;
 		_syncingNodeSelection = true;
-		try
-		{
-			_graph.SelectNode(HasNodeLineMapping() ? NodeIndexAtCaret() : -1);
-		}
+		try { _graph.SelectNode(HasNodeLineMapping() ? NodeIndexAtCaret() : -1); }
 		finally { _syncingNodeSelection = false; }
 	}
 
@@ -491,30 +515,34 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		if (_loadingFields || _publishing || _syncingNodeSelection
 			|| _nodesInput.IsFocused || !HasNodeLineMapping())
 			return;
+		SelectTextLine(_graph.SelectedNodeIndex);
+	}
+
+	private void SelectTextLine(int index)
+	{
 		_syncingNodeSelection = true;
 		try
 		{
-			int index = _graph.SelectedNodeIndex;
-			int offset = 0, ordinal = 0;
+			int offset = 0, ordinal = 0, lineIndex = 0;
 			foreach (string line in (_nodesInput.Text ?? "").Split('\n'))
 			{
-				if (!string.IsNullOrWhiteSpace(line) && ordinal++ == index)
+				if (!NodeEnvelopeTextState.IsInert(line) && ordinal++ == index)
 				{
 					int length = line.TrimEnd('\r').Length;
 					_nodesInput.CaretIndex = offset + length;
 					_nodesInput.SelectionStart = offset;
 					_nodesInput.SelectionEnd = offset + length;
+					_nodesInput.ScrollToLine(lineIndex);
 					return;
 				}
 				offset += line.Length + 1;
+				lineIndex++;
 			}
 			_nodesInput.SelectionStart = _nodesInput.SelectionEnd = _nodesInput.CaretIndex;
 		}
 		finally { _syncingNodeSelection = false; }
 	}
 
-	// Blank lines are not nodes. Count nonblank lines before the caret
-	// using the same convention as ParseNodes (including CRLF input).
 	private int NodeIndexAtCaret()
 	{
 		string text = _nodesInput.Text ?? "";
@@ -522,59 +550,184 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		int offset = 0, node = 0;
 		foreach (string line in text.Split('\n'))
 		{
-			bool nonblank = !string.IsNullOrWhiteSpace(line);
+			bool entry = !NodeEnvelopeTextState.IsInert(line);
 			if (caret <= offset + line.Length)
-				return nonblank ? node : -1;
-			if (nonblank) node++;
+				return entry ? node : -1;
+			if (entry) node++;
 			offset += line.Length + 1;
 		}
 		return -1;
 	}
 
-	/// <summary>Accept only the raw node list; never the adjacent drafts.
-	/// Invalid text remains editable and never modifies the accepted graph.</summary>
-	private bool TryCommitNodes()
+	private void ShowLineState(NodeEnvelopeTextState state)
 	{
-		if (_loadingFields || _publishing || _nodesInput.Text == _loadedNodesText)
-			return true;
+		StopInvalidFlash();
+		_lineState = state;
+		_loadingFields = true;
 		try
 		{
-			int selected = NodeIndexAtCaret();
-			List<EnvelopeNode> nodes = ParseNodes(_nodesInput.Text);
+			_loadedNodesText = state.Text;
+			if (_nodesInput.Text != _loadedNodesText)
+				_nodesInput.Text = _loadedNodesText;
+			_graph.SetRecoveryState(state.IsDesynchronized);
+		}
+		finally { _loadingFields = false; }
+	}
+
+	// Sorting moves endpoint identities. Refresh accepted index labels
+	// without accepting or destroying an adjacent uncommitted draft.
+	private void SyncSustainAfterCurveEdit()
+	{
+		bool cleanStart = _sustainStart.Text == _loadedStartText;
+		bool cleanEnd = _sustainEnd.Text == _loadedEndText;
+		_loadedStartText = _envelope.SustainStartIndex.ToString(CultureInfo.InvariantCulture);
+		_loadedEndText = _envelope.SustainEndIndex.ToString(CultureInfo.InvariantCulture);
+		_loadingFields = true;
+		try
+		{
+			if (cleanStart) _sustainStart.Text = _loadedStartText;
+			if (cleanEnd) _sustainEnd.Text = _loadedEndText;
+		}
+		finally { _loadingFields = false; }
+	}
+
+	/// <summary>Publish one validated curve, preserving invalid lines
+	/// independently from the accepted live Envelope.</summary>
+	private bool TryCommitNodes()
+	{
+		if (_loadingFields || _publishing) return true;
+		if (_nodesInput.Text == _loadedNodesText && !_lineState.IsDesynchronized)
+			return !_lineState.HasErrors;
+		try
+		{
+			var result = _lineState.Accept(_nodesInput.Text,
+				_envelope.SustainStartIndex, _envelope.SustainEndIndex,
+				_envelope.SustainLoopMode, NodeIndexAtCaret());
+			if (result.State.IsDesynchronized)
+			{
+				ShowLineState(result.State);
+				_graph.SelectNode(-1);
+				_message.Text = "Invalid node data: the text cannot be mapped to a valid curve. "
+					+ "Correct the text or replace it with the graph.";
+				return false;
+			}
 			uint before = _workspace.Document.DocumentRevision;
 			_publishing = true;
 			try
 			{
-				EnvelopeDocumentEditor.UpdateNodeEnvelope(
-					_workspace, _envelope, nodes,
-					_envelope.SustainStartIndex, _envelope.SustainEndIndex,
-					_envelope.SustainLoopMode);
+				EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope,
+					result.Nodes, result.SustainStart, result.SustainEnd, _envelope.SustainLoopMode);
 			}
 			finally { _publishing = false; }
-			_loadingFields = true;
-			try
-			{
-				_loadedNodesText = _nodesInput.Text = string.Join("\n",
-					_envelope.Nodes.Select(node =>
-						node.Time.TotalSeconds.ToString("G17",
-							CultureInfo.InvariantCulture)
-						+ ", "
-						+ node.Value.ToString("G17", CultureInfo.InvariantCulture)));
-			}
-			finally { _loadingFields = false; }
+			ShowLineState(result.State);
+			SyncSustainAfterCurveEdit();
 			_graph.RefreshFromEnvelope();
-			_graph.SelectNode(selected);
+			_graph.SelectNode(result.Selected);
 			HighlightSelectedNodeLine();
-			_message.Text = "Envelope nodes updated.";
+			_message.Text = _lineState.HasErrors
+				? "Invalid node data: valid edits applied; invalid lines retained."
+				: "Envelope nodes updated.";
 			if (_workspace.Document.DocumentRevision != before)
 				_changed($"Updated envelope {_envelope.Name}");
-			return true;
+			return !_lineState.HasErrors;
 		}
 		catch (Exception ex)
 		{
 			_message.Text = ex.Message;
 			return false;
 		}
+	}
+
+	private bool PrepareGraphEdit()
+	{
+		TryCommitNodes();
+		return !_lineState.IsDesynchronized
+			&& _nodesInput.Text == _loadedNodesText;
+	}
+
+	private bool CanEditGraphNode(int index)
+	{
+		if (_lineState.IsDesynchronized) return false;
+		if (!_lineState.IsInvalid(index)) return true;
+		FlashInvalidNode(index);
+		return false;
+	}
+
+	private bool CommitGraphEdit(NodeEnvelopeGraphEdit edit)
+	{
+		if (_lineState.IsDesynchronized) return false;
+		// Deleting zero rebases every remaining node. Do not indirectly
+		// change an invalid node's time while its raw line is unresolved.
+		if (edit.DeletedIndex == 0 && _lineState.HasErrors)
+		{
+			int invalid = Enumerable.Range(0, _lineState.Count).First(_lineState.IsInvalid);
+			FlashInvalidNode(invalid);
+			_message.Text = "Correct invalid node data before deleting the zero-time node.";
+			return false;
+		}
+		if (edit.DeletedIndex is int deleted && !CanEditGraphNode(deleted))
+			return false;
+		if (edit.Nodes.Count == _envelope.Nodes.Count)
+			for (int i = 0; i < edit.Nodes.Count; i++)
+				if (edit.Nodes[i] != _envelope.Nodes[i] && !CanEditGraphNode(i))
+					return false;
+		var state = _lineState.ApplyGraphEdit(edit);
+		_publishing = true;
+		try
+		{
+			EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope, edit.Nodes,
+				edit.SustainStartIndex, edit.SustainEndIndex, _envelope.SustainLoopMode);
+		}
+		finally { _publishing = false; }
+		ShowLineState(state);
+		SyncSustainAfterCurveEdit();
+		return true;
+	}
+
+	private void ReplaceInvalidNodeData()
+	{
+		ShowLineState(NodeEnvelopeTextState.FromNodes(_envelope.Nodes));
+		_graph.RefreshFromEnvelope();
+		_graph.FocusNode(Math.Max(0, _graph.SelectedNodeIndex));
+		_message.Text = "Node text replaced from the accepted graph.";
+	}
+
+	private void FlashInvalidNode(int index)
+	{
+		StopInvalidFlash();
+		_graph.SelectNode(index);
+		if (!_nodesInput.IsFocused)
+		{
+			SelectTextLine(index);
+			_flashingNode = index;
+			_invalidSelectionBrush.Color = Colors.Red;
+			_nodesInput.Classes.Add("envelope-invalid-flash");
+			_invalidFlashClock.Restart();
+			_invalidFlashTimer.Start();
+		}
+		_message.Text = "Invalid node data: correct the highlighted line first.";
+	}
+
+	private void AdvanceInvalidFlash()
+	{
+		double seconds = _invalidFlashClock.Elapsed.TotalSeconds;
+		if (seconds >= 2 || _nodesInput.IsFocused)
+		{
+			StopInvalidFlash();
+			return;
+		}
+		double t = Math.Clamp(seconds - 1, 0, 1);
+		_invalidSelectionBrush.Color = Color.FromRgb(
+			(byte)Math.Round(255 + (128 - 255) * t),
+			(byte)Math.Round(128 * t), (byte)Math.Round(128 * t));
+	}
+
+	private void StopInvalidFlash()
+	{
+		_invalidFlashTimer.Stop();
+		_invalidFlashClock.Reset();
+		_flashingNode = -1;
+		_nodesInput.Classes.Remove("envelope-invalid-flash");
 	}
 
 	private static double ParseDisplayBound(TextBox box, string label)
@@ -594,33 +747,4 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		return index;
 	}
 
-	private static List<EnvelopeNode> ParseNodes(string? input)
-	{
-		List<EnvelopeNode> nodes = [];
-		foreach (string line in (input ?? "").Split('\n'))
-		{
-			if (string.IsNullOrWhiteSpace(line))
-				continue;
-			string[] parts = line.Trim().Split(',');
-			if (parts.Length != 2
-				|| !double.TryParse(parts[0].Trim(), NumberStyles.Float,
-					CultureInfo.InvariantCulture, out double seconds)
-				|| !double.IsFinite(seconds)
-				|| seconds < 0
-				|| !double.TryParse(parts[1].Trim(), NumberStyles.Float,
-					CultureInfo.InvariantCulture, out double value)
-				|| !double.IsFinite(value))
-				throw new ArgumentException(
-					$"Invalid node {nodes.Count}: expected finite time,value pair.");
-			TimeSpan time;
-			try { time = TimeSpan.FromSeconds(seconds); }
-			catch (OverflowException ex)
-			{
-				throw new ArgumentException(
-					$"Node {nodes.Count} time is out of range.", ex);
-			}
-			nodes.Add(new EnvelopeNode(time, value));
-		}
-		return nodes;
-	}
 }
