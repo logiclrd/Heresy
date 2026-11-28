@@ -14,6 +14,7 @@ using Heresy.Playback;
 using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.ViewModels;
 
 namespace Heresy.UserInterface.Views;
@@ -345,6 +346,7 @@ public sealed class SequenceEditorControl : UserControl
 		Button apply = new() { Content = "Apply" };
 		apply.Click += (_, _) =>
 			ApplyEntry(index, view.PatternId, replacement, startRow);
+		FocusScopedDefaultButton.Bind(apply, replacement, startRow);
 
 		Button open = new()
 		{
@@ -461,7 +463,12 @@ public sealed class SequenceEditorControl : UserControl
 				index,
 				patternId,
 				startRow);
+			int focusColumn = replacement.IsKeyboardFocusWithin ? 2
+				: startRowBox.IsKeyboardFocusWithin ? 3 : -1;
 			RefreshRows();
+			if (focusColumn >= 0 && _entryRows.TryGetValue(index, out Border? wrapper)
+				&& wrapper.Child is Grid row)
+				row.Children.FirstOrDefault(c => Grid.GetColumn(c) == focusColumn)?.Focus();
 			_changed($"Updated sequence order {index}");
 		}
 		catch (Exception ex)
