@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 using AvaloniaEdit;
 
@@ -41,6 +42,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 	private readonly Control _sourceView;
 	private readonly Grid _editorViews = new();
 	private PatternGenerationTraceView? _generationTrace;
+	private long _generationTraceFocusVersion;
 	private IReadOnlyList<ScriptSyntaxHighlightSpan> _sourceSyntaxSpans = [];
 	private string _appliedSource = string.Empty;
 	private readonly Button _saveSource = new()
@@ -235,7 +237,11 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		_sourceView = BuildContent();
 		_editorViews.Children.Add(_sourceView);
 		Content = _editorViews;
-		DetachedFromVisualTree += (_, _) => ReturnFromGenerationTrace(focusSource: false);
+		DetachedFromVisualTree += (_, _) =>
+		{
+			_generationTraceFocusVersion++;
+			ReturnFromGenerationTrace(focusSource: false);
+		};
 		RefreshAnalysis();
 	}
 
@@ -482,6 +488,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 	internal async Task StartGenerationTraceAsync()
 	{
 		if (_pattern is null) return;
+		_generationTraceFocusVersion++;
 		// Copy only the applied layout and the current canonical draft, not
 		// the live song or editable TextDocument. No save/transport call.
 		var snapshot = new ScriptPatternDefinition(_pattern.Id, _pattern.Name)
@@ -507,7 +514,22 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		_generationTrace.Abandon();
 		_generationTrace.IsVisible = false;
 		_sourceView.IsVisible = true;
-		if (focusSource) _source.Focus();
+		if (focusSource)
+		{
+			// The actual keyboard target is AvaloniaEdit's inner TextArea.
+			// The return can run in the snapshot's pointer tunnel, before
+			// the restored source has completed layout. Transfer focus now
+			// and once more after the current input dispatch/layout.
+			long version = ++_generationTraceFocusVersion;
+			_source.TextArea.Focus();
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (version == _generationTraceFocusVersion
+					&& !IsGenerationTraceVisible && _sourceView.IsVisible
+					&& TopLevel.GetTopLevel(_source) is not null)
+					_source.TextArea.Focus();
+			}, DispatcherPriority.Loaded);
+		}
 	}
 
 	private void NavigateFromGenerationTrace(int offset)
