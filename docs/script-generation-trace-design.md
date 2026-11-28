@@ -490,3 +490,90 @@ captured multiplier and all musical semantics. Thirteen regression cases cover
 chromatic examples, microtonal and midpoint examples, tolerance, all projections,
 exact command retention and extreme-ratio precision. Previous refinement passed
 4,863 tests and both CI jobs at `2ffee43a613d` (#46156206100).
+
+
+## Slice 6: owner manual acceptance (in progress)
+
+Pitch refinement exact-head CI #46157143542 passed all 4,876 tests
+(1,616 UI, 541 scripting) and both jobs at `cbd972ffda72`.
+
+Owner reported the latest version looked good and smoke-tested the
+following 60-row, six-channel relaxed pattern:
+
+```csharp
+#order relaxed
+
+Enumerable.Range(2, 6).ToList().ForEach(divisor =>
+    Enumerable.Range(0, 60)
+        .Where(row => row % divisor == 0)
+        .ToList()
+        .ForEach(row =>
+            Note(
+                row,
+                divisor - 2,
+                _O(10),
+                pitchMultiplier: Math.Log2(divisor) / 4)));
+```
+
+This produces 96 events (30, 20, 15, 12, 10, 9 respectively) across
+six channels in divisor-major generation order. Record provisional
+owner acceptance of relaxed collection, basic desktop view and revised
+pitch display. The single authored Note call does not independently
+test distinguishing multiple source sites or loop markers.
+
+### Manual test A — multiple source sites, nested loops and strict ordering
+
+Set applied layout to 16 rows, at least two channels. Use object 10 from
+the smoke test or substitute an existing audible source consistently.
+
+```csharp
+#order relaxed
+
+double pitch = Semitone(7);
+
+for (int i = 0; i < 2; i++)
+{
+    for (int j = 0; j < 3; j++)
+    {
+        if (j == 1) continue;
+        Note(i * 6 + j, 0, _O(10), pitch);
+        Note(
+            i * 6 + j,
+            1,
+            _O(10),
+            pitchMultiplier: Semitone(12 + i));
+    }
+    Off(i * 6 + 4, 0);
+    Off(i * 6 + 4, 1);
+}
+Cut(1, 0, timeOffsetSeconds: 0.25);
+```
+
+Expected: 13 events, no completion row; Original order shows the outer
+loop twice iterated, each inner loop three times iterated (middle
+iteration emits nothing), then final Cut at row 1. Playback order
+shows rows 0,0,1,2,2,4,4,6,6,8,8,10,10; equal-row ordering retains
+emission order. Channel grouping shows 7 events on channel 0 and 6 on
+channel 1. Pitch G4 on channel 0, C5 then C#5 on channel 1.
+Select events from different Note/Off sites, verify separate exact
+source overlays, then switch all three modes and retain the same
+selected occurrences. Multiline Note selection includes its complete
+argument list. Double-click inside a mapped object token selects its
+containing Note; standalone Semitone(7) and continue are caret-only.
+Reopen the trace for each navigation check. Remove #order relaxed and
+repeat: the final Cut is retained but marked dropped in all modes.
+Generation never plays audio or saves the draft; verify ordinary F6
+audition after returning separately if desired. Result pending owner test.
+
+### Remaining manual acceptance
+
+- B: group ownership and fanout; recycled virtual identities, per-call
+  header selection and per-channel projections; strict and relaxed.
+- C: failure prefix (both modes), failing invocation vs last-known
+  context; compilation failure; cancellation and bounded large trace.
+- D: editable draft/undo, source token/multiline pointer navigation,
+  resizing, scrolling, replacement/close and ordinary F6 audition;
+  repeat relevant checks on Linux and Windows.
+- Final engineering gate: normalized production/F6 generated code/IL
+  equivalence, security and playback/export regression; exact-head CI,
+  explicit owner approval before merge.
