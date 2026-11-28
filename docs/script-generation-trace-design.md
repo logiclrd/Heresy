@@ -229,10 +229,10 @@ Read-only source reflects exact trace snapshot. On selection highlight full
 source invocation, including multiline span; scroll to primary selection
 without moving editable caret. Multiple events with same source span
 deduplicate overlays, not identities. Double-click source anywhere returns
-to editable view: hit inside an authored invocation or assignment expression
-selects the smallest enclosing such expression; otherwise place the caret at the
-canonical clicked offset. Selection is syntax-based regardless of capture,
-execution or semantic binding. List selection still highlights event provenance.
+to editable view: prefer a captured event's mapped operation if the clicked
+position falls inside it, otherwise select the smallest enclosing authored
+invocation or assignment expression, otherwise place the caret at the canonical
+clicked offset. List selection still highlights event provenance.
 Use underlying document offset hit-testing with visual token mappings.
 If source changed since capture, mark result stale; never apply old offsets
 to different text. Return to live editor without stale selection and offer
@@ -642,3 +642,24 @@ one headless test in its setup (read-only TextArea did not take focus);
 ARM64 passed. The revised test starts outside the editable area and asserts
 actual editable keyboard focus after the handoff. Exact-head CI and owner
 recheck remain pending.
+
+## Owner navigation precedence clarification (2026-11-28)
+
+A captured musical event's source span is atomic for double-click navigation:
+clicking a nested utility or object reference inside it selects the mapped
+operation rather than that nested call. Among multiple matching event spans,
+prefer the smallest mapped span. Outside event spans the general syntax rule
+from the preceding refinement still applies (smallest enclosing invocation or
+assignment). For example, Note(..., pitchMultiplier: Octave(2)) selects Note
+when Octave is clicked, whereas standalone Cent(Octave(2) + Semitone(3))
+selects Cent or either inner call depending on the hit. Clicking += outside a
+NoteVirtual span selects the whole assignment, while clicking within the
+captured NoteVirtual selects that call. Pending/failed compilation without a
+capture still uses syntax alone. No runtime or trace-list changes.
+
+Five additional cases plus revised existing navigation assertions. Prior CI
+#46160564204 passed 4,888 of 4,889 tests and ARM64; only the editable focus
+assertion failed. The shared headless test host lacks the AvaloniaEdit Fluent
+style include (desktop registers it), so the inner TextArea has no attached
+editor template. Load the actual editor style in the attached-window focus
+regression; retain the keyboard-focus assertion. Verification pending.
