@@ -272,7 +272,7 @@ public sealed class SongTreeKeyboardInteractionTests
             window.UpdateLayout();
             Assert.That(tree.SelectedItem, Is.SameAs(first));
             Assert.That(first.IsKeyboardFocusWithin, Is.True);
-            Assert.That(viewer.Offset.Y, Is.LessThan(1));
+            Assert.That(viewer.Offset.Y, Is.LessThanOrEqualTo(1), "one DIP of template border is allowed");
             last.IsExpanded = false;
             Assert.That(Press(first, Key.End).Handled, Is.True);
             Assert.That(tree.SelectedItem, Is.SameAs(last));

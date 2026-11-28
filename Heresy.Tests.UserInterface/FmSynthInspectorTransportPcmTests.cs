@@ -3615,12 +3615,9 @@ public sealed class FmSynthInspectorTransportPcmTests
                 .GetField("_nodesInput",
                     BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(volumeEditor)!;
-            Button apply = ((StackPanel)volumeEditor.Content!)
-                .Children.OfType<Button>()
-                .Single(x => Equals(x.Content, "Set nodes"));
             nodes.Text = "0, 0.5";
-            apply.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(
-                Button.ClickEvent));
+            nodes.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(
+                Avalonia.Input.InputElement.LostFocusEvent));
             await Task.WhenAll(pending.ToArray())
                 .WaitAsync(TimeSpan.FromSeconds(8));
 
