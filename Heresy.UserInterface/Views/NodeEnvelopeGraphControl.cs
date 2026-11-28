@@ -41,6 +41,8 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	public event EventHandler? EnvelopeChanged;
 	public event EventHandler? SelectionChanged;
 	public int SelectedNodeIndex => _surface.SelectedNodeIndex;
+	internal Func<bool>? PrepareEdit { get => _surface.PrepareEdit; set => _surface.PrepareEdit = value; }
+	internal void SelectNode(int index) => _surface.Select(index);
 
 	internal void FocusNode(int index)
 	{
@@ -111,7 +113,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 
 	private void MatchSelected()
 	{
-		if (!_match.IsEnabled || !_match.IsVisible)
+		if (!_match.IsEnabled || !_match.IsVisible || PrepareEdit?.Invoke() == false)
 			return;
 		int selected = SelectedNodeIndex;
 		int opposite = selected == _envelope.SustainStartIndex
@@ -230,6 +232,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private NodeEnvelopeGraphGeometry? _fixedLayout;
 	private long _timeDomainTicks;
 
+	public Func<bool>? PrepareEdit { get; set; }
 	public event Action<NodeEnvelopeGraphEdit>? CommitRequested;
 	public event Action? SelectionChanged;
 	public event Action? DomainChanged;
@@ -275,7 +278,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		_previewSustainStart = _envelope.SustainStartIndex;
 		_previewSustainEnd = _envelope.SustainEndIndex;
 		if (_selected >= _previewNodes.Length)
-			Select(-1);
+			Select(IsFocused ? _previewNodes.Length - 1 : -1);
 		InvalidateVisual();
 		DomainChanged?.Invoke();
 	}
@@ -458,7 +461,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 				NodeEnvelopeGraphGeometry.NodeRadius,
 				NodeEnvelopeGraphGeometry.NodeRadius);
 			if (index == _selected)
-				DrawSelection(context, x, y);
+				DrawSelection(context, x, y, light);
 		}
 		DrawHoverCoordinates(context, graph, light);
 	}
@@ -508,11 +511,11 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		}
 	}
 
-	private static void DrawSelection(DrawingContext context, double x, double y)
+	private static void DrawSelection(DrawingContext context, double x, double y, bool light)
 	{
 		// A 6-pixel dot: brackets are 8 pixels tall and have a
 		// 2-pixel clear gap to its nearest horizontal edge.
-		Pen pen = new(Bracket, 1);
+		Pen pen = new(light ? Brushes.Black : Bracket, 1);
 		const double inner = 5;
 		const double outer = 7;
 		const double halfHeight = NodeEnvelopeGraphGeometry.NodeRadius + 1;
@@ -534,6 +537,13 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		base.OnPointerPressed(e);
 		if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
 			return;
+		// A local invalid text draft must not be silently replaced by a
+		// graphical edit. Commit valid text before deriving hit geometry.
+		if (PrepareEdit?.Invoke() == false)
+		{
+			e.Handled = true;
+			return;
+		}
 		NodeEnvelopeGraphGeometry? graph = Layout();
 		if (graph is null)
 			return;
@@ -580,7 +590,10 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			return;
 		}
 
-		Select(selected);
+		if (selected >= 0)
+			Select(selected);
+		else if (_selected < 0)
+			Select(0);
 		Focus();
 		// Every non-endpoint guide is a fresh-range origin, including
 		// guides between the current start and stop.
@@ -741,33 +754,52 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		e.Handled = true;
 	}
 
-	// Return false only for the host-level Ctrl+Tab escape chord.
-	private bool HandleGraphKey(Key key, KeyModifiers modifiers)
-	{
-		if (key == Key.Tab)
+	// Use physical keypad positions even when Num Lock changes the
+	// logical key to Home/PgUp/End/PgDn. Dedicated navigation keys
+	// are not diagonal aliases.
+	private static (int X, int Y) Direction(Key key, PhysicalKey physical) =>
+		physical switch
 		{
-			if ((modifiers & KeyModifiers.Control) != 0)
-				return false;
-			int next = _selected < 0
-				? (modifiers & KeyModifiers.Shift) != 0
-					? _previewNodes.Length - 1 : 0
-				: (_selected + ((modifiers & KeyModifiers.Shift) != 0
-					? _previewNodes.Length - 1 : 1)) % _previewNodes.Length;
-			Select(next);
+			PhysicalKey.NumPad7 => (-1, -1),
+			PhysicalKey.NumPad9 => (1, -1),
+			PhysicalKey.NumPad1 => (-1, 1),
+			PhysicalKey.NumPad3 => (1, 1),
+			_ => key switch
+			{
+				Key.NumPad7 => (-1, -1), Key.NumPad9 => (1, -1),
+				Key.NumPad1 => (-1, 1), Key.NumPad3 => (1, 1),
+				Key.Left => (-1, 0), Key.Right => (1, 0),
+				Key.Up => (0, -1), Key.Down => (0, 1),
+				_ => (0, 0),
+			},
+		};
+
+	private bool HandleGraphKey(Key key, KeyModifiers modifiers, PhysicalKey physical)
+	{
+		if (modifiers is not (KeyModifiers.None or KeyModifiers.Alt or KeyModifiers.Shift))
+			return false;
+		(int dx, int dy) = Direction(key, physical);
+		if (dx == 0 && dy == 0)
+			return false;
+		if (IsDragging) return true;
+		if (_selected < 0)
+		{
+			Select(0);
+			if (modifiers == KeyModifiers.None) return true;
+		}
+		if (modifiers != KeyModifiers.None && PrepareEdit?.Invoke() == false)
+			return true;
+		NodeEnvelopeGraphGeometry? graph = Layout();
+		if (graph is null) return true;
+		if (_selected < 0) Select(0);
+		if (modifiers == KeyModifiers.None)
+		{
+			int next = graph.DirectionalNeighbor(_selected, dx, dy);
+			if (next >= 0) Select(next);
 			return true;
 		}
-		if ((modifiers & (KeyModifiers.Control | KeyModifiers.Alt
-			| KeyModifiers.Meta)) != 0)
-			return false;
-		int time = key == Key.Left ? -1 : key == Key.Right ? 1 : 0;
-		int value = key == Key.Down ? -1 : key == Key.Up ? 1 : 0;
-		if (time == 0 && value == 0)
-			return false;
-		if (_selected < 0)
-			Select(0);
-		EnvelopeNode updated = NodeEnvelopeGraphGeometry.Nudge(
-			_previewNodes, _selected, time, value,
-			_envelope.Vmin, _envelope.Vmax);
+		EnvelopeNode updated = graph.NudgePixels(_selected, dx, dy,
+			modifiers == KeyModifiers.Alt ? 1 : 25);
 		if (updated != _previewNodes[_selected])
 		{
 			EnvelopeNode[] nodes = _previewNodes.ToArray();
@@ -776,6 +808,14 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 				nodes, _previewSustainStart, _previewSustainEnd, _selected));
 		}
 		return true;
+	}
+
+	protected override void OnGotFocus(FocusChangedEventArgs e)
+	{
+		base.OnGotFocus(e);
+		if (_selected < 0) Select(0);
+		else SelectionChanged?.Invoke();
+		InvalidateVisual();
 	}
 
 	private void UpdateDragControlHeld(bool held)
@@ -793,19 +833,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	{
 		if (e.Key is Key.LeftCtrl or Key.RightCtrl)
 			UpdateDragControlHeld(true);
-		if (e.Key == Key.Tab
-			&& (e.KeyModifiers & KeyModifiers.Control) != 0)
-		{
-			// Ctrl+Tab always leaves the graph; ordinary Tab stays
-			// within its sequence of envelope nodes.
-			NavigationDirection direction =
-				(e.KeyModifiers & KeyModifiers.Shift) != 0
-					? NavigationDirection.Previous : NavigationDirection.Next;
-			e.Handled = TopLevel.GetTopLevel(this)?.FocusManager
-				.TryMoveFocus(direction, default) ?? false;
-			return;
-		}
-		if (HandleGraphKey(e.Key, e.KeyModifiers))
+		if (HandleGraphKey(e.Key, e.KeyModifiers, e.PhysicalKey))
 		{
 			e.Handled = true;
 			return;

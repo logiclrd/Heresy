@@ -10,6 +10,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 
 using Heresy.Core.Envelopes;
@@ -32,6 +33,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private readonly NodeEnvelopeGraphControl _graph;
 	private bool _loadingFields;
 	private bool _publishing;
+	private bool _syncingNodeSelection;
 	private string? _loadedNodesText;
 	private string? _loadedStartText;
 	private string? _loadedEndText;
@@ -42,6 +44,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private readonly TextBox _nodesInput = new()
 	{
 		AcceptsReturn = true,
+		IsInactiveSelectionHighlightEnabled = true,
 		TextWrapping = TextWrapping.NoWrap,
 		MinHeight = 125,
 		MinWidth = 245,
@@ -76,6 +79,23 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				"The envelope is not part of the current song document.");
 
 		_graph = new NodeEnvelopeGraphControl(workspace, envelope);
+		_graph.PrepareEdit = TryCommitNodes;
+		_nodesInput.Classes.Add("envelope-node-list");
+		// Override only the inactive brush. The normal focused brush
+		// continues to come from the active Avalonia theme.
+		Styles.Add(new Style(x => x.OfType<TextBox>()
+			.Class("envelope-node-list").Not(y => y.Class(":focus")))
+		{
+			Setters = { new Setter(TextBox.SelectionBrushProperty, Brushes.Gray) },
+		});
+		_graph.SelectionChanged += (_, _) => HighlightSelectedNodeLine();
+		_nodesInput.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == TextBox.CaretIndexProperty
+				|| e.Property == TextBox.TextProperty)
+				SyncGraphSelectionFromCaret();
+		};
+		_nodesInput.GotFocus += (_, _) => SyncGraphSelectionFromCaret();
 		_graph.EnvelopeChanged += (_, _) =>
 		{
 			RefreshFromEnvelope();
@@ -85,7 +105,10 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 
 		// The complete node text is one atomic field, independent of
 		// the adjacent parameter fields. Accept it on focus loss.
-		_nodesInput.LostFocus += (_, _) => TryCommitNodes();
+		_nodesInput.LostFocus += (_, _) =>
+		{
+			if (TryCommitNodes()) HighlightSelectedNodeLine();
+		};
 		_nodesInput.AddHandler(InputElement.DoubleTappedEvent, (_, e) =>
 		{
 			int index = NodeIndexAtCaret();
@@ -133,8 +156,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				+ "region to select a new range (either direction). "
 				+ "Double-click a guide away from its dot to sustain one node. "
 				+ "A loop mode of None plays straight through the curve. "
-				+ "Tab/Shift-Tab selects nodes; arrows nudge them; "
-				+ "Ctrl-Tab exits the graph. "
+				+ "Arrows select nodes; Alt+arrows nudge 1 pixel, "
+				+ "Shift+arrows nudge 25 pixels. Keypad 7/9/1/3 are diagonals. "
+				+ "Tab/Shift-Tab leave the graph. "
 				+ "Select a sustain endpoint to use Match below the graph. "
 				+ "Node zero remains at time 0.",
 			TextWrapping = TextWrapping.Wrap,
@@ -432,6 +456,61 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				_envelope.Vmin, _envelope.Vmax);
 		}
 		finally { _loadingFields = false; }
+		HighlightSelectedNodeLine();
+	}
+
+	// A draft maps to the accepted graph only when its complete parsed
+	// list still has the same ordered time identities. New/moved/deleted
+	// nodes acquire their graph identity only on successful acceptance.
+	private bool HasNodeLineMapping()
+	{
+		if (_nodesInput.Text == _loadedNodesText) return true;
+		try
+		{
+			var draft = ParseNodes(_nodesInput.Text);
+			return draft.Count == _envelope.Nodes.Count
+				&& draft.Select(n => n.Time).SequenceEqual(_envelope.Nodes.Select(n => n.Time));
+		}
+		catch (ArgumentException) { return false; }
+	}
+
+	private void SyncGraphSelectionFromCaret()
+	{
+		if (_loadingFields || _publishing || _syncingNodeSelection || !_nodesInput.IsFocused)
+			return;
+		_syncingNodeSelection = true;
+		try
+		{
+			_graph.SelectNode(HasNodeLineMapping() ? NodeIndexAtCaret() : -1);
+		}
+		finally { _syncingNodeSelection = false; }
+	}
+
+	private void HighlightSelectedNodeLine()
+	{
+		if (_loadingFields || _publishing || _syncingNodeSelection
+			|| _nodesInput.IsFocused || !HasNodeLineMapping())
+			return;
+		_syncingNodeSelection = true;
+		try
+		{
+			int index = _graph.SelectedNodeIndex;
+			int offset = 0, ordinal = 0;
+			foreach (string line in (_nodesInput.Text ?? "").Split('\n'))
+			{
+				if (!string.IsNullOrWhiteSpace(line) && ordinal++ == index)
+				{
+					int length = line.TrimEnd('\r').Length;
+					_nodesInput.CaretIndex = offset + length;
+					_nodesInput.SelectionStart = offset;
+					_nodesInput.SelectionEnd = offset + length;
+					return;
+				}
+				offset += line.Length + 1;
+			}
+			_nodesInput.SelectionStart = _nodesInput.SelectionEnd = _nodesInput.CaretIndex;
+		}
+		finally { _syncingNodeSelection = false; }
 	}
 
 	// Blank lines are not nodes. Count nonblank lines before the caret
@@ -460,6 +539,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			return true;
 		try
 		{
+			int selected = NodeIndexAtCaret();
 			List<EnvelopeNode> nodes = ParseNodes(_nodesInput.Text);
 			uint before = _workspace.Document.DocumentRevision;
 			_publishing = true;
@@ -483,6 +563,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			}
 			finally { _loadingFields = false; }
 			_graph.RefreshFromEnvelope();
+			_graph.SelectNode(selected);
+			HighlightSelectedNodeLine();
 			_message.Text = "Envelope nodes updated.";
 			if (_workspace.Document.DocumentRevision != before)
 				_changed($"Updated envelope {_envelope.Name}");
