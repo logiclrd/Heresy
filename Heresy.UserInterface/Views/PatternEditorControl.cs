@@ -4233,16 +4233,21 @@ public sealed class PatternEditorControl : UserControl
 		{
 			double nameWidth = pitched ? PitchedNoteNameWidth : NoteNameWidth;
 			double octaveWidth = pitched ? PitchedNoteOctaveWidth : NoteOctaveWidth;
-			pitchGrid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
-			pitchGrid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
-			Border noteCursor = pitchGrid.Children.OfType<Border>()
-				.First(field => Grid.GetColumn(field) == 0);
-			Border octaveCursor = pitchGrid.Children.OfType<Border>()
-				.First(field => Grid.GetColumn(field) == 1);
-			Grid.SetColumnSpan(noteCursor, pitched ? 2 : 1);
-			noteCursor.Width = pitched ? NoteNameWidth + NoteOctaveWidth : nameWidth;
-			octaveCursor.Width = octaveWidth;
-			pitchGrid.InvalidateMeasure();
+			// Ordinary warning refreshes do not invalidate the whole cell
+			// if the geometry has not changed.
+			if (pitchGrid.ColumnDefinitions[0].Width.Value != nameWidth)
+			{
+				pitchGrid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
+				pitchGrid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
+				Border noteCursor = pitchGrid.Children.OfType<Border>()
+					.First(field => Grid.GetColumn(field) == 0);
+				Border octaveCursor = pitchGrid.Children.OfType<Border>()
+					.First(field => Grid.GetColumn(field) == 1);
+				Grid.SetColumnSpan(noteCursor, pitched ? 2 : 1);
+				noteCursor.Width = pitched ? NoteNameWidth + NoteOctaveWidth : nameWidth;
+				octaveCursor.Width = octaveWidth;
+				pitchGrid.InvalidateMeasure();
+			}
 		}
 		// Collapsing the wrapper is essential: its 3-DIP padding must
 		// disappear when there is no text to show.
