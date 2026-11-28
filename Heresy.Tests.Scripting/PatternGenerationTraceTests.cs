@@ -403,6 +403,51 @@ public sealed class PatternGenerationTraceTests
         Assert.That(ScriptCompiler.CompilePatternGenerationTrace(Pattern(source)).Success, Is.False);
     }
 
+    // The diagnostic factory must not turn generated helper symbols or
+    // diagnostic-owned data into authored capabilities.
+    [TestCase("__HeresyEnterTraceIteration();")]
+    [TestCase("__HeresyEndTraceInvocation();")]
+    [TestCase("Action checkpoint = __HeresyDiagnosticCheckpoint;")]
+    [TestCase("var limit = Heresy.Scripting.Compilation.PatternGenerationTraceBudget.MaximumRecords;")]
+    [TestCase("var budget = new Heresy.Scripting.Compilation.PatternGenerationTraceBudget(default, 1, default);")]
+    [TestCase("var trace = default(Heresy.Scripting.Compilation.CompiledPatternGenerationTrace); trace.Capture();")]
+    [TestCase("using var group = NewNoteGroup(); var count = group.DiagnosticLeaseCount;")]
+    [TestCase("var scope = new Heresy.Core.Sequences.SequenceCallsite(0, 1); Note(scope, 0, 0, _O(17));")]
+    public void AuthoredCodeCannotAccessGeneratedTraceCapabilities(string body)
+    {
+        foreach (string prefix in new[] { "", "#order relaxed\n" })
+        {
+            string source = prefix + body;
+            var pattern = Pattern(source);
+            var diagnostic = ScriptCompiler.CompilePatternGenerationTrace(pattern);
+            Assert.That(diagnostic.Success, Is.False, source);
+            Assert.That(diagnostic.Program, Is.Null, source);
+            Assert.That(diagnostic.Diagnostics, Is.Not.Empty, source);
+            Assert.That(ScriptCompiler.CompileIncrementalPattern(pattern).Success, Is.False, source);
+            Assert.That(ScriptCompiler.CompileIncrementalPattern(pattern, true).Success, Is.False, source);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DiagnosticGeneratedNamesDoNotCaptureAuthoredLocals(bool relaxed)
+    {
+        string source = (relaxed ? "#order relaxed\n" : "") + """
+            int __heresyDiagnosticAdapter0 = 0;
+            int __heresyTraceGroup0 = 4;
+            int __heresyDiagnosticAdapterScope = 1;
+            for (int i = 0; i < __heresyDiagnosticAdapterScope; i++)
+            {
+                Note(__heresyDiagnosticAdapter0, 0, _O(17));
+                Off(__heresyTraceGroup0, 0);
+            }
+            """;
+        var trace = Compile(source).Capture();
+        Assert.That(trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed), trace.Detail);
+        Assert.That(trace.Events.Count, Is.EqualTo(2));
+        AssertMusicalParity(Playback(source), trace.Events.Select(e => e.Note).ToArray());
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void GeneratedProductionAndF6TypesDoNotReferenceDiagnosticRuntime(bool relaxed)

@@ -663,3 +663,53 @@ assertion failed. The shared headless test host lacks the AvaloniaEdit Fluent
 style include (desktop registers it), so the inner TextArea has no attached
 editor template. Load the actual editor style in the attached-window focus
 regression; retain the keyboard-focus assertion. Verification pending.
+
+
+### Slice 6 — final owner acceptance and baseline isolation
+
+Owner manual B and C passed (strict/relaxed group parity, failure and cancellation
+handling, 30,000-event successful capture). The larger 20,000-iteration
+attempt retained 33,332 events at the combined 100,000-record limit, as
+expected once invocation and loop metadata are included. Owner accepted D
+(editor isolation, navigation, playback and focus), except that manually
+abandoning an in-flight capture was inconclusive: measured click release to
+initial view 42 ms, to populated trace 126 ms. The existing replacement race
+test covers explicit abandonment; the new attached-window detach/reattach
+test covers the other lifecycle path. Independent object-list rename focus
+and Enter activation are tracked in issue #76.
+
+Abnormal status headings no longer repeat the retained-prefix/no-audio
+suffix. Detail, event count and failure context remain. Desktop focus was
+confirmed by the owner; application-level registration of the actual desktop
+styles resolved the headless TextArea attachment failure without changing
+production focus behavior.
+
+Exact head `46387f1cfc569987eb37cd680acaec0365d6db63`, CI
+[#46166947564](https://github.com/logiclrd/Heresy/actions/runs/46166947564):
+4,897/4,897 tests passed, release and ARM64 jobs green. The baseline IL
+comparison against `1224757b9ffaf88bca9dafa382aaba886aeb686f` also passed
+all 26 strict/relaxed ordinary/F6 probe cases. Run independently with
+`bash build/compare-generation-trace-il.sh`. This compares resolved IL,
+type/member shape, constructors, nested types, locals and exception
+regions, not timing; it is representative regression evidence, not a
+universal proof for arbitrary scripts.
+
+Security review: the diagnostic factory calls the same canonical authored
+analysis with the ordinary Pattern base before trusted adapters are inserted;
+the generated wrapper is then checked for structure. Authored helper calls,
+method groups, field access, construction and generated-only callsite
+overloads remain denied. Generated adapter prefixes avoid authored identifiers.
+Add explicit cross-mode denial and local-name collision regression coverage.
+
+Lifecycle review: worker publication, cancellation and disposal are owned
+by the UI continuation, with run-identity checks before publication or
+cleanup; editor detachment calls Abandon, clears the snapshot and invalidates
+pending focus. No audio or document mutations. Cancellation is cooperative;
+compilation and projection construction are not preempted, and obsolete
+results cannot publish. The existing compiler uses Assembly.Load(byte[])
+for emitted assemblies; trace compilation shares that noncollectible
+assembly-loading strategy. Repeated new compilations can therefore retain
+generated assemblies for the process lifetime, as in the pre-existing
+compiler. This slice does not change assembly lifetime or claim a bound on
+all process memory. Explicit owner merge approval and exact-head verification
+of the added regressions remain required.

@@ -203,6 +203,49 @@ public sealed class PatternGenerationTraceViewTests
     }
 
     [AvaloniaTest]
+    public async Task DetachingEditorAbandonsCaptureAndCannotPublishIntoReattachedEditor()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Trace");
+        ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
+        Window window = new() { Content = editor, Width = 1200, Height = 900 };
+        window.Show();
+        try
+        {
+            var source = Field<TextEditor>(editor, "_source");
+            source.Text = "while (true) { }";
+            Task abandoned = (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+            var view = Field<object>(editor, "_generationTrace");
+            Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.True);
+
+            // No UI await between starting and removing the editor: the
+            // worker cannot publish a completion on the UI dispatcher here.
+            window.Content = null;
+            window.UpdateLayout();
+            Assert.That(TopLevel.GetTopLevel(editor), Is.Null);
+            Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
+            Assert.That(Property<PatternGenerationTracePresentation?>(view, "Model"), Is.Null);
+            Assert.That(Field<TextEditor>(view, "_snapshot").Text, Is.Empty);
+            Assert.That(Field<ListBox>(view, "_events").ItemsSource, Is.Null);
+            Assert.That(Field<Button>(view, "_cancel").IsEnabled, Is.False);
+
+            window.Content = editor;
+            window.UpdateLayout();
+            Assert.That(TopLevel.GetTopLevel(editor), Is.SameAs(window));
+            source.Text = "Note(0, 0, _O(17)); Off(4, 0);";
+            await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+            var replacement = Property<PatternGenerationTracePresentation>(view, "Model");
+            await abandoned;
+            Assert.That(Property<PatternGenerationTracePresentation>(view, "Model"), Is.SameAs(replacement));
+            Assert.That(replacement.Trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed));
+            Assert.That(replacement.Trace.Source, Is.EqualTo(source.Text));
+            Assert.That(replacement.Trace.Events.Count, Is.EqualTo(2));
+            Assert.That(Field<TextBlock>(view, "_status").Text, Is.EqualTo("2 events"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task CancelAndAbandonCannotPublishIntoReplacementRun()
     {
         DocumentWorkspace workspace = new();
