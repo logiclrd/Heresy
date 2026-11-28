@@ -52,6 +52,7 @@ public sealed class PatternGenerationTraceViewTests
             var model = Property<PatternGenerationTracePresentation>(view, "Model");
             Assert.That(model.Trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed), model.Trace.Detail);
             Assert.That(snapshot.IsReadOnly, Is.True);
+            Assert.That(Field<TextBlock>(view, "_status").Text, Is.EqualTo("2 events"));
             Assert.That(snapshot.Document, Is.Not.SameAs(document));
             Assert.That(snapshot.Text, Is.EqualTo(draft));
             Assert.That(pattern.Source, Is.EqualTo(original));
@@ -81,6 +82,23 @@ public sealed class PatternGenerationTraceViewTests
             Assert.That(pattern.Source, Is.EqualTo(original));
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task UnmappedHelperDoubleClickReturnsWithCaretOnly()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Trace");
+        ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
+        var source = Field<TextEditor>(editor, "_source");
+        source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
+        await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+        int offset = source.Text.IndexOf("Semitone", StringComparison.Ordinal) + 2;
+        Invoke(editor, "NavigateFromGenerationTrace", offset);
+        Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
+        Assert.That(source.SelectionStart, Is.EqualTo(offset));
+        Assert.That(source.SelectionLength, Is.Zero);
+        Assert.That(source.CaretOffset, Is.EqualTo(offset));
     }
 
     [AvaloniaTest]
@@ -114,6 +132,9 @@ public sealed class PatternGenerationTraceViewTests
         Assert.That(Property<PatternGenerationTracePresentation?>(view, "Model"), Is.Null);
         Assert.That(Field<TextBlock>(view, "_status").Text, Does.Contain("Compilation failed"));
         Assert.That(pattern.Source, Is.EqualTo(original));
+        Invoke(editor, "NavigateFromGenerationTrace", 2);
+        Assert.That(Field<TextEditor>(editor, "_source").SelectionStart, Is.EqualTo(2));
+        Assert.That(Field<TextEditor>(editor, "_source").SelectionLength, Is.Zero);
 
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence");
         ScriptEditorControl seq = new(workspace, sequence, () => { }, _ => { });
