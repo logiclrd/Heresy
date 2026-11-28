@@ -79,11 +79,8 @@ public sealed class PatternGenerationTracePresentation
         }
         _lineStarts = starts.ToArray();
         BuildLabels();
-        // Only source spans actually associated with retained musical
-        // events qualify for selection. Nested non-emitting expressions
-        // (such as _O) are not separate navigation targets.
-        _navigationSpans = trace.Events.SelectMany(EventSpans)
-            .Distinct().OrderBy(s => s.Length).ThenByDescending(s => s.Start).ToArray();
+        // Navigation is syntax-based, independently of event highlighting.
+        _navigationSpans = NavigationSpans(trace.Source);
     }
 
     public PatternGenerationTraceResult Trace => _trace;
@@ -138,13 +135,27 @@ public sealed class PatternGenerationTracePresentation
     public bool IsStale(string liveSource) => !string.Equals(_trace.Source, liveSource, StringComparison.Ordinal);
 
     /// <summary>Canonical UTF-16 offsets, half-open call spans. Prefer the
-    /// innermost event-mapped span; never apply a stale offset to new text.</summary>
+    /// innermost authored invocation or assignment expression; never apply a stale offset to new text.</summary>
     public PatternTraceNavigation? Navigate(string liveSource, int clickedOffset)
     {
         if (IsStale(liveSource)) return null;
-        if (clickedOffset < 0 || clickedOffset > _trace.Source.Length)
+        return NavigateWithinSpans(_trace.Source, clickedOffset, _navigationSpans);
+    }
+
+    private static SequenceCallsite[] NavigationSpans(string source)
+        => ScriptCompiler.GetPatternNavigationSpans(source)
+            .Distinct().OrderBy(s => s.Length).ThenByDescending(s => s.Start).ToArray();
+
+    /// <summary>Navigation also works when generation is pending or failed.</summary>
+    public static PatternTraceNavigation NavigateSource(string source, int clickedOffset)
+        => NavigateWithinSpans(source, clickedOffset, NavigationSpans(source));
+
+    private static PatternTraceNavigation NavigateWithinSpans(string source, int clickedOffset,
+        IReadOnlyList<SequenceCallsite> spans)
+    {
+        if (clickedOffset < 0 || clickedOffset > source.Length)
             throw new ArgumentOutOfRangeException(nameof(clickedOffset));
-        foreach (var span in _navigationSpans)
+        foreach (var span in spans)
             if (clickedOffset >= span.Start && clickedOffset - span.Start < span.Length)
                 return new(span.Start, span.Length);
         return new(clickedOffset, 0);
