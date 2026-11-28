@@ -3680,6 +3680,9 @@ public sealed class MainWindow : Window
 		if (e.KeyModifiers == KeyModifiers.Alt
 			&& !_renamePromptInProgress && !_dragInProgress
 			&& ReferenceEquals(_mainContent.Content, _documentView)
+			&& e.Source is Visual acceleratorSource
+			&& !new[] { acceleratorSource }.Concat(acceleratorSource.GetVisualAncestors())
+				.Any(v => v is Menu or MenuItem or Avalonia.Controls.ContextMenu)
 			&& PaneAccelerator(e.Key) is SongTreeSection section)
 		{
 			TreeView target = _trees[section];

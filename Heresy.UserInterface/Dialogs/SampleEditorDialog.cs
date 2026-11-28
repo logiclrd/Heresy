@@ -241,6 +241,7 @@ public sealed class SampleEditorDialog : Window
 		Button close = new() { Content = "Close", IsCancel = true };
 		close.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(apply, close);
+		FocusScopedDefaultButton.Bind(apply, _name, _loopMode, _loopStart, _loopEnd);
 
 		StackPanel buttons =
 			new()

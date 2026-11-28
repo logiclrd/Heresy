@@ -12,6 +12,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
 
@@ -312,6 +313,7 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
         nnaDuration.Children.Add(_nnaFadeMilliseconds);
         Button applyFade = new() { Content = "Apply NNA fade" };
         applyFade.Click += (_, _) => TryApplyNna(_definition.NnaExpression, saveSource: false);
+        FocusScopedDefaultButton.Bind(applyFade, _nnaFadeMilliseconds);
         nnaDuration.Children.Add(applyFade);
         nnaDuration.Children.Add(_saveNnaExpression);
         panel.Children.Add(nnaDuration);

@@ -106,6 +106,24 @@ and pane are restored and keyboard focus goes to the rebuilt row, with a
 guarded fallback to the tree after layout. Sample-dialog closure likewise
 restores focus to the selected occurrence.
 
+In Document, pane accelerators are Alt+S (Sequences), Alt+P (Patterns),
+Alt+A (Patches), Alt+I (Filters), Alt+N (Envelopes), and Alt+U
+(Instruments); File/Edit/Options/View retain their existing menu keys.
+Entering a nonempty pane without a selected row selects its first row
+and focuses it. Empty panes can still receive focus.
+
+For Pattern and Script Pattern layout, Instrument lookup/NNA fade,
+Script Instrument NNA fade, Script Envelope release metadata, and Sample
+metadata, the applicable Apply action is default only while the relevant
+fields have keyboard focus. A closed dropdown accepts its scoped action
+on Enter; an open dropdown retains its own selection gesture.
+Script Pattern layout exposes only Rows and Channels; obsolete grid
+highlight metadata remains unchanged for persisted compatibility.
+In the Script Pattern/Sequence editor, Alt+R focuses Object reference,
+Enter on its closed dropdown inserts at the source caret/selection and
+returns focus to the editable TextArea, and Alt+G opens Generation Trace
+for Script Patterns. Alt+T focuses the common Synth/Sample Test area.
+
 ## New-object and import destination
 
 All six panes use the same creation-parent rule (issue #41): if the

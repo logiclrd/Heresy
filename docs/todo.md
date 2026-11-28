@@ -9,6 +9,8 @@ Do not reintroduce completed-task checklists here.
 
 ### Pattern editing
 
+- [ ] **Restore contiguous pitched note/octave labels without clipping CUT/OFF** ([#78](https://github.com/logiclrd/Heresy/issues/78)). The wider Note stop now visually separates ordinary pitches (e.g. `G-   3` instead of `G-3`). Keep Note and Octave independent keyboard regions, preserve full CUT/OFF and flattened/mixdown indicators, and verify suffix/source-column layout. Separate from keyboard navigation PR #77.
+
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
   On both desktops, exercise Insert/Delete and Alt+Insert/Delete near the
   beginning/end of long populated, multi-channel Patterns and reused Patterns

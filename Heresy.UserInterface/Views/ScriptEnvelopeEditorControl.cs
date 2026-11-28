@@ -8,6 +8,7 @@ using Avalonia.Media;
 
 using Heresy.Core.Envelopes;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.Views;
 
@@ -123,6 +124,7 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 		// is independent of the release metadata.
 		Button apply = new() { Content = "Apply expression" };
 		apply.Click += (_, _) => Apply();
+		FocusScopedDefaultButton.Bind(apply, _release);
 		StackPanel fields = new()
 		{
 			Margin = new Thickness(18, 14),
