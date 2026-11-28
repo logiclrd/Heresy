@@ -206,20 +206,20 @@ internal sealed class PatternGenerationTraceView : UserControl
             _model = outcome.Model;
             if (_model is null)
             {
-                _status.Text = "Compilation failed — no audio published. " + outcome.Error;
+                _status.Text = "Compilation failed — " + outcome.Error;
                 return;
             }
             _events.ItemsSource = _model.Rows;
             _order.IsEnabled = true;
             _status.Text = _model.Trace.Status == PatternGenerationTraceStatus.Completed
                 ? _model.EventCountText
-                : _model.StatusText + " " + _model.EventCountText
+                : _model.StatusText + " — " + _model.EventCountText
                     + (string.IsNullOrWhiteSpace(_model.Trace.Detail) ? "" : " — " + _model.Trace.Detail);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (ReferenceEquals(_activeRun, run))
-                _status.Text = "Diagnostic generation failed — no audio published. " + ex.Message;
+                _status.Text = "Diagnostic generation failed — " + ex.Message;
         }
         finally
         {

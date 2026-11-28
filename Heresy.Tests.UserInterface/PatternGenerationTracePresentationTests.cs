@@ -113,8 +113,31 @@ public sealed class PatternGenerationTracePresentationTests
             Assert.That(dropped.Text, Does.Contain("Dropped in strict mode"));
             var status = model.Rows.Last();
             Assert.That(status.Kind, Is.EqualTo(PatternTraceRowKind.Status));
-            Assert.That(status.Text, Does.Contain("retained prefix only").And.Contain("no audio published"));
+            Assert.That(status.Text, Does.StartWith("Generation failed — ").And.Contain(model.Trace.Detail!));
+            Assert.That(status.Text, Does.Not.Contain("no audio published").And.Not.Contain("retained prefix only"));
             Assert.That(status.SourceSpan, Is.EqualTo(model.Trace.FailureContext!.SourceSpan));
+        }
+    }
+
+    [TestCase(PatternGenerationTraceStatus.Failed, "Generation failed")]
+    [TestCase(PatternGenerationTraceStatus.Canceled, "Generation canceled")]
+    [TestCase(PatternGenerationTraceStatus.Truncated, "Generation truncated")]
+    public void AbnormalStatusUsesConciseHeadingAndRetainsDetail(PatternGenerationTraceStatus status, string heading)
+    {
+        var completed = Model("Note(0, 0, _O(17));");
+        var model = new PatternGenerationTracePresentation(completed.Trace with
+        {
+            Status = status,
+            Detail = "Diagnostic detail.",
+        });
+        Assert.That(model.StatusText, Is.EqualTo(heading));
+        Assert.That(model.EventCountText, Is.EqualTo("1 event"));
+        foreach (var order in Enum.GetValues<PatternTraceOrder>())
+        {
+            model.SetOrder(order);
+            Assert.That(model.Rows.Last().Kind, Is.EqualTo(PatternTraceRowKind.Status));
+            Assert.That(model.Rows.Last().Text, Is.EqualTo(heading + " — Diagnostic detail."));
+            Assert.That(EventIds(model), Is.EqualTo(new long[] { 0 }));
         }
     }
 

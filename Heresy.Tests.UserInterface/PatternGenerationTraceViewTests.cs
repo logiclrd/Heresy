@@ -118,6 +118,11 @@ public sealed class PatternGenerationTraceViewTests
         {
             var source = Field<TextEditor>(editor, "_source");
             source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
+            // Establish that the editable area is attached and can accept focus in this fixture.
+            window.UpdateLayout();
+            Assert.That(TopLevel.GetTopLevel(source.TextArea), Is.SameAs(window));
+            Assert.That(source.TextArea.Focus(), Is.True, "Editable TextArea must be focusable before tracing.");
+            Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True);
             foreach (string clicked in new[] { "Note", "Semitone", "var pitch" })
             {
                 await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
@@ -129,6 +134,9 @@ public sealed class PatternGenerationTraceViewTests
                 Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.False);
                 int offset = source.Text.IndexOf(clicked, StringComparison.Ordinal);
                 Invoke(editor, "NavigateFromGenerationTrace", offset + 1);
+                // Headless tests do not have a desktop render/layout tick. Restore
+                // layout before allowing the production deferred focus callback to run.
+                window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True,
                     "The restored editable TextArea must receive keyboard focus.");
@@ -144,7 +152,14 @@ public sealed class PatternGenerationTraceViewTests
 
             // Returning with the Source button uses the same focus handoff.
             await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+            var backView = Field<object>(editor, "_generationTrace");
+            var backSelector = Field<ComboBox>(backView, "_order");
+            window.UpdateLayout();
+            backSelector.Focus();
+            Assert.That(backSelector.IsKeyboardFocusWithin, Is.True);
+            Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.False);
             Invoke(editor, "ReturnFromGenerationTrace", true);
+            window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True);
         }

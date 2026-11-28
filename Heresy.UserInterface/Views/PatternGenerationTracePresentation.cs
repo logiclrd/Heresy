@@ -187,9 +187,9 @@ public sealed class PatternGenerationTracePresentation
     public string StatusText => _trace.Status switch
     {
         PatternGenerationTraceStatus.Completed => "",
-        PatternGenerationTraceStatus.Failed => "Generation failed — retained prefix only; no audio published.",
-        PatternGenerationTraceStatus.Canceled => "Generation canceled — retained prefix only; no audio published.",
-        PatternGenerationTraceStatus.Truncated => "Generation truncated — retained prefix only; no audio published.",
+        PatternGenerationTraceStatus.Failed => "Generation failed",
+        PatternGenerationTraceStatus.Canceled => "Generation canceled",
+        PatternGenerationTraceStatus.Truncated => "Generation truncated",
         _ => "Unknown generation status",
     };
 
@@ -277,7 +277,7 @@ public sealed class PatternGenerationTracePresentation
         }
         if (_trace.Status != PatternGenerationTraceStatus.Completed)
         {
-            string status = StatusText + (string.IsNullOrWhiteSpace(_trace.Detail) ? "" : " " + _trace.Detail);
+            string status = StatusText + (string.IsNullOrWhiteSpace(_trace.Detail) ? "" : " — " + _trace.Detail);
             var context = _trace.FailureContext;
             if (context is not null)
                 status += context.IsInvocationFailure ? " Failing invocation." : " Last known source context.";
