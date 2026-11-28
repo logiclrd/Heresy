@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -18,7 +17,6 @@ using Heresy.Core.Patterns;
 using Heresy.Playback;
 using Heresy.Core.Sequences;
 using Heresy.Scripting.Analysis;
-using Heresy.Scripting.Compilation;
 using Heresy.UserInterface.Documents;
 
 namespace Heresy.UserInterface.Views;
@@ -523,12 +521,9 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				target = model.Navigate(live, offset);
 			else
 			{
-				// Still compiling or compile failed: authored syntax is
-				// sufficient for navigation, without running the script.
-				var span = ScriptCompiler.GetPatternInvocationSpans(live)
-					.Where(s => offset >= s.Start && offset - s.Start < s.Length)
-					.OrderBy(s => s.Length).ThenByDescending(s => s.Start).FirstOrDefault();
-				target = span.Length > 0 ? new(span.Start, span.Length) : new(offset, 0);
+				// No captured event mapping yet (or compilation failed).
+				// Return to the clicked caret position without a selection.
+				target = new(Math.Clamp(offset, 0, live.Length), 0);
 			}
 		}
 		ReturnFromGenerationTrace(focusSource: true);
