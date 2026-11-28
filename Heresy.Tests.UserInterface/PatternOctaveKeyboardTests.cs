@@ -270,6 +270,13 @@ public sealed class PatternOctaveKeyboardTests
 				row % 2 == 0 ? Brushes.Gray : Brushes.Transparent);
 			cells[(row, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		}
+		// Either pitch focus stop draws only the outer border on a CUT.
+		cursor.SetPosition(3, 0, PatternCellField.Note);
+		Invoke(editor, "RefreshCursorVisuals");
+		noteFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		octaveFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		cursor.SetPosition(3, 0, PatternCellField.Octave);
+		Invoke(editor, "RefreshCursorVisuals");
 		input.SkipRows = 2;
 		await Press(editor, 3, 0, PhysicalKey.Z, Key.Z, "z");
 		Text(editor, 3, 0, "z");
@@ -279,6 +286,12 @@ public sealed class PatternOctaveKeyboardTests
 		cursor.SetPosition(1, 0, PatternCellField.Octave);
 		Invoke(editor, "RefreshCursorVisuals");
 		input.SkipRows = 0;
+		input.EditMask = PatternEditMask.None;
+		await Press(editor, 1, 0, PhysicalKey.Z, Key.Z, "z");
+		Text(editor, 1, 0, "z");
+		pattern.Grid[1, 0]!.Note.Should().BeOfType<PatternNoteOff>();
+		cursor.Field.Should().Be(PatternCellField.Octave);
+		input.EditMask = PatternEditMask.Default;
 		await Press(editor, 1, 0, PhysicalKey.Digit2, Key.D2, "2");
 		Text(editor, 1, 0, "2");
 		pattern.Grid[1, 0]!.Note.Should().BeOfType<StartPatternNote>();

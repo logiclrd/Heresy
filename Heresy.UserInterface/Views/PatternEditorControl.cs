@@ -81,7 +81,6 @@ public sealed class PatternEditorControl : UserControl
 		}
 	}
 
-
 	private readonly Window _owner;
 	private readonly DocumentWorkspace _workspace;
 	private readonly PatternEditorContext _context;
@@ -1249,7 +1248,7 @@ public sealed class PatternEditorControl : UserControl
 			Height = RowHeight - 4,
 			VerticalAlignment = VerticalAlignment.Center,
 			BorderBrush = Brushes.Transparent,
-			BorderThickness = new Thickness(1),
+			BorderThickness = new Thickness(2),
 			Background = Brushes.Transparent,
 		};
 		TextBlock octaveText = new()
@@ -1264,7 +1263,7 @@ public sealed class PatternEditorControl : UserControl
 			Height = RowHeight - 4,
 			VerticalAlignment = VerticalAlignment.Center,
 			BorderBrush = Brushes.Transparent,
-			BorderThickness = new Thickness(1),
+			BorderThickness = new Thickness(2),
 			Background = Brushes.Transparent,
 		};
 		// Both text labels share the same installed fixed-width family.
@@ -4643,8 +4642,6 @@ public sealed class PatternEditorControl : UserControl
 					active && !lifecycle && _cursor.Field == PatternCellField.Note;
 				noteField.BorderBrush =
 					noteActive ? cursorBrush : Brushes.Transparent;
-				noteField.BorderThickness =
-					noteActive ? new Thickness(2) : new Thickness(1);
 			}
 			if (_octaveFields.TryGetValue(
 				(row, channel), out Border? octaveField))
@@ -4653,8 +4650,6 @@ public sealed class PatternEditorControl : UserControl
 					active && !lifecycle && _cursor.Field == PatternCellField.Octave;
 				octaveField.BorderBrush =
 					octaveActive ? cursorBrush : Brushes.Transparent;
-				octaveField.BorderThickness =
-					octaveActive ? new Thickness(2) : new Thickness(1);
 			}
 			if (_sourceFields.TryGetValue(
 				(row, channel),

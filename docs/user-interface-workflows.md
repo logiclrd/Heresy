@@ -1087,12 +1087,15 @@ columns, not the fitted cursor rectangles.
 
 The cursor order is **Note-name → Octave → Source → Volume → Effect
 Command → Effect Parameter**. The Octave digit is a separately focusable
-subfield: physical top-row or keypad digits change only an existing pitched
-Note's octave (preserving its pitch class and other cell properties), then
-advance by Skip within that same field; a blank, OFF or CUT Note is not
-replaced. Piano keys and the physical QWERTY comma/period positions do nothing
-in Octave focus. Clicking any field moves the cursor there, including blank
-space.
+subfield: when a pitched Note exists, physical top-row or keypad digits
+change only its octave (preserving pitch class and other cell properties),
+then advance by Skip within that same field. On CUT/OFF, physical piano
+keys (including the number-row sharps) instead enter a pitch and promote
+the cursor to Note when the Note edit mask permits it. With the Note mask
+disabled, the cursor retains Octave. Other octave digits do not fabricate
+or replace a Note, and blank rows retain their existing octave-input
+behavior. Physical QWERTY comma/period positions do nothing in Octave
+focus. Clicking any field moves the cursor there, including blank space.
 
 Plain **Page Up/Page Down** moves the focused Pattern cursor by
 `floor(grid viewport height / complete row height)` rows—the same effect
