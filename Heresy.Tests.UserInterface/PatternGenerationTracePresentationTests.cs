@@ -121,26 +121,46 @@ public sealed class PatternGenerationTracePresentationTests
         Assert.That(model.Rows.Select(r => r.Kind), Is.EqualTo(new[] {
             PatternTraceRowKind.GroupCreation, PatternTraceRowKind.Event,
             PatternTraceRowKind.Transfer, PatternTraceRowKind.GroupOperation,
-            PatternTraceRowKind.Event, PatternTraceRowKind.Status }));
+            PatternTraceRowKind.Event }));
         model.SetOrder(PatternTraceOrder.PlaybackOrderByChannel);
         var header = model.Rows.Single(r => r.Kind == PatternTraceRowKind.ChannelHeader);
         Assert.That(header.SourceSpan, Is.EqualTo(model.Trace.GetVirtualOrigins().Single().CreationSpan));
     }
 
     [Test]
-    public void NavigationUsesCanonicalSnapshotAndInnermostInvocationEvenIfUnexecuted()
+    public void NavigationSelectsOnlyEventMappedCallsAndOtherwisePlacesCaret()
     {
-        const string source = "#order relaxed\r\nNote(0, 0, _O(17));\r\nif (false) Off(4, 0);\r\n";
+        const string source = "#order relaxed\r\nNote(0, 0, _O(17));\r\nvar pitch = Semitone(7);\r\nif (false) Off(4, 0);\r\nCut(8, 0);\r\n";
         var model = Model(source);
         int note = source.IndexOf("Note(", StringComparison.Ordinal);
         int token = source.IndexOf("_O(", StringComparison.Ordinal);
         int off = source.IndexOf("Off(", StringComparison.Ordinal);
+        int helper = source.IndexOf("Semitone(", StringComparison.Ordinal);
+        int cut = source.IndexOf("Cut(", StringComparison.Ordinal);
         Assert.That(model.Navigate(source, note + 1), Is.EqualTo(new PatternTraceNavigation(note, "Note(0, 0, _O(17))".Length)));
-        Assert.That(model.Navigate(source, token + 1), Is.EqualTo(new PatternTraceNavigation(token, "_O(17)".Length)));
-        Assert.That(model.Navigate(source, off + 2), Is.EqualTo(new PatternTraceNavigation(off, "Off(4, 0)".Length)));
+        Assert.That(model.Navigate(source, token + 1), Is.EqualTo(new PatternTraceNavigation(note, "Note(0, 0, _O(17))".Length)));
+        Assert.That(model.Navigate(source, off + 2), Is.EqualTo(new PatternTraceNavigation(off + 2, 0)));
+        Assert.That(model.Navigate(source, helper + 2), Is.EqualTo(new PatternTraceNavigation(helper + 2, 0)));
+        Assert.That(model.Navigate(source, cut + 2), Is.EqualTo(new PatternTraceNavigation(cut, "Cut(8, 0)".Length)));
         Assert.That(model.Navigate(source, 0), Is.EqualTo(new PatternTraceNavigation(0, 0)));
         Assert.That(model.Navigate(source, source.Length), Is.EqualTo(new PatternTraceNavigation(source.Length, 0)));
         Assert.That(model.Navigate(source + " ", note), Is.Null);
+    }
+
+    [TestCase("var pitch = Semitone(7);", "0 events")]
+    [TestCase("Note(0, 0, _O(17));", "1 event")]
+    [TestCase("Note(0, 0, _O(17)); Off(1, 0);", "2 events")]
+    public void CompletedTraceHasOnlyEventCountAndNoStatusRow(string source, string count)
+    {
+        var model = Model(source);
+        Assert.That(model.Trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed), model.Trace.Detail);
+        Assert.That(model.EventCountText, Is.EqualTo(count));
+        Assert.That(model.StatusText, Is.Empty);
+        foreach (var order in Enum.GetValues<PatternTraceOrder>())
+        {
+            model.SetOrder(order);
+            Assert.That(model.Rows.Any(r => r.Kind == PatternTraceRowKind.Status), Is.False);
+        }
     }
 
     [Test]
