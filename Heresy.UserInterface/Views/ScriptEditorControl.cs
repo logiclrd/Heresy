@@ -543,9 +543,9 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				target = model.Navigate(live, offset);
 			else
 			{
-				// No captured event mapping yet (or compilation failed).
-				// Return to the clicked caret position without a selection.
-				target = new(Math.Clamp(offset, 0, live.Length), 0);
+				// Navigation does not require successful compilation or capture.
+				target = PatternGenerationTracePresentation.NavigateSource(
+					live, Math.Clamp(offset, 0, live.Length));
 			}
 		}
 		ReturnFromGenerationTrace(focusSource: true);
