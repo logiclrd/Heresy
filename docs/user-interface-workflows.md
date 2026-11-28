@@ -85,11 +85,26 @@ the originating tree if the row cannot be focused). Cancel also returns
 focus without modifying the document. Renaming does not change audio
 revision.
 
-Unmodified **Enter** on the tree or a row activates the selected live
-object through the same default editor dispatcher used by double-click
-and the default context-menu action. Folders and missing references have
-no default editor; modified or already-handled keys, dialogs and other
-editing controls retain their own key handling.
+Unmodified **Enter** activates the selected live object through the same
+default editor dispatcher used by double-click and the default context-menu
+action, including after ordinary mouse or keyboard selection when focus
+lands in a tree template or ancestor. Folders and missing references have
+no default editor; modified or already-handled keys, unrelated panes,
+dialogs and other editing controls retain their own key handling.
+
+In embedded object editors, unhandled unmodified **Escape** takes the
+same back-navigation action as the displayed back button (including
+returning to a parent Sequence, rather than always to Document). Local
+cancel actions such as an inline Pattern rename or Synth field revert
+take precedence. In Generation Trace, Escape first returns to Source.
+The existing pending-field and unsaved-script confirmation rules apply
+equally to keyboard and pointer navigation. The modal Sample editor's
+Close action also responds to Escape.
+
+When returning to the Document view, the existing selected occurrence
+and pane are restored and keyboard focus goes to the rebuilt row, with a
+guarded fallback to the tree after layout. Sample-dialog closure likewise
+restores focus to the selected occurrence.
 
 ## New-object and import destination
 

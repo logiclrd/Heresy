@@ -18,14 +18,10 @@ internal static class EditorBackNavigation
         Action? keyboardBack = null)
     {
         button.Click += (_, _) => back();
+        Actions.Remove(editor);
         Actions.Add(editor, keyboardBack ?? back);
     }
 
-    internal static bool TryNavigate(Control editor)
-    {
-        if (!Actions.TryGetValue(editor, out Action? back))
-            return false;
-        back();
-        return true;
-    }
+    internal static Action? GetAction(Control editor)
+        => Actions.TryGetValue(editor, out Action? back) ? back : null;
 }

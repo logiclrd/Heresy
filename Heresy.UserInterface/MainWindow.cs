@@ -288,11 +288,12 @@ public sealed class MainWindow : Window
 			};
 
 		Content = BuildShell();
-		// Tunnel before the global File menu gesture can consume Ctrl+S.
-		// The actual source/Save-button hit test is deliberately narrow.
+		// Tree activation must run before TreeViewItem's class handlers.
+		// Script shortcuts also precede the global File menu gesture.
+		// Each command has a narrowly scoped source/selection gate.
 		AddHandler(
 			InputElement.KeyDownEvent,
-			OnScriptShortcutPreviewKeyDown,
+			OnNavigationAndScriptShortcutPreviewKeyDown,
 			RoutingStrategies.Tunnel);
 		Closing += OnClosing;
 		Closed += (_, _) =>
@@ -1935,12 +1936,12 @@ public sealed class MainWindow : Window
 			=> !_renamePromptInProgress
 				&& ReferenceEquals(_mainContent.Content, _documentView)
 				&& ReferenceEquals(_selectedTree, origin)
-				&& ReferenceEquals(_selectedItem?.Node, node)
-				&& ReferenceEquals(TopLevel.GetTopLevel(origin), this);
+				&& ReferenceEquals(_selectedItem?.Node, node);
 
 		bool TryFocus()
 		{
 			if (!StillSelected()) return true;
+			if (!ReferenceEquals(TopLevel.GetTopLevel(origin), this)) return false;
 			if (origin.SelectedItem is TreeViewItem row
 				&& row.Tag is SongTreeItemViewModel item
 				&& ReferenceEquals(item.Node, node)
@@ -1954,7 +1955,8 @@ public sealed class MainWindow : Window
 		if (TryFocus()) return;
 		Dispatcher.UIThread.Post(() =>
 		{
-			if (!TryFocus() && StillSelected())
+			if (!TryFocus() && StillSelected()
+				&& ReferenceEquals(TopLevel.GetTopLevel(origin), this))
 				origin.Focus();
 		}, DispatcherPriority.Loaded);
 	}
@@ -2039,7 +2041,7 @@ public sealed class MainWindow : Window
 		{
 			if (ReferenceEquals(visual, tree)) return true;
 			if (visual is Button or TextBox or ComboBox or MenuItem
-				or MenuBase or Avalonia.Controls.Primitives.ScrollBar)
+				or Menu or ContextMenu or Avalonia.Controls.Primitives.ScrollBar)
 				return false;
 		}
 		return false;
@@ -3649,7 +3651,7 @@ public sealed class MainWindow : Window
 	/// internal TextArea and button template children. F6 tests the active
 	/// Script Pattern/Sequence without relying on those controls bubbling.
 	/// </summary>
-	private void OnScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
+	private void OnNavigationAndScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled)
 			return;
@@ -3708,9 +3710,10 @@ public sealed class MainWindow : Window
 			&& (ReferenceEquals(source, editor)
 				|| source.GetVisualAncestors().Any(v => ReferenceEquals(v, editor))
 				|| editor.GetVisualAncestors().Any(v => ReferenceEquals(v, source)))
-			&& EditorBackNavigation.TryNavigate(editor))
+			&& EditorBackNavigation.GetAction(editor) is Action back)
 		{
 			e.Handled = true;
+			back();
 			return;
 		}
 

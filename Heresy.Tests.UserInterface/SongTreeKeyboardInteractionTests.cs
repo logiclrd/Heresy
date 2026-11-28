@@ -4,11 +4,14 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.Core.Objects;
 using Heresy.UserInterface;
@@ -163,13 +166,147 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(main.Content, Is.SameAs(documentView));
             Assert.That(Press(Tree(window, SongTreeSection.Filters), Key.Enter).Handled, Is.False);
 
-            // A bubbled row event uses the same activation resolver/dispatcher
+            // Preview routing uses the same activation resolver/dispatcher
             // as the existing double-tap and default context-menu action.
             Assert.That(Press(row, Key.Enter).Handled, Is.True);
             Assert.That(main.Content, Is.InstanceOf<ScriptEditorControl>());
             var editor = (ScriptEditorControl)main.Content!;
             Assert.That(Field<AvaloniaEdit.TextEditor>(editor, "_source").Text,
                 Is.EqualTo(pattern.Source));
+        }
+        finally { workspace.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task TreeActivationUsesCurrentSelectionAndBackRestoresFocus()
+    {
+        MainWindow window = new() { Width = 1200, Height = 900 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var first = ScriptDocumentEditor.CreateScriptPattern(workspace, "First");
+        var second = ScriptDocumentEditor.CreateScriptPattern(workspace, "Second");
+        var nodes = workspace.Document.GetSectionRoot(SongTreeSection.Patterns)
+            .Children.OfType<SongTreeObject>().ToArray();
+        var firstNode = nodes.Single(n => n.ObjectId == first.Id);
+        var secondNode = nodes.Single(n => n.ObjectId == second.Id);
+        Refresh(window, firstNode);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var tree = Tree(window, SongTreeSection.Patterns);
+            var main = Field<ContentControl>(window, "_mainContent");
+            var documentView = main.Content;
+            var secondRow = tree.ItemsSource!.Cast<TreeViewItem>()
+                .Single(r => ReferenceEquals(((SongTreeItemViewModel)r.Tag!).Node, secondNode));
+            Point point = secondRow.TranslatePoint(new Point(70, 10), window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Assert.That(tree.SelectedItem, Is.SameAs(secondRow));
+
+            var focused = window.FocusManager?.GetFocusedElement() as Control ?? window;
+            Assert.That(Press(focused, Key.Enter).Handled, Is.True);
+            Assert.That(main.Content, Is.InstanceOf<ScriptEditorControl>());
+            var editor = (ScriptEditorControl)main.Content!;
+            Assert.That(editor.ScriptPatternId, Is.EqualTo(second.Id));
+            window.UpdateLayout();
+            var back = editor.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "← Document"));
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(main.Content, Is.SameAs(documentView));
+            var restored = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(((SongTreeItemViewModel)restored.Tag!).Node, Is.SameAs(secondNode));
+            Assert.That(restored.IsKeyboardFocusWithin, Is.True);
+
+            // Arrow navigation changes the selected occurrence; Enter must
+            // not reuse the row that was most recently renamed or opened.
+            Press(restored, Key.Up);
+            var selected = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(((SongTreeItemViewModel)selected.Tag!).Node, Is.SameAs(firstNode));
+            // Explicitly exercise an internal tree template and the common
+            // ancestor route, neither of which is literally a TreeViewItem.
+            var viewer = tree.GetVisualDescendants().OfType<ScrollViewer>().First();
+            Assert.That(Press(viewer, Key.Enter).Handled, Is.True);
+            Assert.That(((ScriptEditorControl)main.Content!).ScriptPatternId, Is.EqualTo(first.Id));
+            Assert.That(Press(window, Key.Escape).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(main.Content, Is.SameAs(documentView));
+            selected = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(((SongTreeItemViewModel)selected.Tag!).Node, Is.SameAs(firstNode));
+            Assert.That(selected.IsKeyboardFocusWithin, Is.True);
+            Assert.That(Press(window, Key.Enter).Handled, Is.True);
+            Assert.That(((ScriptEditorControl)main.Content!).ScriptPatternId, Is.EqualTo(first.Id));
+        }
+        finally { workspace.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task EscapeUsesBackButInlineRenameRetainsItsOwnCancellation()
+    {
+        MainWindow window = new() { Width = 1200, Height = 900 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pattern", 4, 1);
+        var node = workspace.Document.GetSectionRoot(SongTreeSection.Patterns).Children.Single();
+        Refresh(window, node);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var tree = Tree(window, SongTreeSection.Patterns);
+            var main = Field<ContentControl>(window, "_mainContent");
+            var documentView = main.Content;
+            Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
+            var editor = (PatternEditorControl)main.Content!;
+            window.UpdateLayout();
+            typeof(PatternEditorControl).GetMethod("BeginTitleEdit", Flags)!
+                .Invoke(editor, null);
+            var title = Field<TextBox>(editor, "_titleEditor");
+            Assert.That(title.IsVisible, Is.True);
+            title.Text = "Discard";
+            Assert.That(Press(title, Key.Escape).Handled, Is.True);
+            Assert.That(title.IsVisible, Is.False);
+            Assert.That(pattern.Name, Is.EqualTo("Pattern"));
+            Assert.That(main.Content, Is.SameAs(editor));
+            Press(editor, Key.Escape, KeyModifiers.Control);
+            Assert.That(main.Content, Is.SameAs(editor));
+            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(main.Content, Is.SameAs(documentView));
+            Assert.That(((TreeViewItem)tree.SelectedItem!).IsKeyboardFocusWithin, Is.True);
+        }
+        finally { workspace.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task EscapeReturnsFromGenerationTraceBeforeLeavingScriptEditor()
+    {
+        MainWindow window = new() { Width = 1200, Height = 900 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        ScriptDocumentEditor.CreateScriptPattern(workspace, "Script");
+        var node = workspace.Document.GetSectionRoot(SongTreeSection.Patterns).Children.Single();
+        Refresh(window, node);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var main = Field<ContentControl>(window, "_mainContent");
+            var documentView = main.Content;
+            var tree = Tree(window, SongTreeSection.Patterns);
+            Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
+            var editor = (ScriptEditorControl)main.Content!;
+            window.UpdateLayout();
+            await (Task)typeof(ScriptEditorControl).GetMethod("StartGenerationTraceAsync", Flags)!
+                .Invoke(editor, null)!;
+            var traceVisible = typeof(ScriptEditorControl).GetProperty("IsGenerationTraceVisible", Flags)!;
+            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(true));
+            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(false));
+            Assert.That(main.Content, Is.SameAs(editor));
+            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(main.Content, Is.SameAs(documentView));
+            Assert.That(((TreeViewItem)tree.SelectedItem!).IsKeyboardFocusWithin, Is.True);
         }
         finally { workspace.New(); window.Close(); }
     }
