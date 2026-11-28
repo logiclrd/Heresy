@@ -176,7 +176,15 @@ set, rather than retaining handlers for removed controls. Applying
 from a field preserves the corresponding field focus after normalization
 or reconstruction. Data Sequence Apply updates only the edited row in
 place, retaining its caret and selection and other rows' uncommitted
-replacement/start-row drafts. Enter in an open dropdown selects/closes it
+replacement/start-row drafts. Each entry's Apply button is enabled only
+while its replacement or start-row text differs from the committed entry.
+The trailing grid row immediately after the final order contains only
+Apply All in the Actions column; it scrolls with the orders, is not a
+real sequence entry and is disabled when no drafts remain. Apply All
+validates all outstanding edits before publishing a single document/audio
+revision and updates the affected rows in place. Invalid start-row text
+leaves all drafts intact and focuses the first invalid field. Returning a
+draft to its committed representation disables its Apply button. Enter in an open dropdown selects/closes it
 without applying the group; Ctrl+Enter in a contextual dropdown popup is
 a no-op, rather than Avalonia's native selection toggle. Multiline text
 retains newline editing. Modified Enter does not invoke a contextual

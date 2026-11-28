@@ -347,13 +347,97 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
             window.UpdateLayout();
             Assert.That(Start(1).IsFocused, Is.True);
-            Assert.That(Apply(1).IsDefault, Is.True);
+            Assert.That(Apply(1).IsEnabled, Is.False);
+            Assert.That(Apply(1).IsDefault, Is.False);
             Assert.That(Start(0).Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.True);
             Assert.That(Apply(1).IsDefault, Is.False);
             Assert.That(Field<TextBox>(editor, "_addStartRow").Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.False);
             Assert.That(Apply(1).IsDefault, Is.False);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void SequenceApplyAllIsTrailingRowAndCommitsOnlyValidCompleteBatch()
+    {
+        DocumentWorkspace work = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern");
+        var other = PatternDocumentEditor.CreateDataPattern(work, "Other");
+        var sequence = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
+        SequenceDocumentEditor.InsertEntry(work, sequence, 0, pattern.Id, 0);
+        SequenceDocumentEditor.InsertEntry(work, sequence, 1, pattern.Id, 1);
+        int notifications = 0;
+        var editor = new SequenceEditorControl(work, sequence, () => { }, _ => notifications++, (_, _) => { });
+        var window = new Window { Content = editor, Width = 1300, Height = 800 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var panel = Field<StackPanel>(editor, "_rows");
+            var all = Field<Button>(editor, "_applyAll");
+            TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
+            ComboBox Replacement(int index) => ((Grid)rows[index].Child!).Children.OfType<ComboBox>().Single();
+            Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "Apply"));
+            void ClickAll() => all.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+            Assert.That(panel.Children.Count, Is.EqualTo(3));
+            var footer = (Grid)panel.Children[2];
+            Assert.That(panel.Children[1], Is.SameAs(rows[1]));
+            Assert.That(footer.Children.Single(), Is.SameAs(all));
+            Assert.That(Grid.GetColumn(all), Is.EqualTo(4));
+            Assert.That(all.IsEnabled, Is.False);
+            Assert.That(Apply(0).IsEnabled, Is.False);
+            Assert.That(Apply(1).IsEnabled, Is.False);
+            Assert.That(Start(0).Focus(), Is.True);
+            Start(0).Text = "13";
+            Assert.That(Apply(0).IsEnabled, Is.True);
+            Assert.That(Apply(0).IsDefault, Is.True);
+            Assert.That(all.IsEnabled, Is.True);
+            Start(0).Text = "0";
+            Assert.That(Apply(0).IsEnabled, Is.False);
+            Assert.That(Apply(0).IsDefault, Is.False);
+            Assert.That(all.IsEnabled, Is.False);
+            Replacement(0).SelectedItem = Replacement(0).Items.Cast<SequencePatternOption>()
+                .Single(option => option.Id == other.Id);
+            Assert.That(Apply(0).IsEnabled, Is.True);
+            Replacement(0).SelectedItem = Replacement(0).Items.Cast<SequencePatternOption>()
+                .Single(option => option.Id == pattern.Id);
+            Assert.That(all.IsEnabled, Is.False);
+
+            Start(0).Text = "13";
+            Start(1).Text = "invalid";
+            var row0 = rows[0];
+            var row1 = rows[1];
+            uint revision = work.Document.AudioRevision;
+            uint documentRevision = work.Document.DocumentRevision;
+            ClickAll();
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(documentRevision));
+            Assert.That(sequence.Entries[0].StartRow, Is.Zero);
+            Assert.That(Start(1).IsFocused, Is.True);
+            Assert.That(Start(1).Text, Is.EqualTo("invalid"));
+            Assert.That(Apply(0).IsEnabled && Apply(1).IsEnabled && all.IsEnabled, Is.True);
+            Assert.That(notifications, Is.Zero);
+
+            Start(1).Text = "24";
+            Start(1).CaretIndex = 1;
+            ClickAll();
+            Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(13));
+            Assert.That(sequence.Entries[1].StartRow, Is.EqualTo(24));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(documentRevision + 1));
+            Assert.That(notifications, Is.EqualTo(1));
+            Assert.That(rows[0], Is.SameAs(row0));
+            Assert.That(rows[1], Is.SameAs(row1));
+            Assert.That(Start(1).CaretIndex, Is.EqualTo(1));
+            Assert.That(all.IsEnabled, Is.False);
+            Assert.That(Apply(0).IsEnabled, Is.False);
+            Assert.That(Apply(1).IsEnabled, Is.False);
+            Assert.That(all.IsDefault, Is.False);
         }
         finally { window.Close(); }
     }
