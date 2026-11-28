@@ -229,9 +229,11 @@ Read-only source reflects exact trace snapshot. On selection highlight full
 source invocation, including multiline span; scroll to primary selection
 without moving editable caret. Multiple events with same source span
 deduplicate overlays, not identities. Double-click source anywhere returns
-to editable view: hit inside known authored invocation selects complete call
-(prefer innermost relevant call; clarify nested non-emitter helper behavior
-with owner if ambiguous); otherwise place caret at canonical clicked offset.
+to editable view: hit inside a captured musical event's mapped source span
+selects that complete invocation (prefer the innermost mapped span); otherwise
+place the caret at the canonical clicked offset. Unmapped helpers and unexecuted
+calls do not select source; a nested _O expression inside a mapped Note selects
+the containing mapped Note.
 Use underlying document offset hit-testing with visual token mappings.
 If source changed since capture, mark result stale; never apply old offsets
 to different text. Return to live editor without stale selection and offer
@@ -401,8 +403,8 @@ the same scheme; no virtual slot numbers appear in labels.
 Group-operation header selection expands to its member occurrence IDs.
 Selection and primary occurrence persist across mode switches. Selected
 events provide deduplicated canonical source spans; structural rows and
-virtual headers carry their own source anchor. Status rows explicitly
-distinguish completed, failed, canceled and truncated captures; strict
+virtual headers carry their own source anchor. Only failed, canceled and truncated captures need status rows; successful
+captures show just the event count beneath the list. Strict
 dropped events remain in every projection with an explicit dropped label.
 For a strict direct += NoteVirtual call, the collector observes transfer
 before the pending start is drained. The Original order presentation
@@ -410,10 +412,9 @@ positions the matching successful transfer after that start; it does not
 change the captured event or transfer identity. Other metadata records are
 positioned at their recorded trace boundaries.
 
-Source navigation uses Roslyn's invocation syntax spans in the original
-snapshot, before any lowering, including calls that did not execute.
-Innermost invocation wins when spans overlap; outside calls the result is
-a zero-length caret selection. An exact text comparison rejects stale
+Source navigation uses retained events' canonical mapped spans, not arbitrary
+invocation syntax. Innermost mapped span wins when spans overlap; outside a
+mapped span the result is a zero-length caret selection. An exact text comparison rejects stale
 navigation. UI conversion from projected AvalonEdit coordinates to canonical
 offsets, scroll/focus restoration, header click behavior, worker lifecycle
 and actual control integration belong to Slice 5.
@@ -451,8 +452,8 @@ A replacement run is independent; stale completion cannot replace it.
 No transport calls or implicit commits occur. Exact source comparison
 prevents navigation into a changed draft. Double-click uses the read-only
 TextEditor's canonical GetPositionFromPoint/Document.GetOffset mapping;
-the existing model chooses the innermost authored invocation or a caret
-offset. Whitespace without a text hit returns to the source with no new
+the model chooses the innermost event-mapped invocation or a caret offset.
+If compilation failed or capture is still running, use caret-only navigation. Whitespace without a text hit returns to the source with no new
 caret target. The editable pane is not reconstructed.
 
 Four new headless UI tests cover draft capture without save/audition,
@@ -464,3 +465,15 @@ inspects the editable pane within the two-view host. Slice 4's run
 the Release workflow itself was superseded after the tests. Full
 Slice 5 exact-head CI and actual Linux/Windows pointer/scroll/token
 navigation and visual acceptance remain outstanding.
+
+## Owner desktop refinement (2026-11-28)
+
+Owner confirmed the editor looked good, and requested removal of redundant
+successful completion rows and footer text, retaining the event count alone.
+Double-click selects only source spans mapped to actual captured musical events,
+not arbitrary invocation syntax. Failure/cancellation/truncation status remains.
+Tests revised for unexecuted calls, standalone helpers, nested object references,
+zero/single/multiple event counts and caret-only return with no capture mapping.
+The preceding ListBox compatibility fix at `1a69fc52aa87` passed all 4,859 tests
+and both CI jobs (#46103528240). Four additional cases accompany this refinement;
+exact-head CI and owner recheck remain outstanding.
