@@ -1480,11 +1480,12 @@ public sealed class PatternEditorControl : UserControl
 		content.Children.Add(indicatorArea);
 		content.Children.Add(sourceField);
 		content.Children.Add(volumeField);
-		content.Children.Add(effects);
 		// The extra active-cell stroke is painted inside the fixed 1-DIP
 		// outer border, rather than changing its content inset on focus.
+		// Keep opaque effect stickers above this stroke and all tint layers.
 		Grid.SetColumnSpan(content.CellCursor, 6);
 		content.Children.Add(content.CellCursor);
+		content.Children.Add(effects);
 		ApplyEditorIndications(note, octaveText, noteSuffix,
 			noteField, octaveField, volumeField,
 			effects, view.NoteText, indication, seek);
@@ -4416,9 +4417,17 @@ public sealed class PatternEditorControl : UserControl
 			{
 				pitchGrid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
 				pitchGrid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
-				Border noteCursor = pitchGrid.Children.OfType<Border>()
-					.First(field => Grid.GetColumn(field) == 0);
-				Grid.SetColumnSpan(noteCursor, pitched ? 2 : 1);
+				pitchGrid.InvalidateMeasure();
+			}
+			// Lifecycle labels have no separate octave value: both logical
+			// focus stops use the full combined 66-DIP pitch region. Update
+			// span even when a blank and lifecycle row share the same stops.
+			Border noteCursor = pitchGrid.Children.OfType<Border>()
+				.First(field => Grid.GetColumn(field) == 0);
+			int span = pitched || note.Text is "OFF" or "CUT" ? 2 : 1;
+			if (Grid.GetColumnSpan(noteCursor) != span)
+			{
+				Grid.SetColumnSpan(noteCursor, span);
 				pitchGrid.InvalidateMeasure();
 			}
 		}
@@ -4639,7 +4648,8 @@ public sealed class PatternEditorControl : UserControl
 				out Border? noteField))
 			{
 				bool noteActive =
-					active && !lifecycle && _cursor.Field == PatternCellField.Note;
+					active && (_cursor.Field == PatternCellField.Note
+						|| lifecycle && _cursor.Field == PatternCellField.Octave);
 				noteField.BorderBrush =
 					noteActive ? cursorBrush : Brushes.Transparent;
 			}

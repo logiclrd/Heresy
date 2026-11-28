@@ -239,7 +239,7 @@ public sealed class PatternOctaveKeyboardTests
 	}
 
 	[AvaloniaTest]
-	public async Task LifecycleRowsUseCellOutlineAndPromoteOctaveOnlyOnPitchReplacement()
+	public async Task LifecycleRowsUseFullPitchOutlineAndPromoteOctaveOnlyOnPitchReplacement()
 	{
 		DocumentWorkspace workspace = new();
 		DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
@@ -265,16 +265,18 @@ public sealed class PatternOctaveKeyboardTests
 				await Press(editor, row - 1, 0, PhysicalKey.ArrowDown, Key.Down, "");
 			cursor.Row.Should().Be(row);
 			cursor.Field.Should().Be(PatternCellField.Octave);
-			noteFields[(row, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+			noteFields[(row, 0)].BorderBrush.Should().Be(
+				row % 2 == 0 ? Brushes.Transparent : Brushes.Gray);
 			octaveFields[(row, 0)].BorderBrush.Should().Be(
 				row % 2 == 0 ? Brushes.Gray : Brushes.Transparent);
 			cells[(row, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		}
-		// Either pitch focus stop draws only the outer border on a CUT.
+		// Either pitch focus stop draws the full pitch-region border on CUT.
 		cursor.SetPosition(3, 0, PatternCellField.Note);
 		Invoke(editor, "RefreshCursorVisuals");
-		noteFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		noteFields[(3, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		octaveFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		Grid.GetColumnSpan(noteFields[(3, 0)]).Should().Be(2);
 		cursor.SetPosition(3, 0, PatternCellField.Octave);
 		Invoke(editor, "RefreshCursorVisuals");
 		input.SkipRows = 2;

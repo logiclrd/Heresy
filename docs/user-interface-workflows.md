@@ -1075,7 +1075,8 @@ inter-field padding. Their text layout is independent of the cursor
 outlines. Note focus outlines the entire pitched note, centred on its
 glyphs; Octave focus outlines the octave text with 20% extra width.
 The outer cell selection stroke also leaves content positions unchanged.
-CUT and OFF use only the outer cell border for either pitch focus stop.
+CUT and OFF use the full combined 66-DIP Note/Octave pitch-region
+outline for either pitch focus stop, excluding Source, Volume and Effects.
 Moving vertically preserves logical Octave focus through those rows.
 Entering a pitched note there with a physical piano key promotes the
 cursor to Note only if a pitch is applied (including across Skip).

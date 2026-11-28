@@ -322,6 +322,8 @@ public sealed class PatternCellIndicatorLayoutTests
         Set("CUT");
         double baselineSource = SourceLeft(editor, 0);
         double lifecycleWidth = nameField.Bounds.Width;
+        Assert.That(lifecycleWidth, Is.EqualTo(66).Within(1.1));
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
         Assert.That(note.Text, Is.EqualTo("CUT"));
         Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
         foreach (var (pitch, name, number) in new[]
@@ -388,10 +390,14 @@ public sealed class PatternCellIndicatorLayoutTests
         Set("OFF", "⚠ ");
         Assert.That(note.Text, Is.EqualTo("OFF"));
         Assert.That(octave.Text, Is.Empty);
-        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(1));
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
         Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
         Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+        Set("—");
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(1));
         Set("CUT");
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+        Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
         Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
     }
 
