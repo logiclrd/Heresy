@@ -14,6 +14,7 @@ using Heresy.Playback;
 using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.ViewModels;
 
 namespace Heresy.UserInterface.Views;
@@ -37,6 +38,12 @@ public sealed class SequenceEditorControl : UserControl
 		Margin = new Thickness(10, 0),
 	};
 	private readonly Dictionary<int, Border> _entryRows = [];
+	private sealed record EntryFields(ComboBox Replacement, TextBox StartRow,
+		TextBlock Current, Button Open, Button Apply);
+	private readonly Dictionary<int, EntryFields> _entryFields = [];
+	private readonly Button _applyAll = new() { Content = "Apply All", IsEnabled = false,
+		HorizontalAlignment = HorizontalAlignment.Left };
+	private bool _refreshingRows;
 	private readonly IBrush _playbackHighlightBrush;
 	private int? _playingOrder;
 	private bool _followScrollPosted;
@@ -83,6 +90,7 @@ public sealed class SequenceEditorControl : UserControl
 				Width = 260,
 			};
 
+		_applyAll.Click += (_, _) => ApplyAll();
 		Content = BuildContent();
 		RefreshRows();
 	}
@@ -159,7 +167,7 @@ public sealed class SequenceEditorControl : UserControl
 				Content = "← Document",
 				MinWidth = 100,
 			};
-		back.Click += (_, _) => _close();
+		EditorBackNavigation.Bind(this, back, _close);
 
 		TextBlock title =
 			new()
@@ -283,8 +291,12 @@ public sealed class SequenceEditorControl : UserControl
 			_addPattern.SelectedIndex = 0;
 		}
 
+		_refreshingRows = true;
+		if (_applyAll.Parent is Grid previousFooter)
+			previousFooter.Children.Remove(_applyAll);
 		_rows.Children.Clear();
 		_entryRows.Clear();
+		_entryFields.Clear();
 		for (int index = 0; index < _sequence.Entries.Count; index++)
 			_rows.Children.Add(BuildEntryRow(index));
 		UpdatePlaybackHighlight();
@@ -299,6 +311,15 @@ public sealed class SequenceEditorControl : UserControl
 					Margin = new Thickness(5, 10),
 				});
 		}
+
+		// This is a real trailing layout row, not a docked footer.
+		// It never consumes a sequence order or receives playback highlighting.
+		Grid footer = new() { MinHeight = 36 };
+		ConfigureColumns(footer);
+		AddAt(footer, _applyAll, 4);
+		_rows.Children.Add(footer);
+		_refreshingRows = false;
+		RefreshApplyAll();
 	}
 
 	private Control BuildEntryRow(int index)
@@ -342,16 +363,23 @@ public sealed class SequenceEditorControl : UserControl
 				Width = 70,
 			};
 
-		Button apply = new() { Content = "Apply" };
-		apply.Click += (_, _) =>
-			ApplyEntry(index, view.PatternId, replacement, startRow);
+		Button apply = new() { Content = "Apply", IsEnabled = false };
+		FocusScopedDefaultButton.Bind(apply, replacement, startRow);
 
 		Button open = new()
 		{
 			Content = "Open",
 			IsEnabled = !view.IsMissing,
 		};
-		open.Click += (_, _) => _openPattern(index, view.PatternId);
+		open.Click += (_, _) => _openPattern(index, _sequence.Entries[index].PatternId);
+		EntryFields fields = new(replacement, startRow, current, open, apply);
+		_entryFields[index] = fields;
+		apply.Click += (_, _) => ApplyEntries([index]);
+		replacement.SelectionChanged += (_, _) => RefreshDirty(index, fields);
+		startRow.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == TextBox.TextProperty) RefreshDirty(index, fields);
+		};
 
 		Button up = new()
 		{
@@ -439,35 +467,77 @@ public sealed class SequenceEditorControl : UserControl
 		_changed($"Added {pattern.Name} to {_sequence.Name}");
 	}
 
-	private void ApplyEntry(
-		int index,
-		ObjectId currentPatternId,
-		ComboBox replacement,
-		TextBox startRowBox)
-	{
-		if (!TryParseStartRow(startRowBox, out int startRow))
-			return;
+	private ObjectId PendingPattern(int index, EntryFields fields)
+		=> fields.Replacement.SelectedItem is SequencePatternOption option
+			? option.Id : _sequence.Entries[index].PatternId;
 
-		ObjectId patternId =
-			replacement.SelectedItem is SequencePatternOption option
-				? option.Id
-				: currentPatternId;
+	private bool IsDirty(int index, EntryFields fields)
+	{
+		SequenceEntry accepted = _sequence.Entries[index];
+		return PendingPattern(index, fields) != accepted.PatternId
+			|| fields.StartRow.Text != accepted.StartRow.ToString(CultureInfo.CurrentCulture);
+	}
+
+	private void RefreshDirty(int index, EntryFields fields)
+	{
+		if (_refreshingRows || !_entryFields.TryGetValue(index, out var live)
+			|| !ReferenceEquals(live, fields)) return;
+		fields.Apply.IsEnabled = IsDirty(index, fields);
+		RefreshApplyAll();
+	}
+
+	private void RefreshApplyAll()
+		=> _applyAll.IsEnabled = _entryFields.Values.Any(row => row.Apply.IsEnabled);
+
+	private void ApplyAll()
+		=> ApplyEntries(_entryFields.Where(pair => pair.Value.Apply.IsEnabled)
+			.Select(pair => pair.Key).OrderBy(index => index).ToArray());
+
+	private void ApplyEntries(IReadOnlyList<int> indices)
+	{
+		List<(int Index, SequenceEntry Entry)> requested = [];
+		foreach (int index in indices)
+		{
+			EntryFields fields = _entryFields[index];
+			if (!IsDirty(index, fields)) continue;
+			if (!TryParseStartRow(fields.StartRow, out int startRow))
+			{
+				_message.Text = $"Order {index:D2}: Start row must be a non-negative integer.";
+				fields.StartRow.Focus();
+				return;
+			}
+			requested.Add((index, new SequenceEntry(PendingPattern(index, fields), startRow)));
+		}
+		if (requested.Count == 0) return;
 
 		try
 		{
-			SequenceDocumentEditor.UpdateEntry(
-				_workspace,
-				_sequence,
-				index,
-				patternId,
-				startRow);
-			RefreshRows();
-			_changed($"Updated sequence order {index}");
+			SequenceDocumentEditor.UpdateEntries(_workspace, _sequence, requested);
+			foreach (var (index, _) in requested)
+			{
+				EntryFields fields = _entryFields[index];
+				var view = SequenceEntryViewModel.Create(_workspace.Document, _sequence, index);
+				fields.Current.Text = view.PatternText;
+				fields.Open.IsEnabled = !view.IsMissing;
+				TextBox input = fields.StartRow;
+				string normalized = view.StartRow.ToString(CultureInfo.CurrentCulture);
+				if (input.Text != normalized)
+				{
+					int caret = input.CaretIndex, start = input.SelectionStart, end = input.SelectionEnd;
+					input.Text = normalized;
+					input.CaretIndex = Math.Min(caret, normalized.Length);
+					input.SelectionStart = Math.Min(start, normalized.Length);
+					input.SelectionEnd = Math.Min(end, normalized.Length);
+				}
+				RefreshDirty(index, fields);
+			}
+			string message = requested.Count == 1
+				? $"Updated sequence order {requested[0].Index}"
+				: $"Updated {requested.Count} sequence orders";
+			_message.Text = message;
+			_changed(message);
 		}
-		catch (Exception ex)
-		{
-			_message.Text = ex.Message;
-		}
+		catch (Exception ex) { _message.Text = ex.Message; }
 	}
 
 	private void MoveEntry(int fromIndex, int toIndex)

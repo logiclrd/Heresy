@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -66,6 +69,29 @@ public sealed class InstrumentToneGridSelectionTests
 		selection.Extent.Should().Be(selection.Anchor);
 		selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(78, 8));
 		selection.Contains(new(82, 3), rows).Should().BeFalse();
+	}
+
+	[Test]
+	public void ExplicitFocusOnlyNavigationDoesNotChangeRangeUntilOutsideEditStarts()
+	{
+		var (rows, selection) = NewSelection();
+		selection.BeginAt(new(84, 2), rows);
+		selection.Extend(new(82, 2), rows);
+		selection.FocusOnly(new(83, 6), rows);
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+		selection.PrepareEdit(new(83, 6), rows);
+		selection.EditTargetRows(new(83, 6), rows).Should().Equal(84, 83, 82);
+
+		selection.FocusOnly(new(81, 6), rows);
+		selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(81, 6));
+		selection.Contains(new(81, 6), rows).Should().BeFalse();
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+		selection.PrepareEdit(new(81, 6), rows);
+		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(81));
+		selection.Extent.Should().Be(selection.Anchor);
+		selection.EditTargetRows(new(81, 6), rows).Should().Equal(81);
 	}
 
 	[Test]
@@ -285,6 +311,163 @@ public sealed class InstrumentToneGridSelectionTests
 		selection.EditTargetRows(new(80, 2), rows)
 			.Should().BeEquivalentTo(rows.Where(r => r.Index.HasValue)
 				.Select(r => r.Index!.Value));
+	}
+
+	[AvaloniaTest]
+	public async Task RowFocusEntersCellsAndHomeEndUseCellOrRowBoundaries()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Navigation");
+		InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
+		Menu menu = new() { ItemsSource = new[] { new MenuItem { Header = "_File" } } };
+		DockPanel host = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		host.Children.Add(menu);
+		host.Children.Add(editor);
+		Window window = new() { Content = host, Width = 1700, Height = 750 };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			uint revision = workspace.Document.AudioRevision;
+			async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
+			{
+				bool ctrl = (modifiers & KeyModifiers.Control) != 0;
+				if (ctrl)
+					window.KeyPress(Key.LeftCtrl, RawInputModifiers.Control, PhysicalKey.ControlLeft, null);
+				Control focused = (Control)window.FocusManager!.GetFocusedElement()!;
+				KeyEventArgs e = new()
+				{
+					Key = key, KeyModifiers = modifiers,
+					RoutedEvent = InputElement.KeyDownEvent,
+				};
+				focused.RaiseEvent(e);
+				Assert.That(e.Handled, Is.True, key.ToString());
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+				if (ctrl)
+				{
+					window.KeyRelease(Key.LeftCtrl, RawInputModifiers.None, PhysicalKey.ControlLeft, null);
+					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+					Assert.That(menu.IsKeyboardFocusWithin, Is.False);
+					Assert.That(menu.IsOpen, Is.False);
+					Assert.That(list.IsKeyboardFocusWithin, Is.True,
+						"Ctrl release must not steal focus from the grid");
+				}
+			}
+			void AssertCell(int row, int column)
+			{
+				var expected = new InstrumentToneGridSelection.Cell(rows[row].Index, column);
+				Assert.That(selection.Focused, Is.EqualTo(expected));
+				Assert.That(list.SelectedIndex, Is.EqualTo(row));
+				var focused = (Visual)window.FocusManager!.GetFocusedElement()!;
+				Assert.That(new[] { focused }.Concat(focused.GetVisualAncestors())
+					.OfType<Border>().Any(b => Equals(b.Tag, expected)), Is.True,
+					"Actual keyboard focus must reach the selected cell");
+			}
+			list.SelectedIndex = 2;
+			list.ScrollIntoView(2);
+			window.UpdateLayout();
+			Assert.That(list.Focus(), Is.True);
+			await Press(Key.Left);
+			AssertCell(2, 0);
+			await Press(Key.End);
+			AssertCell(2, InstrumentToneGridSelection.ColumnCount - 1);
+			await Press(Key.Home);
+			AssertCell(2, 0);
+			await Press(Key.End, KeyModifiers.Control);
+			AssertCell(rows.Length - 1, 0);
+			await Press(Key.Home, KeyModifiers.Control);
+			AssertCell(0, 0);
+			list.SelectedIndex = 3;
+			list.ScrollIntoView(3);
+			window.UpdateLayout();
+			Assert.That(list.Focus(), Is.True);
+			await Press(Key.Right);
+			AssertCell(3, InstrumentToneGridSelection.ColumnCount - 1);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task RowOnlyAndCellShiftNavigationPreserveAnchorAcrossReentry()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Shift navigation");
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		Window window = new() { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			uint revision = workspace.Document.AudioRevision;
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			void Press(Key key, RawInputModifiers modifiers, PhysicalKey physical)
+			{
+				window.KeyPress(key, modifiers, physical, null);
+				window.KeyRelease(key, modifiers, physical, null);
+			}
+			void AssertRange(int start, int end)
+			{
+				Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(start)));
+				Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(end)));
+			}
+			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 84);
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			await Drain();
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(84, 82);
+			Assert.That(list.SelectedItem, Is.EqualTo(rows.Single(r => r.Index == 82)));
+
+			Press(Key.Up, RawInputModifiers.Shift, PhysicalKey.ArrowUp);
+			await Drain();
+			AssertRange(84, 83);
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			AssertRange(84, 83);
+			Press(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(82, 82);
+
+			// Enter a cell using Left, then extend twice without a
+			// layout/dispatcher drain in between, as with held Shift+Down.
+			Press(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft);
+			await Drain();
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 0)));
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(82, 80);
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(80, 0)));
+			Assert.That(list.IsKeyboardFocusWithin, Is.True);
+
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			// Tab-style focus directly into a cell outside the old range.
+			var visible = Field<System.Collections.Generic.Dictionary<InstrumentToneGridSelection.Cell,
+				WeakReference<Border>>>(editor, "_visibleCells");
+			Assert.That(visible[new(81, 0)].TryGetTarget(out Border? target), Is.True);
+			Assert.That(target!.Focus(NavigationMethod.Tab), Is.True);
+			AssertRange(82, 80);
+			Press(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp);
+			await Drain();
+			AssertRange(82, 82);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
 	}
 
 	[AvaloniaTest]

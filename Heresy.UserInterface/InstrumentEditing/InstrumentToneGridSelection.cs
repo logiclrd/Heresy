@@ -38,8 +38,8 @@ public sealed class InstrumentToneGridSelection
 		Focused = null;
 	}
 
-	/// <summary>Click/Tab/focus inside any column of an already selected
-	/// row preserves the row range; outside focus starts a one-row selection.
+	/// <summary>Pointer/edit activation inside any column of an already
+	/// selected row preserves the range; outside activation starts one row.
 	/// The exact cell remains tracked independently for typing.</summary>
 	public void Focus(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)
 	{
@@ -48,6 +48,19 @@ public sealed class InstrumentToneGridSelection
 			Anchor = Extent = new Row(cell.ToneIndex);
 		Focused = cell;
 	}
+
+	/// <summary>Focus-only navigation (Ctrl+arrows or Tab re-entry)
+	/// changes the cursor without moving either range endpoint.</summary>
+	public void FocusOnly(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)
+	{
+		Validate(cell, rows);
+		Focused = cell;
+	}
+
+	/// <summary>Starting an edit within the range preserves all targets;
+	/// starting one outside it selects only that row (including entry).</summary>
+	public void PrepareEdit(Cell cell, IReadOnlyList<InstrumentToneGridRow> rows)
+		=> Focus(cell, rows);
 
 	/// <summary>Shift+click and vertical Shift+Arrow extend the inclusive
 	/// row span from its original anchor. The endpoint's column is focus-only.</summary>

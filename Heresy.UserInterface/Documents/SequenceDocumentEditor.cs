@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -67,19 +68,35 @@ public static class SequenceDocumentEditor
 		ObjectId patternId,
 		int startRow)
 	{
+		UpdateEntries(workspace, sequence, [(index, new SequenceEntry(patternId, startRow))]);
+	}
+
+	/// <summary>Validate every requested replacement before publishing any
+	/// of them, and publish a single audio/document revision for the batch.</summary>
+	public static void UpdateEntries(
+		DocumentWorkspace workspace,
+		DataSequenceDefinition sequence,
+		IReadOnlyList<(int Index, SequenceEntry Entry)> replacements)
+	{
 		ValidateSequence(workspace, sequence);
-		ValidateEntryIndex(sequence, index);
-
-		SequenceEntry current = sequence.Entries[index];
-		if (patternId != current.PatternId)
-			ValidatePattern(workspace.Document, patternId);
-
-		SequenceEntry replacement =
-			new(patternId, startRow);
-		if (current == replacement)
-			return;
-
-		sequence.Entries[index] = replacement;
+		ArgumentNullException.ThrowIfNull(replacements);
+		HashSet<int> seen = [];
+		List<(int Index, SequenceEntry Entry)> changes = [];
+		foreach (var (index, entry) in replacements)
+		{
+			ValidateEntryIndex(sequence, index);
+			ArgumentNullException.ThrowIfNull(entry);
+			if (!seen.Add(index))
+				throw new ArgumentException("Duplicate sequence order in update.", nameof(replacements));
+			SequenceEntry current = sequence.Entries[index];
+			if (entry.PatternId != current.PatternId)
+				ValidatePattern(workspace.Document, entry.PatternId);
+			if (current != entry)
+				changes.Add((index, entry));
+		}
+		if (changes.Count == 0) return;
+		foreach (var (index, entry) in changes)
+			sequence.Entries[index] = entry;
 		workspace.Document.MarkChanged(affectsAudio: true);
 	}
 

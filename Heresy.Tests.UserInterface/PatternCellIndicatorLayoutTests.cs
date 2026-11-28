@@ -67,12 +67,12 @@ public sealed class PatternCellIndicatorLayoutTests
     {
         double sourceWidthForHitTest =
             CellWidth - 34 - 54 - SourceLeft(editor, row);
-        Border octave = Fields<Border>(editor, "_octaveFields")[(row, 0)];
         Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
+        Grid grid = (Grid)cell.Child!;
         return PatternCellFieldGeometry.HitTest(
             x, CellWidth, sourceWidthForHitTest, 34, 54, 0, true,
-            octaveLeft: octave.Bounds.Left + cell.BorderThickness.Left,
-            octaveWidth: octave.Bounds.Width);
+            octaveLeft: grid.ColumnDefinitions[0].ActualWidth + cell.BorderThickness.Left,
+            octaveWidth: grid.ColumnDefinitions[1].ActualWidth);
     }
 
     [AvaloniaTest]
@@ -333,8 +333,12 @@ public sealed class PatternCellIndicatorLayoutTests
             Assert.That(note.Text, Is.EqualTo(name));
             Assert.That(octave.Text, Is.EqualTo(number));
             Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
-            Assert.That(nameField.Bounds.Width, Is.EqualTo(66).Within(1.1));
-            Assert.That(nameField.Bounds.Right, Is.EqualTo(octaveField.Bounds.Right).Within(1.1));
+            Assert.That(nameField.Bounds.Center.X,
+                Is.EqualTo((note.Bounds.Left + octave.Bounds.Right) / 2).Within(0.1));
+            Assert.That(octaveField.Bounds.Center.X, Is.EqualTo(octave.Bounds.Center.X).Within(0.1));
+            Assert.That(octaveField.Bounds.Width, Is.EqualTo(octave.Bounds.Width * 1.2).Within(0.1));
+            if (number.Length == 1)
+                Assert.That(octaveField.Bounds.Right, Is.LessThan(nameField.Bounds.Right));
             Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
             Assert.That(note.FontFamily, Is.EqualTo(octave.FontFamily));
             Assert.That(octave.Bounds.Left - note.Bounds.Right, Is.EqualTo(0).Within(0.1),
@@ -346,6 +350,8 @@ public sealed class PatternCellIndicatorLayoutTests
                 Is.EqualTo(PatternCellField.Note));
             Assert.That(FieldAt(editor, 0, octave.Bounds.Center.X + inset),
                 Is.EqualTo(PatternCellField.Octave));
+            Assert.That(FieldAt(editor, 0, 65 + inset),
+                Is.EqualTo(PatternCellField.Octave), "empty space retains the input stop");
             var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
                 .GetField("_cursor", PrivateInstance)!.GetValue(editor)!;
             MethodInfo refresh = typeof(PatternEditorControl).GetMethod("RefreshCursorVisuals", PrivateInstance)!;
@@ -353,6 +359,7 @@ public sealed class PatternCellIndicatorLayoutTests
             refresh.Invoke(editor, null);
             ArrangeCell(editor, 0);
             Rect beforeNote = note.Bounds, beforeOctave = octave.Bounds;
+            Rect beforeContent = cell.Child!.Bounds;
             Assert.That(nameField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.BorderBrush, Is.EqualTo(Brushes.Transparent));
             cursor.SetPosition(0, 0, PatternCellField.Octave);
@@ -361,6 +368,13 @@ public sealed class PatternCellIndicatorLayoutTests
             Assert.That(nameField.BorderBrush, Is.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.Bounds.Width, Is.LessThan(nameField.Bounds.Width));
+            Assert.That(note.Bounds, Is.EqualTo(beforeNote));
+            Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
+            cursor.SetPosition(1, 0, PatternCellField.Note);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Assert.That(cell.Child!.Bounds, Is.EqualTo(beforeContent),
+                "the outer selection stroke must not move content");
             Assert.That(note.Bounds, Is.EqualTo(beforeNote));
             Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
         }

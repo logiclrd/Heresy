@@ -15,8 +15,8 @@ public sealed class EnvelopeEditorControl : UserControl
 {
 	private readonly NodeEnvelopeEditorControl _editor;
 
-	/// <summary>Commit independent parameter drafts before Save or leaving
-	/// the document view; the raw node textbox remains explicitly staged.</summary>
+	/// <summary>Commit node text and independent parameter drafts before
+	/// Save or leaving the document view.</summary>
 	public bool TryCommitPendingFields() => _editor.TryCommitPendingFields();
 
 	public EnvelopeEditorControl(
@@ -31,7 +31,10 @@ public sealed class EnvelopeEditorControl : UserControl
 		ArgumentNullException.ThrowIfNull(changed);
 
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		back.Click += (_, _) => close();
+		EditorBackNavigation.Bind(this, back, () =>
+		{
+			if (TryCommitPendingFields()) close();
+		});
 		TextBlock title = new()
 		{
 			Text = envelope.Name,

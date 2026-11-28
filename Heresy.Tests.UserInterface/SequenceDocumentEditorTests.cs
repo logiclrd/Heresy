@@ -325,4 +325,32 @@ public sealed class SequenceDocumentEditorTests
 			new SequenceEntry(pattern.Id, 9));
 	}
 
+	[Test]
+	public void BatchUpdateValidatesEveryEntryBeforePublishingOneRevision()
+	{
+		DocumentWorkspace workspace = new();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pattern");
+		var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Arrangement");
+		SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+		SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, pattern.Id);
+		uint audio = workspace.Document.AudioRevision;
+		uint document = workspace.Document.DocumentRevision;
+		Action invalid = () => SequenceDocumentEditor.UpdateEntries(workspace, sequence,
+			[(0, new SequenceEntry(pattern.Id, 10)), (1, new SequenceEntry(sequence.Id, 20))]);
+		invalid.Should().Throw<InvalidOperationException>();
+		sequence.Entries.Select(e => e.StartRow).Should().Equal(0, 0);
+		workspace.Document.AudioRevision.Should().Be(audio);
+		workspace.Document.DocumentRevision.Should().Be(document);
+
+		SequenceDocumentEditor.UpdateEntries(workspace, sequence,
+			[(0, new SequenceEntry(pattern.Id, 10)), (1, new SequenceEntry(pattern.Id, 20))]);
+		sequence.Entries.Select(e => e.StartRow).Should().Equal(10, 20);
+		workspace.Document.AudioRevision.Should().Be(audio + 1);
+		workspace.Document.DocumentRevision.Should().Be(document + 1);
+		SequenceDocumentEditor.UpdateEntries(workspace, sequence,
+			[(0, new SequenceEntry(pattern.Id, 10)), (1, new SequenceEntry(pattern.Id, 20))]);
+		workspace.Document.AudioRevision.Should().Be(audio + 1);
+		workspace.Document.DocumentRevision.Should().Be(document + 1);
+	}
+
 }

@@ -352,7 +352,8 @@ public sealed class PatternVolumePreviewTests
         Assert.That(first.Text, Is.EqualTo("5"));
         Assert.That(second.Text, Is.EqualTo("8"));
         Assert.That(first.Foreground, Is.SameAs(fields[(0, 0)].BorderBrush));
-        Assert.That(fields[(0, 0)].BorderBrush, Is.SameAs(Brushes.DeepSkyBlue));
+        Assert.That(fields[(0, 0)].BorderBrush, Is.SameAs(Brushes.Gray),
+            "the detached editor has no actual keyboard focus");
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(48.0 / 64.0),
             "a tentative tens digit never writes to the document");
         Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(docRevision));

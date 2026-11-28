@@ -90,7 +90,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBox nodes = Private<TextBox>(editor, "_nodesInput");
         TextBox vmax = Private<TextBox>(editor, "_vmax");
         TextBlock feedback = Private<TextBlock>(editor, "_message");
-        Button apply = ApplyButton(editor);
+        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
         uint startingAudio = workspace.Document.AudioRevision;
         uint startingDocument = workspace.Document.DocumentRevision;
 
@@ -113,7 +113,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         });
 
         nodes.Text = "0, 0.75\n0, 0.5";
-        Click(apply);
+        CommitNodeText(nodeCommit);
         Assert.Multiple(() =>
         {
             Assert.That(feedback.Text, Does.Contain("increase strictly"));
@@ -123,7 +123,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         });
 
         nodes.Text = "0, 0.75";
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray());
         Assert.Multiple(() =>
         {
@@ -168,7 +168,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 Is.EqualTo(frozenBaseRevision));
         });
 
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray());
         Assert.Multiple(() =>
         {
@@ -271,10 +271,10 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             NodeEnvelopeEditorControl volumeEditor =
                 (NodeEnvelopeEditorControl)((ScrollViewer)volumeWindow!.Content!).Content!;
             TextBox nodes = Private<TextBox>(volumeEditor, "_nodesInput");
-            Button apply = ApplyButton(volumeEditor);
+            TextBox nodeCommit = Private<TextBox>(volumeEditor, "_nodesInput");
 
             nodes.Text = "0, 0.25";
-            Click(apply);
+            CommitNodeText(nodeCommit);
             await Task.WhenAll(pending.ToArray());
 
             Assert.Multiple(() =>
@@ -312,7 +312,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                     Is.EqualTo(frozenBaseRevision));
             });
 
-            Click(apply);
+            CommitNodeText(nodeCommit);
             await Task.WhenAll(pending.ToArray());
             Assert.Multiple(() =>
             {
@@ -455,7 +455,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 NodeEnvelopeEditorControl volumeEditor = (NodeEnvelopeEditorControl)
                     ((ScrollViewer)popup.Content!).Content!;
                 Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.25";
-                Click(ApplyButton(volumeEditor));
+                CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
                 await Task.WhenAll(pending.ToArray())
                     .WaitAsync(TimeSpan.FromSeconds(8));
                 Assert.Multiple(() =>
@@ -538,7 +538,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                     // deliberately older Pitch generation or recolor its
                     // frozen 0.25 gain. Fresh notes receive 0.4.
                     Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.4";
-                    Click(ApplyButton(volumeEditor));
+                    CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
                     await Task.WhenAll(pending.ToArray())
                         .WaitAsync(TimeSpan.FromSeconds(8));
                     float[] afterVolume = backend.Render(25);
@@ -1087,7 +1087,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         ComboBox mode = Private<ComboBox>(editor, "_loopMode");
         TextBox start = Private<TextBox>(editor, "_sustainStart");
         TextBox nodes = Private<TextBox>(editor, "_nodesInput");
-        Button apply = ApplyButton(editor);
+        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
 
         async Task Fade(string label, int ordinal,
             EnvelopeSustainLoopMode expectedMode, int expectedStart)
@@ -1179,7 +1179,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         // timestamp after Note Off. The new definition must NOT be spliced
         // into the existing release, which keeps its original clock/end.
         nodes.Text = "0, 0.9\n0.02, 0.8\n0.06, 0.4\n0.20, 0";
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray())
             .WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Multiple(() =>
@@ -1220,7 +1220,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             Assert.That(transport.CurrentPlaybackSnapshot.AudioRevision,
                 Is.EqualTo(baseRevision));
         });
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray());
         Assert.That(directPublishes, Is.EqualTo(3),
             "unchanged shared Node draft is a no-op");
@@ -1701,7 +1701,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBox start = Private<TextBox>(editor, "_sustainStart");
         TextBox end = Private<TextBox>(editor, "_sustainEnd");
         ComboBox mode = Private<ComboBox>(editor, "_loopMode");
-        Button apply = ApplyButton(editor);
+        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
 
         int committedEdits = 0;
         async Task Change(string label, string text, int nextStart,
@@ -1716,7 +1716,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             start.Text = nextStart.ToString();
             end.Text = nextEnd.ToString();
             mode.SelectedItem = nextMode;
-            Click(apply); // Set nodes only.
+            CommitNodeText(nodeCommit); // Node text only.
             Assert.That(editor.TryCommitPendingFields(), Is.True);
             committedEdits += (int)(workspace.Document.AudioRevision - priorRevision);
             await Task.WhenAll(pending.ToArray())
@@ -1788,7 +1788,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             2, 2, EnvelopeSustainLoopMode.Forward, 3);
 
         int preparedBeforeNoOp = factory.Preparations.Count;
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray());
         Assert.Multiple(() =>
         {
@@ -1813,7 +1813,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         // old releasing generation even when it changes a release deadline.
         nodes.Text = "0, 0.95\n0.015, 0.7\n0.055, 0.6\n0.12, 0.9\n0.28, 0";
         int preparedBeforeLateEdit = factory.Preparations.Count;
-        Click(apply);
+        CommitNodeText(nodeCommit);
         await Task.WhenAll(pending.ToArray())
             .WaitAsync(TimeSpan.FromSeconds(8));
         Assert.Multiple(() =>
@@ -1891,12 +1891,8 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         => (T)instance.GetType().GetField(name,
             BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
 
-    private static Button ApplyButton(NodeEnvelopeEditorControl editor)
-    {
-        StackPanel body = (StackPanel)editor.Content!;
-        return body.Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Set nodes"));
-    }
+    private static void CommitNodeText(TextBox nodes)
+        => nodes.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
 
     private static void Click(Button button)
         => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

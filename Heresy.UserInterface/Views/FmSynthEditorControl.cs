@@ -144,7 +144,7 @@ public sealed class FmSynthEditorControl : UserControl
 				Content = "← Document",
 				MinWidth = 100,
 			};
-		back.Click += (_, _) =>
+		EditorBackNavigation.Bind(this, back, () =>
 		{
 			if (TryDeferScriptSourceNavigation(() =>
 			{
@@ -154,7 +154,7 @@ public sealed class FmSynthEditorControl : UserControl
 				return;
 			if (TryCommitPendingFilterChanges())
 				_close();
-		};
+		});
 
 		TextBlock title =
 			new()
@@ -450,6 +450,8 @@ public sealed class FmSynthEditorControl : UserControl
 	/// before switching editors, nodes, or closing the owning window.</summary>
 	public bool TryCommitPendingFilterChanges()
 	{
+		if (!TryCommitInspectorEnvelopeFields())
+			return false;
 		if (ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
 		{
 			_message.Text = "The embedded Script Envelope has unsaved source. "
@@ -657,6 +659,8 @@ public sealed class FmSynthEditorControl : UserControl
 				+ "source before rebuilding its inspector.";
 			return;
 		}
+		if (!TryCommitInspectorEnvelopeFields())
+			return;
 		_activeFilterInspectorNodeId = null;
 		_activeFilterInstanceEditor = null;
 		_activeFilterStageSummary = null;
@@ -1288,21 +1292,43 @@ public sealed class FmSynthEditorControl : UserControl
 			},
 		};
 		_sharedVolumeEditors.Add(envelope.Id, editor);
+		editor.Closing += (_, e) =>
+		{
+			if (editor.Content is ScrollViewer { Content: NodeEnvelopeEditorControl nodes }
+				&& !nodes.TryCommitPendingFields())
+				e.Cancel = true;
+		};
 		editor.Closed += (_, _) => _sharedVolumeEditors.Remove(envelope.Id);
 		editor.Show(owner);
 	}
 
-	/// <summary>Commit independent shared-Envelope parameter inputs
-	/// before the host saves/replaces/closes the view. The node list
-	/// retains its explicit Set nodes action.</summary>
-	public bool TryCommitPendingEnvelopeFields()
+	private bool TryCommitInspectorEnvelopeFields()
 	{
 		foreach (NodeEnvelopeEditorControl editor in
 			_inspector.Children.OfType<NodeEnvelopeEditorControl>().ToArray())
 		{
 			if (!editor.TryCommitPendingFields())
+			{
+				_message.Text = "Correct invalid Envelope data before leaving the node.";
 				return false;
+			}
 		}
+		return true;
+	}
+
+	/// <summary>Both the embedded inspector and owned modeless Envelope
+	/// editors participate in document Save/leave validation.</summary>
+	public bool TryCommitPendingEnvelopeFields()
+	{
+		if (!TryCommitInspectorEnvelopeFields()) return false;
+		foreach (Window window in _sharedVolumeEditors.Values.ToArray())
+			if (window.Content is ScrollViewer { Content: NodeEnvelopeEditorControl editor }
+				&& !editor.TryCommitPendingFields())
+			{
+				window.Activate();
+				_message.Text = "Correct invalid Envelope data in the shared Volume editor.";
+				return false;
+			}
 		return true;
 	}
 
@@ -1354,6 +1380,8 @@ public sealed class FmSynthEditorControl : UserControl
 			choosing = true;
 			try
 			{
+				if (!TryCommitInspectorEnvelopeFields())
+					throw new InvalidOperationException("Correct invalid Envelope data before changing its assignment.");
 				if (ReferenceEquals(selection, newEnvelopeItem))
 				{
 					Window? owner = TopLevel.GetTopLevel(this) as Window;
