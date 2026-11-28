@@ -58,6 +58,8 @@ public sealed class PatternEffectStripControl : UserControl
 		Array.Empty<PatternEffectViewModel>();
 	private bool _expanded;
 	private bool _keyboardActive;
+	private bool _gridFocused = true;
+	private IBrush CursorBrush => _gridFocused ? Brushes.White : Brushes.Gray;
 	private PatternCellField _collapsedField;
 	private int _selectedEffectIndex = -1;
 	private ExpandedEffectField _selectedExpandedField;
@@ -153,7 +155,8 @@ public sealed class PatternEffectStripControl : UserControl
 		bool keyboardActive,
 		PatternCellField collapsedField,
 		int selectedEffectIndex,
-		ExpandedEffectField selectedExpandedField)
+		ExpandedEffectField selectedExpandedField,
+		bool gridFocused = true)
 	{
 		if (_expanded && !expanded)
 		{
@@ -165,6 +168,7 @@ public sealed class PatternEffectStripControl : UserControl
 		_expanded = expanded;
 		Width = _expanded ? _viewportWidth : _collapsedWidth;
 		_keyboardActive = keyboardActive;
+		_gridFocused = gridFocused;
 		_collapsedField = collapsedField;
 		_selectedEffectIndex = selectedEffectIndex;
 		_selectedExpandedField = selectedExpandedField;
@@ -251,7 +255,7 @@ public sealed class PatternEffectStripControl : UserControl
 					IsWholeTabSelected(index, effect) ? 2 : 1),
 				BorderBrush =
 					IsWholeTabSelected(index, effect)
-						? Brushes.White
+						? CursorBrush
 						: new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)),
 				ClipToBounds = true,
 			};
@@ -569,7 +573,7 @@ public sealed class PatternEffectStripControl : UserControl
 			BorderThickness = selected
 				? new Thickness(2)
 				: new Thickness(0),
-			BorderBrush = Brushes.White,
+			BorderBrush = CursorBrush,
 			Child = new TextBlock
 			{
 				Text = text,
@@ -589,7 +593,7 @@ public sealed class PatternEffectStripControl : UserControl
 			{
 				Width = Math.Min(TabWidth, width),
 				Height = Math.Max(1, _rowHeight - 2),
-				BorderBrush = Brushes.White,
+				BorderBrush = CursorBrush,
 				BorderThickness = new Thickness(1),
 				CornerRadius = new CornerRadius(3),
 				Opacity = 0.65,
@@ -602,7 +606,7 @@ public sealed class PatternEffectStripControl : UserControl
 		Border command =
 			new()
 			{
-				BorderBrush = Brushes.White,
+				BorderBrush = CursorBrush,
 				BorderThickness =
 					_collapsedField == PatternCellField.EffectCommand
 						? new Thickness(2)
@@ -611,7 +615,7 @@ public sealed class PatternEffectStripControl : UserControl
 		Border parameter =
 			new()
 			{
-				BorderBrush = Brushes.White,
+				BorderBrush = CursorBrush,
 				BorderThickness =
 					_collapsedField == PatternCellField.EffectParameter
 						? new Thickness(2)

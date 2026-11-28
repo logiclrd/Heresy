@@ -414,6 +414,15 @@ public sealed class PatternEditorControl : UserControl
 		{
 			UpdateStatusViewportHeight();
 			RequestPlaybackFollow();
+			// The constructor's grid is not attached when it first asks
+			// for focus. Give the real cursor cell focus after attachment.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (TopLevel.GetTopLevel(this) is not null
+					&& !IsKeyboardFocusWithin)
+					FocusCursorCell();
+				RefreshCursorVisuals();
+			}, DispatcherPriority.Loaded);
 		};
 		UpdateChordStatus();
 		_owner.Deactivated += OnOwnerDeactivated;
@@ -914,6 +923,12 @@ public sealed class PatternEditorControl : UserControl
 
 		Grid grid = new();
 		_patternGrid = grid;
+		grid.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == InputElement.IsKeyboardFocusWithinProperty
+				&& ReferenceEquals(_patternGrid, grid))
+				RefreshCursorVisuals();
+		};
 		int channelCount = _context.MaxChannelCount;
 		grid.ColumnDefinitions.Add(
 			new ColumnDefinition(new GridLength(RowHeaderWidth)));
@@ -4367,8 +4382,19 @@ public sealed class PatternEditorControl : UserControl
 		return brush;
 	}
 
+	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
+
 	private void RefreshCursorVisuals()
 	{
+		bool focused = GridHasKeyboardFocus;
+		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;
+		Color selectedColor = _configuration.PatternSelectionHighlight;
+		if (!focused)
+		{
+			byte gray = (byte)Math.Round(0.2126 * selectedColor.R
+				+ 0.7152 * selectedColor.G + 0.0722 * selectedColor.B);
+			selectedColor = Color.FromArgb(selectedColor.A, gray, gray, gray);
+		}
 		foreach (((int row, int channel), Border border) in _cellBorders)
 		{
 			bool active =
@@ -4388,14 +4414,14 @@ public sealed class PatternEditorControl : UserControl
 							_configuration.PatternPlaybackRowHighlight)
 						: selected
 							? new SolidColorBrush(
-								_configuration.PatternSelectionHighlight)
+								selectedColor)
 							: GetRowBackground(
 								editorRow.Pattern,
 								editorRow.PatternRow)
 								?? Brushes.Transparent;
 			}
 			border.BorderBrush =
-				active ? Brushes.DeepSkyBlue : Brushes.Gray;
+				active ? cursorBrush : Brushes.Gray;
 			border.BorderThickness =
 				active ? new Thickness(2) : new Thickness(1);
 			if (_noteFields.TryGetValue(
@@ -4405,7 +4431,7 @@ public sealed class PatternEditorControl : UserControl
 				bool noteActive =
 					active && _cursor.Field == PatternCellField.Note;
 				noteField.BorderBrush =
-					noteActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					noteActive ? cursorBrush : Brushes.Transparent;
 				noteField.BorderThickness =
 					noteActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4415,7 +4441,7 @@ public sealed class PatternEditorControl : UserControl
 				bool octaveActive =
 					active && _cursor.Field == PatternCellField.Octave;
 				octaveField.BorderBrush =
-					octaveActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					octaveActive ? cursorBrush : Brushes.Transparent;
 				octaveField.BorderThickness =
 					octaveActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4426,7 +4452,7 @@ public sealed class PatternEditorControl : UserControl
 				bool sourceActive =
 					active && _cursor.Field == PatternCellField.Source;
 				sourceField.BorderBrush =
-					sourceActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					sourceActive ? cursorBrush : Brushes.Transparent;
 				sourceField.BorderThickness =
 					sourceActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4437,7 +4463,7 @@ public sealed class PatternEditorControl : UserControl
 				bool volumeActive =
 					active && _cursor.Field == PatternCellField.Volume;
 				volumeField.BorderBrush =
-					volumeActive ? Brushes.DeepSkyBlue : Brushes.Transparent;
+					volumeActive ? cursorBrush : Brushes.Transparent;
 				volumeField.BorderThickness =
 					volumeActive ? new Thickness(2) : new Thickness(1);
 			}
@@ -4598,7 +4624,8 @@ public sealed class PatternEditorControl : UserControl
 				: -1,
 			keyboardActive && _cursor.IsExpanded
 				? _cursor.ExpandedField
-				: default);
+				: default,
+			GridHasKeyboardFocus);
 	}
 
 	private void FocusCursorCell()

@@ -911,44 +911,87 @@ public sealed class InstrumentEditorControl : UserControl
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
 		{
-			PreferredFocusControl(target).Focus();
+			if (!PreferredFocusControl(target).Focus())
+				target.Focus();
 		}
 	}
 
 	private bool HandleGridNavigation(KeyEventArgs e)
 	{
-		if (_selection.Focused is not InstrumentToneGridSelection.Cell current)
-			return false;
-		if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt |
-			KeyModifiers.Meta)) != 0)
-			return false;
-		if (e.Source is ComboBox box && box.IsDropDownOpen)
+		bool rowBoundary = e.Key is Key.Home or Key.End
+			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
+		if ((e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
+			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary)
+			|| _projectedRows.Length == 0)
 			return false;
 
+		var source = e.Source as Visual;
+		var route = source is null ? Array.Empty<Visual>()
+			: new[] { source }.Concat(source.GetVisualAncestors()).ToArray();
+		if (route.OfType<ComboBox>().Any(box => box.IsDropDownOpen))
+			return false;
+		var input = route.OfType<TextBox>().FirstOrDefault();
+		var cellSurface = route.OfType<Border>()
+			.FirstOrDefault(border => border.Tag is InstrumentToneGridSelection.Cell);
+		// Native list selection is authoritative when focus is on the list
+		// or row container, not on a cell. A prior cell is not current focus.
+		bool rowOnly = route.Contains(_rows) && cellSurface is null;
+		InstrumentToneGridSelection.Cell? current =
+			cellSurface?.Tag is InstrumentToneGridSelection.Cell actual ? actual
+			: rowOnly ? null : _selection.Focused;
+		int position = current is { } cell
+			? InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex)
+			: _rows.SelectedIndex;
+		if (position < 0 || position >= _projectedRows.Length)
+			position = 0;
+		int column = current?.Column ?? 0;
 		int rowDelta = 0, columnDelta = 0;
-		switch (e.Key)
+		if (rowBoundary)
 		{
-			case Key.Up: rowDelta = -1; break;
-			case Key.Down: rowDelta = 1; break;
-			case Key.Left: columnDelta = -1; break;
-			case Key.Right: columnDelta = 1; break;
-			default: return false;
+			int boundary = e.Key == Key.Home ? 0 : _projectedRows.Length - 1;
+			if (rowOnly || current is null)
+			{
+				_selection.Clear();
+				_rows.SelectedIndex = boundary;
+				_rows.ScrollIntoView(boundary);
+				RefreshSelectionVisuals();
+				Dispatcher.UIThread.Post(() =>
+				{
+					if (_rows.IsKeyboardFocusWithin && _rows.SelectedIndex == boundary)
+						(_rows.ContainerFromIndex(boundary) as Control ?? _rows)
+							.Focus(NavigationMethod.Directional);
+				}, DispatcherPriority.Loaded);
+				return true;
+			}
+			rowDelta = boundary - position;
 		}
-
-		if (e.Source is TextBox input && columnDelta != 0)
+		else
 		{
-			// Do not hijack normal caret movement or Shift+Arrow text
-			// selection. Only a zero-length selection at the boundary
-			// can transfer keyboard focus to the neighbouring cell.
-			if (!InstrumentToneGridSelection.CanTransferTextBoundary(
+			switch (e.Key)
+			{
+				case Key.Home: columnDelta = -column; break;
+				case Key.End: columnDelta = InstrumentToneGridSelection.ColumnCount - 1 - column; break;
+				case Key.Left: columnDelta = current is null ? -column : -1; break;
+				case Key.Right: columnDelta = current is null
+					? InstrumentToneGridSelection.ColumnCount - 1 - column : 1; break;
+				case Key.Up when current is not null: rowDelta = -1; break;
+				case Key.Down when current is not null: rowDelta = 1; break;
+				default: return false;
+			}
+		}
+		// Only ordinary horizontal arrows respect caret boundaries. Home/End
+		// are explicitly reserved for grid navigation in this editor.
+		if (input is not null && e.Key is Key.Left or Key.Right
+			&& !InstrumentToneGridSelection.CanTransferTextBoundary(
 				input.CaretIndex, input.Text?.Length ?? 0,
 				input.SelectionStart != input.SelectionEnd, columnDelta))
-				return false;
-		}
-		InstrumentToneGridSelection.Cell? neighbor =
-			_selection.Neighbor(rowDelta, columnDelta, _projectedRows);
-		if (neighbor is not InstrumentToneGridSelection.Cell next)
 			return false;
+		int nextRow = position + rowDelta, nextColumn = column + columnDelta;
+		if ((uint)nextRow >= (uint)_projectedRows.Length
+			|| (uint)nextColumn >= InstrumentToneGridSelection.ColumnCount)
+			return false;
+		var next = new InstrumentToneGridSelection.Cell(
+			_projectedRows[nextRow].Index, nextColumn);
 
 		_movingGridFocus = true;
 		try
@@ -965,15 +1008,18 @@ public sealed class InstrumentEditorControl : UserControl
 			}
 			else
 				_selection.BeginAt(next, _projectedRows);
-			int position = InstrumentToneGridSelection.RowPosition(
+			int destination = InstrumentToneGridSelection.RowPosition(
 				_projectedRows, next.ToneIndex);
 			// Selecting the projected item requests its realization in the
 			// virtualizing ListBox. If not realized yet, focus after layout.
-			_rows.SelectedItem = _projectedRows[position];
-			_rows.ScrollIntoView(position);
+			_rows.SelectedItem = _projectedRows[destination];
+			_rows.ScrollIntoView(destination);
 			RefreshSelectionVisuals();
 			Dispatcher.UIThread.Post(() =>
-				FocusSelectedCell(next), DispatcherPriority.Loaded);
+			{
+				if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
+					FocusSelectedCell(next);
+			}, DispatcherPriority.Loaded);
 		}
 		finally
 		{
