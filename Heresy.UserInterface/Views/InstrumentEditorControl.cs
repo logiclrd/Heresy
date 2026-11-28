@@ -54,7 +54,7 @@ public sealed class InstrumentEditorControl : UserControl
 	private readonly Dictionary<InstrumentToneGridSelection.Cell,
 		WeakReference<Border>> _visibleCells = [];
 	private bool _movingGridFocus;
-	private bool _resetSelectionOnEntry;
+	private InstrumentToneGridSelection.Cell? _pendingGridCell;
 	private ComboBox? _openGridDropDown;
 	private int? _deferredBatchRefresh;
 	private bool GridDropDownOpen => _openGridDropDown?.IsDropDownOpen == true;
@@ -110,43 +110,10 @@ public sealed class InstrumentEditorControl : UserControl
 		// editing and open popups to their native handlers when appropriate.
 		_rows.AddHandler(InputElement.KeyDownEvent, OnGridKeyDown,
 			RoutingStrategies.Tunnel, handledEventsToo: true);
-		_rows.PropertyChanged += (_, e) =>
-		{
-			if (e.Property != InputElement.IsKeyboardFocusWithinProperty
-				|| _movingGridFocus || GridDropDownOpen || _rows.IsKeyboardFocusWithin)
-				return;
-			// LostFocus commits must finish before a future re-entry starts
-			// a new selection. A separate popup root is not a grid exit.
-			Dispatcher.UIThread.Post(() =>
-			{
-				if (!_movingGridFocus && !GridDropDownOpen && !_rows.IsKeyboardFocusWithin)
-					_resetSelectionOnEntry = true;
-			}, DispatcherPriority.Loaded);
-		};
-		_rows.AddHandler(InputElement.GotFocusEvent, (_, e) =>
-		{
-			if (_movingGridFocus || GridDropDownOpen || PointerCell(e.Source) is not null)
-				return;
-			if (_rows.IsKeyboardFocusWithin)
-			{
-				_selection.Clear();
-				_resetSelectionOnEntry = false;
-				RefreshSelectionVisuals();
-			}
-		}, RoutingStrategies.Bubble, handledEventsToo: true);
-		_rows.SelectionChanged += (_, e) =>
-		{
-			// Ignore SelectionChanged bubbling from nested ComboBoxes.
-			if (!ReferenceEquals(e.Source, _rows) || _movingGridFocus || GridDropDownOpen
-				|| !_rows.IsKeyboardFocusWithin)
-				return;
-			var focused = TopLevel.GetTopLevel(_rows)?.FocusManager?.GetFocusedElement();
-			if (PointerCell(focused) is null)
-			{
-				_selection.Clear();
-				RefreshSelectionVisuals();
-			}
-		};
+		// Selection is changed by explicit navigation and edit gestures,
+		// not by transient ListBox focus/selection notifications. In
+		// particular, Tab re-entry and virtualized row recycling must not
+		// replace a previously selected range.
 		// Capture a Shift-range's original anchor *before* Avalonia's
 		// ListBoxItem selection/focus handlers can replace it.
 		_rows.AddHandler(InputElement.PointerPressedEvent,
@@ -399,8 +366,11 @@ public sealed class InstrumentEditorControl : UserControl
 					return true;
 				}
 				var edited = new InstrumentToneGridSelection.Cell(index!.Value, column);
-				_selection.PrepareEdit(edited, _projectedRows);
-				RefreshSelectionVisuals();
+				if (!_selection.Contains(edited, _projectedRows))
+				{
+					_selection.PrepareEdit(edited, _projectedRows);
+					RefreshSelectionVisuals();
+				}
 				IReadOnlyList<int> targets = _selection.EditTargetRows(edited, _projectedRows);
 				if (targets.Count == 0)
 					targets = [index.Value];
@@ -493,6 +463,7 @@ public sealed class InstrumentEditorControl : UserControl
 			}
 		}
 
+		string? lastCommittedFadeText = toneFade.Text;
 		void CommitToneNna()
 		{
 			try
@@ -500,7 +471,8 @@ public sealed class InstrumentEditorControl : UserControl
 				InstrumentNnaAction action = (InstrumentNnaAction)toneNna.SelectedItem!;
 				InstrumentNnaSetting setting = InstrumentNnaEditorValues.ToneSetting(
 					action, toneFade.Text);
-				CommitField(5, old => old with { Nna = setting });
+				if (CommitField(5, old => old with { Nna = setting }))
+					lastCommittedFadeText = toneFade.Text;
 			}
 			catch (Exception ex) { _message.Text = ex.Message; }
 		}
@@ -512,7 +484,10 @@ public sealed class InstrumentEditorControl : UserControl
 		};
 		toneFade.LostFocus += (_, _) =>
 		{
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade)
+			// Focus parking is not an edit. Only an actual fade draft
+			// should publish or change the edit target selection.
+			if (toneNna.SelectedItem is InstrumentNnaAction.Fade
+				&& toneFade.Text != lastCommittedFadeText)
 				CommitToneNna();
 		};
 		toneFade.KeyDown += (_, e) =>
@@ -910,11 +885,10 @@ public sealed class InstrumentEditorControl : UserControl
 				if (InstrumentToneGridSelection.RowPosition(
 					_projectedRows, projected.Index) < 0)
 					return;
-				if (_resetSelectionOnEntry)
+				if (_selection.Anchor is null)
 					_selection.BeginAt(cell, _projectedRows);
 				else
-					_selection.Focus(cell, _projectedRows);
-				_resetSelectionOnEntry = false;
+					_selection.FocusOnly(cell, _projectedRows);
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Bubble, handledEventsToo: true);
 			surface.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
@@ -926,11 +900,7 @@ public sealed class InstrumentEditorControl : UserControl
 					_selection.ExtendFrom(anchor, cell, _projectedRows);
 				else if ((e.KeyModifiers & KeyModifiers.Shift) == 0)
 				{
-					if (_resetSelectionOnEntry)
-						_selection.BeginAt(cell, _projectedRows);
-					else
-						_selection.Focus(cell, _projectedRows);
-					_resetSelectionOnEntry = false;
+					_selection.Focus(cell, _projectedRows);
 				}
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -989,7 +959,6 @@ public sealed class InstrumentEditorControl : UserControl
 		box.DropDownOpened += (_, _) =>
 		{
 			_openGridDropDown = box;
-			_resetSelectionOnEntry = false;
 			_selection.PrepareEdit(cell, _projectedRows);
 			RefreshSelectionVisuals();
 			// Avalonia attempts item focus during Popup.Opened, sometimes
@@ -1051,22 +1020,21 @@ public sealed class InstrumentEditorControl : UserControl
 		return cell;
 	}
 
-	private void FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
+	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
 	{
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
 		{
-			if (TopLevel.GetTopLevel(target) is null) return;
+			if (TopLevel.GetTopLevel(target) is null) return false;
 			bool wasMoving = _movingGridFocus;
 			_movingGridFocus = true;
 			try
 			{
-				_resetSelectionOnEntry = false;
-				if (!PreferredFocusControl(target).Focus())
-					target.Focus();
+				return PreferredFocusControl(target).Focus() || target.Focus();
 			}
 			finally { _movingGridFocus = wasMoving; }
 		}
+		return false;
 	}
 
 	private bool HandleGridNavigation(KeyEventArgs e)
@@ -1091,16 +1059,18 @@ public sealed class InstrumentEditorControl : UserControl
 			.FirstOrDefault(border => border.Tag is InstrumentToneGridSelection.Cell);
 		// Native list selection is authoritative when focus is on the list
 		// or row container, not on a cell. A prior cell is not current focus.
-		bool rowOnly = route.Contains(_rows) && cellSurface is null;
+		bool rowOnly = route.Contains(_rows) && cellSurface is null
+			&& _pendingGridCell is null;
 		InstrumentToneGridSelection.Cell? current =
 			cellSurface?.Tag is InstrumentToneGridSelection.Cell actual ? actual
-			: rowOnly ? null : _selection.Focused;
+			: rowOnly ? null : _pendingGridCell ?? _selection.Focused;
 		int position = current is { } cell
 			? InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex)
 			: _rows.SelectedIndex;
 		if (position < 0 || position >= _projectedRows.Length)
 			position = 0;
 		int column = current?.Column ?? 0;
+		bool rowOnlyVertical = rowOnly && !focusOnly && e.Key is Key.Up or Key.Down;
 		int rowDelta = 0, columnDelta = 0;
 		if (rowBoundary)
 		{
@@ -1111,7 +1081,7 @@ public sealed class InstrumentEditorControl : UserControl
 				// Keep focus on the stable list, never on a recycled row.
 				if (_rows.IsKeyboardFocusWithin)
 					_rows.Focus();
-				_selection.Clear();
+				_selection.BeginAt(new(_projectedRows[boundary].Index, 0), _projectedRows);
 				_rows.SelectedIndex = boundary;
 				_rows.ScrollIntoView(boundary);
 				RefreshSelectionVisuals();
@@ -1134,8 +1104,8 @@ public sealed class InstrumentEditorControl : UserControl
 				case Key.Left: columnDelta = current is null ? -column : -1; break;
 				case Key.Right: columnDelta = current is null
 					? InstrumentToneGridSelection.ColumnCount - 1 - column : 1; break;
-				case Key.Up when current is not null || focusOnly: rowDelta = -1; break;
-				case Key.Down when current is not null || focusOnly: rowDelta = 1; break;
+				case Key.Up: rowDelta = -1; break;
+				case Key.Down: rowDelta = 1; break;
 				default: return false;
 			}
 		}
@@ -1166,7 +1136,11 @@ public sealed class InstrumentEditorControl : UserControl
 			else if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
 			{
 				if (rowDelta != 0)
+				{
+					if (_selection.Anchor is null)
+						_selection.BeginAt(new(_projectedRows[position].Index, column), _projectedRows);
 					_selection.Extend(next, _projectedRows);
+				}
 				else
 					// Shift+Left/Right moves keyboard focus within the row;
 					// selection is row-only, so it must not collapse the
@@ -1182,11 +1156,33 @@ public sealed class InstrumentEditorControl : UserControl
 			_rows.SelectedItem = _projectedRows[destination];
 			_rows.ScrollIntoView(destination);
 			RefreshSelectionVisuals();
-			Dispatcher.UIThread.Post(() =>
+			if (rowOnlyVertical)
 			{
-				if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
-					FocusSelectedCell(next);
-			}, DispatcherPriority.Loaded);
+				// Stay in native row-only mode. The semantic range is
+				// nevertheless updated by the same arrow gesture.
+				_pendingGridCell = null;
+				if (_rows.ContainerFromIndex(destination) is Control row)
+					row.Focus(NavigationMethod.Directional);
+				else
+					_rows.Focus();
+			}
+			else
+			{
+				// Nearby cells are usually already realized; avoid a
+				// dispatcher round trip. If realization is pending, a
+				// repeated key must still act on the pending logical cell.
+				_pendingGridCell = next;
+				if (FocusSelectedCell(next))
+					_pendingGridCell = null;
+				else
+					Dispatcher.UIThread.Post(() =>
+					{
+						if (_pendingGridCell != next) return;
+						_pendingGridCell = null;
+						if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
+							FocusSelectedCell(next);
+					}, DispatcherPriority.Loaded);
+			}
 		}
 		finally
 		{
