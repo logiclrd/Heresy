@@ -563,7 +563,45 @@ containing Note; standalone Semitone(7) and continue are caret-only.
 Reopen the trace for each navigation check. Remove #order relaxed and
 repeat: the final Cut is retained but marked dropped in all modes.
 Generation never plays audio or saves the draft; verify ordinary F6
-audition after returning separately if desired. Result pending owner test.
+audition after returning separately if desired.
+
+Owner reported Test A passed on the desktop, with one focus defect:
+double-click correctly navigated and selected or positioned the caret, but
+keyboard focus remained outside the main TextArea until Tab. Fix: focus the
+editable inner TextArea immediately on return and repeat at Loaded priority
+after the input/layout handoff. Invalidate queued focus on detachment or
+starting another trace. Regression covers mapped, unmapped, and Back
+navigation in an attached window. Owner focus recheck and CI pending.
+
+### Manual test B — group ownership and virtual channel identity
+
+Keep the 16-row layout and object 10 (or another valid source).
+
+```csharp
+for (int i = 0; i < 2; i++)
+{
+    using var group = NewNoteGroup();
+    group += NoteVirtual(i * 6, _O(10));
+    group += NoteVirtual(i * 6, _O(10), Semitone(7));
+    group.Volume(i * 6 + 2, 0.5);
+    group.Off(i * 6 + 4);
+}
+```
+
+Expected: 12 events, two group creations, four successful transfers,
+and four group-operation headers (Volume and Off for each group), each
+with two member events. In Original order, transfer follows its start;
+no extra loop markers from the internal fanout drain. Select the first
+Volume header, then change to Playback order and Playback order by
+channel: the selected member occurrences remain those two row-2 events.
+They highlight the same Volume invocation, not two different calls.
+Four virtual channel headers, three events per header, distinguish
+allocations in each iteration even though runtime slots may recycle.
+Group and virtual labels use source origins, not allocator slot numbers.
+Repeat with #order relaxed and compare emitted events, origin labels
+(adjusted for the directive's added line) and source highlighting.
+Before starting, recheck that double-click return immediately accepts
+keyboard input in the editable source without Tab. Result pending.
 
 ### Remaining manual acceptance
 
