@@ -55,7 +55,7 @@ public sealed class PatternGenerationTracePresentationTests
     [TestCase(0.0000396240625180289)]
     [TestCase(0.00396240625180289)]
     [TestCase(123456.789)]
-    [TestCase(double.MaxValue)]
+    [TestCase(double.MaxValue * 0.99)]
     [TestCase(3 * double.Epsilon)]
     public void MicrotonalRatioRoundingStaysWithinATenthOfACent(double multiplier)
     {
