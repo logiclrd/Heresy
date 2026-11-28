@@ -81,10 +81,26 @@ public sealed class InstrumentToneGridBatchEditorTests
 					Is.True, "popup item must own keyboard focus");
 			}
 
+			async Task ChooseSource(ComboBox box)
+			{
+				var choices = box.ItemsSource!.Cast<object>().ToArray();
+				int destination = Array.FindIndex(choices, choice =>
+					(ObjectId?)choice.GetType().GetProperty("Id")!.GetValue(choice) == sound);
+				Assert.That(destination, Is.GreaterThanOrEqualTo(0));
+				int start = box.SelectedIndex;
+				int delta = Math.Sign(destination - start);
+				for (int i = start; i != destination; i += delta)
+					await KeyChord(delta > 0 ? Key.Down : Key.Up, RawInputModifiers.None,
+						delta > 0 ? PhysicalKey.ArrowDown : PhysicalKey.ArrowUp);
+				Assert.That(((ComboBoxItem)box.ContainerFromIndex(destination)!).IsKeyboardFocusWithin,
+					Is.True, "navigate to the named source, not an assumed item index");
+				await KeyChord(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter);
+			}
+
 			list.ScrollIntoView(1);
 			await Drain();
 			Assert.That(Box(84).Focus(), Is.True);
-			selection.BeginAt(new(84, 2), rows);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
@@ -104,8 +120,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 
 			await Open(inside);
-			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
-			await KeyChord(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter);
+			await ChooseSource(inside);
 			Assert.That(inside.IsDropDownOpen, Is.False);
 			foreach (int tone in new[] { 84, 83, 82 })
 				Assert.That(model.Rows.Single(r => r.Index == tone).Cells.SourceId, Is.EqualTo(sound));
@@ -120,23 +135,25 @@ public sealed class InstrumentToneGridBatchEditorTests
 			await Open(outside);
 			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(81)));
 			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
-			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
-			await KeyChord(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter);
+			await ChooseSource(outside);
 			Assert.That(model.Rows.Single(r => r.Index == 81).Cells.SourceId, Is.EqualTo(sound));
 			Assert.That(model.Rows.Single(r => r.Index == 80).Cells.SourceId, Is.Null);
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
 
-			// Leaving and returning by ordinary Tab/row focus must not
-			// resurrect a previous range.
+			// Leaving and returning by ordinary row focus preserves the
+			// range until the next unmodified navigation gesture.
 			rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
 			selection.BeginAt(new(84, 2), rows);
 			selection.Extend(new(82, 2), rows);
 			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
 			await Drain();
-			Assert.That(list.Focus(), Is.True);
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 83);
 			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
-			Assert.That(selection.Anchor, Is.Null);
-			Assert.That(selection.Extent, Is.Null);
+			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
 		}
 		finally { window.Close(); }
 	}

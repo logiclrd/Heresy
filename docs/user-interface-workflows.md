@@ -140,8 +140,12 @@ Unmodified arrows replace selection with the destination row; Shift+vertical
 arrows extend the inclusive row range from its anchor. Ctrl+arrows move
 only the focused cell, without changing either selection endpoint, even
 outside the selected range; Ctrl+horizontal arrows bypass text caret
-boundaries. Ordinary focus re-entry starts a fresh selection; row-only
-ListBox navigation does not retain a stale cell range.
+boundaries. Tab re-entry preserves the existing range, including when
+focus returns to the list rather than a cell. The next ordinary Up/Down
+or horizontal cell-navigation gesture replaces the range with its
+destination row; Shift+Up/Down extends from the retained anchor.
+Row-only vertical navigation uses the same explicit selection rules;
+transient native focus and selection events do not own the range.
 Opening a grid dropdown (including Alt+Down) transfers keyboard ownership
 to the popup. Popup arrows and Escape belong to that popup, not the grid.
 If the editing cell is in the selected range, its choice applies to

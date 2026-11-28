@@ -393,6 +393,84 @@ public sealed class InstrumentToneGridSelectionTests
 	}
 
 	[AvaloniaTest]
+	public async Task RowOnlyAndCellShiftNavigationPreserveAnchorAcrossReentry()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Shift navigation");
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		Window window = new() { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			uint revision = workspace.Document.AudioRevision;
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			void Press(Key key, RawInputModifiers modifiers, PhysicalKey physical)
+			{
+				window.KeyPress(key, modifiers, physical, null);
+				window.KeyRelease(key, modifiers, physical, null);
+			}
+			void AssertRange(int start, int end)
+			{
+				Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(start)));
+				Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(end)));
+			}
+			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 84);
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			await Drain();
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(84, 82);
+			Assert.That(list.SelectedItem, Is.EqualTo(rows.Single(r => r.Index == 82)));
+
+			Press(Key.Up, RawInputModifiers.Shift, PhysicalKey.ArrowUp);
+			await Drain();
+			AssertRange(84, 83);
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
+			AssertRange(84, 83);
+			Press(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(82, 82);
+
+			// Enter a cell using Left, then extend twice without a
+			// layout/dispatcher drain in between, as with held Shift+Down.
+			Press(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft);
+			await Drain();
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 0)));
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
+			await Drain();
+			AssertRange(82, 80);
+			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(80, 0)));
+			Assert.That(list.IsKeyboardFocusWithin, Is.True);
+
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			// Tab-style focus directly into a cell outside the old range.
+			var visible = Field<System.Collections.Generic.Dictionary<InstrumentToneGridSelection.Cell,
+				WeakReference<Border>>>(editor, "_visibleCells");
+			Assert.That(visible[new(81, 0)].TryGetTarget(out Border? target), Is.True);
+			Assert.That(target!.Focus(NavigationMethod.Tab), Is.True);
+			AssertRange(82, 80);
+			Press(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp);
+			await Drain();
+			AssertRange(82, 82);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void ShiftPointerSelectionAndControlAUseActualInstrumentEditorEventRoutes()
 	{
 		DocumentWorkspace workspace = new();
