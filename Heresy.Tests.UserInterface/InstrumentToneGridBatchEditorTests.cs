@@ -688,9 +688,18 @@ public sealed class InstrumentToneGridBatchEditorTests
 
 			child = await Open();
 			Set(child, "2200");
-			dialog!.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-			dialog.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			InstrumentFilterDialog cancelled = dialog
+				?? throw new InvalidOperationException("Expected an open nested Filter dialog.");
+			bool closed = false;
+			cancelled.Closed += (_, _) => closed = true;
+			cancelled.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			Assert.That(closed, Is.True, "Escape closes the nested dialog");
+			// Escape closes the native TopLevel during KeyPress. Do not send input
+			// or run layout on that disposed window; release on the surviving owner.
+			dialog = null;
 			await Drain();
+			owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			Assert.That(Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog"), Is.Null);
 			ParentUnchanged(revision);
 
 			child = await Open();
