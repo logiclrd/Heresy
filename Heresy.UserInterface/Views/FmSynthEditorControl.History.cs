@@ -173,6 +173,9 @@ public sealed partial class FmSynthEditorControl
         if (_historyEnded || _historyReplaying) return;
         try
         {
+            // Incomplete graph gestures are not authored history. Cancel
+            // even at an empty history boundary.
+            _canvas.CancelPointerGesture();
             VerifyHistoryTarget();
             if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
                 throw new InvalidOperationException(
@@ -235,6 +238,7 @@ public sealed partial class FmSynthEditorControl
     {
         if (_historyEnded) return;
         _historyEnded = true;
+        _canvas.CancelPointerGesture();
         _history?.Dispose();
         _history = null;
     }
