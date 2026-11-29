@@ -71,7 +71,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private FilterChoice[] _filters = [];
 	private readonly SongDocument _document;
 	private EditorHistorySession<HistoryEntry>? _history;
-	private bool _ended, _replaying, _nestedFilterOpen;
+	private bool _ended, _replaying;
+	private InstrumentFilterDialog? _activeFilterDialog;
+	private bool _nestedFilterOpen => _activeFilterDialog is not null;
 	private int _rowGeneration;
 	private string? _headerTarget;
 	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
@@ -419,7 +421,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private Control BuildRow(InstrumentToneGridRow projected)
 	{
 		int rowGeneration = _rowGeneration;
-		bool CurrentRow() => !_ended && !_replaying && rowGeneration == _rowGeneration;
+		bool CurrentRow() => !_ended && !_replaying && !_nestedFilterOpen && rowGeneration == _rowGeneration;
 		InstrumentToneGridCells cells = projected.IsEntry
 			? _model.EntryCells : projected.Cells;
 		int? index = projected.Index;
@@ -728,11 +730,16 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				uint revision = _document.DocumentRevision;
 				var definition = FilterDefinitionHistoryState.Capture(original.Definition);
 				var openedState = _model.CaptureHistory();
+				int? entryIndexAtOpen = _model.EntryIndex;
 				void Verify()
 				{
 					VerifyTarget();
 					if (_document.DocumentRevision != revision
 						|| !openedState.SameContent(_model.CaptureHistory())
+						|| (projected.IsEntry && (_model.EntryIndex != entryIndexAtOpen
+							|| CurrentCells().FilterConfiguration is not FilterInstance entryFilter
+							|| !ReferenceEquals(entryFilter.Definition, original.Definition)
+							|| !entryFilter.HasSameHistoryOverrides(original)))
 						|| !definition.SameContent(FilterDefinitionHistoryState.Capture(original.Definition))
 						|| !_document.TryGet(original.DefinitionId, out SongObject? filterObject)
 						|| !ReferenceEquals(filterObject, original.Definition))
@@ -757,9 +764,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 								(_, old) => old with { FilterConfiguration = next }));
 						}
 					});
-				_nestedFilterOpen = true;
+				_activeFilterDialog = dialog;
 				try { await dialog.ShowDialog(owner); }
-				finally { _nestedFilterOpen = false; }
+				finally { _activeFilterDialog = null; }
 				if (_ended || !ReferenceEquals(_workspace.Document, _document)) return;
 				if (changed)
 				{
@@ -825,6 +832,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			// Tab between index/source/pitch/envelopes must not move it.
 			border.AddHandler(InputElement.LostFocusEvent, (_, _) =>
 			{
+				if (_nestedFilterOpen) return;
 				Dispatcher.UIThread.Post(() =>
 				{
 					// ComboBox popups live in a separate visual tree,
