@@ -101,6 +101,16 @@ Do not reintroduce completed-task checklists here.
 
 ## Script objects and editor UX
 
+- [ ] **Make the Script Sequence Song Root controls consistent with the
+  Data Sequence editor.** Replace the minimal root-assignment presentation
+  with the same persistent current-root status ("● Song root" /
+  "○ Not song root") and "Set as Song Root" button behavior used by Data
+  Sequences, including disabling the button when the edited Sequence is
+  already the root. Show the correct status immediately on opening or
+  reopening, refresh after root assignment and relevant Undo/Redo, and
+  verify switching the root between Data and Script Sequences. Keep this
+  as a separate UI consistency item from the tiered Undo/Redo project.
+
 - [ ] **Polish script-object editors and generated return behavior.**
   Apply consistently to Script Sequences, Script Patterns, Script Envelopes,
   Script Instruments and every applicable script-source field. For scripts
