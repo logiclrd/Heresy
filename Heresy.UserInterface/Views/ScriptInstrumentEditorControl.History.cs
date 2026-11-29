@@ -448,6 +448,7 @@ public sealed partial class ScriptInstrumentEditorControl
                 PopulateSelection();
                 RememberToneBaseline();
             }
+            if (ReferenceEquals(control, _editFilter) && !_editFilter.IsEnabled) control = _filter;
             if (!control.IsVisible) control = _toneNna;
             control.Focus();
             if (control is TextBox text) HistoryTextBoxCaret.MoveToEndIfChanged(text, old);
@@ -549,7 +550,7 @@ public sealed partial class ScriptInstrumentEditorControl
         if (_historyEnded) return;
         _historyEnded = true;
         _clipboardGeneration++;
-        _activeFilterDialog?.Cancel();
+        if (_activeFilterDialog is { IsVisible: true } dialog) dialog.Cancel();
         _history?.Dispose();
         _history = null;
     }

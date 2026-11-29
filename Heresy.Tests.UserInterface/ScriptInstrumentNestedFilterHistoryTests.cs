@@ -223,4 +223,72 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             owner.Close();
         }
     }
+
+    [AvaloniaTest]
+    public async Task InsertionFormAndChangedSharedDefinitionRemainUnpublished()
+    {
+        DocumentWorkspace work = new();
+        var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
+        var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script");
+        var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
+        var editor = new ScriptInstrumentEditorControl(work, instrument, () => { }, _ => { });
+        Window owner = new() { Content = editor, Width = 1500, Height = 1400 };
+        InstrumentFilterDialog? dialog = null;
+        owner.Show();
+        async Task Drain() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        try
+        {
+            owner.UpdateLayout();
+            await Drain();
+            var sound = Field<ComboBox>(editor, "_sound");
+            sound.SelectedItem = sound.Items.Cast<object>().Single(x => x.ToString()!.StartsWith("Source [", StringComparison.Ordinal));
+            Field<ComboBox>(editor, "_filter").SelectedIndex = 1;
+            uint revision = work.Document.AudioRevision;
+            async Task<InstrumentFilterDialog> Open()
+            {
+                Click(Field<Button>(editor, "_editFilter"));
+                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                    ?? throw new InvalidOperationException("Expected nested dialog.");
+                dialog = active;
+                await Drain();
+                return active;
+            }
+            var active = await Open();
+            Set(active, "2400");
+            active.Close();
+            Assert.That(active.IsVisible, Is.False);
+            dialog = null;
+            await Drain();
+            Assert.That(instrument.ToneSpecifications, Is.Empty);
+            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
+            Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Add tone")));
+            Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            editor.ReplayHistory(false);
+            Assert.That(instrument.ToneSpecifications, Is.Empty);
+            editor.ReplayHistory(true);
+            Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
+
+            active = await Open();
+            Set(active, "3600");
+            // Bypass the ordinary document mutation intentionally: the
+            // dependency guard must also detect changed stage content.
+            filter.RenameStage(1, "Changed externally");
+            uint externalRevision = work.Document.AudioRevision;
+            active.Close();
+            Assert.That(active.IsVisible, Is.True);
+            Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(externalRevision));
+            Cancel(active);
+            dialog = null;
+            await Drain();
+        }
+        finally
+        {
+            if (dialog?.IsVisible == true) Cancel(dialog);
+            owner.Close();
+        }
+    }
 }
