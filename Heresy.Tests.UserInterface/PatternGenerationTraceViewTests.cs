@@ -45,7 +45,7 @@ public sealed class PatternGenerationTraceViewTests
             source.Text = "#order relaxed\r\nNote(4, 0, _O(17));\r\nOff(1, 0);";
             // Make the initial source and the appended draft distinct
             // batches so the trace round trip can verify the latter Undo.
-            editor.FlushScriptHistory();
+            Assert.That(Invoke(editor, "FlushScriptHistory"), Is.EqualTo(true));
             source.Document.Insert(source.Document.TextLength, "\r\n// draft");
             var draft = source.Text;
             var document = source.Document;
