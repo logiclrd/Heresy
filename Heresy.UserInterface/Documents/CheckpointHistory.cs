@@ -45,6 +45,20 @@ public sealed class CheckpointHistory<TState> where TState : notnull
         return true;
     }
 
+    /// <summary>Refresh selection/caret metadata at the current position.
+    /// The supplied state must be authored-equivalent; neither the cursor
+    /// nor the future branch changes. Only use with a domain comparer
+    /// that deliberately excludes the metadata being refreshed.</summary>
+    public void RefreshCurrentMetadata(TState state)
+    {
+        EnsureNotRestoring();
+        ArgumentNullException.ThrowIfNull(state);
+        if (!_comparer.Equals(Current, state))
+            throw new InvalidOperationException(
+                "Cannot replace a checkpoint with a different authored state.");
+        _states[_cursor] = state;
+    }
+
     /// <summary>Establish a fresh baseline, e.g. a successful New/Open
     /// or a new editor session. Saving does not reset a history.</summary>
     public void Reset(TState initial)
