@@ -524,6 +524,78 @@ public sealed class InstrumentToneGridSelectionTests
 		finally { window.Close(); }
 	}
 
+	[AvaloniaTest]
+	public async Task OrdinaryRowClicksResetRangeAndMouseDropdownPreservesBatch()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Pointer selection");
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		Window window = new() { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+			var list = Field<ListBox>(editor, "_rows");
+			var visible = Field<System.Collections.Generic.Dictionary<
+				InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			Border Cell(int tone, int column)
+				=> visible[new(tone, column)].TryGetTarget(out Border? cell)
+					? cell! : throw new InvalidOperationException("Expected realized row.");
+			Point Center(Control control) => control.TranslatePoint(
+				new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+			async Task Click(Point point, RawInputModifiers mods = RawInputModifiers.None)
+			{
+				window.MouseMove(point);
+				window.MouseDown(point, MouseButton.Left, mods);
+				window.MouseUp(point, MouseButton.Left, mods);
+				await Drain();
+			}
+			void Range(int anchor, int extent)
+			{
+				Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(anchor)));
+				Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(extent)));
+				foreach (int i in Enumerable.Range(Math.Min(anchor, extent), Math.Abs(anchor - extent) + 1))
+					Assert.That(selection.Contains(new(i, 7), rows), Is.True);
+			}
+			list.ScrollIntoView(1);
+			await Drain();
+			uint revision = workspace.Document.AudioRevision;
+			await Click(Center(Cell(84, 0).Child!));
+			await Click(Center(Cell(81, 1).Child!), RawInputModifiers.Shift);
+			Range(84, 81);
+			await Click(Center(Cell(82, 0).Child!));
+			Range(82, 82);
+			await Click(Center(Cell(84, 1).Child!), RawInputModifiers.Shift);
+			Range(82, 84);
+			// Click the padding just outside the cell content, then extend
+			// back in the opposite direction.
+			var row = Cell(83, 0).GetVisualAncestors().OfType<Border>()
+				.First(b => b.Tag is InstrumentToneGridRow);
+			Point chrome = row.TranslatePoint(new Point(2, row.Bounds.Height / 2), window)!.Value;
+			await Click(chrome);
+			Range(83, 83);
+			await Click(Center(Cell(80, 0).Child!), RawInputModifiers.Shift);
+			Range(83, 80);
+			var combo = (ComboBox)Cell(81, 2).Child!;
+			await Click(Center(combo));
+			Assert.That(combo.IsDropDownOpen, Is.True);
+			Range(83, 80);
+			window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			await Drain();
+			Range(83, 80);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
+	}
+
 	[Test]
 	public void VirtualizedRowTemplateRebuildPaintsEveryColumnOfSelectedRows()
 	{

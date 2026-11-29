@@ -71,6 +71,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private readonly SongDocument _document;
 	private EditorHistorySession<HistoryEntry>? _history;
 	private bool _ended, _replaying;
+	// Restoring an entry draft is not an instruction to insert it again.
+	// Only an actual edit of the reserved row arms its focus-loss commit.
+	private bool _entryCommitArmed;
 	private int _rowGeneration;
 	private string? _headerTarget;
 	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
@@ -124,6 +127,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	{
 		VerifyTarget();
 		_model.RestoreHistory(entry.State);
+		_entryCommitArmed = false;
 		_selection.Restore(entry.Anchor, entry.Extent, entry.Cell);
 		_headerTarget = entry.Header;
 	}
@@ -377,7 +381,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				+ "Instrument NNA changes immediately except Fade, which needs Apply Fade. "
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
-				+ "Shift+Up/Down or Shift+click extends selected rows; Tab/click within those rows preserves the range. "
+				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
 				+ "Ctrl+A selects all tone rows (not the insertion draft). "
 				+ "Up/Down navigate cells, Left/Right leave text at the caret boundary. "
 				+ "Focus a tone cell and press Delete to remove its row.",
@@ -525,6 +529,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				NumberStyles.Integer, CultureInfo.CurrentCulture,
 				out int i) ? i : null;
 			_model.SetEntryDraft(entered, cells);
+			_entryCommitArmed = true;
 		}
 
 		bool CommitField(
@@ -777,6 +782,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		WrapRowCells(grid, projected);
 		Border border = new()
 		{
+			Tag = projected,
 			Child = grid,
 			BorderThickness = new Thickness(0, 0, 0, 1),
 			BorderBrush = Brushes.Gray,
@@ -797,7 +803,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					// ComboBox popups live in a separate visual tree,
 					// so opening one can temporarily move keyboard focus
 					// outside this row. It must not commit an insertion.
-					if (!CurrentRow() || border.IsKeyboardFocusWithin
+					if (!CurrentRow() || !_entryCommitArmed || border.IsKeyboardFocusWithin
 						|| source.IsDropDownOpen
 						|| volume.IsDropDownOpen
 						|| pitchEnvelope.IsDropDownOpen
@@ -812,7 +818,10 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						return;
 					try
 					{
-						if (!EditHistory(() => _model.CommitEntry()))
+						bool changed = EditHistory(() => _model.CommitEntry());
+						if (_model.EntryIndex is null)
+							_entryCommitArmed = false;
+						if (!changed && _model.EntryIndex is not null)
 							return;
 						_message.Text = "Inserted/overwrote tone table row.";
 						RefreshRows(enteredIndex);
@@ -871,7 +880,11 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			EditHistory(() =>
 			{
 				InstrumentDocumentEditor.UpdateLookup(_workspace, _instrument, divisions, offset);
-				if (reconfigured) _model.OnDivisionsChanged();
+				if (reconfigured)
+				{
+					_model.OnDivisionsChanged();
+					_entryCommitArmed = false;
+				}
 			}, HeaderTarget ?? "divisions");
 			RefreshRows();
 			_changed($"Updated lookup for {_instrument.Name}");
@@ -882,50 +895,77 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		}
 	}
 
-	private static InstrumentToneGridSelection.Cell? PointerCell(object? source)
+	// Resolve the actual visual hit once in the ListBox's tunnel handler,
+	// before native ListBoxItem/ComboBox focus handling. Popups have a
+	// logical event route through the list but are not grid row hits.
+	private (InstrumentToneGridSelection.Cell Cell, bool Editing)? PointerCell(object? source)
 	{
-		if (source is not Visual visual)
-			return null;
-		if (visual is Border { Tag: InstrumentToneGridSelection.Cell direct })
-			return direct;
-		foreach (Visual parent in visual.GetVisualAncestors())
-			if (parent is Border { Tag: InstrumentToneGridSelection.Cell cell })
-				return cell;
+		if (source is not Visual visual) return null;
+		Visual[] route = new[] { visual }.Concat(visual.GetVisualAncestors()).ToArray();
+		if (!route.Contains(_rows)) return null;
+		bool editing = false;
+		foreach (Visual part in route)
+		{
+			if (part is TextBox or ComboBox or Button) editing = true;
+			if (part is Border { Tag: InstrumentToneGridSelection.Cell cell })
+				return (cell, editing);
+			// The row has padding/margins outside its cell surfaces; the
+			// native item container also has selectable chrome.
+			if (part is Border { Tag: InstrumentToneGridRow row })
+				return (new(row.Index, 0), false);
+			if (part is ListBoxItem item)
+			{
+				if ((item.Content as InstrumentToneGridRow
+					?? item.DataContext as InstrumentToneGridRow) is { } projected)
+					return (new(projected.Index, 0), false);
+				return null;
+			}
+		}
 		return null;
 	}
 
 	private void OnGridPointerPressed(object? sender, PointerPressedEventArgs e)
 	{
+		if (_ended || _replaying || GridDropDownOpen
+			|| e.GetCurrentPoint(_rows).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+			return;
 		_shiftPointerAnchor = null;
 		_shiftPointerTarget = null;
-		if ((e.KeyModifiers & KeyModifiers.Shift) == 0
-			|| PointerCell(e.Source) is not { } cell
-			|| InstrumentToneGridSelection.RowPosition(_projectedRows,
-				cell.ToneIndex) < 0)
+		if (PointerCell(e.Source) is not { } hit
+			|| InstrumentToneGridSelection.RowPosition(_projectedRows, hit.Cell.ToneIndex) < 0)
 			return;
-		InstrumentToneGridSelection.Row anchor = _selection.Anchor
-			?? new InstrumentToneGridSelection.Row(
+		var cell = hit.Cell;
+		if ((e.KeyModifiers & KeyModifiers.Shift) != 0)
+		{
+			var anchor = _selection.Anchor ?? new InstrumentToneGridSelection.Row(
 				(_selection.Focused ?? cell).ToneIndex);
-		if (InstrumentToneGridSelection.RowPosition(_projectedRows,
-			anchor.ToneIndex) < 0)
-			return;
-		_shiftPointerAnchor = anchor;
-		_shiftPointerTarget = cell;
-		_selection.ExtendFrom(anchor, cell, _projectedRows);
+			if (InstrumentToneGridSelection.RowPosition(_projectedRows, anchor.ToneIndex) < 0)
+				anchor = new(cell.ToneIndex);
+			_shiftPointerAnchor = anchor;
+			_shiftPointerTarget = cell;
+			_selection.ExtendFrom(anchor, cell, _projectedRows);
+		}
+		else if (hit.Editing)
+		{
+			// An edit control within the selected rows must retain the
+			// batch; outside the range it starts a single-row edit.
+			_selection.PrepareEdit(cell, _projectedRows);
+		}
+		else
+			_selection.BeginAt(cell, _projectedRows);
 		RefreshSelectionVisuals();
 	}
 
 	private void OnGridPointerReleased(object? sender, PointerReleasedEventArgs e)
 	{
-		InstrumentToneGridSelection.Row? anchor = _shiftPointerAnchor;
-		InstrumentToneGridSelection.Cell? target = _shiftPointerTarget;
+		if (e.InitialPressMouseButton != MouseButton.Left) return;
+		var anchor = _shiftPointerAnchor;
+		var target = _shiftPointerTarget;
 		_shiftPointerAnchor = null;
 		_shiftPointerTarget = null;
 		if (anchor is not { } original || target is not { } cell
-			|| InstrumentToneGridSelection.RowPosition(_projectedRows,
-				original.ToneIndex) < 0
-			|| InstrumentToneGridSelection.RowPosition(_projectedRows,
-				cell.ToneIndex) < 0)
+			|| InstrumentToneGridSelection.RowPosition(_projectedRows, original.ToneIndex) < 0
+			|| InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex) < 0)
 			return;
 		_selection.ExtendFrom(original, cell, _projectedRows);
 		RefreshSelectionVisuals();
@@ -1018,7 +1058,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						_rows.ScrollIntoView(position);
 						Dispatcher.UIThread.Post(() =>
 						{
-							if (_rows.IsKeyboardFocusWithin && _selection.Focused == cell)
+							if (!_ended && _rows.IsKeyboardFocusWithin && _selection.Focused == cell)
 								FocusSelectedCell(cell);
 						}, DispatcherPriority.Loaded);
 					}
@@ -1065,7 +1105,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			surface.Tag = cell;
 			surface.AddHandler(InputElement.GotFocusEvent, (_, _) =>
 			{
-				if (_movingGridFocus || _shiftPointerAnchor.HasValue || GridDropDownOpen)
+				if (_ended || _replaying || _movingGridFocus || _shiftPointerAnchor.HasValue || GridDropDownOpen)
 					return;
 				if (InstrumentToneGridSelection.RowPosition(
 					_projectedRows, projected.Index) < 0)
@@ -1076,19 +1116,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					_selection.FocusOnly(cell, _projectedRows);
 				RefreshSelectionVisuals();
 			}, RoutingStrategies.Bubble, handledEventsToo: true);
-			surface.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
-			{
-				if (InstrumentToneGridSelection.RowPosition(
-					_projectedRows, projected.Index) < 0)
-					return;
-				if (_shiftPointerAnchor is { } anchor)
-					_selection.ExtendFrom(anchor, cell, _projectedRows);
-				else if ((e.KeyModifiers & KeyModifiers.Shift) == 0)
-				{
-					_selection.Focus(cell, _projectedRows);
-				}
-				RefreshSelectionVisuals();
-			}, RoutingStrategies.Tunnel, handledEventsToo: true);
 			surface.AttachedToVisualTree += (_, _) =>
 			{
 				_visibleCells[cell] = new WeakReference<Border>(surface);
@@ -1143,8 +1170,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	{
 		box.DropDownOpened += (_, _) =>
 		{
+			if (_ended || _replaying
+				|| InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex) < 0)
+				return;
 			_openGridDropDown = box;
+			// Opening via mouse, keyboard or a popup focus transition is
+			// edit activation, never a fresh ordinary row selection.
 			_selection.PrepareEdit(cell, _projectedRows);
+			_shiftPointerAnchor = null;
+			_shiftPointerTarget = null;
 			RefreshSelectionVisuals();
 			// Avalonia attempts item focus during Popup.Opened, sometimes
 			// before its selected container has been realized. Retry after
@@ -1175,8 +1209,8 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				var focused = top.FocusManager?.GetFocusedElement();
 				// Do not steal focus from an outside control clicked to
 				// dismiss the popup.
-				if (focused is null || _rows.IsKeyboardFocusWithin
-					|| focused is ComboBoxItem)
+				if (_selection.Focused == cell && (focused is null
+					|| _rows.IsKeyboardFocusWithin || focused is ComboBoxItem))
 				{
 					FocusSelectedCell(cell);
 				}

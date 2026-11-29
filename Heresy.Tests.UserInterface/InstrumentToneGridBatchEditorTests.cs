@@ -512,6 +512,70 @@ public sealed class InstrumentToneGridBatchEditorTests
 		finally { work.New(); window.Close(); }
 	}
 
+	[AvaloniaTest]
+	public async Task UndoInsertionRestoresDisarmedDraftAndFocusLossDoesNotReinsert()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion");
+		ObjectId source = AddSource(workspace);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		Window window = new() { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			T Entry<T>(int column) where T : Control
+				=> (T)(visible[new(null, column)].TryGetTarget(out Border? cell)
+					? cell!.Child! : throw new InvalidOperationException("Entry row not realized."));
+			await Drain();
+			var index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			index.Text = "5";
+			var box = Entry<ComboBox>(2);
+			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+			var header = Field<TextBox>(editor, "_divisions");
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.EntryIndex, Is.Null);
+			editor.ReplayHistory(false);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.EqualTo(5));
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			uint revision = workspace.Document.AudioRevision;
+			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(model.EntryIndex, Is.EqualTo(5));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.EntryIndex, Is.Null);
+			editor.ReplayHistory(false);
+			await Drain();
+			index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			index.Text = "6"; // Explicitly edit the restored draft to rearm.
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 6).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(editor.CanRedo, Is.False);
+		}
+		finally { window.Close(); }
+	}
+
 	private static T RowCell<T>(InstrumentEditorControl editor,
 		int toneIndex, int column) where T : Control
 	{
