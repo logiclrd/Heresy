@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -29,7 +30,7 @@ public sealed class SharedAudioObjectCommittedEventArgs(
 public sealed class DocumentWorkspace
 {
 	private SongSavedBaseline _savedBaseline;
-	private readonly CheckpointHistory<SongHistorySnapshot> _songHistory;
+	private readonly CheckpointHistory<SongHistoryEntry> _songHistory;
 	private SongContentIdentity? _cachedContent;
 	private uint _cachedRevision;
 
@@ -37,16 +38,12 @@ public sealed class DocumentWorkspace
 	{
 		Document = new SongDocument();
 		SongHistorySnapshot initial = CaptureCheckpoint(Document);
-		_songHistory = new(initial, SongHistorySnapshot.HistoryComparer);
+		_songHistory = new(new SongHistoryEntry(initial, null), new SongHistoryEntryComparer());
 		_savedBaseline = new(initial.SavedContent);
 		CacheContent(initial.SavedContent);
 	}
 
 	public SongDocument Document { get; private set; }
-
-	/// <summary>Most recent atomic Synth import only; not an editor-wide
-	/// undo stack. Cleared whenever the active song is replaced.</summary>
-	public SongImportUndoHistory ImportUndo { get; } = new();
 
 	/// <summary>Fired only after a successful audio-affecting edit to a shared
 	/// Envelope or Filter. The caller owns mutation and revision increment;
@@ -78,10 +75,11 @@ public sealed class DocumentWorkspace
 
 	/// <summary>Call only at a completed authored operation or editor
 	/// session boundary, not on each Changed notification.</summary>
-	public bool RecordSongCheckpoint()
+	public bool RecordSongCheckpoint(SongTreeNode? selection = null)
 	{
 		SongHistorySnapshot snapshot = CaptureCheckpoint(Document);
-		bool recorded = _songHistory.Record(snapshot);
+		bool recorded = _songHistory.Record(new SongHistoryEntry(snapshot,
+			SongTreeHistorySelection.Capture(Document, selection)));
 		CacheContent(snapshot.SavedContent);
 		return recorded;
 	}
@@ -109,22 +107,35 @@ public sealed class DocumentWorkspace
 		_cachedRevision = Document.DocumentRevision;
 	}
 
-	private void RestoreCheckpoint(SongHistorySnapshot snapshot)
+	public SongTreeNode? ResolveSongCheckpointSelection()
+		=> _songHistory.Current.Selection?.Resolve(Document);
+
+	private sealed record SongHistoryEntry(
+		SongHistorySnapshot Snapshot, SongTreeHistorySelection? Selection);
+
+	private sealed class SongHistoryEntryComparer : IEqualityComparer<SongHistoryEntry>
+	{
+		public bool Equals(SongHistoryEntry? left, SongHistoryEntry? right)
+			=> ReferenceEquals(left, right) || (left is not null && right is not null
+				&& SongHistorySnapshot.HistoryComparer.Equals(left.Snapshot, right.Snapshot));
+		public int GetHashCode(SongHistoryEntry entry)
+			=> SongHistorySnapshot.HistoryComparer.GetHashCode(entry.Snapshot);
+	}
+
+	private void RestoreCheckpoint(SongHistoryEntry entry)
 	{
 		// Stage the complete detached replacement before changing the live
 		// workspace. Do not publish events from inside the history callback.
-		SongDocument restored = snapshot.Materialize();
-		ImportUndo.Clear(); // transitional: removed with main-view routing
+		SongDocument restored = entry.Snapshot.Materialize();
 		Document = restored;
-		CacheContent(snapshot.SavedContent);
+		CacheContent(entry.Snapshot.SavedContent);
 	}
 
 	private void ReplaceDocument(SongDocument document, string? path,
 		JsonAssetPathMode? mode, bool recovered = false)
 	{
 		SongHistorySnapshot initial = CaptureCheckpoint(document);
-		_songHistory.Reset(initial);
-		ImportUndo.Clear();
+		_songHistory.Reset(new SongHistoryEntry(initial, null));
 		Document = document;
 		FilePath = path;
 		JsonPathMode = mode;

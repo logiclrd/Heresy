@@ -156,8 +156,8 @@ public sealed class MainWindow : Window
 	private readonly ContentControl _mainContent = new();
 	private readonly OutputScopeDockHost _scopeHost;
 	private MenuItem? _scopeMenuItem;
-	private MenuItem? _undoImportMenuItem;
-	private MenuItem? _redoImportMenuItem;
+	private MenuItem? _undoSongMenuItem;
+	private MenuItem? _redoSongMenuItem;
 	private Control? _documentView;
 
 	private SongTreeItemViewModel? _selectedItem;
@@ -356,9 +356,9 @@ public sealed class MainWindow : Window
 		root.Children.Add(statusBar);
 
 		_documentView = BuildDocumentView();
-		// Restrict import shortcuts to the document trees. Pattern/Synth
-		// editors retain complete ownership of their own Ctrl+Z histories.
-		_documentView.KeyDown += OnDocumentImportUndoKeyDown;
+		// Restrict song shortcuts to the document trees. Editors retain
+		// complete ownership of their own Ctrl+Z histories.
+		_documentView.KeyDown += OnSongUndoKeyDown;
 		_mainContent.Content = _documentView;
 		root.Children.Add(_scopeHost);
 		return root;
@@ -643,22 +643,22 @@ public sealed class MainWindow : Window
 
 		MenuItem undoImport = new()
 		{
-			Header = "_Undo last Synth import",
+			Header = "_Undo",
 			IsEnabled = false,
 		};
-		undoImport.Click += (_, _) => ReplayLastSynthImport(redo: false);
+		undoImport.Click += (_, _) => ReplaySongHistory(redo: false);
 		ToolTip.SetTip(undoImport,
 			"Ctrl+Z when the song document trees have focus");
-		_undoImportMenuItem = undoImport;
+		_undoSongMenuItem = undoImport;
 		MenuItem redoImport = new()
 		{
-			Header = "_Redo last Synth import",
+			Header = "_Redo",
 			IsEnabled = false,
 		};
-		redoImport.Click += (_, _) => ReplayLastSynthImport(redo: true);
+		redoImport.Click += (_, _) => ReplaySongHistory(redo: true);
 		ToolTip.SetTip(redoImport,
 			"Ctrl+Y or Ctrl+Shift+Z when the song document trees have focus");
-		_redoImportMenuItem = redoImport;
+		_redoSongMenuItem = redoImport;
 		// These menu items have no InputGesture: an application-global
 		// gesture would steal Ctrl+Z from the individual editors.
 		MenuItem edit = new()
@@ -1310,8 +1310,16 @@ public sealed class MainWindow : Window
 			&& departing.EditorCallsiteTraceSession is long departingSession)
 			(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
 				?.DeactivateEditorCallsiteTrace(departingSession);
+		// A successful departure completes the current session, including
+		// editor-to-editor transitions. A document replacement (New/Open)
+		// has already established a new baseline and must not record the old
+		// session against it.
+		if (!ReferenceEquals(_mainContent.Content, editor)
+			&& !ReferenceEquals(_mainContent.Content, _documentView)
+			&& ReferenceEquals(_observedDocument, _workspace.Document))
+			_workspace.RecordSongCheckpoint(_selectedItem?.Node);
 		_mainContent.Content = editor;
-		UpdateImportUndoActions();
+		UpdateSongUndoActions();
 		return true;
 	}
 
@@ -1743,9 +1751,11 @@ public sealed class MainWindow : Window
 				if (accepted is null)
 					continue; // selection/plan cancellation does not mutate the song
 
-				_workspace.ImportUndo.Record(_workspace.Document,
-					accepted.Commit.Edit!, accepted.Commit.SelectedRootIds);
-				UpdateImportUndoActions();
+				// Each accepted import transaction is one discrete breadcrumb.
+				ObjectId firstRoot = accepted.Commit.SelectedRootIds.FirstOrDefault();
+				_workspace.RecordSongCheckpoint(FindTreeObject(
+					_workspace.Document.GetSectionRoot(SongTreeSection.Samples), firstRoot));
+				UpdateSongUndoActions();
 
 				// The accepted transaction contains the *new* explicitly
 				// selected root IDs. Its other copies are shared dependencies,
@@ -2172,9 +2182,6 @@ public sealed class MainWindow : Window
 			SongTreeObject selectedCopy =
 				SongObjectDuplicateTreePlacement.FindCommittedRoot(
 					_workspace.Document, copiedId, occurrence);
-			// Another document mutation invalidates the existing one-level
-			// import-only receipt. The new song-wide history is separate work.
-			_workspace.ImportUndo.Clear();
 			RefreshDocumentView(
 				deep
 					? $"Deep-duplicated {original.Name} as {selectedCopy.Name}"
@@ -2279,6 +2286,12 @@ public sealed class MainWindow : Window
 		if (_documentView is not null && !TrySetEditorContent(_documentView,
 			() => RefreshDocumentView(status, selectNode)))
 			return;
+		// A refresh after a discrete main-view operation records its final
+		// state. Returning from an editor was recorded by the transition.
+		// New/Open and history replay replace the document, so do not record
+		// another checkpoint when rebuilding their views.
+		if (!returningFromEditor && ReferenceEquals(_observedDocument, _workspace.Document))
+			_workspace.RecordSongCheckpoint(selectNode ?? _selectedItem?.Node);
 		TrackWorkspaceDocument();
 		ClearTreeDropHighlight();
 		foreach (List<(SongTreeItemViewModel Item, Border Marker)> rows
@@ -2341,7 +2354,7 @@ public sealed class MainWindow : Window
 		}
 
 		SetStatus(status);
-		UpdateImportUndoActions();
+		UpdateSongUndoActions();
 	}
 
 	private TreeViewItem BuildTreeItem(
@@ -3585,77 +3598,68 @@ public sealed class MainWindow : Window
 				: $"{_workspace.DisplayName} — Heresy";
 	}
 
-	/// <summary>
-	/// A single import transaction is one Undo unit. No general document
-	/// history is implied: editors retain their independent undo semantics.
-	/// The scope check prevents a menu action from removing an import while
-	/// its editor is open, possibly holding references to its objects.
-	/// </summary>
-	private void UpdateImportUndoActions()
+	/// <summary>Song-level commands are scoped to the active six-pane view.
+	/// No global menu gesture may steal a local editor's undo shortcut.</summary>
+	private void UpdateSongUndoActions()
 	{
 		bool inDocumentTrees = _documentView is not null &&
 			ReferenceEquals(_mainContent.Content, _documentView);
-		if (_undoImportMenuItem is not null)
-			_undoImportMenuItem.IsEnabled = inDocumentTrees &&
-				_workspace.ImportUndo.CanUndo(_workspace.Document);
-		if (_redoImportMenuItem is not null)
-			_redoImportMenuItem.IsEnabled = inDocumentTrees &&
-				_workspace.ImportUndo.CanRedo(_workspace.Document);
+		if (_undoSongMenuItem is not null)
+			_undoSongMenuItem.IsEnabled = inDocumentTrees && _workspace.CanUndoSong;
+		if (_redoSongMenuItem is not null)
+			_redoSongMenuItem.IsEnabled = inDocumentTrees && _workspace.CanRedoSong;
 	}
 
-	private void OnDocumentImportUndoKeyDown(object? sender, KeyEventArgs e)
+	private void OnSongUndoKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled || !ReferenceEquals(_mainContent.Content, _documentView))
 			return;
-		bool undo = e.Key == Key.Z &&
-			e.KeyModifiers == KeyModifiers.Control;
-		bool redo = (e.Key == Key.Y &&
-			e.KeyModifiers == KeyModifiers.Control) ||
+		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control) ||
 			(e.Key == Key.Z && e.KeyModifiers ==
 				(KeyModifiers.Control | KeyModifiers.Shift));
-		if (undo && _workspace.ImportUndo.CanUndo(_workspace.Document) ||
-			redo && _workspace.ImportUndo.CanRedo(_workspace.Document))
+		if (undo || redo)
 		{
 			e.Handled = true;
-			ReplayLastSynthImport(redo);
+			ReplaySongHistory(redo);
 		}
 	}
 
-	private void ReplayLastSynthImport(bool redo)
+	private void ReplaySongHistory(bool redo)
 	{
 		if (_documentView is null ||
-			!ReferenceEquals(_mainContent.Content, _documentView))
+			!ReferenceEquals(_mainContent.Content, _documentView)
+			|| _renamePromptInProgress || _dragInProgress)
 			return;
 		try
 		{
-			if (redo)
-				_workspace.ImportUndo.Redo(_workspace.Document);
-			else
-				_workspace.ImportUndo.Undo(_workspace.Document);
-
-			SongTreeNode? selectNode = null;
-			if (redo)
-			{
-				ObjectId? first = _workspace.ImportUndo
-					.SelectedRoots(_workspace.Document).FirstOrDefault();
-				if (first is ObjectId id && !id.IsNone)
-					selectNode = FindTreeObject(
-						_workspace.Document.GetSectionRoot(
-							SongTreeSection.Samples), id);
-			}
-			RefreshDocumentView(redo
-				? "Redid last Synth import as one batch"
-				: "Undid last Synth import as one batch", selectNode);
+			SongTreeHistorySelection? previous = SongTreeHistorySelection.Capture(
+				_workspace.Document, _selectedItem?.Node);
+			// Defensive boundary: if an authored edit was not yet captured,
+			// record it rather than silently losing it. A divergent edit also
+			// correctly invalidates any prior Redo branch.
+			_workspace.RecordSongCheckpoint(_selectedItem?.Node);
+			bool moved = redo ? _workspace.TryRedoSong() : _workspace.TryUndoSong();
+			if (!moved)
+				return;
+			SongTreeNode? selectNode = _workspace.ResolveSongCheckpointSelection()
+				?? previous?.Resolve(_workspace.Document);
+			RefreshDocumentView(redo ? "Redid song edit" : "Undid song edit", selectNode);
+			if (selectNode is not null && _selectedTree is TreeView origin)
+				RestoreTreeSelectionFocus(origin, selectNode);
+			else if (_selectedTree is null)
+				_trees[SongTreeSection.Sequences].Focus();
+			// Frozen playback keeps its own original document. TrackWorkspaceDocument
+			// rebinds Changed and the snapshot indicator; a new audition/playback
+			// request uses the restored authoring document.
 		}
-		catch (InvalidOperationException error)
+		catch (Exception error)
 		{
-			// This includes revision, cursor and full authored-snapshot
-			// refusals. The receipt remains intact for a possible safe retry.
-			SetStatus($"Cannot {(redo ? "redo" : "undo")} Synth import: {error.Message}");
+			SetStatus($"Cannot {(redo ? "redo" : "undo")} song edit: {error.Message}");
 		}
 		finally
 		{
-			UpdateImportUndoActions();
+			UpdateSongUndoActions();
 		}
 	}
 

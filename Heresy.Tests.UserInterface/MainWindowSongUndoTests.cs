@@ -17,7 +17,7 @@ using NUnit.Framework;
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
-public sealed class MainWindowImportUndoTests
+public sealed class MainWindowSongUndoTests
 {
     [AvaloniaTest]
     public void DocumentTreeShortcutsUndoAndRedoImportWithoutStealingEditorsKeys()
@@ -30,10 +30,10 @@ public sealed class MainWindowImportUndoTests
         try
         {
             SongDocument song = workspace.Document;
-            SongImportBatchEdit edit = Import(song);
-            workspace.ImportUndo.Record(song, edit, edit.ImportedObjectIds);
+            Import(song);
+            Refresh(window, "Imported");
             UpdateMenu(window);
-            (MenuItem undo, MenuItem redo) = ImportMenu(window);
+            (MenuItem undo, MenuItem redo) = SongMenu(window);
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(redo.IsEnabled, Is.False);
             Assert.That(undo.InputGesture, Is.Null,
@@ -43,14 +43,14 @@ public sealed class MainWindowImportUndoTests
             Control documentView = DocumentView(window);
             KeyEventArgs ctrlZ = Press(documentView, Key.Z, KeyModifiers.Control);
             Assert.That(ctrlZ.Handled, Is.True);
-            Assert.That(song.Objects, Is.Empty);
+            Assert.That(workspace.Document.Objects, Is.Empty);
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
 
             KeyEventArgs ctrlShiftZ = Press(documentView, Key.Z,
                 KeyModifiers.Control | KeyModifiers.Shift);
             Assert.That(ctrlShiftZ.Handled, Is.True);
-            Assert.That(song.Objects, Has.Count.EqualTo(1));
+            Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(redo.IsEnabled, Is.False);
 
@@ -67,12 +67,12 @@ public sealed class MainWindowImportUndoTests
             Assert.That(redo.IsEnabled, Is.False);
             KeyEventArgs editorKey = Press(editor, Key.Z, KeyModifiers.Control);
             // TextBox may handle Ctrl+Z itself; only the song state matters.
-            Assert.That(song.Objects, Has.Count.EqualTo(1));
+            Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
 
             // A stale routed event on an inactive document tree is also inert.
             KeyEventArgs orphan = Press(documentView, Key.Z, KeyModifiers.Control);
             Assert.That(orphan.Handled, Is.False);
-            Assert.That(song.Objects, Has.Count.EqualTo(1));
+            Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
         }
         finally
         {
@@ -82,7 +82,7 @@ public sealed class MainWindowImportUndoTests
     }
 
     [AvaloniaTest]
-    public void StaleImportUndoRefusesWithoutChangingSongOrChangingMenuDirection()
+    public void UncheckpointedAuthoredChangeIsRecordedBeforeUndoRatherThanLost()
     {
         MainWindow window = new();
         DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
@@ -93,24 +93,20 @@ public sealed class MainWindowImportUndoTests
         {
             SongDocument song = workspace.Document;
             SongImportBatchEdit receipt = Import(song);
-            workspace.ImportUndo.Record(song, receipt,
-                receipt.ImportedObjectIds);
-            UpdateMenu(window);
+            Refresh(window, "Imported");
             FmSynthDefinition copied = (FmSynthDefinition)song.Objects[
                 receipt.ImportedObjectIds.Single()];
             copied.Name = "Later editor change without document MarkChanged";
             KeyEventArgs undo = Press(DocumentView(window),
                 Key.Z, KeyModifiers.Control);
             Assert.That(undo.Handled, Is.True);
-            Assert.That(song.Objects, Has.Count.EqualTo(1));
-            Assert.That(copied.Name,
+            Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
+            Assert.That(workspace.Document.Objects[copied.Id].Name, Is.EqualTo("Imported"));
+            Assert.That(workspace.CanUndoSong, Is.True);
+            Assert.That(workspace.CanRedoSong, Is.True);
+            Press(DocumentView(window), Key.Y, KeyModifiers.Control);
+            Assert.That(workspace.Document.Objects[copied.Id].Name,
                 Is.EqualTo("Later editor change without document MarkChanged"));
-            Assert.That(workspace.ImportUndo.CanUndo(song), Is.True);
-            Assert.That(workspace.ImportUndo.CanRedo(song), Is.False);
-            TextBlock status = (TextBlock)typeof(MainWindow)
-                .GetField("_status", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
-            Assert.That(status.Text, Does.Contain("song changed"));
         }
         finally
         {
@@ -118,6 +114,65 @@ public sealed class MainWindowImportUndoTests
             window.Close();
         }
     }
+
+    [AvaloniaTest]
+    public void DirectEditorTransitionCoalescesSessionAndSelectionRebindsToExactOccurrence()
+    {
+        MainWindow window = new();
+        DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
+            .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(window)!;
+        window.Show();
+        try
+        {
+            SongDocument song = workspace.Document;
+            ObjectId id = song.AllocateObjectId();
+            var pattern = new Heresy.Core.Patterns.DataPatternDefinition(id, "Pattern");
+            song.Add(pattern);
+            SongTreeFolder section = song.GetSectionRoot(SongTreeSection.Patterns);
+            SongTreeFolder folder = new("Second");
+            section.Children.Add(folder);
+            SongTreeObject occurrence = new("Pattern", id);
+            folder.Children.Add(occurrence);
+            song.MarkChanged(false);
+            Refresh(window, "Created", occurrence);
+            Control documentView = DocumentView(window);
+            SetEditor(window, new TextBox());
+            pattern.RowCount = 16;
+            song.MarkChanged(true);
+            pattern.RowCount = 32;
+            song.MarkChanged(true);
+            SetEditor(window, new TextBox());
+            pattern.Name = "Renamed";
+            song.MarkChanged(false);
+            Refresh(window, "Returned", occurrence);
+            Assert.That(Press(documentView, Key.Z, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(workspace.Document.Objects[id].Name, Is.EqualTo("Pattern"));
+            Assert.That(((Heresy.Core.Patterns.DataPatternDefinition)workspace.Document.Objects[id]).RowCount,
+                Is.EqualTo(32));
+            SongTreeNode? selected = workspace.ResolveSongCheckpointSelection();
+            Assert.That(selected, Is.SameAs(workspace.Document.GetSectionRoot(SongTreeSection.Patterns)
+                .Children.OfType<SongTreeFolder>().Single().Children.Single()));
+            Press(documentView, Key.Z, KeyModifiers.Control);
+            Assert.That(((Heresy.Core.Patterns.DataPatternDefinition)workspace.Document.Objects[id]).RowCount,
+                Is.Not.EqualTo(32));
+            Press(documentView, Key.Z, KeyModifiers.Control);
+            Assert.That(workspace.Document.Objects, Is.Empty);
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    private static void Refresh(MainWindow window, string status, SongTreeNode? selection = null)
+        => typeof(MainWindow).GetMethod("RefreshDocumentView",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [status, selection]);
+
+    private static void SetEditor(MainWindow window, Control editor)
+        => Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [editor, null]), Is.True);
 
     private static SongImportBatchEdit Import(SongDocument song)
     {
@@ -127,7 +182,7 @@ public sealed class MainWindowImportUndoTests
         return song.CommitImportedObjects([candidate], next, _ => true);
     }
 
-    private static (MenuItem Undo, MenuItem Redo) ImportMenu(MainWindow window)
+    private static (MenuItem Undo, MenuItem Redo) SongMenu(MainWindow window)
     {
         DockPanel shell = (DockPanel)window.Content!;
         Menu menu = shell.Children.OfType<Menu>().Single();
@@ -138,7 +193,7 @@ public sealed class MainWindowImportUndoTests
     }
 
     private static void UpdateMenu(MainWindow window) =>
-        typeof(MainWindow).GetMethod("UpdateImportUndoActions",
+        typeof(MainWindow).GetMethod("UpdateSongUndoActions",
             BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, []);
 
     private static Control DocumentView(MainWindow window) =>

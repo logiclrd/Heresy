@@ -99,6 +99,21 @@ arrangement entries and ambiguous/computed/unresolvable intrinsic references
 refuse the deep operation atomically. No song format version change is needed.
 See [Duplicate Object specification](duplicate-object-plan.md).
 
+## Whole-song Undo and Redo
+
+In the six-pane song view, Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z)
+and Edit > Undo / Redo move between completed authored checkpoints.
+A completed editor session is one song-level step, including direct
+editor-to-editor navigation; a successful create, rename, delete, import,
+duplicate or tree reorganization is a discrete step. No-op navigation
+does not add a step. An actual divergent edit discards Redo; Save/Save As
+preserve history and establish the clean-content baseline. Successful New
+or Open resets history. Undo restores object identities, tree organization,
+and the most relevant available selection. Existing playback may continue
+from the previous frozen document until stopped or restarted. Editor-local
+shortcuts do not fall through to song history; local editor history remains
+under implementation in the tiered Undo/Redo project.
+
 ## Object-tree keyboard interaction
 
 In any of the six document trees, unmodified **F2** opens the same
