@@ -49,6 +49,9 @@ public sealed class FmSynthFilterInstanceInspectorLivePcmTests
         FmSynthDocumentEditor.SetFilterConfiguration(workspace, synth, filterId,
             new FilterInstance(shared));
         FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
+        // This fixture exercises explicit atomic Apply, including an
+        // invalid combined toggle/value draft. Use Batch changes.
+        FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
 
         FilterDefinition oracleDefinition = new(shared.Id, "independent pole");
         FilterDefinition untouchedDefinition = new(shared.Id, "untouched pole");

@@ -390,6 +390,13 @@ public sealed class FilterInstanceEditorControl : UserControl
 					if (change.Property == ToggleButton.IsCheckedProperty)
 					{
 						editor.IsEnabled = toggle.IsChecked == true;
+						// A toggle is a complete edit, unlike text entry.
+						// Preserve controls and the existing atomic stage
+						// validation/publication path in automatic mode.
+						if (!_loading && _synthBatchMode && !BatchChanges
+							&& _overrideToggles.TryGetValue(descriptor.Name, out var active)
+							&& ReferenceEquals(active, toggle) && HasUnsavedDraft())
+							TryApplyDraft(keepControls: true);
 						NotifyHistory();
 					}
 				};
@@ -401,7 +408,6 @@ public sealed class FilterInstanceEditorControl : UserControl
 				else if (editor is ComboBox box) box.SelectionChanged += (_, _) => NotifyHistory();
 				if (_synthBatchMode)
 				{
-					toggle.LostFocus += (_, _) => ApplyOnFocusLoss();
 					editor.LostFocus += (_, _) => ApplyOnFocusLoss();
 				}
 				_overrideToggles.Add(descriptor.Name, toggle);

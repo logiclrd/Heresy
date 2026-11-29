@@ -151,6 +151,28 @@ public sealed class FmSynthConfiguredFilterHistoryTests
             view.ReplayHistory(true);
             Assert.That(Cutoff().Text, Is.EqualTo("3100"));
             Assert.That(Cutoff().IsFocused, Is.True);
+            CheckBox Toggle() => Field<Dictionary<string, CheckBox>>(Use(), "_overrideToggles")["CutoffHz"];
+            FilterInstance Current() => ((FmFilterNode)synth.Graph.Nodes.Single(n => n.Id == id)).Configuration!;
+            uint beforeToggle = work.Document.AudioRevision;
+            Assert.That(Toggle().Focus(), Is.True);
+            Toggle().IsChecked = false;
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(beforeToggle + 1));
+            Assert.That(Current().GetOverrides(1), Is.Empty);
+            Assert.That(Cutoff().Text, Is.EqualTo("1000"));
+            Assert.That(Toggle().IsFocused, Is.True);
+            view.ReplayHistory(false);
+            Assert.That(Current().GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(3100));
+            Assert.That(Toggle().IsFocused, Is.True);
+            view.ReplayHistory(true);
+            Assert.That(Current().GetOverrides(1), Is.Empty);
+            Assert.That(Toggle().IsFocused, Is.True);
+            beforeToggle = work.Document.AudioRevision;
+            Toggle().IsChecked = true;
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(beforeToggle + 1));
+            Assert.That(Current().GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(1000));
+            view.ReplayHistory(false);
+            Assert.That(Current().GetOverrides(1), Is.Empty);
+            Assert.That(Toggle().IsFocused, Is.True);
         }
         finally { window.Close(); }
     }
