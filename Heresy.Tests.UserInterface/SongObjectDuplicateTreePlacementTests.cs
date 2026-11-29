@@ -46,7 +46,7 @@ public sealed class SongObjectDuplicateTreePlacementTests
 
         bool[] shouldOfferDeep =
         [
-            false, true, false, true, true, true,
+            true, true, false, false, true, true,
             false, true, false, false, true,
         ];
         for (int index = 0; index < objects.Length; index++)
@@ -135,20 +135,19 @@ public sealed class SongObjectDuplicateTreePlacementTests
             song, draft.IdMap[sequence.Id], oldSequence);
         SongTreeObject newPattern = SongObjectDuplicateTreePlacement.FindCommittedRoot(
             song, draft.IdMap[pattern.Id], oldPattern);
-        SongTreeObject newSample = SongObjectDuplicateTreePlacement.FindCommittedRoot(
-            song, draft.IdMap[sample.Id], oldSample);
-        Assert.That(draft.Candidates, Has.Count.EqualTo(3));
+        Assert.That(draft.IdMap.ContainsKey(sample.Id), Is.False);
+        Assert.That(draft.Candidates, Has.Count.EqualTo(2));
         Assert.That(sequenceFolder.Children,
             Is.EqualTo(new SongTreeNode[] { oldSequence, newSequence }));
         Assert.That(patternFolder.Children,
             Is.EqualTo(new SongTreeNode[] { oldPattern, newPattern }));
         Assert.That(sampleFolder.Children,
-            Is.EqualTo(new SongTreeNode[] { oldSample, newSample }));
+            Is.EqualTo(new SongTreeNode[] { oldSample }));
         Assert.That(((ScriptSequenceDefinition)draft.RootCandidate).Source,
             Is.EqualTo($"_O({draft.IdMap[pattern.Id].Value})"));
         Assert.That(((ScriptPatternDefinition)draft.Candidates
             .Single(item => item.Id == draft.IdMap[pattern.Id])).Source,
-            Is.EqualTo($"_O({draft.IdMap[sample.Id].Value})"));
+            Is.EqualTo($"_O({sample.Id.Value})"));
 
         edit.Undo();
         Assert.That(sequenceFolder.Children, Is.EqualTo(new SongTreeNode[] { oldSequence }));
@@ -160,7 +159,7 @@ public sealed class SongObjectDuplicateTreePlacementTests
         Assert.That(patternFolder.Children,
             Is.EqualTo(new SongTreeNode[] { oldPattern, newPattern }));
         Assert.That(sampleFolder.Children,
-            Is.EqualTo(new SongTreeNode[] { oldSample, newSample }));
+            Is.EqualTo(new SongTreeNode[] { oldSample }));
     }
 
     [Test]
@@ -261,14 +260,19 @@ public sealed class SongObjectDuplicateTreePlacementTests
             Source = "int id = 2; var source = _O(id);",
         };
         song.Add(original);
+        ScriptSequenceDefinition root = new(song.AllocateObjectId(), "Root")
+        {
+            Source = $"_O({original.Id.Value});",
+        };
+        song.Add(root);
         uint revision = song.DocumentRevision;
         ObjectId nextId = song.NextUnallocatedObjectId;
-        Assert.That(() => SongObjectDeepDuplication.Prepare(song, original.Id),
+        Assert.That(() => SongObjectDeepDuplication.Prepare(song, root.Id),
             Throws.TypeOf<InvalidOperationException>()
                 .With.Message.Contains("computed"));
         Assert.That(song.DocumentRevision, Is.EqualTo(revision));
         Assert.That(song.NextUnallocatedObjectId, Is.EqualTo(nextId));
-        Assert.That(song.Objects, Has.Count.EqualTo(1));
+        Assert.That(song.Objects, Has.Count.EqualTo(2));
 
         SongTreeObject occurrence =
             song.GetSectionRoot(SongTreeSection.Patterns)
@@ -279,7 +283,7 @@ public sealed class SongObjectDuplicateTreePlacementTests
         ScriptPatternDefinition copy =
             (ScriptPatternDefinition)song.Objects[shallow.Candidate.Id];
         Assert.That(copy.Source, Is.EqualTo(original.Source));
-        Assert.That(song.Objects, Has.Count.EqualTo(2));
+        Assert.That(song.Objects, Has.Count.EqualTo(3));
     }
 
     private static byte[] Wave()

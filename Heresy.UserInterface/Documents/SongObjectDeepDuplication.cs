@@ -55,6 +55,12 @@ public sealed class SongObjectDeepDuplicateDraft
 /// </summary>
 public static class SongObjectDeepDuplication
 {
+    /// <summary>Root eligibility shared by the planner and tree menu.</summary>
+    public static bool SupportsRoot(SongObject source)
+        => source is InstrumentDefinition or ScriptInstrumentDefinition
+            or FmSynthDefinition or DataSequenceDefinition
+            or ScriptSequenceDefinition or ScriptEnvelopeDefinition;
+
     public static SongObjectDeepDuplicateDraft Prepare(
         SongDocument document, ObjectId sourceId)
     {
@@ -62,12 +68,13 @@ public static class SongObjectDeepDuplication
         if (!document.TryGet(sourceId, out SongObject? root) || root is null)
             throw new InvalidOperationException(
                 $"Cannot duplicate missing song object #{sourceId.Value}.");
-        if (root is not (InstrumentDefinition or ScriptInstrumentDefinition
-            or FmSynthDefinition or ScriptSequenceDefinition
-            or ScriptPatternDefinition or ScriptEnvelopeDefinition))
+        if (!SupportsRoot(root))
             throw new NotSupportedException(
                 $"Duplicate (deep) is not supported for {root.GetType().Name}.");
 
+        // Select the policy once, from the root. A Script Pattern reached
+        // through a sound-generation root retains its historic traversal.
+        bool arrangement = root is SequenceDefinition;
         ObjectId expectedNextId = document.NextUnallocatedObjectId;
         if (expectedNextId.IsNone)
             throw new InvalidOperationException("Song object IDs are exhausted.");
@@ -81,6 +88,13 @@ public static class SongObjectDeepDuplication
         while (remaining.TryDequeue(out ObjectId current))
         {
             SongObject node = document.Objects[current];
+            if (arrangement)
+            {
+                VisitArrangementDependencies(node);
+                continue;
+            }
+
+            // Original sound-generation traversal is intentionally unchanged.
             switch (node)
             {
                 case ScriptInstrumentDefinition instrument:
@@ -156,6 +170,55 @@ public static class SongObjectDeepDuplication
                 Visit(target, "Script _O reference", _ => true);
         }
 
+        void VisitArrangementDependencies(SongObject node)
+        {
+            switch (node)
+            {
+                case DataSequenceDefinition sequence:
+                    foreach (SequenceEntry entry in sequence.Entries)
+                    {
+                        // Unlike an optional sound-source slot, a sequence
+                        // entry must identify an actual Pattern.
+                        if (entry.PatternId.IsNone)
+                            throw new InvalidOperationException(
+                                "Data Sequence entry refers to missing object #0.");
+                        Visit(entry.PatternId, "Data Sequence entry",
+                            item => item is PatternDefinition);
+                    }
+                    break;
+                case ScriptSequenceDefinition:
+                case ScriptPatternDefinition:
+                    // Both kinds of script still need reliable references for
+                    // the common remapping pass. Validate every literal target,
+                    // including external references, without cloning it unless
+                    // this is a Sequence edge to another arrangement object.
+                    foreach (ObjectId id in SongObjectScriptReferences.Discover(node))
+                    {
+                        SongObject target = RequireTarget(id, "Script _O reference");
+                        if (node is ScriptSequenceDefinition
+                            && target is (PatternDefinition or SequenceDefinition)
+                            && discovered.Add(id))
+                            remaining.Enqueue(id);
+                    }
+                    break;
+                case DataPatternDefinition:
+                    // Terminal: clone owned data, but do not discover sources.
+                    break;
+                default:
+                    throw new NotSupportedException(
+                        $"Unsupported arrangement dependency type {node.GetType().Name}.");
+            }
+        }
+
+        SongObject RequireTarget(ObjectId targetId, string slot)
+        {
+            if (!document.TryGet(targetId, out SongObject? target)
+                || target is null)
+                throw new InvalidOperationException(
+                    $"{slot} refers to missing object #{targetId.Value}.");
+            return target;
+        }
+
         void VisitOptional(
             ObjectId? targetId, string slot, Func<SongObject, bool> valid)
         {
@@ -167,10 +230,7 @@ public static class SongObjectDeepDuplication
         {
             if (targetId.IsNone)
                 return; // An intentionally unassigned input is not an object.
-            if (!document.TryGet(targetId, out SongObject? target)
-                || target is null)
-                throw new InvalidOperationException(
-                    $"{slot} refers to missing object #{targetId.Value}.");
+            SongObject target = RequireTarget(targetId, slot);
             if (!valid(target))
                 throw new InvalidOperationException(
                     $"{slot} references incompatible object #{targetId.Value}"
