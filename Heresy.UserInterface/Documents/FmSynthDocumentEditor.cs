@@ -1180,7 +1180,7 @@ public static class FmSynthDocumentEditor
 					hint.TargetInputIndex));
 	}
 
-	private static bool ConnectionExists(
+	internal static bool ConnectionExists(
 		FmSynthGraph graph,
 		int sourceNodeId,
 		int targetNodeId,

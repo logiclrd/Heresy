@@ -172,6 +172,35 @@ public sealed partial class FmSynthEditorControl
         finally { NotifyHistory(); }
     }
 
+    private SongObject CreateAndAssignSharedObject(int nodeId, string name, bool filter)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        VerifyHistoryTarget();
+        ObjectId id = _historyDocument.NextUnallocatedObjectId;
+        SongObject candidate = filter ? new FilterDefinition(id, name.Trim())
+            : new NodeEnvelopeDefinition(id, name.Trim());
+        FmSynthCompoundHistory? owner = null;
+        var focus = new HistoryFocus(nodeId, _historyField);
+        return EditOwned(() =>
+        {
+            owner!.CreateAndAssign(candidate, nodeId);
+            return candidate;
+        }, focus, _ => focus, track: compound => owner = compound);
+    }
+
+    private void CloseRemovedHostedEditors()
+    {
+        foreach (var pair in _sharedFilterEditors.ToArray())
+            if (!_historyDocument.Objects.ContainsKey(pair.Key))
+            {
+                pair.Value.Window.Close();
+                _lastSeenFilterNodes.Remove(pair.Key);
+            }
+        foreach (var pair in _sharedVolumeEditors.ToArray())
+            if (!_historyDocument.Objects.ContainsKey(pair.Key))
+                pair.Value.Close();
+    }
+
     private void BindEmbeddedEnvelopeHistory(NodeEnvelopeEditorControl editor,
         NodeEnvelopeDefinition envelope, int nodeId)
     {
@@ -401,6 +430,7 @@ public sealed partial class FmSynthEditorControl
                 bool replayed = redo ? _history.TryRedo() : _history.TryUndo();
                 if (!replayed) return;
                 _historyRevision = _historyDocument.DocumentRevision;
+                CloseRemovedHostedEditors();
                 bool modelessTarget = _historyFocus.Envelope?.Modeless == true
                     || _historyFocus.SharedFilter is not null;
                 if (_historyFocus.SharedFilter is { } shared)

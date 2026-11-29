@@ -34,6 +34,80 @@ public sealed class FmSynthCompoundHistoryTests
         Action action, EditorEditBoundary boundary = EditorEditBoundary.Discrete)
         => session.Edit(boundary, () => { action(); return true; });
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CreationSharesCursorWithLaterEditsAndBranchReusesId(bool filter)
+    {
+        DocumentWorkspace work = new();
+        var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
+        int node = filter ? FmSynthDocumentEditor.AddFilterNode(work, synth, 300, 80)
+            : FmSynthDocumentEditor.AddEnvelopeNode(work, synth, ObjectId.None, 300, 80);
+        var compound = new FmSynthCompoundHistory(work, synth);
+        using var history = Session(work, compound);
+        Edit(history, () => FmSynthDocumentEditor.MoveNode(work, synth, node, 400, 80));
+        ObjectId id = work.Document.NextUnallocatedObjectId;
+        SongObject first = filter ? new FilterDefinition(id, "First") : new NodeEnvelopeDefinition(id, "First");
+        Edit(history, () => compound.CreateAndAssign(first, node));
+        Assert.That(work.Document.Objects[id], Is.SameAs(first));
+        if (first is FilterDefinition def)
+        {
+            compound.Track(def);
+            Edit(history, () => FilterDocumentEditor.AddStage(work, def));
+            Assert.That(def.Stages.Count, Is.EqualTo(2));
+        }
+        else if (first is NodeEnvelopeDefinition env)
+        {
+            compound.Track(env);
+            Edit(history, () => EnvelopeDocumentEditor.UpdateNodeEnvelopeDisplayRange(work, env, -12, 12));
+            Assert.That(env.Vmin, Is.EqualTo(-12));
+        }
+        Assert.That(history.TryUndo(), Is.True);
+        Assert.That(history.TryUndo(), Is.True);
+        Assert.That(work.Document.Objects.ContainsKey(id), Is.False);
+        Assert.That(work.Document.Tombstones.ContainsKey(id), Is.False);
+        Assert.That(work.Document.NextUnallocatedObjectId, Is.EqualTo(id));
+        Assert.That(history.TryUndo(), Is.True);
+        Assert.That(synth.NodePositions.Single(p => p.NodeId == node).X, Is.EqualTo(300));
+        Assert.That(history.TryRedo(), Is.True);
+        Assert.That(history.TryRedo(), Is.True);
+        Assert.That(work.Document.Objects[id], Is.SameAs(first));
+        Assert.That(history.TryRedo(), Is.True);
+        if (first is FilterDefinition restoredFilter)
+            Assert.That(restoredFilter.Stages.Count, Is.EqualTo(2));
+        else Assert.That(((NodeEnvelopeDefinition)first).Vmin, Is.EqualTo(-12));
+        Assert.That(history.TryUndo(), Is.True);
+        Assert.That(history.TryUndo(), Is.True);
+        SongObject second = filter ? new FilterDefinition(id, "Second") : new NodeEnvelopeDefinition(id, "Second");
+        Edit(history, () => compound.CreateAndAssign(second, node));
+        Assert.That(work.Document.Objects[id], Is.SameAs(second));
+        Assert.That(history.CanRedo, Is.False);
+        Assert.That(history.TryUndo(), Is.True);
+        Assert.That(work.Document.Objects.ContainsKey(id), Is.False);
+        Assert.That(history.TryRedo(), Is.True);
+        Assert.That(work.Document.Objects[id], Is.SameAs(second));
+        Assert.That(history.CanRedo, Is.False);
+    }
+
+    [Test]
+    public void RejectedCreationPreservesExistingRedoBranch()
+    {
+        DocumentWorkspace work = new();
+        var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
+        int node = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, ObjectId.None, 300, 80);
+        var compound = new FmSynthCompoundHistory(work, synth);
+        using var history = Session(work, compound);
+        var first = new NodeEnvelopeDefinition(work.Document.NextUnallocatedObjectId, "First");
+        Edit(history, () => compound.CreateAndAssign(first, node));
+        Assert.That(history.TryUndo(), Is.True);
+        var wrong = new FilterDefinition(first.Id, "Wrong kind");
+        uint revision = work.Document.DocumentRevision;
+        Assert.Throws<InvalidOperationException>(() => Edit(history, () => compound.CreateAndAssign(wrong, node)));
+        Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+        Assert.That(history.CanRedo, Is.True);
+        Assert.That(history.TryRedo(), Is.True);
+        Assert.That(work.Document.Objects[first.Id], Is.SameAs(first));
+    }
+
     [Test]
     public void FirstOwnedEnvelopeEditPreservesEarlierGraphHistoryAndSurvivesUnlink()
     {

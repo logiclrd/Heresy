@@ -64,7 +64,7 @@ public sealed class FmSynthHistoryState
     }
 
     internal void VerifyDependencies(FilterDefinition? ownedFilter = null,
-        FilterDefinitionHistoryState? historicalState = null)
+        FilterDefinitionHistoryState? historicalState = null, FilterDefinition? attaching = null)
     {
         foreach ((FilterDefinition definition, FilterDependency saved) in _filters)
         {
@@ -75,8 +75,10 @@ public sealed class FmSynthHistoryState
             FilterDefinitionHistoryState actual = ReferenceEquals(definition, ownedFilter)
                 ? historicalState ?? throw new ArgumentNullException(nameof(historicalState))
                 : FilterDefinitionHistoryState.Capture(definition);
-            if (!ReferenceEquals(current, saved.DocumentObject)
-                || !saved.State.SameContent(actual))
+            bool identityMatches = ReferenceEquals(definition, attaching)
+                ? current is null && ReferenceEquals(saved.DocumentObject, definition)
+                : ReferenceEquals(current, saved.DocumentObject);
+            if (!identityMatches || !saved.State.SameContent(actual))
                 throw new InvalidOperationException(
                     "A shared Filter definition changed outside this Synth history.");
         }
@@ -99,6 +101,12 @@ public sealed class FmSynthHistoryState
             && _filters.All(pair => other._filters.TryGetValue(pair.Key, out FilterDependency? dependency)
                 && ReferenceEquals(pair.Value.DocumentObject, dependency.DocumentObject)
                 && pair.Value.State.SameContent(dependency.State));
+
+    internal bool SamePositionAndBatchPreferences(FmSynthHistoryState other)
+        => _positions.SequenceEqual(other._positions) && _batchNodes.SequenceEqual(other._batchNodes);
+
+    internal FmSynthGraph MaterializeGraph() => new(_nodes.Select(CopyNode), _output);
+    internal IReadOnlyList<FmSynthConnectionRoutingHint> Routes => _routes;
 
     private bool SameGraph(FmSynthHistoryState other)
         => _output == other._output && _nodes.Length == other._nodes.Length

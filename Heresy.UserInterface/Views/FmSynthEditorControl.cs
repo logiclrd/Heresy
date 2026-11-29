@@ -1333,7 +1333,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		editor.Closing += (_, e) =>
 		{
-			if (!_historyEnded && !nodes.TryCommitPendingFields())
+			if (!_historyEnded && !_historyReplaying && !nodes.TryCommitPendingFields())
 				e.Cancel = true;
 		};
 		editor.Closed += (_, _) =>
@@ -1439,14 +1439,12 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 					string? name = await prompt.ShowDialog<string?>(owner);
 					if (name is not null && IsCurrentHistoryControl(envelopeBox))
 					{
-						// New is created in the document's shared Envelopes
-						// section, then assigned by its stable ObjectId.
-						NodeEnvelopeDefinition created =
-							EnvelopeDocumentEditor.CreateNodeEnvelope(
-								_workspace, name);
-						RunHistoryField(envelopeBox, () => AssignEnvelope(node.Id, created.Id));
-						AfterGraphChange(node.Id,
-							$"Created and assigned envelope {created.Name}");
+						RunHistoryField(envelopeBox, () =>
+						{
+							SongObject created = CreateAndAssignSharedObject(node.Id, name, filter: false);
+							// Project only after the single owned transaction completed.
+							AfterGraphChange(node.Id, $"Created and assigned envelope {created.Name}");
+						});
 						return;
 					}
 				}
@@ -1884,11 +1882,11 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 					string? name = await prompt.ShowDialog<string?>(owner);
 					if (name is not null && IsCurrentHistoryControl(selected))
 					{
-						FilterDefinition created = FilterDocumentEditor.CreateFilter(
-							_workspace, name);
-						RunHistoryField(selected, () => EditGraph(() => FmSynthDocumentEditor.SetFilterConfiguration(_workspace, _synth, node.Id, new FilterInstance(created)), node.Id));
-						AfterGraphChange(node.Id,
-							$"Created and assigned Filter {created.Name}");
+						RunHistoryField(selected, () =>
+						{
+							SongObject created = CreateAndAssignSharedObject(node.Id, name, filter: true);
+							AfterGraphChange(node.Id, $"Created and assigned Filter {created.Name}");
+						});
 						return;
 					}
 				}
@@ -2098,7 +2096,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		popup.Closing += (_, args) =>
 		{
-			if (!_historyEnded && !editor.CanLeaveWithCommittedStage())
+			if (!_historyEnded && !_historyReplaying && !editor.CanLeaveWithCommittedStage())
 				args.Cancel = true;
 		};
 		popup.Closed += (_, _) =>
@@ -2106,7 +2104,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			HistoryStateChanged -= UpdateActions;
 			_sharedFilterEditors.Remove(definition.Id);
 			editor.EndHistorySession();
-			if (!_historyEnded) RefreshSharedFilterDefinition(definition.Id);
+			if (!_historyEnded && !_historyReplaying) RefreshSharedFilterDefinition(definition.Id);
 			NotifyHistory();
 		};
 		UpdateActions(null, EventArgs.Empty);
