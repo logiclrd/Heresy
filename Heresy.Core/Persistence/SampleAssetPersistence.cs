@@ -30,10 +30,9 @@ internal static class SampleAssetPersistence
 					?? throw new InvalidDataException(
 						$"Persisted sample '{sample.Name}' ({sample.Id}) has no encoded asset identity.");
 
-			byte[] encoded =
-				ReadAllBytes(asset.FullPath);
-			string actualHash =
-				Hash(encoded);
+			PendingSampleAsset encoding =
+				new(asset.FullPath, ReadAllBytes(asset.FullPath));
+			string actualHash = encoding.Sha256;
 
 			if (!string.IsNullOrWhiteSpace(asset.Sha256)
 				&& !string.Equals(
@@ -52,11 +51,12 @@ internal static class SampleAssetPersistence
 				};
 			SamplePcmData pcm =
 				SampleAudioCodec.Decode(
-					encoded,
+					encoding.Bytes.Span,
 					asset.FullPath);
 			sample.SetLoadedPcm(
 				pcm,
-				verified);
+				verified,
+				encoding);
 		}
 	}
 
@@ -86,8 +86,9 @@ internal static class SampleAssetPersistence
 			Exception failure;
 			try
 			{
-				byte[] encoded = ReadAllBytes(asset.FullPath);
-				string hash = Hash(encoded);
+				PendingSampleAsset encoding =
+					new(asset.FullPath, ReadAllBytes(asset.FullPath));
+				string hash = encoding.Sha256;
 				if (!string.IsNullOrWhiteSpace(asset.Sha256)
 					&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
 				{
@@ -95,8 +96,8 @@ internal static class SampleAssetPersistence
 						$"Persisted sample asset '{asset.FullPath}' changed: its SHA-256 does not match the song manifest.");
 				}
 
-				SamplePcmData pcm = SampleAudioCodec.Decode(encoded, asset.FullPath);
-				sample.SetLoadedPcm(pcm, asset with { Sha256 = hash });
+				SamplePcmData pcm = SampleAudioCodec.Decode(encoding.Bytes.Span, asset.FullPath);
+				sample.SetLoadedPcm(pcm, asset with { Sha256 = hash }, encoding);
 				continue;
 			}
 			catch (Exception ex) when (IsRecoverableAssetFailure(ex))

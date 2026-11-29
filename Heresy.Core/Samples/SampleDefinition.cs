@@ -35,6 +35,7 @@ public sealed class SampleDefinition : SongObject
 					pending.Bytes.Span,
 					pending.FileName),
 			PendingAsset = pending,
+			RetainedEncoding = pending,
 		};
 	}
 
@@ -57,6 +58,7 @@ public sealed class SampleDefinition : SongObject
 			{
 				PcmData = pcm,
 				PendingAsset = pending,
+				RetainedEncoding = pending,
 				Loop = source.Loop,
 			};
 		copy.SourceChannelPositions.AddRange(source.SourceChannelPositions);
@@ -84,16 +86,24 @@ public sealed class SampleDefinition : SongObject
 	/// </summary>
 	public PendingSampleAsset? PendingAsset { get; internal set; }
 
+	/// <summary>The immutable encoding paired with the currently decoded PCM.
+	/// Retained after Save so history can share both buffers without relying
+	/// on an old file or archive entry that may subsequently be overwritten.
+	/// This is not a pending save request.</summary>
+	internal PendingSampleAsset? RetainedEncoding { get; private set; }
+
 	public void ReloadPersistedEncoding(
 		ExternalAssetReference asset,
 		ReadOnlySpan<byte> encodedBytes)
 	{
 		ArgumentNullException.ThrowIfNull(asset);
+		PendingSampleAsset encoding = new(asset.FullPath, encodedBytes);
 		SetLoadedPcm(
 			SampleAudioCodec.Decode(
-				encodedBytes,
+				encoding.Bytes.Span,
 				asset.FullPath),
-			asset);
+			asset,
+			encoding);
 	}
 
 	public void ReplaceImportedEncoding(
@@ -111,14 +121,15 @@ public sealed class SampleDefinition : SongObject
 
 	internal void SetLoadedPcm(
 		SamplePcmData pcmData,
-		ExternalAssetReference asset)
+		ExternalAssetReference asset,
+		PendingSampleAsset encoding)
 	{
-		PcmData =
-			pcmData
-				?? throw new ArgumentNullException(nameof(pcmData));
-		Asset =
-			asset
-				?? throw new ArgumentNullException(nameof(asset));
+		ArgumentNullException.ThrowIfNull(pcmData);
+		ArgumentNullException.ThrowIfNull(asset);
+		ArgumentNullException.ThrowIfNull(encoding);
+		PcmData = pcmData;
+		Asset = asset;
+		RetainedEncoding = encoding;
 		PendingAsset = null;
 	}
 
@@ -126,12 +137,11 @@ public sealed class SampleDefinition : SongObject
 		SamplePcmData pcmData,
 		PendingSampleAsset pendingAsset)
 	{
-		PcmData =
-			pcmData
-				?? throw new ArgumentNullException(nameof(pcmData));
-		PendingAsset =
-			pendingAsset
-				?? throw new ArgumentNullException(nameof(pendingAsset));
+		ArgumentNullException.ThrowIfNull(pcmData);
+		ArgumentNullException.ThrowIfNull(pendingAsset);
+		PcmData = pcmData;
+		PendingAsset = pendingAsset;
+		RetainedEncoding = pendingAsset;
 		Asset = null;
 	}
 
@@ -141,6 +151,9 @@ public sealed class SampleDefinition : SongObject
 		Asset =
 			asset
 				?? throw new ArgumentNullException(nameof(asset));
+		// Saving relocates the asset, but does not change the underlying
+		// immutable payload shared by authoring checkpoints.
+		RetainedEncoding ??= PendingAsset;
 		PendingAsset = null;
 	}
 
