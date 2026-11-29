@@ -355,6 +355,107 @@ public sealed class InstrumentToneGridBatchEditorTests
 			instrument.ToneSpecifications[instrument.ToneTable[1]].FilterConfiguration);
 	}
  
+	[AvaloniaTest]
+	public void LocalHistoryRestoresMultiRowBatchIncludingSourceLessDrafts()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "History");
+		ObjectId sourceId = AddSource(workspace);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		model.SetRow(1, new(PitchMultiplier: 1.25));
+		model.SetRow(2, new(PitchMultiplier: 1.5));
+		Refresh(editor);
+		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+		selection.BeginAt(new(2, 2), rows);
+		selection.Extend(new(1, 2), rows);
+		var box = RowCell<ComboBox>(editor, 2, 2);
+		uint revision = workspace.Document.AudioRevision;
+		box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+			(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == sourceId);
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+		Assert.That(editor.CanUndo, Is.True);
+		editor.ReplayHistory(false);
+		Assert.That(instrument.ToneSpecifications, Is.Empty);
+		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.PitchMultiplier, Is.EqualTo(1.25));
+		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.SourceId, Is.Null);
+		Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(2)));
+		Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(1)));
+		Assert.That(editor.CanUndo, Is.False);
+		Assert.That(editor.CanRedo, Is.True);
+		editor.ReplayHistory(true);
+		Assert.That(instrument.ToneSpecifications, Has.Count.EqualTo(2));
+		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.SourceId, Is.EqualTo(sourceId));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+
+		// A source-less field edit is locally undoable without publishing
+		// a saved Instrument or advancing the audio revision.
+		rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+		selection.BeginAt(new(3, 3), rows);
+		var pitch = RowCell<TextBox>(editor, 3, 3);
+		pitch.Text = "12";
+		pitch.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+		editor.ReplayHistory(false);
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(1));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+		editor.ReplayHistory(true);
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+	}
+
+	[AvaloniaTest]
+	public void LookupAndBlanketNnaReplayPreserveExactToneMappingAndEntryDraft()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Lookup");
+		ObjectId sourceId = AddSource(workspace);
+		var filter = FilterDocumentEditor.CreateFilter(workspace, "Shared");
+		var use = new Heresy.Core.Filters.FilterInstance(filter);
+		use.SetStageParameter(1, "CutoffHz", Heresy.Core.Filters.FilterParameterValue.FromNumber(1234));
+		filter.ChangeStageKind(1, Heresy.Core.Filters.FilterKind.BiquadHighShelf);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		model.SetRow(5, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		model.SetRow(6, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		model.SetRow(90, new(PitchMultiplier: 1.75));
+		model.SetEntryDraft(120, new(PitchMultiplier: 1.5));
+		Refresh(editor);
+		var table = instrument.ToneTable.ToArray();
+		uint audio = workspace.Document.AudioRevision;
+		Field<TextBox>(editor, "_divisions").Text = "48";
+		Field<TextBox>(editor, "_offset").Text = "2";
+		typeof(InstrumentEditorControl).GetMethod("ApplyLookup", BindingFlags.Instance | BindingFlags.NonPublic)!
+			.Invoke(editor, []);
+		Assert.That(instrument.Divisions, Is.EqualTo(48));
+		Assert.That(instrument.Offset, Is.EqualTo(2));
+		Assert.That(model.EntryIndex, Is.Null);
+		Field<ComboBox>(editor, "_nnaOverride").SelectedItem = InstrumentNnaOverride.Continue;
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
+		editor.ReplayHistory(false);
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
+		editor.ReplayHistory(false);
+		Assert.That(instrument.Divisions, Is.EqualTo(12));
+		Assert.That(instrument.Offset, Is.Zero);
+		Assert.That(instrument.ToneTable, Is.EqualTo(table));
+		Assert.That(model.EntryIndex, Is.EqualTo(120));
+		Assert.That(model.EntryCells.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(model.Rows.Single(r => r.Index == 90).Cells.PitchMultiplier, Is.EqualTo(1.75));
+		var restored = instrument.ToneSpecifications[instrument.ToneTable[5]].FilterConfiguration!;
+		Assert.That(restored.Definition, Is.SameAs(filter));
+		Assert.That(restored.HasSameHistoryOverrides(use), Is.True);
+		Assert.That(editor.CanUndo, Is.False);
+		editor.ReplayHistory(true);
+		editor.ReplayHistory(true);
+		Assert.That(instrument.Divisions, Is.EqualTo(48));
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
+		Assert.That(instrument.ToneTable, Is.EqualTo(table));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 6));
+	}
+
 	private static T RowCell<T>(InstrumentEditorControl editor,
 		int toneIndex, int column) where T : Control
 	{
