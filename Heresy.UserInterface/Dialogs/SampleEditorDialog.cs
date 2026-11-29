@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -14,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 
 using Heresy.Core.Assets;
+using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Documents;
@@ -56,6 +58,28 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBlock _message;
 	private readonly PianoPreviewPlaybackController _previewPlayback;
 	private readonly PianoTestControl _pianoTest;
+	private readonly SongDocument _sessionDocument;
+	private readonly EditorHistorySession<SampleHistoryState> _history;
+	private readonly Button _undo = new() { Content = "Undo", IsEnabled = false };
+	private readonly Button _redo = new() { Content = "Redo", IsEnabled = false };
+	private bool _refreshingHistory;
+	private bool _closed;
+	private enum EditTarget { Name, Loop, Audio }
+	private EditTarget _historyTarget;
+	private sealed record SampleHistoryState(string Name, SampleLoop Loop,
+		SampleHistoryPayload Audio, string[] PlacementNames, EditTarget Target);
+	private sealed class SampleHistoryComparer : IEqualityComparer<SampleHistoryState>
+	{
+		public bool Equals(SampleHistoryState? a, SampleHistoryState? b)
+			=> ReferenceEquals(a, b) || (a is not null && b is not null
+				&& a.Name == b.Name && a.Loop == b.Loop
+				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
+				&& SameAudio(a.Audio, b.Audio));
+		public int GetHashCode(SampleHistoryState state) => state.Name.GetHashCode();
+	}
+
+	private static bool SameAudio(SampleHistoryPayload a, SampleHistoryPayload b)
+		=> a.Encoding.Sha256 == b.Encoding.Sha256 && a.Pcm.HasSameAudio(b.Pcm);
 
 	public SampleEditorDialog(
 		DocumentWorkspace workspace,
@@ -65,6 +89,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
+		_sessionDocument = _workspace.Document;
 		_sample = sample
 			?? throw new ArgumentNullException(nameof(sample));
 
@@ -138,13 +163,135 @@ public sealed class SampleEditorDialog : Window
 			() => _previewPlayback.HasVoices,
 			_previewPlayback.StopOwnVoicesAsync);
 
-		Closed += (_, _) => _ = _previewPlayback.StopOwnVoicesAsync();
+		_history = new(CaptureHistory, RestoreHistory, DispatcherEditorHistoryScheduler.Schedule,
+			error => _message.Text = error.Message, new SampleHistoryComparer(),
+			new EditorHistoryRevisionGuard<(SongDocument, uint)>(
+				() => (_workspace.Document, _workspace.Document.DocumentRevision)));
+		Closed += (_, _) =>
+		{
+			_closed = true;
+			_history.Dispose();
+			_ = _previewPlayback.StopOwnVoicesAsync();
+		};
+		_undo.Click += (_, _) => ReplayHistory(false);
+		_redo.Click += (_, _) => ReplayHistory(true);
+		ToolTip.SetTip(_undo, "Ctrl+Z");
+		ToolTip.SetTip(_redo, "Ctrl+Y or Ctrl+Shift+Z");
+		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 		_loopStart.LostFocus += (_, _) => CommitLoopFields();
 		_loopEnd.LostFocus += (_, _) => CommitLoopFields();
 
 		Content = BuildContent();
 		RefreshWaveform();
 		RefreshDiagnostics();
+	}
+
+	private void VerifyTarget()
+	{
+		if (!ReferenceEquals(_workspace.Document, _sessionDocument)
+			|| !_sessionDocument.TryGet(_sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, _sample))
+			throw new InvalidOperationException("The Sample editor's target is no longer current.");
+	}
+
+	private IEnumerable<SongTreeObject> Placements(SongTreeFolder folder)
+	{
+		foreach (SongTreeNode child in folder.Children)
+		{
+			if (child is SongTreeObject obj && obj.ObjectId == _sample.Id) yield return obj;
+			else if (child is SongTreeFolder nested)
+				foreach (SongTreeObject placement in Placements(nested)) yield return placement;
+		}
+	}
+
+	private SampleHistoryState CaptureHistory()
+	{
+		VerifyTarget();
+		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample),
+			Placements(_sessionDocument.Root).Select(node => node.Name).ToArray(), _historyTarget);
+	}
+
+	private void RestoreHistory(SampleHistoryState state)
+	{
+		VerifyTarget();
+		SongTreeObject[] placements = Placements(_sessionDocument.Root).ToArray();
+		if (placements.Length != state.PlacementNames.Length)
+			throw new InvalidOperationException("Sample tree placements changed outside this session.");
+		bool audioChanged = !SameAudio(SampleHistoryPayload.Capture(_sample), state.Audio);
+		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
+		// Only restore the payload on a real encoding/audio change. Metadata
+		// replay retains the current persisted asset location and marker.
+		if (audioChanged) state.Audio.RestoreInto(_sample);
+		_sample.Name = state.Name;
+		_sample.Loop = state.Loop;
+		for (int i = 0; i < placements.Length; i++) placements[i].Name = state.PlacementNames[i];
+		_historyTarget = state.Target;
+		_sessionDocument.MarkChanged(affectsAudio);
+	}
+
+	private bool EditHistory(EditTarget target, Action edit)
+	{
+		_historyTarget = target;
+		try
+		{
+			return _history.Edit(EditorEditBoundary.Discrete, () =>
+			{
+				uint revision = _sessionDocument.DocumentRevision;
+				edit();
+				return revision != _sessionDocument.DocumentRevision;
+			});
+		}
+		finally { RefreshHistoryButtons(); }
+	}
+
+	private void RefreshHistoryButtons()
+	{
+		_undo.IsEnabled = !_closed && _history.CanUndo;
+		_redo.IsEnabled = !_closed && _history.CanRedo;
+	}
+
+	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Handled) return;
+		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		if (!undo && !redo) return;
+		e.Handled = true;
+		ReplayHistory(redo);
+	}
+
+	private void ReplayHistory(bool redo)
+	{
+		if (_closed || _refreshingHistory) return;
+		try
+		{
+			// Retain unapplied edits rather than replacing them silently.
+			if ((_name.Text ?? string.Empty).Trim() != _sample.Name
+				|| ReadLoopFromFields() != _sample.Loop)
+			{
+				_message.Text = "Apply or revert pending Sample fields before Undo/Redo.";
+				return;
+			}
+			uint audioRevision = _sessionDocument.AudioRevision;
+			SampleHistoryPayload before = SampleHistoryPayload.Capture(_sample);
+			_refreshingHistory = true;
+			if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+			_name.Text = _sample.Name;
+			_loopMode.SelectedItem = _sample.Loop.Mode;
+			RefreshWaveform();
+			// Historical replacement data is pending and diagnostics require
+			// no old-file access. A metadata-only replay leaves diagnostics alone.
+			if (!SameAudio(before, SampleHistoryPayload.Capture(_sample))) RefreshDiagnostics();
+			Title = $"Sample — {_sample.Name}";
+			if (_historyTarget == EditTarget.Name) _name.Focus();
+			else if (_historyTarget == EditTarget.Loop) _loopStart.Focus();
+			else _name.Focus();
+			_message.Text = redo ? "Redid Sample edit" : "Undid Sample edit";
+			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+		}
+		catch (Exception ex) { _message.Text = ex.Message; }
+		finally { _refreshingHistory = false; RefreshHistoryButtons(); }
 	}
 
 	private Control BuildContent()
@@ -164,7 +311,14 @@ public sealed class SampleEditorDialog : Window
 				FontWeight = FontWeight.SemiBold,
 				Margin = new Thickness(0, 0, 0, 4),
 			};
-		AddFullWidth(form, ref row, waveformHeading);
+		StackPanel historyButtons = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+		historyButtons.Children.Add(_undo);
+		historyButtons.Children.Add(_redo);
+		DockPanel waveformHeader = new();
+		DockPanel.SetDock(historyButtons, Dock.Right);
+		waveformHeader.Children.Add(historyButtons);
+		waveformHeader.Children.Add(waveformHeading);
+		AddFullWidth(form, ref row, waveformHeader);
 		AddFullWidth(
 			form,
 			ref row,
@@ -276,12 +430,13 @@ public sealed class SampleEditorDialog : Window
 	/// forcing the user to click Apply for a loop-audition adjustment.</summary>
 	private async void CommitLoopFields()
 	{
+		if (_closed || _refreshingHistory) return;
 		try
 		{
 			SampleLoop loop = ReadLoopFromFields();
 			if (loop == _sample.Loop)
 				return;
-			SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop);
+			if (!EditHistory(EditTarget.Loop, () => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop))) return;
 			_waveform.SetLoop(loop);
 			await RestartOngoingNotesAsync();
 		}
@@ -302,10 +457,16 @@ public sealed class SampleEditorDialog : Window
 			SampleLoop loop =
 				ReadLoopFromFields();
 
-			if (!string.Equals(name, _sample.Name, StringComparison.Ordinal))
-				SongTreeEditor.RenameObject(_workspace.Document, _sample.Id, name);
+			// Validate the loop before renaming: an invalid combined Apply
+			// must not leave a partially committed name outside history.
+			SampleDocumentEditor.ValidateLoop(_sample, loop);
 			bool changed = loop != _sample.Loop;
-			SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop);
+			EditHistory(name != _sample.Name ? EditTarget.Name : EditTarget.Loop, () =>
+			{
+				SongTreeEditor.RenameObject(_workspace.Document, _sample.Id, name);
+				SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop);
+			});
+			_name.Text = _sample.Name;
 			_waveform.SetLoop(loop);
 			PreviewWaveformLoop(loop);
 			if (changed)
@@ -348,10 +509,7 @@ public sealed class SampleEditorDialog : Window
 
 		try
 		{
-			SampleDocumentEditor.Relink(_workspace, _sample, path);
-			RefreshWaveform();
-			RefreshDiagnostics();
-			_message.Text = "Replacement sample imported into the song and decoded.";
+			CommitRelink(path);
 		}
 		catch (Exception ex)
 		{
@@ -359,14 +517,25 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
+	private void CommitRelink(string path)
+	{
+		if (_closed) return;
+		if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Relink(_workspace, _sample, path))) return;
+		RefreshWaveform();
+		RefreshDiagnostics();
+		_message.Text = "Replacement sample imported into the song and decoded.";
+		_ = RestartOngoingNotesAsync();
+	}
+
 	private void RefreshHash()
 	{
 		try
 		{
-			SampleDocumentEditor.RefreshHash(_workspace, _sample);
+			if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.RefreshHash(_workspace, _sample))) return;
 			RefreshWaveform();
 			RefreshDiagnostics();
 			_message.Text = "The persisted encoding was reloaded into memory and accepted.";
+			_ = RestartOngoingNotesAsync();
 		}
 		catch (Exception ex)
 		{
@@ -541,10 +710,10 @@ public sealed class SampleEditorDialog : Window
 
 	private async void CommitWaveformLoop(SampleLoop loop)
 	{
+		if (_closed || _refreshingHistory) return;
 		try
 		{
-			bool changed = loop != _sample.Loop;
-			SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop);
+			bool changed = EditHistory(EditTarget.Loop, () => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop));
 			_loopMode.SelectedItem = loop.Mode;
 			PreviewWaveformLoop(loop);
 			_message.Text =

@@ -8,7 +8,6 @@ using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using AwesomeAssertions;
 
-using Heresy.Core.Assets;
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
@@ -114,10 +113,9 @@ public sealed class SampleAuditionLoopUpdateTests
     {
         DocumentWorkspace workspace = new();
         ObjectId id = workspace.Document.AllocateObjectId();
-        SampleDefinition sample = new(
-            id, "Test Sample",
-            new ExternalAssetReference(Path.GetFullPath(
-                "test-sample-audition-does-not-exist.wav")));
+        // A real authoring Sample has owned decoded and encoded audio.
+        SampleDefinition sample = SampleDefinition.CreateImported(
+            id, "Test Sample", "test.wav", Wave());
         workspace.Document.Add(sample);
         List<LivePlaybackEvent> events = [];
         SampleEditorDialog dialog = new(
@@ -130,6 +128,22 @@ public sealed class SampleAuditionLoopUpdateTests
         return (dialog, sample,
             Field<PianoPreviewPlaybackController>(dialog, "_previewPlayback"),
             events);
+    }
+
+    private static byte[] Wave()
+    {
+        using MemoryStream stream = new();
+        using (BinaryWriter writer = new(stream, System.Text.Encoding.ASCII, leaveOpen: true))
+        {
+            writer.Write("RIFF"u8); writer.Write(36 + 128);
+            writer.Write("WAVEfmt "u8); writer.Write(16);
+            writer.Write((short)1); writer.Write((short)1);
+            writer.Write(8000); writer.Write(16000);
+            writer.Write((short)2); writer.Write((short)16);
+            writer.Write("data"u8); writer.Write(128);
+            for (int i = 0; i < 64; i++) writer.Write((short)0);
+        }
+        return stream.ToArray();
     }
 
     private static T Field<T>(SampleEditorDialog dialog, string name)

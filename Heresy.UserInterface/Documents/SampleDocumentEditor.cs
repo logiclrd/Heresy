@@ -162,6 +162,16 @@ public static class SampleDocumentEditor
 		SampleLoop loop)
 	{
 		ValidateSample(workspace, sample);
+		ValidateLoop(sample, loop);
+		if (sample.Loop == loop)
+			return;
+
+		sample.Loop = loop;
+		workspace.Document.MarkChanged(affectsAudio: true);
+	}
+
+	internal static void ValidateLoop(SampleDefinition sample, SampleLoop loop)
+	{
 		ArgumentNullException.ThrowIfNull(loop);
 		if (loop.Mode != SampleLoopMode.None
 			&& sample.PcmData is SamplePcmData pcm)
@@ -176,13 +186,6 @@ public static class SampleDocumentEditor
 			}
 		}
 
-		if (sample.Loop == loop)
-		{
-			return;
-		}
-
-		sample.Loop = loop;
-		workspace.Document.MarkChanged(affectsAudio: true);
 	}
 
 	public static void RefreshHash(
