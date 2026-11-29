@@ -1332,6 +1332,8 @@ public sealed class MainWindow : Window
 				departingEnvelope.EndHistorySession();
 			if (_mainContent.Content is FilterEditorControl departingFilter)
 				departingFilter.EndHistorySession();
+			if (_mainContent.Content is InstrumentEditorControl departingInstrument)
+				departingInstrument.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;

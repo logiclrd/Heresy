@@ -212,7 +212,7 @@ public sealed class FilterInstance
 
 	// Compare authored override state, including dormant blocks. The
 	// revision is a stale-draft guard, not an authored history change.
-	internal bool HasSameHistoryOverrides(FilterInstance other)
+	public bool HasSameHistoryOverrides(FilterInstance other)
 		=> _overrides.Count == other._overrides.Count
 			&& _overrides.All(item =>
 				other._overrides.TryGetValue(item.Key, out StageOverrides? block)

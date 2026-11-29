@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -30,7 +31,7 @@ namespace Heresy.UserInterface.Views;
 /// Eleven-column projected instrument table. The Core's shared specification
 /// list remains an implementation detail of InstrumentToneGridModel.
 /// </summary>
-public sealed class InstrumentEditorControl : UserControl
+public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommands
 {
 	private static readonly int[] ColumnWidths =
 		[66, 114, 196, 108, 140, 190, 145, 145, 145, 145, 250];
@@ -67,12 +68,178 @@ public sealed class InstrumentEditorControl : UserControl
 	private PatternSourceOption[] _sources = [];
 	private EnvelopeChoice[] _envelopes = [];
 	private FilterChoice[] _filters = [];
+	private readonly SongDocument _document;
+	private EditorHistorySession<HistoryEntry>? _history;
+	private bool _ended, _replaying;
+	private int _rowGeneration;
+	private string? _headerTarget;
+	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
+	private sealed record HistoryEntry(InstrumentToneGridModel.HistoryState State,
+		InstrumentToneGridSelection.Row? Anchor, InstrumentToneGridSelection.Row? Extent,
+		InstrumentToneGridSelection.Cell? Cell, string? Header);
+	private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
+	{
+		public bool Equals(HistoryEntry? a, HistoryEntry? b)
+			=> ReferenceEquals(a, b) || (a is not null && b is not null && a.State.SameContent(b.State));
+		public int GetHashCode(HistoryEntry entry) => 0;
+	}
+	public event EventHandler? HistoryStateChanged;
+	private void NotifyHistory() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+	private TextBox? FocusedText => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as TextBox;
+	private string? HeaderTarget => _divisions.IsFocused ? "divisions" : _offset.IsFocused ? "offset"
+		: _nnaFadeMilliseconds.IsFocused ? "fade" : _nnaOverride.IsKeyboardFocusWithin ? "nna" : null;
+	private Control? HeaderControl(string? name) => name switch
+	{
+		"divisions" => _divisions, "offset" => _offset, "fade" => _nnaFadeMilliseconds,
+		"nna" => _nnaOverride, _ => null,
+	};
+	private bool PendingFocusedText => FocusedText is TextBox text
+		&& _textBaselines.TryGetValue(text, out var baseline) && text.Text != baseline();
+	public bool CanUndo => !_ended && (PendingFocusedText || _history?.CanUndo == true);
+	public bool CanRedo => !_ended && !PendingFocusedText && _history?.CanRedo == true;
+
+	private void BindTextHistory(TextBox field, Func<string?> baseline)
+	{
+		_textBaselines.Add(field, baseline);
+		field.TextChanged += (_, _) => NotifyHistory();
+		field.GotFocus += (_, _) => NotifyHistory();
+		field.LostFocus += (_, _) => NotifyHistory();
+	}
+
+	private void VerifyTarget()
+	{
+		if (_ended || !ReferenceEquals(_workspace.Document, _document)
+			|| !_document.TryGet(_instrument.Id, out SongObject? live)
+			|| !ReferenceEquals(live, _instrument))
+			throw new InvalidOperationException("The Instrument history target is no longer current.");
+	}
+
+	private HistoryEntry Capture()
+	{
+		VerifyTarget();
+		return new(_model.CaptureHistory(), _selection.Anchor, _selection.Extent, _selection.Focused, _headerTarget);
+	}
+
+	private void Restore(HistoryEntry entry)
+	{
+		VerifyTarget();
+		_model.RestoreHistory(entry.State);
+		_selection.Restore(entry.Anchor, entry.Extent, entry.Cell);
+		_headerTarget = entry.Header;
+	}
+
+	private bool EditHistory(Action mutation, string? header = null)
+	{
+		VerifyTarget();
+		_headerTarget = header;
+		_history ??= new(Capture, Restore, DispatcherEditorHistoryScheduler.Schedule,
+			error => _message.Text = error.Message, new HistoryComparer(),
+			new EditorHistoryRevisionGuard<(SongDocument, uint)>(
+				() => (_workspace.Document, _workspace.Document.DocumentRevision)));
+		try
+		{
+			return _history.Edit(EditorEditBoundary.Discrete, () =>
+			{
+				var before = _model.CaptureHistory();
+				mutation();
+				return !before.SameContent(_model.CaptureHistory());
+			});
+		}
+		finally { NotifyHistory(); }
+	}
+
+	public void ReplayHistory(bool redo)
+	{
+		if (_ended) return;
+		try
+		{
+			VerifyTarget();
+			if (FocusedText is TextBox draft && _textBaselines.TryGetValue(draft, out var baseline)
+				&& draft.Text != baseline())
+			{
+				if (redo) return;
+				string? previous = draft.Text;
+				draft.Text = baseline();
+				HistoryTextBoxCaret.MoveToEndIfChanged(draft, previous);
+				_message.Text = "Uncommitted Instrument field restored.";
+				return;
+			}
+			if (_history is null) return;
+			TextBox? previousTextBox = FocusedText;
+			string? previousText = previousTextBox?.Text;
+			var previousCell = _selection.Focused;
+			string? previousHeader = HeaderTarget;
+			bool previousFade = previousTextBox is not null && previousCell?.Column == 5
+				&& _rows.IsKeyboardFocusWithin;
+			_headerTarget = previousHeader;
+			_replaying = true;
+			if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+			_loadedNnaOverride = _instrument.NnaOverride;
+			_loadedNnaFade = _instrument.NnaFadeDuration;
+			_nnaOverride.SelectedItem = _loadedNnaOverride;
+			_nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(_loadedNnaFade);
+			RefreshRows(_selection.Focused?.ToneIndex);
+			if (HeaderControl(_headerTarget) is Control header)
+			{
+				header.Focus();
+				if (header is TextBox text)
+					HistoryTextBoxCaret.MoveToEndIfChanged(text, previousHeader == _headerTarget ? previousText : null);
+			}
+			else if (_selection.Focused is { } cell)
+			{
+				_rows.Focus();
+				int position = InstrumentToneGridSelection.RowPosition(_projectedRows, cell.ToneIndex);
+				if (position >= 0)
+				{
+					_rows.SelectedIndex = position;
+					_rows.ScrollIntoView(position);
+					int generation = _rowGeneration;
+					Dispatcher.UIThread.Post(() =>
+					{
+						if (_ended || generation != _rowGeneration || _selection.Focused != cell
+							|| !_rows.IsKeyboardFocusWithin) return;
+						FocusSelectedCell(cell);
+						if (previousFade && previousCell == cell
+							&& _visibleCells.TryGetValue(cell, out var reference)
+							&& reference.TryGetTarget(out Border? target) && target.Child is Panel panel
+							&& panel.Children.OfType<TextBox>().FirstOrDefault(t => t.IsVisible) is TextBox fade)
+							fade.Focus();
+						if (FocusedText is TextBox text)
+							HistoryTextBoxCaret.MoveToEndIfChanged(text, previousCell == cell ? previousText : null);
+					}, DispatcherPriority.Loaded);
+				}
+			}
+			_message.Text = redo ? "Redid Instrument edit" : "Undid Instrument edit";
+			_changed(_message.Text);
+		}
+		catch (Exception error) { _message.Text = error.Message; }
+		finally { _replaying = false; NotifyHistory(); }
+	}
+
+	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Handled || GridDropDownOpen) return;
+		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		if (!undo && !redo) return;
+		e.Handled = true;
+		ReplayHistory(redo);
+	}
+
+	internal void EndHistorySession()
+	{
+		_ended = true;
+		_history?.Dispose();
+		_history = null;
+	}
 
 	public InstrumentEditorControl(DocumentWorkspace workspace,
 		InstrumentDefinition instrument, Action close, Action<string> changed)
 	{
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
 		_instrument = instrument ?? throw new ArgumentNullException(nameof(instrument));
+		_document = workspace.Document;
 		_close = close ?? throw new ArgumentNullException(nameof(close));
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		_model = new InstrumentToneGridModel(workspace, instrument);
@@ -91,7 +258,7 @@ public sealed class InstrumentEditorControl : UserControl
 			// otherwise an uncommitted Continue appears selected while
 			// playback still uses the previously persisted Cut policy.
 			// Fade remains explicitly applied after its duration is valid.
-			if (!fade && _nnaOverride.SelectedItem is InstrumentNnaOverride)
+			if (!_replaying && !fade && _nnaOverride.SelectedItem is InstrumentNnaOverride)
 				ApplyNnaOverride();
 		};
 		_nnaOverride.ItemTemplate = new FuncDataTemplate<InstrumentNnaOverride>(
@@ -120,6 +287,10 @@ public sealed class InstrumentEditorControl : UserControl
 			OnGridPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
 		_rows.AddHandler(InputElement.PointerReleasedEvent,
 			OnGridPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
+		BindTextHistory(_divisions, () => _instrument.Divisions.ToString(CultureInfo.CurrentCulture));
+		BindTextHistory(_offset, () => _instrument.Offset.ToString(CultureInfo.CurrentCulture));
+		BindTextHistory(_nnaFadeMilliseconds, () => InstrumentNnaEditorValues.FormatMilliseconds(_loadedNnaFade));
+		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 		Content = BuildContent();
 		RefreshRows();
 	}
@@ -246,6 +417,8 @@ public sealed class InstrumentEditorControl : UserControl
 
 	private Control BuildRow(InstrumentToneGridRow projected)
 	{
+		int rowGeneration = _rowGeneration;
+		bool CurrentRow() => !_ended && !_replaying && rowGeneration == _rowGeneration;
 		InstrumentToneGridCells cells = projected.IsEntry
 			? _model.EntryCells : projected.Cells;
 		int? index = projected.Index;
@@ -347,6 +520,7 @@ public sealed class InstrumentEditorControl : UserControl
 
 		void UpdateEntry()
 		{
+			if (!CurrentRow()) return;
 			int? entered = int.TryParse(entryIndex?.Text,
 				NumberStyles.Integer, CultureInfo.CurrentCulture,
 				out int i) ? i : null;
@@ -359,6 +533,7 @@ public sealed class InstrumentEditorControl : UserControl
 		{
 			try
 			{
+				if (!CurrentRow()) return false;
 				if (projected.IsEntry)
 				{
 					cells = update(_model.EntryCells);
@@ -374,8 +549,8 @@ public sealed class InstrumentEditorControl : UserControl
 				IReadOnlyList<int> targets = _selection.EditTargetRows(edited, _projectedRows);
 				if (targets.Count == 0)
 					targets = [index.Value];
-				bool changed = _model.EditRows(targets,
-					(_, old) => update(old));
+				bool changed = EditHistory(() => _model.EditRows(targets,
+					(_, old) => update(old)));
 				cells = _model.Rows.Single(row => row.Index == index).Cells;
 				if (changed)
 				{
@@ -393,7 +568,7 @@ public sealed class InstrumentEditorControl : UserControl
 						_deferredBatchRefresh = index;
 					else
 						Dispatcher.UIThread.Post(
-							() => RefreshRows(index), DispatcherPriority.Loaded);
+							() => { if (CurrentRow()) RefreshRows(index); }, DispatcherPriority.Loaded);
 				}
 				return true;
 			}
@@ -435,7 +610,7 @@ public sealed class InstrumentEditorControl : UserControl
 
 		void CommitPitch()
 		{
-			if (pitch.Text == lastCommittedPitchText)
+			if (!CurrentRow() || pitch.Text == lastCommittedPitchText)
 				return;
 			if (!double.TryParse(pitch.Text, NumberStyles.Float,
 				CultureInfo.CurrentCulture, out double displayOffset)
@@ -456,6 +631,7 @@ public sealed class InstrumentEditorControl : UserControl
 					return;
 				lastCommittedPitchText = pitch.Text;
 				RefreshNearest(displayOffset / _instrument.Divisions);
+				NotifyHistory();
 			}
 			catch (Exception ex)
 			{
@@ -464,6 +640,8 @@ public sealed class InstrumentEditorControl : UserControl
 		}
 
 		string? lastCommittedFadeText = toneFade.Text;
+		BindTextHistory(pitch, () => lastCommittedPitchText);
+		BindTextHistory(toneFade, () => lastCommittedFadeText);
 		void CommitToneNna()
 		{
 			try
@@ -473,6 +651,7 @@ public sealed class InstrumentEditorControl : UserControl
 					action, toneFade.Text);
 				if (CommitField(5, old => old with { Nna = setting }))
 					lastCommittedFadeText = toneFade.Text;
+				NotifyHistory();
 			}
 			catch (Exception ex) { _message.Text = ex.Message; }
 		}
@@ -591,6 +770,7 @@ public sealed class InstrumentEditorControl : UserControl
 				return;
 			lastCommittedPitchText = pitch.Text;
 			RefreshNearest(selected.LogarithmicOffset);
+			NotifyHistory();
 		};
 		RefreshNearest(initialLog);
 
@@ -617,7 +797,7 @@ public sealed class InstrumentEditorControl : UserControl
 					// ComboBox popups live in a separate visual tree,
 					// so opening one can temporarily move keyboard focus
 					// outside this row. It must not commit an insertion.
-					if (border.IsKeyboardFocusWithin
+					if (!CurrentRow() || border.IsKeyboardFocusWithin
 						|| source.IsDropDownOpen
 						|| volume.IsDropDownOpen
 						|| pitchEnvelope.IsDropDownOpen
@@ -632,7 +812,7 @@ public sealed class InstrumentEditorControl : UserControl
 						return;
 					try
 					{
-						if (!_model.CommitEntry())
+						if (!EditHistory(() => _model.CommitEntry()))
 							return;
 						_message.Text = "Inserted/overwrote tone table row.";
 						RefreshRows(enteredIndex);
@@ -660,10 +840,12 @@ public sealed class InstrumentEditorControl : UserControl
 			TimeSpan duration = action == InstrumentNnaOverride.Fade
 				? InstrumentNnaEditorValues.ParseFadeMilliseconds(_nnaFadeMilliseconds.Text)
 				: _loadedNnaFade;
-			InstrumentDocumentEditor.SetNnaOverride(
-				_workspace, _instrument, action, duration);
+			EditHistory(() => InstrumentDocumentEditor.SetNnaOverride(
+				_workspace, _instrument, action, duration),
+				HeaderTarget ?? (action == InstrumentNnaOverride.Fade ? "fade" : "nna"));
 			_loadedNnaOverride = _instrument.NnaOverride;
 			_loadedNnaFade = _instrument.NnaFadeDuration;
+			NotifyHistory();
 			_message.Text = "Instrument NNA updated.";
 			_changed("Updated Instrument NNA in " + _instrument.Name);
 		}
@@ -686,10 +868,11 @@ public sealed class InstrumentEditorControl : UserControl
 
 			bool reconfigured = _instrument.Divisions != divisions
 				|| _instrument.Offset != offset;
-			InstrumentDocumentEditor.UpdateLookup(
-				_workspace, _instrument, divisions, offset);
-			if (reconfigured)
-				_model.OnDivisionsChanged();
+			EditHistory(() =>
+			{
+				InstrumentDocumentEditor.UpdateLookup(_workspace, _instrument, divisions, offset);
+				if (reconfigured) _model.OnDivisionsChanged();
+			}, HeaderTarget ?? "divisions");
 			RefreshRows();
 			_changed($"Updated lookup for {_instrument.Name}");
 		}
@@ -777,7 +960,7 @@ public sealed class InstrumentEditorControl : UserControl
 			return;
 		try
 		{
-			_model.DeleteRow(index);
+			EditHistory(() => _model.DeleteRow(index));
 			RefreshRows();
 			_changed($"Removed tone {index} from {_instrument.Name}");
 			e.Handled = true;
@@ -820,6 +1003,7 @@ public sealed class InstrumentEditorControl : UserControl
 			try
 			{
 				if (restoreFocus) _rows.Focus();
+				_rowGeneration++;
 				_visibleCells.Clear();
 				_rows.ItemsSource = projected;
 				if (selectedIndex.HasValue)
@@ -842,6 +1026,7 @@ public sealed class InstrumentEditorControl : UserControl
 				RefreshSelectionVisuals();
 			}
 			finally { _movingGridFocus = previousMove; }
+			NotifyHistory();
 		}
 		catch (Exception ex)
 		{
