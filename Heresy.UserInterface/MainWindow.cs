@@ -1245,6 +1245,8 @@ public sealed class MainWindow : Window
 	{
 		if (CurrentScriptSourceEditor is ScriptEditorControl sharedScript)
 			sharedScript.FlushScriptHistory();
+		if (_mainContent.Content is ScriptEnvelopeEditorControl envelopeScript)
+			envelopeScript.FlushEnvelopeHistory();
 		if (CurrentScriptSourceEditor is not { HasUnsavedScriptSource: true } script)
 			return true;
 		if (script.TrySaveScriptSource())
@@ -1258,6 +1260,8 @@ public sealed class MainWindow : Window
 		IScriptSourceEditor? source = CurrentScriptSourceEditor;
 		if (source is ScriptEditorControl sharedScript)
 			sharedScript.FlushScriptHistory();
+		if (_mainContent.Content is ScriptEnvelopeEditorControl envelopeScript)
+			envelopeScript.FlushEnvelopeHistory();
 		if (source is null || !source.HasUnsavedScriptSource)
 			return true;
 		return await ScriptSourceLeaveGuard.CanProceedAsync(
@@ -1303,6 +1307,9 @@ public sealed class MainWindow : Window
 			&& _mainContent.Content is ScriptEditorControl leavingScript)
 			leavingScript.FlushScriptHistory();
 		if (!ReferenceEquals(_mainContent.Content, editor)
+			&& _mainContent.Content is ScriptEnvelopeEditorControl leavingEnvelopeScript)
+			leavingEnvelopeScript.FlushEnvelopeHistory();
+		if (!ReferenceEquals(_mainContent.Content, editor)
 			&& CurrentScriptSourceEditor is { HasUnsavedScriptSource: true } source)
 		{
 			if (!_scriptSourcePromptInProgress)
@@ -1347,6 +1354,8 @@ public sealed class MainWindow : Window
 				departingPattern.EndHistorySession();
 			if (_mainContent.Content is ScriptEditorControl departingScript)
 				departingScript.EndHistorySession();
+			if (_mainContent.Content is ScriptEnvelopeEditorControl departingEnvelopeScript)
+				departingEnvelopeScript.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;

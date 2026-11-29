@@ -17,7 +17,7 @@ namespace Heresy.UserInterface.Views;
 /// before a workspace edit; failures preserve both the old revision and the
 /// active renderer snapshot. Blank release means genuinely unbounded.
 /// </summary>
-public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget
+public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly ScriptEnvelopeDefinition _envelope;
@@ -34,7 +34,7 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 
 	public ScriptEnvelopeEditorControl(
 		DocumentWorkspace workspace, ScriptEnvelopeDefinition envelope,
-		Action close, Action<string> changed)
+		Action close, Action<string> changed, bool enableLocalHistory = true)
 	{
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
 		_envelope = envelope ?? throw new ArgumentNullException(nameof(envelope));
@@ -66,6 +66,8 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 		};
 		ScriptCuaClipboardShortcuts.Attach(_release);
 		Content = Build();
+		if (enableLocalHistory)
+			InitializeEnvelopeHistory();
 	}
 
 	public string ScriptSourceDisplayName => _envelope.Name;
@@ -89,20 +91,21 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 
 	public void DiscardUnsavedScriptSource()
 	{
+		FlushEnvelopeHistory();
 		_source.Text = _appliedSource;
+		FlushEnvelopeHistory();
 		_saveSource.IsEnabled = false;
 	}
 
 	public bool TrySaveScriptSource()
 	{
+		if (!FlushEnvelopeHistory()) return false;
 		if (!HasUnsavedScriptSource)
 			return true;
 		try
 		{
 			string source = _source.Text ?? string.Empty;
-			EnvelopeDocumentEditor.UpdateScriptEnvelope(
-				_workspace, _envelope, source, _envelope.ReleaseDuration);
-			_appliedSource = source;
+			EditEnvelopeAuthored(source, _envelope.ReleaseDuration);
 			_saveSource.IsEnabled = false;
 			_message.Text = "Script Envelope source saved to the song.";
 			_changed("Updated script Envelope " + _envelope.Name);
@@ -167,6 +170,7 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 
 	private void Apply()
 	{
+		if (!FlushEnvelopeHistory()) return;
 		try
 		{
 			string text = _release.Text?.Trim() ?? string.Empty;
@@ -174,9 +178,10 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 				? null : TimeSpan.FromSeconds(
 					double.Parse(text, CultureInfo.InvariantCulture));
 			string source = _source.Text ?? string.Empty;
-			EnvelopeDocumentEditor.UpdateScriptEnvelope(
-				_workspace, _envelope, source, release);
-			_appliedSource = source;
+			EditEnvelopeAuthored(source, release);
+			if (_localHistoryEnabled)
+				_release.Text = FormatRelease(_envelope.ReleaseDuration);
+			NotifyEnvelopeHistory();
 			_saveSource.IsEnabled = false;
 			_message.Text = "Expression updated.";
 			_changed("Updated script Envelope " + _envelope.Name);

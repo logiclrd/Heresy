@@ -1517,7 +1517,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				{
 					_message.Text = message;
 					_changed(message);
-				}));
+				}, enableLocalHistory: false));
 			return;
 		}
 
