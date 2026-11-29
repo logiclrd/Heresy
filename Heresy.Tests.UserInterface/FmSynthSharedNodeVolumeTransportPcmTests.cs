@@ -874,7 +874,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBlock feedback = Private<TextBlock>(editor, "_message");
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Apply expression"));
+            .Single(button => Equals(button.Content, "Save"));
         async Task ApplyAndCheck(string sourceText, string limit,
             string expectedSource, double expectedSeconds, int ordinal)
         {
@@ -1291,7 +1291,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBlock feedback = Private<TextBlock>(editor, "_message");
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Apply expression"));
+            .Single(button => Equals(button.Content, "Save"));
 
         // A malformed variable name must not disturb the running state or
         // advance either semantic revision.
@@ -1510,7 +1510,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             Button apply = ((StackPanel)
                 ((ScrollViewer)editor.Content!).Content!)
                 .Children.OfType<Button>()
-                .Single(button => Equals(button.Content, "Apply expression"));
+                .Single(button => Equals(button.Content, "Save"));
 
             // First edit uses ONLY the real release field: no fake
             // source replacement or programmatic document mutation.

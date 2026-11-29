@@ -24,6 +24,11 @@ public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSo
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly TextBox _source;
+	private readonly TextBlock _expressionLabel = new()
+	{
+		Text = "Expression",
+		FontWeight = FontWeight.SemiBold,
+	};
 	private string _appliedSource = string.Empty;
 	private readonly Button _save = new() { Content = "Save", IsEnabled = false };
 	private readonly TextBox _release;
@@ -91,11 +96,17 @@ public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSo
 	}
 
 	// The explicit Save/leave group is the expression and its release limit.
-	public bool HasUnsavedScriptSource =>
+	private bool HasUncommittedExpression =>
 		!string.Equals(_source.Text ?? string.Empty,
-			_appliedSource, StringComparison.Ordinal) || HasReleaseDraft;
+			_appliedSource, StringComparison.Ordinal);
 
-	private void UpdateSaveAvailability() => _save.IsEnabled = HasUnsavedScriptSource;
+	public bool HasUnsavedScriptSource => HasUncommittedExpression || HasReleaseDraft;
+
+	private void UpdateSaveAvailability()
+	{
+		_expressionLabel.Text = HasUncommittedExpression ? "Expression*" : "Expression";
+		_save.IsEnabled = HasUnsavedScriptSource;
+	}
 
 	public void DiscardUnsavedScriptSource()
 	{
@@ -139,11 +150,7 @@ public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSo
 			TextWrapping = TextWrapping.Wrap,
 		});
 		fields.Children.Add(_release);
-		fields.Children.Add(new TextBlock
-		{
-			Text = "Expression",
-			FontWeight = FontWeight.SemiBold,
-		});
+		fields.Children.Add(_expressionLabel);
 		fields.Children.Add(_source);
 		fields.Children.Add(_message);
 		fields.Children.Add(_save);

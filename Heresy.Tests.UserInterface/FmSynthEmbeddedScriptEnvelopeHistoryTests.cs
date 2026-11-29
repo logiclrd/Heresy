@@ -91,10 +91,12 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("1.0"));
             Assert.That(Source().Text, Is.EqualTo("0.25"));
             Assert.That(Child().HasUnsavedScriptSource, Is.True);
+            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression*"));
             Assert.That(Source().IsFocused, Is.True);
             uint draftRevision = work.Document.AudioRevision;
             Undo();
             Assert.That(Source().Text, Is.EqualTo("1.0"));
+            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression"));
             Assert.That(Source().SelectionStart, Is.EqualTo(3));
             Assert.That(Source().SelectionEnd, Is.Zero);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(draftRevision));
@@ -106,6 +108,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("1.0"));
             Redo();
             Assert.That(envelope.Source, Is.EqualTo("0.25"));
+            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression"));
             Redo();
             Assert.That(((FmConstantNode)synth.Graph.Nodes[0]).Value, Is.EqualTo(9));
             Assert.That(work.Document.Objects[envelope.Id], Is.SameAs(envelope));
