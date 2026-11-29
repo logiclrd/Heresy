@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using AwesomeAssertions;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.Core.Persistence;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Scripting.Compilation;
@@ -127,9 +130,8 @@ public sealed class PreparedRoslynScriptSourcesTests
 	}
 
 	[Test]
-	public void SharedCacheReusesFactoriesAcrossSnapshotsButNotChangedInputs()
+	public void ObjectHoldersReuseFactoriesAcrossSnapshotsButNotChangedInputs()
 	{
-		var cache = new IncrementalScriptCompilationCache();
 		var document = new SongDocument();
 		var pattern = new ScriptPatternDefinition((ObjectId)11U, "Pattern")
 		{
@@ -143,7 +145,7 @@ public sealed class PreparedRoslynScriptSourcesTests
 		document.Add(sequence);
 		PreparedRoslynIncrementalScriptSources Prepare(bool trace = false)
 			=> new(SongDocumentSnapshot.Create(document),
-				trace ? sequence.Id : null, trace ? pattern.Id : null, cache);
+				trace ? sequence.Id : null, trace ? pattern.Id : null);
 		IIncrementalRawPatternNoteGenerator Pattern(PreparedRoslynIncrementalScriptSources prepared)
 		{
 			prepared.TryResolve(pattern.Id, out var source).Should().BeTrue();
@@ -154,7 +156,18 @@ public sealed class PreparedRoslynScriptSourcesTests
 			prepared.TryResolve(sequence.Id, out var source).Should().BeTrue();
 			return prepared.CompileSequence((ScriptSequenceDefinition)source!);
 		}
-		var first = Prepare();
+		var originalPatternHolder = pattern.CompilationCache;
+		var originalSequenceHolder = sequence.CompilationCache;
+		var coldSnapshot = SongDocumentSnapshot.Create(document);
+		var coldCopy = SongDocumentSnapshot.Create(coldSnapshot.Document);
+		((ScriptPatternDefinition)coldCopy.Document.Objects[pattern.Id]).CompilationCache
+			.Should().BeSameAs(originalPatternHolder);
+		((ScriptSequenceDefinition)coldCopy.Document.Objects[sequence.Id]).CompilationCache
+			.Should().BeSameAs(originalSequenceHolder);
+		originalPatternHolder.IsPrepared(false).Should().BeFalse();
+		var first = new PreparedRoslynIncrementalScriptSources(coldCopy);
+		originalPatternHolder.IsPrepared(false).Should().BeTrue();
+		originalSequenceHolder.IsPrepared(false).Should().BeTrue();
 		var second = Prepare();
 		Pattern(first).Should().BeSameAs(Pattern(second));
 		Sequence(first).Should().BeSameAs(Sequence(second));
@@ -178,7 +191,16 @@ public sealed class PreparedRoslynScriptSourcesTests
 			notes.Should().ContainSingle();
 			notes[0].Commands.Single().Should().BeOfType<NoteCutCommand>();
 		}
+		pattern.Source = pattern.Source;
+		sequence.Source = sequence.Source;
+		pattern.Name = "Renamed";
+		pattern.MinorHighlightRows = 2;
+		pattern.RowCount = 1;
+		pattern.ChannelCount = 1;
+		pattern.CompilationCache.Should().BeSameAs(originalPatternHolder);
+		sequence.CompilationCache.Should().BeSameAs(originalSequenceHolder);
 		pattern.RowCount = 2;
+		pattern.CompilationCache.Should().NotBeSameAs(originalPatternHolder);
 		var resized = Prepare();
 		Pattern(resized).Should().NotBeSameAs(Pattern(first));
 		pattern.ChannelCount = 2;
@@ -191,29 +213,113 @@ public sealed class PreparedRoslynScriptSourcesTests
 		pattern.Source = "Cut(0, 0);";
 		pattern.RowCount = 1;
 		pattern.ChannelCount = 1;
-		Pattern(Prepare()).Should().BeSameAs(Pattern(first));
+		// A reverted source creates a new holder; the previous snapshot
+		// still owns and can execute the historical compiled version.
+		Pattern(Prepare()).Should().NotBeSameAs(Pattern(first));
+		Pattern(new PreparedRoslynIncrementalScriptSources(coldSnapshot))
+			.Should().BeSameAs(Pattern(first));
+		Sequence(new PreparedRoslynIncrementalScriptSources(coldSnapshot))
+			.Should().BeSameAs(Sequence(first));
 	}
 
 	[Test]
-	public void CacheIsBoundedAndInvalidSourceDoesNotPoisonCorrectedSource()
+	public void ConcurrentPreparationOfOneSlotCompilesOnlyOnce()
 	{
-		var cache = new IncrementalScriptCompilationCache(capacity: 2);
-		var pattern = new ScriptPatternDefinition((ObjectId)1U, "Pattern")
+		var holder = new PreparedScriptCache<object>();
+		var ordinary = new object();
+		var traced = new object();
+		int attempts = 0;
+		Parallel.For(0, 16, _ => holder.Prepare(false, () =>
 		{
-			Source = "Cut(0, 0);", RowCount = 1, ChannelCount = 1,
+			Interlocked.Increment(ref attempts);
+			return ordinary;
+		}));
+		attempts.Should().Be(1);
+		holder.GetPrepared(false).Should().BeSameAs(ordinary);
+		holder.IsPrepared(true).Should().BeFalse();
+		holder.Prepare(true, () => traced);
+		holder.GetPrepared(true).Should().BeSameAs(traced);
+		holder.GetPrepared(false).Should().BeSameAs(ordinary);
+	}
+
+	[Test]
+	public void FailureIsSharedOnlyByUnchangedVersionAndSlot()
+	{
+		var document = new SongDocument();
+		var pattern = new ScriptPatternDefinition((ObjectId)21U, "Invalid")
+		{
+			Source = "System.IO.File.ReadAllText(\"forbidden\");",
 		};
-		var first = cache.CompilePattern(pattern);
-		pattern.Source = "Off(0, 0);";
-		var second = cache.CompilePattern(pattern);
+		document.Add(pattern);
+		var old = SongDocumentSnapshot.Create(document);
+		var holder = pattern.CompilationCache;
+		var prepared = new PreparedRoslynIncrementalScriptSources(old);
+		holder.IsPrepared(false).Should().BeTrue();
+		holder.IsPrepared(true).Should().BeFalse();
+		var another = new PreparedRoslynIncrementalScriptSources(SongDocumentSnapshot.Create(document));
+		Action read = () => holder.GetPrepared(false);
+		read.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
+		another.TryResolve(pattern.Id, out var failed);
+		((ScriptPatternDefinition)failed!).CompilationCache.Should().BeSameAs(holder);
+		Action failedRead = () => another.CompilePattern((ScriptPatternDefinition)failed!);
+		failedRead.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
 		pattern.Source = "Cut(0, 0);";
-		cache.CompilePattern(pattern).Should().BeSameAs(first); // refresh LRU
-		pattern.Source = "System.IO.File.ReadAllText(\"forbidden\");";
-		Action invalid = () => cache.CompilePattern(pattern);
-		invalid.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
-		invalid.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
-		pattern.Source = "Cut(0, 0);";
-		cache.CompilePattern(pattern).Should().BeSameAs(first);
-		pattern.Source = "Off(0, 0);";
-		cache.CompilePattern(pattern).Should().NotBeSameAs(second);
+		pattern.CompilationCache.Should().NotBeSameAs(holder);
+		var corrected = new PreparedRoslynIncrementalScriptSources(SongDocumentSnapshot.Create(document));
+		corrected.TryResolve(pattern.Id, out var resolved);
+		corrected.CompilePattern((ScriptPatternDefinition)resolved!).Should().NotBeNull();
+		prepared.TryResolve(pattern.Id, out var historical);
+		Action oldRead = () => prepared.CompilePattern((ScriptPatternDefinition)historical!);
+		oldRead.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
+	}
+
+	[Test]
+	public void IndependentObjectsAndDiskReloadDoNotShareHoldersOrChangePersistentContent()
+	{
+		var document = new SongDocument();
+		var first = new ScriptPatternDefinition((ObjectId)1U, "First") { Source = "Cut(0, 0);" };
+		var second = new ScriptPatternDefinition((ObjectId)2U, "Second") { Source = first.Source };
+		var sequence = new ScriptSequenceDefinition((ObjectId)3U, "Sequence") { Source = "return null;" };
+		document.Add(first);
+		document.Add(second);
+		document.Add(sequence);
+		string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cache-test.hm.json");
+		string before = SongDocumentJson.Serialize(document, path);
+		uint revision = document.DocumentRevision;
+		uint audioRevision = document.AudioRevision;
+		_ = new PreparedRoslynIncrementalScriptSources(SongDocumentSnapshot.Create(document));
+		first.CompilationCache.GetPrepared(false).Should().NotBeSameAs(second.CompilationCache.GetPrepared(false));
+		document.DocumentRevision.Should().Be(revision);
+		document.AudioRevision.Should().Be(audioRevision);
+		SongDocumentJson.Serialize(document, path).Should().Be(before);
+		var reopened = SongDocumentJson.Deserialize(before, path);
+		var restored = (ScriptPatternDefinition)reopened.Objects[first.Id];
+		restored.CompilationCache.Should().NotBeSameAs(first.CompilationCache);
+		restored.CompilationCache.IsPrepared(false).Should().BeFalse();
+		((ScriptSequenceDefinition)reopened.Objects[sequence.Id]).CompilationCache.IsPrepared(false).Should().BeFalse();
+	}
+
+	[Test]
+	public void ConcurrentSnapshotsPrepareTheSameFactories()
+	{
+		var document = new SongDocument();
+		var pattern = new ScriptPatternDefinition((ObjectId)1U, "Pattern") { Source = "Cut(0, 0);" };
+		var sequence = new ScriptSequenceDefinition((ObjectId)2U, "Sequence") { Source = "return null;" };
+		document.Add(pattern);
+		document.Add(sequence);
+		var a = SongDocumentSnapshot.Create(document);
+		var b = SongDocumentSnapshot.Create(document);
+		PreparedRoslynIncrementalScriptSources? first = null, second = null;
+		Parallel.Invoke(
+			() => first = new PreparedRoslynIncrementalScriptSources(a),
+			() => second = new PreparedRoslynIncrementalScriptSources(b));
+		first!.TryResolve(pattern.Id, out var p1);
+		second!.TryResolve(pattern.Id, out var p2);
+		first.CompilePattern((ScriptPatternDefinition)p1!).Should()
+			.BeSameAs(second.CompilePattern((ScriptPatternDefinition)p2!));
+		first.TryResolve(sequence.Id, out var s1);
+		second.TryResolve(sequence.Id, out var s2);
+		first.CompileSequence((ScriptSequenceDefinition)s1!).Should()
+			.BeSameAs(second.CompileSequence((ScriptSequenceDefinition)s2!));
 	}
 }

@@ -17,7 +17,6 @@ using Heresy.Render.Samples;
 using Heresy.Render.Sounds;
 using Heresy.Render.Timing;
 using Heresy.Scripting.Analysis;
-using Heresy.Scripting.Compilation;
 
 namespace Heresy.Playback;
 
@@ -56,7 +55,6 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private readonly Func<RenderConfiguration> _configurationSource;
 	private readonly ISampleDataProvider _samples;
-	private readonly IncrementalScriptCompilationCache _scriptCache = new();
 	private readonly object _gate = new();
 	private readonly Dictionary<PlaybackRequest, LiveRecursiveSource>
 		_active = new(ReferenceEqualityComparer.Instance);
@@ -122,7 +120,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		RenderConfiguration configuration = _configurationSource()
 			?? throw new InvalidOperationException(
 				"The playback output configuration source returned null.");
-		PreparedIncrementalPlaybackFactory factory = new(configuration, _samples, _scriptCache);
+		PreparedIncrementalPlaybackFactory factory = new(configuration, _samples);
 		PreparedIncrementalPlaybackPlan plan;
 		try
 		{

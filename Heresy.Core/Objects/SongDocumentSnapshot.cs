@@ -1,6 +1,9 @@
 using System;
 
 using Heresy.Core.Persistence;
+using Heresy.Core.Patterns;
+using Heresy.Core.Samples;
+using Heresy.Core.Sequences;
 
 namespace Heresy.Core.Objects;
 
@@ -55,16 +58,26 @@ public sealed class SongDocumentSnapshot
 
 		foreach ((ObjectId id, SongObject sourceObject) in document.Objects)
 		{
-			if (sourceObject is not Heresy.Core.Samples.SampleDefinition sourceSample
-				|| !clone.TryGet(id, out SongObject? clonedObject)
-				|| clonedObject is not Heresy.Core.Samples.SampleDefinition clonedSample)
-			{
+			if (!clone.TryGet(id, out SongObject? clonedObject))
 				continue;
-			}
 
-			clonedSample.Asset = sourceSample.Asset;
-			clonedSample.PcmData = sourceSample.PcmData;
-			clonedSample.PendingAsset = sourceSample.PendingAsset;
+			// Share only immutable derived resources, not authored state.
+			// Empty script holders are shared too, so first compilation on
+			// a worker populates the corresponding authoring version.
+			switch (sourceObject, clonedObject)
+			{
+				case (SampleDefinition sourceSample, SampleDefinition clonedSample):
+					clonedSample.Asset = sourceSample.Asset;
+					clonedSample.PcmData = sourceSample.PcmData;
+					clonedSample.PendingAsset = sourceSample.PendingAsset;
+					break;
+				case (ScriptPatternDefinition sourcePattern, ScriptPatternDefinition clonedPattern):
+					clonedPattern.ShareCompilationCacheFrom(sourcePattern);
+					break;
+				case (ScriptSequenceDefinition sourceSequence, ScriptSequenceDefinition clonedSequence):
+					clonedSequence.ShareCompilationCacheFrom(sourceSequence);
+					break;
+			}
 		}
 
 		return new SongDocumentSnapshot(

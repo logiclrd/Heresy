@@ -207,19 +207,16 @@ public sealed class PreparedIncrementalPlaybackFactory
 
 	private readonly RenderConfiguration _configuration;
 	private readonly ISampleDataProvider _samples;
-	private readonly IncrementalScriptCompilationCache _scriptCache;
 
 	public PreparedIncrementalPlaybackFactory(RenderConfiguration configuration)
 		: this(configuration, new InMemorySampleDataProvider()) { }
 
 	public PreparedIncrementalPlaybackFactory(
-		RenderConfiguration configuration, ISampleDataProvider samples,
-		IncrementalScriptCompilationCache? scriptCache = null)
+		RenderConfiguration configuration, ISampleDataProvider samples)
 	{
 		_configuration = configuration
 			?? throw new ArgumentNullException(nameof(configuration));
 		_samples = samples ?? throw new ArgumentNullException(nameof(samples));
-		_scriptCache = scriptCache ?? new();
 	}
 
 	public PreparedIncrementalPlaybackPlan Create(
@@ -251,7 +248,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		// Restricted Roslyn compilation happens here, before any playback.
 		// The script resolver separately owns the same frozen definitions.
 		PreparedRoslynIncrementalScriptSources scripts =
-			new(frozen, instrumentedSequenceId, instrumentedPatternId, _scriptCache);
+			new(frozen, instrumentedSequenceId, instrumentedPatternId);
 		if (!scripts.TryResolve(root, out SongObject? selected)
 			|| selected is not (PatternDefinition or SequenceDefinition))
 			throw new ArgumentException(
@@ -313,7 +310,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 			SongDocumentSnapshot.Create(snapshot.Document);
 		AuditionLatencyTrace.Mark("prepare.frozen.end");
 		AuditionLatencyTrace.Mark("prepare.scripts.begin");
-		PreparedRoslynIncrementalScriptSources scripts = new(frozen, compilationCache: _scriptCache);
+		PreparedRoslynIncrementalScriptSources scripts = new(frozen);
 		AuditionLatencyTrace.Mark("prepare.scripts.end");
 		AuditionLatencyTrace.Mark("prepare.resolver.begin");
 		PlaybackSnapshotSoundResolver sounds = new(
