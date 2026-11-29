@@ -652,6 +652,14 @@ public sealed class SampleEditorDialog : Window
 			throw new ArgumentException("Loop frame positions must not be negative.");
 		bool startChanged = loopStart != _sample.Loop.StartFrame;
 		bool endChanged = loopEnd != _sample.Loop.EndFrameExclusive;
+		// Zero is the only end position that cannot be pushed back by
+		// one frame. Explicitly editing the exclusive end to zero clears
+		// the range and disables looping in the same history operation.
+		// An untouched zero end must not prevent setting a positive start.
+		if (loopEnd == 0 && (loopStart == 0
+			|| (endChanged && (editedBoundary == SampleLoopBoundary.End
+				|| (editedBoundary is null && !startChanged)))))
+			return new SampleLoop(SampleLoopMode.None, 0, 0);
 		// Stored inactive ranges may be empty (notably the initial 0..0).
 		// Merely focusing a field or replaying such a range must not author
 		// a new loop. But an actual endpoint edit always uses the exclusive

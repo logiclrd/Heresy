@@ -425,7 +425,7 @@ public sealed class SampleAuditionLoopUpdateTests
             name.Focus().Should().BeTrue();
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 20, 21));
             end.Focus().Should().BeTrue();
-            end.Text = "0";
+            end.Text = "-1";
             name.Focus().Should().BeTrue();
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 20, 21));
         }
@@ -491,6 +491,58 @@ public sealed class SampleAuditionLoopUpdateTests
             for (int i = 0; i < 4; i++) Invoke(dialog, "ReplayHistory", true);
             sample.Loop.Should().Be(pushedStart);
             redo.IsEnabled.Should().BeFalse();
+        }
+        finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void ExplicitZeroEndClearsRangeAndModeInOneHistoryStep()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var start = Field<TextBox>(dialog, "_loopStart");
+            var end = Field<TextBox>(dialog, "_loopEnd");
+            var name = Field<TextBox>(dialog, "_name");
+            var mode = Field<ComboBox>(dialog, "_loopMode");
+            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            SampleLoop empty = new(SampleLoopMode.None, 0, 0);
+
+            foreach (SampleLoopMode originalMode in Enum.GetValues<SampleLoopMode>())
+            {
+                SampleLoop original = new(originalMode, 12, 40);
+                Invoke(dialog, "CommitWaveformLoop", original);
+                uint revision = work.Document.AudioRevision;
+                end.Focus().Should().BeTrue();
+                end.Text = "0";
+                name.Focus().Should().BeTrue();
+                sample.Loop.Should().Be(empty);
+                start.Text.Should().Be("0");
+                end.Text.Should().Be("0");
+                mode.SelectedItem.Should().Be(SampleLoopMode.None);
+                work.Document.AudioRevision.Should().Be(revision + 1);
+
+                Invoke(dialog, "ReplayHistory", false);
+                sample.Loop.Should().Be(original);
+                mode.SelectedItem.Should().Be(originalMode);
+                work.Document.AudioRevision.Should().Be(revision + 2);
+                Invoke(dialog, "ReplayHistory", true);
+                sample.Loop.Should().Be(empty);
+                mode.SelectedItem.Should().Be(SampleLoopMode.None);
+                work.Document.AudioRevision.Should().Be(revision + 3);
+            }
+
+            // A reset remains the same editable baseline as a new import.
+            mode.SelectedItem = SampleLoopMode.Forward;
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(empty);
+            start.Focus().Should().BeTrue();
+            start.Text = "22";
+            end.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 22, 23));
         }
         finally { dialog.Close(); }
     }
