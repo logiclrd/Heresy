@@ -268,6 +268,11 @@ public sealed partial class FmSynthEditorControl
                 _canvas.Refresh();
                 ApplyGraphSelection();
                 RebuildInspector();
+                // Hosted fields are nested inside a newly created UserControl
+                // and scroll content. Complete layout/template attachment
+                // before requesting focus; otherwise a synchronous replay
+                // can try to focus an unmounted descendant.
+                TopLevel.GetTopLevel(this)?.UpdateLayout();
                 Control target = _historyFocus.Field is int field
                     && field >= 0 && field < _historyControls.Count
                     && _historyControls[field].IsVisible && _historyControls[field].IsEnabled
