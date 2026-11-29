@@ -81,7 +81,10 @@ public sealed partial class PatternEditorControl
             _historyChangedChannel = true;
             return;
         }
-        InterruptPatternHistory();
+        // This is a cursor-level boundary, not a user focus-loss event.
+        // Navigation already handles the provisional Volume digit;
+        // a programmatic move must not turn that preview into an edit.
+        FlushPatternHistory();
     }
 
     private TextBox LayoutHistoryBox(LayoutHistoryField field) => field switch
