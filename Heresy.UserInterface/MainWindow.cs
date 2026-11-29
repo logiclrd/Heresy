@@ -1336,6 +1336,8 @@ public sealed class MainWindow : Window
 				departingInstrument.EndHistorySession();
 			if (_mainContent.Content is FmSynthEditorControl departingSynth)
 				departingSynth.EndHistorySession();
+			if (_mainContent.Content is PatternEditorControl departingPattern)
+				departingPattern.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
