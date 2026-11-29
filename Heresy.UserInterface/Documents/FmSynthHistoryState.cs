@@ -63,26 +63,38 @@ public sealed class FmSynthHistoryState
                 "The historical Synth no longer belongs to the active song.");
     }
 
-    private void VerifyDependencies()
+    internal void VerifyDependencies(FilterDefinition? ownedFilter = null,
+        FilterDefinitionHistoryState? historicalState = null)
     {
         foreach ((FilterDefinition definition, FilterDependency saved) in _filters)
         {
             _document.TryGet(definition.Id, out SongObject? current);
+            // For a compound shared-only replay, validate the intended
+            // historical definition against this graph's captured dependency,
+            // not against its currently live (about to be restored) stages.
+            FilterDefinitionHistoryState actual = ReferenceEquals(definition, ownedFilter)
+                ? historicalState ?? throw new ArgumentNullException(nameof(historicalState))
+                : FilterDefinitionHistoryState.Capture(definition);
             if (!ReferenceEquals(current, saved.DocumentObject)
-                || !saved.State.SameContent(FilterDefinitionHistoryState.Capture(definition)))
+                || !saved.State.SameContent(actual))
                 throw new InvalidOperationException(
                     "A shared Filter definition changed outside this Synth history.");
         }
     }
 
-    public bool SameContent(FmSynthHistoryState other)
+    // Definition state is guarded separately from graph/layout content.
+    // A shared-only history step must not reconstruct an unchanged graph.
+    internal bool SameGraphAndLayout(FmSynthHistoryState other)
         => ReferenceEquals(_document, other._document)
             && ReferenceEquals(_target, other._target)
             && SameGraph(other)
             && _positions.SequenceEqual(other._positions)
             && _routes.Length == other._routes.Length
             && _routes.Zip(other._routes).All(pair => SameRoute(pair.First, pair.Second))
-            && _batchNodes.SequenceEqual(other._batchNodes)
+            && _batchNodes.SequenceEqual(other._batchNodes);
+
+    public bool SameContent(FmSynthHistoryState other)
+        => SameGraphAndLayout(other)
             && _filters.Count == other._filters.Count
             && _filters.All(pair => other._filters.TryGetValue(pair.Key, out FilterDependency? dependency)
                 && ReferenceEquals(pair.Value.DocumentObject, dependency.DocumentObject)
