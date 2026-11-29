@@ -1243,6 +1243,8 @@ public sealed class MainWindow : Window
 
 	private bool TrySaveCurrentScriptSource()
 	{
+		if (CurrentScriptSourceEditor is ScriptEditorControl sharedScript)
+			sharedScript.FlushScriptHistory();
 		if (CurrentScriptSourceEditor is not { HasUnsavedScriptSource: true } script)
 			return true;
 		if (script.TrySaveScriptSource())
@@ -1254,6 +1256,8 @@ public sealed class MainWindow : Window
 	private async Task<bool> ConfirmCanLeaveScriptSourceAsync()
 	{
 		IScriptSourceEditor? source = CurrentScriptSourceEditor;
+		if (source is ScriptEditorControl sharedScript)
+			sharedScript.FlushScriptHistory();
 		if (source is null || !source.HasUnsavedScriptSource)
 			return true;
 		return await ScriptSourceLeaveGuard.CanProceedAsync(
@@ -1295,6 +1299,9 @@ public sealed class MainWindow : Window
 
 	private bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
+		if (!ReferenceEquals(_mainContent.Content, editor)
+			&& _mainContent.Content is ScriptEditorControl leavingScript)
+			leavingScript.FlushScriptHistory();
 		if (!ReferenceEquals(_mainContent.Content, editor)
 			&& CurrentScriptSourceEditor is { HasUnsavedScriptSource: true } source)
 		{
@@ -1338,6 +1345,8 @@ public sealed class MainWindow : Window
 				departingSynth.EndHistorySession();
 			if (_mainContent.Content is PatternEditorControl departingPattern)
 				departingPattern.EndHistorySession();
+			if (_mainContent.Content is ScriptEditorControl departingScript)
+				departingScript.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
