@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+using Heresy.Core.Envelopes;
+using Heresy.Core.Objects;
+using Heresy.UserInterface;
+using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.EnvelopeEditing;
+using Heresy.UserInterface.Views;
+
+using NUnit.Framework;
+
+namespace Heresy.Tests.UserInterface;
+
+[TestFixture]
+public sealed class EnvelopeEditorHistoryTests
+{
+    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    [AvaloniaTest]
+    public void MainWindowRoutesOneCompletedDragAndEachFieldEditToEnvelopeHistory()
+    {
+        MainWindow window = new();
+        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
+            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
+                .Invoke(window, ["Created", null]);
+            typeof(MainWindow).GetMethods(Flags).Single(method =>
+                method.Name == "ShowEnvelopeEditor" && method.GetParameters().Length == 2
+                && method.GetParameters()[0].ParameterType == typeof(NodeEnvelopeDefinition))
+                .Invoke(window, [envelope, null]);
+            window.UpdateLayout();
+            var editor = (EnvelopeEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+            var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
+            var surface = Field<Control>(graph, "_surface");
+            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
+            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            Assert.That(undo.IsEnabled, Is.False);
+            var geometry = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod("Layout", Flags)!
+                .Invoke(surface, [])!;
+            var (x, y) = geometry.Point(2);
+            Point Translate(double a, double b) => surface.TranslatePoint(new Point(a, b), window)!.Value;
+            var original = envelope.Nodes.ToArray();
+            uint revision = work.Document.AudioRevision;
+            Point start = Translate(x, y);
+            Point finish = Translate(x, geometry.Y(0.35));
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(Translate(x, geometry.Y(0.5)));
+            window.MouseMove(finish);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(undo.IsEnabled, Is.False, "pointer movements only preview");
+            window.MouseUp(finish, MouseButton.Left);
+            var moved = envelope.Nodes.ToArray();
+            Assert.That(moved[2].Value, Is.Not.EqualTo(original[2].Value));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            Assert.That(undo.IsEnabled, Is.True);
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Assert.That(envelope.Nodes, Is.EqualTo(original));
+            Assert.That(undo.IsEnabled, Is.False);
+            Assert.That(redo.IsEnabled, Is.True);
+            redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.That(envelope.Nodes, Is.EqualTo(moved));
+
+            TextBox vmin = Field<TextBox>(child, "_vmin");
+            TextBox vmax = Field<TextBox>(child, "_vmax");
+            uint audio = work.Document.AudioRevision;
+            Assert.That(vmin.Focus(), Is.True);
+            vmin.Text = "-12";
+            Assert.That(vmax.Focus(), Is.True);
+            Assert.That(envelope.Vmin, Is.EqualTo(-12));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+            Assert.That(vmin.Focus(), Is.True);
+            vmin.Text = "-345";
+            vmin.CaretIndex = 1;
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Assert.That(envelope.Vmin, Is.EqualTo(-12));
+            Assert.That(vmin.IsFocused, Is.True);
+            Assert.That(vmin.CaretIndex, Is.EqualTo(vmin.Text!.Length));
+            Assert.That(vmin.SelectionStart, Is.EqualTo(vmin.Text.Length));
+            Assert.That(vmin.SelectionEnd, Is.EqualTo(vmin.Text.Length));
+            vmin.Text = "bad";
+            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Assert.That(vmin.Text, Is.EqualTo("-12"));
+            Assert.That(vmin.CaretIndex, Is.EqualTo(vmin.Text!.Length));
+            Assert.That(envelope.Vmin, Is.EqualTo(-12));
+            Assert.That(redo.IsEnabled, Is.True, "invalid draft rollback preserves the redo branch");
+            undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.That(envelope.Vmin, Is.Zero);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+
+            // Return records one coarse checkpoint, and reopening has no
+            // local history even though the shared object survived.
+            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
+                .Invoke(window, ["Returned", null]);
+            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(undo.IsEnabled, Is.True);
+            undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.That(((NodeEnvelopeDefinition)work.Document.Objects[envelope.Id]).Nodes, Is.EqualTo(original));
+        }
+        finally { work.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void StandaloneReplaysNodeListSustainAndLinkedRangeAndRejectsStaleHistory()
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
+        var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
+        var original = envelope.Nodes.ToArray();
+        TextBox nodes = Field<TextBox>(child, "_nodesInput");
+        nodes.Text = "0, 0\n0.02, 2\n0.2, 0.5\n0.5, 0";
+        Assert.That(editor.TryCommitPendingFields(), Is.True);
+        var edited = envelope.Nodes.ToArray();
+        Assert.That(edited, Is.Not.EqualTo(original));
+        var request = new NodeEnvelopeGraphEdit(edited, 0, 3, SelectedNodeIndex: 2);
+        Invoke(graph, "Commit", request);
+        Assert.That(envelope.SustainStartIndex, Is.Zero);
+        Assert.That(envelope.SustainEndIndex, Is.EqualTo(3));
+        Field<ValueRangeLinkToggle>(child, "_rangeLink").IsChecked = true;
+        Assert.That(envelope.Vmin, Is.EqualTo(-0.5));
+        Assert.That(envelope.Vmax, Is.EqualTo(0.5));
+        uint audio = work.Document.AudioRevision;
+        editor.ReplayHistory(false);
+        Assert.That(envelope.Vmin, Is.Zero);
+        Assert.That(envelope.Vmax, Is.EqualTo(1));
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+        editor.ReplayHistory(false);
+        Assert.That(envelope.SustainStartIndex, Is.EqualTo(2));
+        Assert.That(envelope.SustainEndIndex, Is.EqualTo(2));
+        editor.ReplayHistory(false);
+        Assert.That(envelope.Nodes, Is.EqualTo(original));
+        Assert.That(editor.CanUndo, Is.False);
+        editor.ReplayHistory(true);
+        Assert.That(envelope.Nodes, Is.EqualTo(edited));
+        EnvelopeDocumentEditor.UpdateNodeEnvelopeDisplayRange(work, envelope, -20, 20);
+        editor.ReplayHistory(false);
+        Assert.That(envelope.Vmin, Is.EqualTo(-20));
+        Assert.That(envelope.Nodes, Is.EqualTo(edited));
+        Assert.That(Field<TextBlock>(child, "_message").Text, Does.Contain("outside"));
+    }
+
+    [AvaloniaTest]
+    public void EmbeddedControlsDelegateBeforeMutatingAndNeverOwnLocalCursors()
+    {
+        DocumentWorkspace work = new();
+        var first = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "First");
+        var second = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Second");
+        var a = new NodeEnvelopeEditorControl(work, first, _ => { });
+        var b = new NodeEnvelopeEditorControl(work, second, _ => { });
+        var journal = new List<(ObjectId Id, uint Before, uint After)>();
+        void Bind(NodeEnvelopeEditorControl editor, NodeEnvelopeDefinition envelope)
+        {
+            Action<Control, int, Action> edit = (_, _, mutation) =>
+            {
+                uint before = work.Document.DocumentRevision;
+                mutation();
+                journal.Add((envelope.Id, before, work.Document.DocumentRevision));
+            };
+            typeof(NodeEnvelopeEditorControl).GetProperty("HistoryEdit", Flags)!.SetValue(editor, edit);
+        }
+        Bind(a, first);
+        Bind(b, second);
+        Field<TextBox>(a, "_vmin").Text = "-3";
+        Assert.That(a.TryCommitPendingFields(), Is.True);
+        Field<TextBox>(b, "_vmax").Text = "4";
+        Assert.That(b.TryCommitPendingFields(), Is.True);
+        var nodes = first.Nodes.ToArray();
+        nodes[1] = nodes[1] with { Value = 2 };
+        Invoke(Field<NodeEnvelopeGraphControl>(a, "_graph"), "Commit",
+            new NodeEnvelopeGraphEdit(nodes, 2, 2, SelectedNodeIndex: 1));
+        Assert.That(journal.Select(e => e.Id), Is.EqualTo(new[] { first.Id, second.Id, first.Id }));
+        Assert.That(journal.All(e => e.After == e.Before + 1), Is.True);
+        Assert.That(first.Vmin, Is.EqualTo(-3));
+        Assert.That(second.Vmax, Is.EqualTo(4));
+        Assert.That(first.Nodes[1].Value, Is.EqualTo(2));
+        Assert.That((object)a, Is.Not.InstanceOf<IEditorHistoryCommands>());
+        Assert.That((object)b, Is.Not.InstanceOf<IEditorHistoryCommands>());
+    }
+
+    private static T Field<T>(object owner, string name)
+        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
+
+    private static void Invoke(object target, string method, params object[] args)
+        => target.GetType().GetMethod(method, Flags)!.Invoke(target, args);
+}
