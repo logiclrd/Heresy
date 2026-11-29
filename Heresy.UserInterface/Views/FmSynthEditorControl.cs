@@ -1976,8 +1976,20 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 					"FM Filter configuration has been cleared."),
 			proposed =>
 			{
-				UpdateParameter(node.Id, current =>
-					((FmFilterNode)current).WithConfiguration(proposed));
+				if (!IsCurrentConfiguredUse(node.Id, configured.DefinitionId))
+					throw new InvalidOperationException("The configured Filter editor is no longer current.");
+				var focus = ConfiguredUseFocus(node.Id, configured.DefinitionId,
+					_activeFilterInstanceEditor!.PublishingHistoryField);
+				EditOwned(() =>
+				{
+					FmSynthDocumentEditor.UpdateNode(_workspace, _synth,
+						((FmFilterNode)CurrentNode(node.Id)).WithConfiguration(proposed));
+					return true;
+				}, focus, _ => focus);
+				_canvas.Refresh();
+				ApplyGraphSelection();
+				_message.Text = string.Empty;
+				_changed($"Updated FM node #{node.Id}");
 			});
 		FilterInstanceEditorControl instanceEditor = new(
 			session, message =>
@@ -1992,8 +2004,11 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			{
 				try
 				{
-					if (EditGraphResult(() => FmSynthDocumentEditor.SetFilterBatchChanges(
-						_workspace, _synth, node.Id, value), node.Id))
+					if (!IsCurrentConfiguredUse(node.Id, configured.DefinitionId))
+						return;
+					var focus = ConfiguredUseFocus(node.Id, configured.DefinitionId, "batch");
+					if (EditOwned(() => FmSynthDocumentEditor.SetFilterBatchChanges(
+						_workspace, _synth, node.Id, value), focus, _ => focus))
 						_changed($"Updated Filter node #{node.Id} Batch changes");
 				}
 				catch (Exception error)

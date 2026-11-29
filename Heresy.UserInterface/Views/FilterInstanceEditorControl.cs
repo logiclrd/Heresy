@@ -93,6 +93,10 @@ public sealed class FilterInstanceEditorControl : UserControl
 	internal event EventHandler? HistoryStateChanged;
 	internal bool HasPendingHistoryDraft => HasUnsavedDraft();
 	internal int? HistoryStageId => _loadedStage?.StageId;
+	// Valid only during the synchronous publication callback. An Apply
+	// can originate from a button, focus loss or navigation, so use the
+	// first actual change rather than the currently focused control.
+	internal string? PublishingHistoryField { get; private set; }
 	internal string? HistoryField =>
 		_editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key is string name
 			? "value:" + name
@@ -102,6 +106,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 	internal Control? ResolveHistoryField(string? field)
 	{
 		if (field is null) return null;
+		if (field == "batch") return _synthBatchMode ? _batchChanges : null;
 		if (field.StartsWith("value:", StringComparison.Ordinal)
 			&& _editors.TryGetValue(field[6..], out Control? value)) return value;
 		if (field.StartsWith("toggle:", StringComparison.Ordinal)
@@ -128,6 +133,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 	{
 		_session.Reload();
 		RefreshStages(stage);
+		TopLevel.GetTopLevel(this)?.UpdateLayout();
 		Control target = ResolveHistoryField(field) ?? _stages;
 		if (!target.IsEnabled && field is not null && field.StartsWith("value:", StringComparison.Ordinal))
 			target = ResolveHistoryField("toggle:" + field[6..]) ?? _stages;
@@ -137,6 +143,23 @@ public sealed class FilterInstanceEditorControl : UserControl
 				previousStage == HistoryStageId && previousField == field ? previousText : null);
 		_message.Text = message;
 		NotifyHistory();
+	}
+
+	// Return true only if authored replay may proceed. Explicit batches
+	// are never applied by Undo. In auto mode, a valid pending edit is
+	// committed and can immediately be undone; an invalid/stale one is
+	// restored without consuming the authored cursor.
+	internal bool PrepareSynthHistoryUndo()
+	{
+		if (!HasUnsavedDraft()) return true;
+		int? stage = HistoryStageId;
+		string? field = HistoryField;
+		string? previous = (ResolveHistoryField(field) as TextBox)?.Text;
+		if (BatchChanges && UndoFocusedDraft()) return false;
+		if (!BatchChanges && TryApplyDraft(keepControls: true)) return true;
+		ProjectHistory(stage, field, stage, field, previous,
+			"Unapplied Filter override draft restored.");
+		return false;
 	}
 
 	internal void ReportHistoryError(Exception error) => _message.Text = error.Message;
@@ -370,7 +393,11 @@ public sealed class FilterInstanceEditorControl : UserControl
 						NotifyHistory();
 					}
 				};
-				if (editor is TextBox text) text.TextChanged += (_, _) => NotifyHistory();
+				if (editor is TextBox text)
+					text.PropertyChanged += (_, change) =>
+					{
+						if (change.Property == TextBox.TextProperty) NotifyHistory();
+					};
 				else if (editor is ComboBox box) box.SelectionChanged += (_, _) => NotifyHistory();
 				if (_synthBatchMode)
 				{
@@ -479,7 +506,24 @@ public sealed class FilterInstanceEditorControl : UserControl
 				requested.Add(new(descriptor.Name, descriptor.Normalize(value)));
 			}
 			int stageId = _loadedStage.StageId;
-			bool changed = _session.ApplyStage(stageId, requested);
+			var original = _session.Current.GetOverrides(stageId);
+			var proposed = requested.ToDictionary(pair => pair.Key, pair => pair.Value,
+				StringComparer.OrdinalIgnoreCase);
+			PublishingHistoryField = null;
+			foreach (var descriptor in FilterCatalogue.GetParameters(_loadedStage.Kind))
+			{
+				string name = descriptor.Name;
+				bool had = original.TryGetValue(name, out var old);
+				bool has = proposed.TryGetValue(name, out var next);
+				if (had != has)
+					PublishingHistoryField = "toggle:" + name;
+				else if (has && !Equals(old, next))
+					PublishingHistoryField = "value:" + name;
+				if (PublishingHistoryField is not null) break;
+			}
+			bool changed;
+			try { changed = _session.ApplyStage(stageId, requested); }
+			finally { PublishingHistoryField = null; }
 			if (keepControls)
 				UpdateCommittedValuesInPlace(stageId);
 			else

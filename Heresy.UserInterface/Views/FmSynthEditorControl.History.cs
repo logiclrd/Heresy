@@ -29,8 +29,9 @@ public sealed partial class FmSynthEditorControl
 
     private sealed record EnvelopeFocus(ObjectId Id, NodeEnvelopeEditorControl.HistoryField Field, int Node, bool Modeless = false);
     private sealed record SharedFilterFocus(ObjectId Id, int? Stage, string? Field);
+    private sealed record ConfiguredFilterFocus(ObjectId Id, int? Stage, string? Field);
     private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null,
-        SharedFilterFocus? SharedFilter = null);
+        SharedFilterFocus? SharedFilter = null, ConfiguredFilterFocus? ConfiguredFilter = null);
     private sealed record HostedFilter(Window Window, FilterEditorControl Editor);
     private readonly Dictionary<ObjectId, HostedFilter> _sharedFilterEditors = [];
     private readonly Dictionary<ObjectId, int> _lastSeenFilterNodes = [];
@@ -256,6 +257,17 @@ public sealed partial class FmSynthEditorControl
         return true;
     }
 
+    private HistoryFocus ConfiguredUseFocus(int nodeId, ObjectId definitionId, string? field)
+        => new(nodeId, null, ConfiguredFilter: new(definitionId,
+            _activeFilterInstanceEditor?.HistoryStageId, field));
+
+    private bool IsCurrentConfiguredUse(int nodeId, ObjectId definitionId)
+        => !_historyEnded && !_historyReplaying
+            && _activeFilterInspectorNodeId == nodeId
+            && _activeFilterInstanceEditor is not null
+            && _synth.Graph.Nodes.Any(node => node.Id == nodeId
+                && node is FmFilterNode filter && filter.Configuration?.DefinitionId == definitionId);
+
     private void RegisterHistoryControl(Control control) => _historyControls.Add(control);
 
     private bool IsCurrentHistoryControl(Control control)
@@ -342,11 +354,25 @@ public sealed partial class FmSynthEditorControl
                 }
             }
 
+            if (!redo && _activeFilterInstanceEditor is { HasPendingHistoryDraft: true } instance)
+            {
+                if (TopLevel.GetTopLevel(this) is Window mainWindow && instance.BatchChanges)
+                    mainWindow.Activate();
+                if (!instance.PrepareSynthHistoryUndo())
+                {
+                    if (TopLevel.GetTopLevel(this) is Window draftWindow) draftWindow.Activate();
+                    return;
+                }
+            }
+
             TextBox? focused = _historyControls.OfType<TextBox>().FirstOrDefault(box => box.IsFocused);
             string? previousText = focused?.Text;
             int previousIndex = focused is null ? -1 : _historyControls.IndexOf(focused);
             int? previousNode = _selectedNodeId;
             var previousEnvelopeText = _embeddedHistoryEnvelope?.FocusedHistoryText();
+            int? previousUseStage = _activeFilterInstanceEditor?.HistoryStageId;
+            string? previousUseField = _activeFilterInstanceEditor?.HistoryField;
+            string? previousUseText = (_activeFilterInstanceEditor?.ResolveHistoryField(previousUseField) as TextBox)?.Text;
             var previousFilterFocus = _sharedFilterEditors.ToDictionary(pair => pair.Key,
                 pair => pair.Value.Editor.CaptureHostedFocus());
             var previousVolumeTexts = _sharedVolumeEditors
@@ -415,6 +441,18 @@ public sealed partial class FmSynthEditorControl
                     filterHost.Window.UpdateLayout();
                     previousFilterFocus.TryGetValue(filterFocus.Id, out var previous);
                     filterHost.Editor.ProjectHostedHistory(filterFocus.Stage, filterFocus.Field, previous, redo);
+                }
+                else if (_historyFocus.ConfiguredFilter is { } configured
+                    && _activeFilterInstanceEditor is { } restoredUse
+                    && _selectedNodeId is int configuredNode
+                    && _synth.Graph.Nodes.Any(n => n.Id == configuredNode && n is FmFilterNode filter
+                        && filter.Configuration?.DefinitionId == configured.Id))
+                {
+                    if (TopLevel.GetTopLevel(this) is Window mainWindow) mainWindow.Activate();
+                    restoredUse.ProjectHistory(configured.Stage, configured.Field,
+                        previousNode == configuredNode ? previousUseStage : null,
+                        previousUseField, previousUseText,
+                        redo ? "Redid Filter override edit." : "Undid Filter override edit.");
                 }
                 else if (_historyFocus.Envelope is { Modeless: true } volumeFocus
                     && _sharedVolumeEditors.TryGetValue(volumeFocus.Id, out Window? volumeWindow)
