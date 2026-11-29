@@ -85,7 +85,17 @@ public sealed class InstrumentToneGridModel
 		=> cells with { FilterConfiguration = cells.FilterConfiguration?.Clone() };
 
 	private static ToneSpecification CloneTone(ToneSpecification tone)
-		=> InstrumentToneGridCells.FromTone(tone).ToTone();
+		=> new()
+		{
+			SourceId = tone.SourceId,
+			PitchMultiplier = tone.PitchMultiplier,
+			VolumeEnvelopeId = tone.VolumeEnvelopeId,
+			PitchEnvelopeId = tone.PitchEnvelopeId,
+			PanningEnvelopeId = tone.PanningEnvelopeId,
+			FilterEnvelopeId = tone.FilterEnvelopeId,
+			FilterConfiguration = tone.FilterConfiguration?.Clone(),
+			Nna = tone.Nna,
+		};
 
 	internal HistoryState CaptureHistory()
 	{

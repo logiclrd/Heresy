@@ -12,6 +12,8 @@ using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Heresy.UserInterface;
 
 using AwesomeAssertions;
 
@@ -454,6 +456,60 @@ public sealed class InstrumentToneGridBatchEditorTests
 		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
 		Assert.That(instrument.ToneTable, Is.EqualTo(table));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 6));
+	}
+
+	[AvaloniaTest]
+	public void MainWindowLookupHistoryAndFocusedDraftUseActiveLocalCommands()
+	{
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		MainWindow window = new();
+		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		window.Show();
+		try
+		{
+			var instrument = InstrumentDocumentEditor.CreateInstrument(work, "History");
+			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
+			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowInstrumentEditor"
+				&& method.GetParameters().Length == 2
+				&& method.GetParameters()[0].ParameterType == typeof(InstrumentDefinition))
+				.Invoke(window, [instrument, null]);
+			window.UpdateLayout();
+			var editor = (InstrumentEditorControl)((ContentControl)typeof(MainWindow)
+				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
+			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
+			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var divisions = Field<TextBox>(editor, "_divisions");
+			Assert.That(undo.IsEnabled, Is.False);
+			Assert.That(divisions.Focus(), Is.True);
+			divisions.Text = "48";
+			typeof(InstrumentEditorControl).GetMethod("ApplyLookup", flags)!.Invoke(editor, []);
+			Assert.That(instrument.Divisions, Is.EqualTo(48));
+			Assert.That(undo.IsEnabled, Is.True);
+			divisions.Text = "12345";
+			divisions.CaretIndex = 2;
+			uint audio = work.Document.AudioRevision;
+			window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			Assert.That(divisions.Text, Is.EqualTo("48"));
+			Assert.That(divisions.IsFocused, Is.True);
+			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(instrument.Divisions, Is.EqualTo(12));
+			Assert.That(divisions.Text, Is.EqualTo("12"));
+			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
+			Assert.That(undo.IsEnabled, Is.False);
+			Assert.That(redo.IsEnabled, Is.True);
+			window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			Assert.That(instrument.Divisions, Is.EqualTo(48));
+			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			Assert.That(editor.CanUndo, Is.False);
+			Assert.That(undo.IsEnabled, Is.True);
+			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(((InstrumentDefinition)work.Document.Objects[instrument.Id]).Divisions, Is.EqualTo(12));
+		}
+		finally { work.New(); window.Close(); }
 	}
 
 	private static T RowCell<T>(InstrumentEditorControl editor,
