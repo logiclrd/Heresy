@@ -609,6 +609,8 @@ public sealed class FmSynthInspectorTransportPcmTests
             workspace, synth, 320, 110);
         FmSynthDocumentEditor.SetFilterConfiguration(
             workspace, synth, filterId, new FilterInstance(definition));
+        // Explicit Apply combines the override flag and value in one edit.
+        FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
         FmSynthDocumentEditor.ConnectNodes(
             workspace, synth, oscillator, filterId, 0);
         FmSynthDocumentEditor.ConnectNodes(
@@ -833,6 +835,8 @@ public sealed class FmSynthInspectorTransportPcmTests
             FilterInstance initialUse = new(definition);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, initialUse);
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(
                 workspace, synth, osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -1019,6 +1023,8 @@ public sealed class FmSynthInspectorTransportPcmTests
             workspace, synth, 310, 95);
         FmSynthDocumentEditor.SetFilterConfiguration(
             workspace, synth, filterId, new FilterInstance(definition));
+        // Explicit Apply combines the override flag and value in one edit.
+        FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
         FmSynthDocumentEditor.ConnectNodes(
             workspace, synth, osc, filterId, 0);
         FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -1267,6 +1273,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 90);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(
                 workspace, synth, osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -1521,6 +1529,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 90);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(
                 workspace, synth, osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -1774,6 +1784,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 95);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(workspace, synth,
                 osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -1995,6 +2007,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 95);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(workspace, synth,
                 osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -2222,6 +2236,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 90);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(
                 workspace, synth, osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -2499,6 +2515,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 310, 95);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(workspace, synth,
                 osc, filterId, 0);
             FmSynthDocumentEditor.SetOutputNode(workspace, synth, filterId);
@@ -2967,6 +2985,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 workspace, synth, 315, 110);
             FmSynthDocumentEditor.SetFilterConfiguration(
                 workspace, synth, filterId, new FilterInstance(definition));
+            // Explicit Apply combines the override flag and value in one edit.
+            FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, filterId, true);
             FmSynthDocumentEditor.ConnectNodes(
                 workspace, synth, oscillator, filterId, 0);
             FmFilterNode wired = synth.Graph.Nodes.OfType<FmFilterNode>().Single();
@@ -5469,6 +5489,8 @@ public sealed class FmSynthInspectorTransportPcmTests
             workspace, synth, 320, 100);
         FmSynthDocumentEditor.SetFilterConfiguration(
             workspace, synth, id, new FilterInstance(definition));
+        // Explicit Apply combines the override flag and value in one edit.
+        FmSynthDocumentEditor.SetFilterBatchChanges(workspace, synth, id, true);
         FmSynthDocumentEditor.ConnectNodes(workspace, synth, osc, id, 0);
         FmSynthDocumentEditor.SetOutputNode(workspace, synth, id);
         FmSynthDefinition parent = MakeDependentParent(workspace, synth,
