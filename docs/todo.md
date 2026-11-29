@@ -113,9 +113,9 @@ Do not reintroduce completed-task checklists here.
 
 - [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
   a single generic `pcm` directory, derive the directory name from the
-  song filename by replacing the full `.hm.json` suffix with `.pcm`.
+  complete song filename by appending `.pcm` (do not strip `.hm.json`).
   E.g. saving `synthtests.hm.json` places its PCM data in
-  `synthtests.pcm`. Allow multiple songs in the same parent directory
+  `synthtests.hm.json.pcm`. Allow multiple songs in the same parent directory
   without shared PCM storage collisions. Review load compatibility with
   existing saved songs, relative paths, Save As, export/cleanup and
   migration of existing generic PCM directories; never overwrite or
