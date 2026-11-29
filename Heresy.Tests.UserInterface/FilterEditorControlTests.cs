@@ -273,6 +273,93 @@ public sealed class FilterEditorControlTests
 	}
 
 	[AvaloniaTest]
+	public void FocusedNumericDraftUndoKeepsUnappliedHighShelfTypeAndOtherFields()
+	{
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		MainWindow window = new();
+		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		window.Show();
+		try
+		{
+			var filter = FilterDocumentEditor.CreateFilter(work, "Filter");
+			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
+			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowFilterEditor"
+				&& method.GetParameters().Length == 2
+				&& method.GetParameters()[0].ParameterType == typeof(FilterDefinition))
+				.Invoke(window, [filter, null]);
+			window.UpdateLayout();
+			var editor = (FilterEditorControl)((ContentControl)typeof(MainWindow)
+				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
+			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
+			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var selector = Field<ComboBox>(editor, "_kind");
+			var highShelf = selector.Items.OfType<ComboBoxItem>().Single(item =>
+				item.Tag is FilterKind kind && kind == FilterKind.BiquadHighShelf);
+			uint revision = work.Document.DocumentRevision;
+			uint audio = work.Document.AudioRevision;
+			selector.SelectedItem = highShelf;
+			window.UpdateLayout();
+			var fields = Field<Dictionary<string, Control>>(editor, "_editors");
+			Assert.That(fields.Count, Is.EqualTo(3));
+			var gain = (TextBox)fields["GainDb"];
+			var cutoff = (TextBox)fields["CutoffHz"];
+			string initialCutoff = cutoff.Text!;
+			gain.Text = "12";
+			Assert.That(cutoff.Focus(), Is.True);
+			cutoff.Text = "bad";
+			cutoff.CaretIndex = 1;
+			cutoff.SelectionStart = 0;
+			cutoff.SelectionEnd = 1;
+			void Undo()
+			{
+				window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			}
+			Undo();
+			Assert.That(selector.SelectedItem, Is.SameAs(highShelf));
+			Assert.That(fields["CutoffHz"], Is.SameAs(cutoff));
+			Assert.That(cutoff.Text, Is.EqualTo(initialCutoff));
+			Assert.That(cutoff.IsFocused, Is.True);
+			Assert.That(cutoff.CaretIndex, Is.EqualTo(initialCutoff.Length));
+			Assert.That(cutoff.SelectionStart, Is.EqualTo(initialCutoff.Length));
+			Assert.That(cutoff.SelectionEnd, Is.EqualTo(initialCutoff.Length));
+			Assert.That(gain.Text, Is.EqualTo("12"), "other drafts survive");
+			Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.OnePole));
+			Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+			Assert.That(undo.IsEnabled, Is.True, "the type draft remains");
+			Assert.That(redo.IsEnabled, Is.False);
+			Assert.That(gain.Focus(), Is.True);
+			Undo();
+			Assert.That(gain.Text, Is.EqualTo("0"));
+			Assert.That(selector.SelectedItem, Is.SameAs(highShelf));
+			Undo(); // No changed focused textbox: discard remaining type draft.
+			Assert.That(((ComboBoxItem)selector.SelectedItem!).Tag, Is.EqualTo(FilterKind.OnePole));
+			Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+			Assert.That(undo.IsEnabled, Is.False);
+
+			// An applied kind change is a domain checkpoint. A subsequent
+			// focused parameter draft must not consume that checkpoint.
+			selector.SelectedItem = highShelf;
+			Call(editor, "ApplyDraft");
+			Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.BiquadHighShelf));
+			window.UpdateLayout();
+			cutoff = (TextBox)fields["CutoffHz"];
+			initialCutoff = cutoff.Text!;
+			Assert.That(cutoff.Focus(), Is.True);
+			cutoff.Text = "1234";
+			Undo();
+			Assert.That(cutoff.Text, Is.EqualTo(initialCutoff));
+			Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.BiquadHighShelf));
+			Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
+			Undo();
+			Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.OnePole));
+			Assert.That(redo.IsEnabled, Is.True);
+		}
+		finally { work.New(); window.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void StaleHistoryRefusesReplayAndExplicitReloadAllowsNewSession()
 	{
 		DocumentWorkspace workspace = new();

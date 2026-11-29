@@ -124,6 +124,31 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		finally { _ownMutation = false; NotifyHistory(); }
 	}
 
+	// A type selection rebuilds the parameter inputs and establishes
+	// their draft defaults, but does not Apply the stage. Undo of a
+	// changed focused textbox takes precedence over discarding the
+	// enclosing draft, so the type and other draft fields survive.
+	private bool TryUndoFocusedTextDraft(string? focused)
+	{
+		if (ResolveField(focused) is not TextBox text)
+			return false;
+		string loaded;
+		if (focused == "name")
+			loaded = _loadedName;
+		else if (focused is not null && focused.StartsWith("parameter:", StringComparison.Ordinal)
+			&& _loadedTexts.TryGetValue(focused[10..], out string? value))
+			loaded = value;
+		else
+			return false;
+		string? previous = text.Text;
+		if (previous == loaded) return false;
+		text.Text = loaded;
+		text.Focus();
+		HistoryTextBoxCaret.MoveToEndIfChanged(text, previous);
+		_message.Text = "Unapplied Filter field restored.";
+		return true;
+	}
+
 	public void ReplayHistory(bool redo)
 	{
 		if (_ended) return;
@@ -141,8 +166,9 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 			if (HasUnsavedDraft())
 			{
 				if (redo) return;
-				// Explicit Apply is the authored boundary. Ctrl+Z first
-				// discards the uncommitted draft without consuming history.
+				if (TryUndoFocusedTextDraft(focused)) return;
+				// With no changed focused textbox, discard the remaining
+				// unapplied stage draft without consuming authored history.
 				RefreshStageList(previousStage);
 				_message.Text = "Unapplied Filter stage draft restored.";
 			}
