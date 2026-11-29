@@ -250,6 +250,134 @@ public sealed class SongObjectDuplicateTreePlacementTests
             Is.EqualTo(new[] { script.Id, cloned.Id }));
     }
 
+    [TestCase(".hm", false)]
+    [TestCase(".hm.json", false)]
+    [TestCase(".hm", true)]
+    [TestCase(".hm.json", true)]
+    public void ArrangementDeepDuplicatePreservesSharedSourcesAndPlacementAcrossSave(
+        string suffix, bool scriptedRoot)
+    {
+        using TempDir temp = new();
+        SongDocument song = new();
+        SampleDefinition sound = SampleDefinition.CreateImported(
+            song.AllocateObjectId(), "Sound", "sound.wav", Wave());
+        FilterDefinition filter = new(song.AllocateObjectId(), "Filter");
+        DataPatternDefinition data = new(song.AllocateObjectId(), "Data");
+        ScriptPatternDefinition script = new(song.AllocateObjectId(), "Script")
+        {
+            Source = $"Note(0, 0, _O({sound.Id.Value}));"
+                + $" Note(1, 0, _O({data.Id.Value}));",
+        };
+        PatternCell originalCell = data.Grid.GetOrCreateCell(0, 0);
+        originalCell.SourceId = sound.Id;
+        originalCell.Note = new StartPatternNote(
+            sourceId: sound.Id, eventFilterDefinitionId: filter.Id);
+        originalCell.Volume = 0.5;
+        originalCell.Effects.Add(new TrackerVolumeSlidePatternEffect(0x12));
+        SequenceDefinition root;
+        if (scriptedRoot)
+        {
+            root = new ScriptSequenceDefinition(song.AllocateObjectId(), "Arrangement")
+            {
+                Source = $"if (sequenceIndex == 0) return Play(_O({data.Id.Value}));"
+                    + $" if (sequenceIndex == 1) return Play(_O({script.Id.Value}));"
+                    + $" if (sequenceIndex == 2) return Play(_O({data.Id.Value}), 2);"
+                    + " return default;",
+            };
+        }
+        else
+        {
+            DataSequenceDefinition sequence = new(song.AllocateObjectId(), "Arrangement");
+            sequence.Entries.AddRange([new(data.Id), new(script.Id), new(data.Id, 2)]);
+            root = sequence;
+        }
+        foreach (SongObject obj in new SongObject[] { sound, filter, data, script, root })
+            song.Add(obj);
+
+        SongTreeFolder sequences = song.GetSectionRoot(SongTreeSection.Sequences);
+        SongTreeObject original = sequences.Children.OfType<SongTreeObject>().Single();
+        SongTreeFolder selectedFolder = SongTreeEditor.CreateFolder(song, sequences, "Selected");
+        SongTreeObject selected = new(root.Name, root.Id);
+        selectedFolder.Children.Add(selected);
+        song.MarkChanged(affectsAudio: false);
+        SongTreeFolder patterns = song.GetSectionRoot(SongTreeSection.Patterns);
+        SongTreeFolder patternFolder = SongTreeEditor.CreateFolder(song, patterns, "Parts");
+        foreach (SongTreeObject node in patterns.Children.OfType<SongTreeObject>().ToArray())
+            SongTreeEditor.MoveInto(song, node, patternFolder);
+
+        SongObjectDeepDuplicateDraft draft = SongObjectDeepDuplication.Prepare(song, root.Id);
+        Assert.That(draft.IdMap.Keys, Is.EquivalentTo(new[] { root.Id, data.Id, script.Id }));
+        SongObjectDeepDuplication.Commit(draft, selected);
+        ObjectId copiedRoot = draft.IdMap[root.Id];
+        ObjectId copiedData = draft.IdMap[data.Id];
+        ObjectId copiedScript = draft.IdMap[script.Id];
+        Assert.That(SongObjectDuplicateTreePlacement.FindCommittedRoot(song, copiedRoot, selected)
+            .ObjectId, Is.EqualTo(copiedRoot));
+        Assert.That(sequences.Children.OfType<SongTreeObject>().Single(), Is.SameAs(original));
+        ((DataPatternDefinition)song.Objects[copiedData]).Grid[0, 0]!.Volume = 0.25;
+        ((ScriptPatternDefinition)song.Objects[copiedScript]).Source += "\n// independent edit";
+        song.MarkChanged(affectsAudio: true);
+
+        string path = Path.Combine(temp.Path, "arrangement" + suffix);
+        SongDocumentStorage.Save(path, song);
+        SongDocument reopened = SongDocumentStorage.Load(path);
+        Assert.That(reopened.Objects.Count, Is.EqualTo(8));
+        Assert.That(reopened.Objects.Keys, Is.EquivalentTo(song.Objects.Keys));
+        Assert.That(reopened.Objects.Values.OfType<SampleDefinition>().Single().Id,
+            Is.EqualTo(sound.Id));
+        Assert.That(reopened.Objects.Values.OfType<FilterDefinition>().Single().Id,
+            Is.EqualTo(filter.Id));
+        PatternCell oldCell = ((DataPatternDefinition)reopened.Objects[data.Id]).Grid[0, 0]!;
+        PatternCell newCell = ((DataPatternDefinition)reopened.Objects[copiedData]).Grid[0, 0]!;
+        Assert.That(oldCell.Volume, Is.EqualTo(0.5));
+        Assert.That(newCell.Volume, Is.EqualTo(0.25));
+        foreach (PatternCell cell in new[] { oldCell, newCell })
+        {
+            Assert.That(cell.SourceId, Is.EqualTo(sound.Id));
+            Assert.That(((StartPatternNote)cell.Note!).SourceId, Is.EqualTo(sound.Id));
+            Assert.That(((StartPatternNote)cell.Note!).EventFilterDefinitionId, Is.EqualTo(filter.Id));
+            Assert.That(cell.Effects, Is.EqualTo(originalCell.Effects));
+        }
+        Assert.That(((ScriptPatternDefinition)reopened.Objects[script.Id]).Source,
+            Is.EqualTo(script.Source));
+        Assert.That(((ScriptPatternDefinition)reopened.Objects[copiedScript]).Source,
+            Is.EqualTo($"Note(0, 0, _O({sound.Id.Value}));"
+                + $" Note(1, 0, _O({copiedData.Value}));\n// independent edit"));
+        if (scriptedRoot)
+        {
+            Assert.That(((ScriptSequenceDefinition)reopened.Objects[root.Id]).Source,
+                Is.EqualTo(((ScriptSequenceDefinition)root).Source));
+            Assert.That(((ScriptSequenceDefinition)reopened.Objects[copiedRoot]).Source,
+                Is.EqualTo($"if (sequenceIndex == 0) return Play(_O({copiedData.Value}));"
+                    + $" if (sequenceIndex == 1) return Play(_O({copiedScript.Value}));"
+                    + $" if (sequenceIndex == 2) return Play(_O({copiedData.Value}), 2);"
+                    + " return default;"));
+        }
+        else
+        {
+            Assert.That(((DataSequenceDefinition)reopened.Objects[root.Id]).Entries,
+                Is.EqualTo(((DataSequenceDefinition)root).Entries));
+            Assert.That(((DataSequenceDefinition)reopened.Objects[copiedRoot]).Entries,
+                Is.EqualTo(new SequenceEntry[]
+                {
+                    new(copiedData), new(copiedScript), new(copiedData, 2),
+                }));
+        }
+
+        SongTreeFolder reopenedSequences = reopened.GetSectionRoot(SongTreeSection.Sequences);
+        Assert.That(reopenedSequences.Children.OfType<SongTreeObject>().Single().ObjectId,
+            Is.EqualTo(root.Id));
+        Assert.That(reopenedSequences.Children.OfType<SongTreeFolder>()
+            .Single(folder => folder.Name == "Selected").Children.OfType<SongTreeObject>()
+            .Select(node => node.ObjectId), Is.EqualTo(new[] { root.Id, copiedRoot }));
+        SongTreeFolder reopenedParts = reopened.GetSectionRoot(SongTreeSection.Patterns)
+            .Children.OfType<SongTreeFolder>().Single(folder => folder.Name == "Parts");
+        Assert.That(reopenedParts.Children.OfType<SongTreeObject>().Select(node => node.ObjectId),
+            Is.EqualTo(new[] { data.Id, copiedData, script.Id, copiedScript }));
+        Assert.That(reopened.GetSectionRoot(SongTreeSection.Samples)
+            .Children.OfType<SongTreeObject>().Single().ObjectId, Is.EqualTo(sound.Id));
+    }
+
     [Test]
     public void ComputedScriptLookupRefusesDeepWithoutMutatingSongButShallowCopiesText()
     {

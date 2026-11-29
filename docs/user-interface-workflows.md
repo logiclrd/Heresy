@@ -76,6 +76,29 @@ load directly. Saving writes six sections, and migration itself does not
 increment audio or document revisions. See
 [document panes](document-panes.md).
 
+## Same-song object duplication
+
+Every live object offers **Duplicate** in its tree context menu. This creates
+an independent definition and owned authoring data, retaining all original
+external object references. Both Data and Script Sequences additionally offer
+**Duplicate (deep)**; neither Data nor Script Patterns offers deep duplication.
+A Sequence deep clone duplicates the reachable arrangement only: Data Sequence
+entries reference the copied Patterns with their original order and start rows;
+Script Sequence literal intrinsic references to reachable Sequences and Patterns
+are remapped semantically. Shared or repeated targets produce exactly one copy.
+Both Pattern types terminate discovery, but references within a copied Pattern
+to objects already in the clone set are still remapped. Sound sources, Filters
+and Envelopes outside the arrangement retain their original identities.
+
+The established deep actions for Instruments, Script Instruments, Synths and
+Script Envelopes retain their original traversal. The selected root determines
+the traversal policy for the entire operation. The root copy is placed beside
+the exact selected occurrence and selected; dependency copies follow their
+deterministic first placement (or section root if unplaced). Missing or invalid
+arrangement entries and ambiguous/computed/unresolvable intrinsic references
+refuse the deep operation atomically. No song format version change is needed.
+See [Duplicate Object specification](duplicate-object-plan.md).
+
 ## Object-tree keyboard interaction
 
 In any of the six document trees, unmodified **F2** opens the same
