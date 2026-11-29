@@ -647,8 +647,10 @@ public sealed class InstrumentToneGridBatchEditorTests
 			}
 			void Undo()
 			{
-				dialog!.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-				dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				InstrumentFilterDialog active = dialog
+					?? throw new InvalidOperationException("Expected an open nested Filter dialog.");
+				active.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				active.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
 			}
 			void ParentUnchanged(uint revision)
 			{
