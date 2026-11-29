@@ -422,6 +422,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event, long TraceId) : LiveAction;
+		private readonly long _sessionTraceId = creationTraceId;
 		private long _firstRenderTraceId = creationTraceId;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
@@ -475,7 +476,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				{
 					case NoteAction note:
 						if (note.TraceId != 0)
-							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, creationTraceId);
+							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, _sessionTraceId);
 						plan.Source.ApplyLiveEvent(
 							note.Event.Target, note.Event.Commands);
 						break;
