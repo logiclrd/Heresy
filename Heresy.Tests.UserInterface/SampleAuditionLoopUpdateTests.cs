@@ -122,12 +122,12 @@ public sealed class SampleAuditionLoopUpdateTests
         SampleLoop initial = sample.Loop;
         SampleLoop changed = new(SampleLoopMode.Forward, 12, 40);
         Invoke(dialog, "CommitWaveformLoop", changed);
-        Button undo = Field<Button>(dialog, "_undo");
-        Button redo = Field<Button>(dialog, "_redo");
+        MenuItem undo = Field<MenuItem>(dialog, "_undo");
+        MenuItem redo = Field<MenuItem>(dialog, "_redo");
         undo.IsEnabled.Should().BeTrue();
         redo.IsEnabled.Should().BeFalse();
         events.Clear();
-        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         sample.Loop.Should().Be(initial);
         events.Should().ContainSingle();
         events[0].Commands.Should().Equal(new NoteCutCommand(),
@@ -135,7 +135,7 @@ public sealed class SampleAuditionLoopUpdateTests
         undo.IsEnabled.Should().BeFalse();
         redo.IsEnabled.Should().BeTrue();
         events.Clear();
-        redo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         sample.Loop.Should().Be(changed);
         events.Should().ContainSingle();
         events.Clear();
@@ -162,7 +162,7 @@ public sealed class SampleAuditionLoopUpdateTests
         TextBox start = Field<TextBox>(dialog, "_loopStart");
         TextBox end = Field<TextBox>(dialog, "_loopEnd");
         ComboBox mode = Field<ComboBox>(dialog, "_loopMode");
-        Button undo = Field<Button>(dialog, "_undo");
+        MenuItem undo = Field<MenuItem>(dialog, "_undo");
         var originalAudio = SampleHistoryPayload.Capture(sample);
         name.Text = "Renamed";
         mode.SelectedItem = SampleLoopMode.Forward;
@@ -179,7 +179,7 @@ public sealed class SampleAuditionLoopUpdateTests
         canonical.Name.Should().Be("Renamed");
         alias.Name.Should().Be("Renamed");
         sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 40));
-        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         sample.Name.Should().Be("Original");
         canonical.Name.Should().Be("Original");
         alias.Name.Should().Be("Alias");
@@ -234,30 +234,68 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void RealModalWindowKeyboardAndButtonsShareLocalHistory()
+    public void RealModalWindowKeyboardAndMenuShareLocalHistory()
     {
         var (dialog, sample, _, _) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
+            Menu menu = ((DockPanel)dialog.Content!).Children.OfType<Menu>().Single();
+            MenuItem[] top = menu.Items.OfType<MenuItem>().ToArray();
+            top.Select(item => item.Header).Should().Equal("_File", "_Edit");
+            top[0].Items.OfType<MenuItem>().Should().ContainSingle()
+                .Which.Should().BeSameAs(Field<MenuItem>(dialog, "_closeMenuItem"));
+            top[1].Items.OfType<MenuItem>().Should().Equal(
+                Field<MenuItem>(dialog, "_undo"), Field<MenuItem>(dialog, "_redo"));
+            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeFalse();
+            Field<MenuItem>(dialog, "_redo").IsEnabled.Should().BeFalse();
             Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
             TextBox name = Field<TextBox>(dialog, "_name");
             name.Focus().Should().BeTrue();
             dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             sample.Loop.Mode.Should().Be(SampleLoopMode.None);
-            Field<Button>(dialog, "_redo").IsEnabled.Should().BeTrue();
+            Field<MenuItem>(dialog, "_redo").IsEnabled.Should().BeTrue();
             dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
-            Field<Button>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
             name.Text = "Draft";
             Invoke(dialog, "ReplayHistory", false);
             name.Text.Should().Be("Draft");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
         }
         finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void FileCloseUsesNormalWindowCloseAndDisposesOnlyLocalHistory()
+    {
+        var (dialog, sample, playback, events) = Setup();
+        dialog.Show();
+        try
+        {
+            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            var committed = sample.Loop;
+            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            int closing = 0, closed = 0;
+            dialog.Closing += (_, _) => closing++;
+            dialog.Closed += (_, _) => closed++;
+            var close = Field<MenuItem>(dialog, "_closeMenuItem");
+            close.Header.Should().Be("_Close");
+            close.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            closing.Should().Be(1);
+            closed.Should().Be(1);
+            dialog.IsVisible.Should().BeFalse();
+            sample.Loop.Should().Be(committed, "Close is not an undo or cancel of committed edits");
+            playback.HasVoices.Should().BeFalse();
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(committed, "the closed dialog's local history cannot replay");
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,

@@ -60,8 +60,9 @@ public sealed class SampleEditorDialog : Window
 	private readonly PianoTestControl _pianoTest;
 	private readonly SongDocument _sessionDocument;
 	private readonly EditorHistorySession<SampleHistoryState> _history;
-	private readonly Button _undo = new() { Content = "Undo", IsEnabled = false };
-	private readonly Button _redo = new() { Content = "Redo", IsEnabled = false };
+	private readonly MenuItem _undo = new() { Header = "_Undo", IsEnabled = false };
+	private readonly MenuItem _redo = new() { Header = "_Redo", IsEnabled = false };
+	private readonly MenuItem _closeMenuItem = new() { Header = "_Close" };
 	private bool _refreshingHistory;
 	private bool _closed;
 	private enum EditTarget { Name, Loop, Audio }
@@ -173,6 +174,7 @@ public sealed class SampleEditorDialog : Window
 			_history.Dispose();
 			_ = _previewPlayback.StopOwnVoicesAsync();
 		};
+		_closeMenuItem.Click += (_, _) => Close();
 		_undo.Click += (_, _) => ReplayHistory(false);
 		_redo.Click += (_, _) => ReplayHistory(true);
 		ToolTip.SetTip(_undo, "Ctrl+Z");
@@ -241,10 +243,10 @@ public sealed class SampleEditorDialog : Window
 				return revision != _sessionDocument.DocumentRevision;
 			});
 		}
-		finally { RefreshHistoryButtons(); }
+		finally { RefreshHistoryActions(); }
 	}
 
-	private void RefreshHistoryButtons()
+	private void RefreshHistoryActions()
 	{
 		_undo.IsEnabled = !_closed && _history.CanUndo;
 		_redo.IsEnabled = !_closed && _history.CanRedo;
@@ -291,7 +293,7 @@ public sealed class SampleEditorDialog : Window
 			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
-		finally { _refreshingHistory = false; RefreshHistoryButtons(); }
+		finally { _refreshingHistory = false; RefreshHistoryActions(); }
 	}
 
 	private Control BuildContent()
@@ -311,14 +313,7 @@ public sealed class SampleEditorDialog : Window
 				FontWeight = FontWeight.SemiBold,
 				Margin = new Thickness(0, 0, 0, 4),
 			};
-		StackPanel historyButtons = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-		historyButtons.Children.Add(_undo);
-		historyButtons.Children.Add(_redo);
-		DockPanel waveformHeader = new();
-		DockPanel.SetDock(historyButtons, Dock.Right);
-		waveformHeader.Children.Add(historyButtons);
-		waveformHeader.Children.Add(waveformHeading);
-		AddFullWidth(form, ref row, waveformHeader);
+		AddFullWidth(form, ref row, waveformHeading);
 		AddFullWidth(
 			form,
 			ref row,
@@ -409,7 +404,7 @@ public sealed class SampleEditorDialog : Window
 		buttons.Children.Add(apply);
 		buttons.Children.Add(close);
 
-		return DialogActionLayout.Create(
+		Control body = DialogActionLayout.Create(
 			new ScrollViewer
 			{
 				Content = form,
@@ -417,6 +412,26 @@ public sealed class SampleEditorDialog : Window
 			},
 			buttons,
 			new Thickness(18));
+		DockPanel layout = new();
+		Menu menu = BuildMenu();
+		DockPanel.SetDock(menu, Dock.Top);
+		layout.Children.Add(menu);
+		layout.Children.Add(body);
+		return layout;
+	}
+
+	private Menu BuildMenu()
+	{
+		// As in MainWindow, the dialog's tunnel handler owns the shortcuts.
+		// Do not register a second InputGesture for the same operation.
+		return new Menu
+		{
+			ItemsSource = new object[]
+			{
+				new MenuItem { Header = "_File", ItemsSource = new object[] { _closeMenuItem } },
+				new MenuItem { Header = "_Edit", ItemsSource = new object[] { _undo, _redo } },
+			},
+		};
 	}
 
 	private Control BuildAuditionArea() => _pianoTest;
