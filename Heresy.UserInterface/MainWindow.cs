@@ -880,7 +880,8 @@ public sealed class MainWindow : Window
 		CommitPendingPatternVolume();
 		if (!TrySaveCurrentScriptSource())
 			return false;
-		if (!TryCommitPendingEnvelopeFields())
+		if (!TryCommitPendingEnvelopeFields()
+			|| (_mainContent.Content is FilterEditorControl filter && !filter.CanLeaveWithCommittedStage()))
 			return false;
 		if (_workspace.FilePath is null)
 			return await SaveDocumentAsAsync();
@@ -903,7 +904,8 @@ public sealed class MainWindow : Window
 		CommitPendingPatternVolume();
 		if (!TrySaveCurrentScriptSource())
 			return false;
-		if (!TryCommitPendingEnvelopeFields())
+		if (!TryCommitPendingEnvelopeFields()
+			|| (_mainContent.Content is FilterEditorControl filter && !filter.CanLeaveWithCommittedStage()))
 			return false;
 		if (!StorageProvider.CanSave)
 		{
@@ -1221,6 +1223,8 @@ public sealed class MainWindow : Window
 
 	private bool TryLeaveSynthEditor()
 	{
+		if (_mainContent.Content is FilterEditorControl filter)
+			return filter.CanLeaveWithCommittedStage();
 		if (_mainContent.Content is not FmSynthEditorControl synth
 			|| synth.TryCommitPendingFilterChanges())
 			return true;
@@ -1326,6 +1330,8 @@ public sealed class MainWindow : Window
 				departingSequence.EndHistorySession();
 			if (_mainContent.Content is EnvelopeEditorControl departingEnvelope)
 				departingEnvelope.EndHistorySession();
+			if (_mainContent.Content is FilterEditorControl departingFilter)
+				departingFilter.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;

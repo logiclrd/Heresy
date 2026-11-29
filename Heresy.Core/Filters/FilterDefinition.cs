@@ -73,6 +73,24 @@ public sealed class FilterDefinition : SongObject
 		_nextStageId = nextStageId;
 	}
 
+	/// <summary>Restore the exact historical stage topology, defaults and
+	/// identity metadata in place. Unlike ReplaceStages, replay is not a
+	/// new kind change or stage allocation. Existing configured uses retain
+	/// their shared definition and dormant generation-keyed overrides.
+	/// Validate the complete detached candidate before publishing anything.
+	/// The history owner must guard against intervening external edits.</summary>
+	public void RestoreHistoricalStages(
+		IEnumerable<FilterStageDefinition> stages, int nextStageId,
+		IReadOnlyDictionary<int, long> generations)
+	{
+		ArgumentNullException.ThrowIfNull(stages);
+		FilterDefinition candidate = new(Id, Name, stages);
+		candidate.RestoreStageIdentity(nextStageId, generations);
+		_stages = candidate._stages;
+		_stageGenerations = candidate._stageGenerations;
+		_nextStageId = candidate._nextStageId;
+	}
+
 	public FilterStageDefinition GetStage(int stageId)
 		=> _stages.FirstOrDefault(stage => stage.StageId == stageId)
 			?? throw new KeyNotFoundException($"Unknown filter stage ID {stageId}.");

@@ -6,6 +6,8 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -22,7 +24,7 @@ namespace Heresy.UserInterface.Views;
 /// draft-first; applying name, type and parameters is atomic, and changes
 /// originating in another editor never overwrite a dirty draft.
 /// </summary>
-public sealed class FilterEditorControl : UserControl
+public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly FilterDefinition _filter;
@@ -45,6 +47,162 @@ public sealed class FilterEditorControl : UserControl
 	private bool _loading;
 	private bool _checkingDocumentChange;
 	private FocusScopedDefaultButton? _applyScope;
+	private readonly SongDocument _document;
+	private EditorHistorySession<HistoryEntry>? _history;
+	private bool _ended, _ownMutation;
+	private uint _ownedRevision;
+	private int? _historyStage;
+	private string? _historyField;
+	private sealed record HistoryEntry(FilterDefinitionHistoryState State, int? Stage, string? Field);
+	private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
+	{
+		public bool Equals(HistoryEntry? a, HistoryEntry? b)
+			=> ReferenceEquals(a, b) || (a is not null && b is not null && a.State.SameContent(b.State));
+		public int GetHashCode(HistoryEntry entry) => 0;
+	}
+	public bool CanUndo => !_ended && (HasUnsavedDraft() || _history?.CanUndo == true);
+	public bool CanRedo => !_ended && !HasUnsavedDraft() && _history?.CanRedo == true;
+	public event EventHandler? HistoryStateChanged;
+	private void NotifyHistory() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+
+	private void VerifyTarget()
+	{
+		if (_ended || !ReferenceEquals(_workspace.Document, _document))
+			throw new InvalidOperationException("The Filter history session is no longer current.");
+		FilterDocumentEditor.ValidateAttached(_workspace, _filter);
+	}
+
+	private HistoryEntry Capture()
+	{
+		VerifyTarget();
+		return new(FilterDefinitionHistoryState.Capture(_filter), _historyStage, _historyField);
+	}
+
+	private void Restore(HistoryEntry entry)
+	{
+		VerifyTarget();
+		entry.State.Restore(_workspace, _filter);
+		_ownedRevision = _document.DocumentRevision;
+		_historyStage = entry.Stage;
+		_historyField = entry.Field;
+	}
+
+	private string? FocusedField()
+		=> _name.IsKeyboardFocusWithin ? "name"
+			: _kind.IsKeyboardFocusWithin ? "kind"
+			: _editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key is string key
+				? "parameter:" + key : null;
+
+	private Control? ResolveField(string? field)
+		=> field == "name" ? _name : field == "kind" ? _kind
+			: field is not null && field.StartsWith("parameter:", StringComparison.Ordinal)
+				&& _editors.TryGetValue(field[10..], out Control? editor) ? editor : null;
+
+	private bool EditHistory(Func<bool> mutation, Func<int?> selectedAfter)
+	{
+		VerifyTarget();
+		_historyStage = _baseline?.StageId;
+		_historyField = FocusedField();
+		_history ??= new(Capture, Restore, DispatcherEditorHistoryScheduler.Schedule,
+			error => _message.Text = error.Message, new HistoryComparer(),
+			new EditorHistoryRevisionGuard<(SongDocument, uint)>(
+				() => (_workspace.Document, _workspace.Document.DocumentRevision)));
+		_ownMutation = true;
+		try
+		{
+			return _history.Edit(EditorEditBoundary.Discrete, () =>
+			{
+				bool changed = mutation();
+				if (changed)
+				{
+					_historyStage = selectedAfter();
+					_ownedRevision = _document.DocumentRevision;
+				}
+				return changed;
+			});
+		}
+		finally { _ownMutation = false; NotifyHistory(); }
+	}
+
+	public void ReplayHistory(bool redo)
+	{
+		if (_ended) return;
+		int? previousStage = _baseline?.StageId;
+		string? focused = FocusedField();
+		Dictionary<string, string?> previous = new(StringComparer.OrdinalIgnoreCase)
+		{
+			["name"] = _name.Text,
+		};
+		foreach (var pair in _editors)
+			if (pair.Value is TextBox box) previous["parameter:" + pair.Key] = box.Text;
+		try
+		{
+			VerifyTarget();
+			if (HasUnsavedDraft())
+			{
+				if (redo) return;
+				// Explicit Apply is the authored boundary. Ctrl+Z first
+				// discards the uncommitted draft without consuming history.
+				RefreshStageList(previousStage);
+				_message.Text = "Unapplied Filter stage draft restored.";
+			}
+			else
+			{
+				if (_history is null) return;
+				_historyStage = previousStage;
+				_historyField = focused;
+				_ownMutation = true;
+				if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+				RefreshStageList(_historyStage);
+				_message.Text = redo ? "Redid Filter edit" : "Undid Filter edit";
+				_changed(_message.Text);
+			}
+			string? target = previousStage == _baseline?.StageId && ResolveField(focused) is not null
+				? focused : _historyField;
+			Control? control = ResolveField(target);
+			if (control is null) _stages.Focus();
+			else
+			{
+				control.Focus();
+				if (control is TextBox text)
+				{
+					string? old = null;
+					if (previousStage == _baseline?.StageId && target is not null)
+						previous.TryGetValue(target, out old);
+					HistoryTextBoxCaret.MoveToEndIfChanged(text, old);
+				}
+			}
+		}
+		catch (Exception error) { _message.Text = error.Message; }
+		finally { _ownMutation = false; NotifyHistory(); }
+	}
+
+	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Handled) return;
+		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		if (!undo && !redo) return;
+		e.Handled = true;
+		ReplayHistory(redo);
+	}
+
+	internal void EndHistorySession()
+	{
+		_ended = true;
+		_history?.Dispose();
+		_history = null;
+	}
+
+	// Preserve explicit stage Apply; do not implicitly publish a partial
+	// kind/parameter draft when saving or navigating away.
+	internal bool CanLeaveWithCommittedStage()
+	{
+		if (!HasUnsavedDraft()) return true;
+		_message.Text = "Apply or reload the unsaved Filter stage draft first.";
+		return false;
+	}
 
 	public FilterEditorControl(
 		DocumentWorkspace workspace, FilterDefinition filter,
@@ -55,6 +213,10 @@ public sealed class FilterEditorControl : UserControl
 		_close = close ?? throw new ArgumentNullException(nameof(close));
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		FilterDocumentEditor.ValidateAttached(workspace, filter);
+		_document = workspace.Document;
+		_ownedRevision = _document.DocumentRevision;
+		_name.TextChanged += (_, _) => NotifyHistory();
+		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 
 		_title = new TextBlock
 		{
@@ -77,7 +239,10 @@ public sealed class FilterEditorControl : UserControl
 	private Control BuildView()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, _close);
+		EditorBackNavigation.Bind(this, back, () =>
+		{
+			if (CanLeaveWithCommittedStage()) _close();
+		});
 		DockPanel header = new() { Margin = new Thickness(12, 8) };
 		DockPanel.SetDock(back, Dock.Left);
 		header.Children.Add(back);
@@ -281,7 +446,7 @@ public sealed class FilterEditorControl : UserControl
 				stage?.DefaultParameters);
 			_message.Text = "";
 		}
-		finally { _loading = false; }
+		finally { _loading = false; NotifyHistory(); }
 	}
 
 	private void OnKindChanged()
@@ -289,6 +454,7 @@ public sealed class FilterEditorControl : UserControl
 		if (_loading || SelectedKind is not FilterKind kind)
 			return;
 		BuildParameterFields(kind, null);
+		NotifyHistory();
 	}
 
 	private void BuildParameterFields(
@@ -341,6 +507,8 @@ public sealed class FilterEditorControl : UserControl
 				control = numeric;
 				_loadedTexts[descriptor.Name] = numeric.Text ?? "";
 			}
+			if (control is TextBox input) input.TextChanged += (_, _) => NotifyHistory();
+			else if (control is ComboBox choice) choice.SelectionChanged += (_, _) => NotifyHistory();
 			_editors.Add(descriptor.Name, control);
 			StackPanel field = new()
 			{
@@ -380,6 +548,14 @@ public sealed class FilterEditorControl : UserControl
 		try
 		{
 			FilterDocumentEditor.ValidateAttached(_workspace, _filter);
+			// Explicit Reload can establish a new local baseline after a
+			// conflict. Never silently rebase an old cursor across changes.
+			if (_history is not null && (!IsBaselineCurrent() || _ownedRevision != _document.DocumentRevision))
+			{
+				_history.Dispose();
+				_history = null;
+				_ownedRevision = _document.DocumentRevision;
+			}
 			RefreshStageList(_baseline?.StageId);
 			_message.Text = "Shared Filter stage reloaded.";
 		}
@@ -424,9 +600,9 @@ public sealed class FilterEditorControl : UserControl
 				defaults.Add(new(descriptor.Name, descriptor.Normalize(value)));
 			}
 
-			bool changed = FilterDocumentEditor.ApplyStage(
+			bool changed = EditHistory(() => FilterDocumentEditor.ApplyStage(
 				_workspace, _filter, stageId, _baseline,
-				_name.Text ?? "", kind, defaults);
+				_name.Text ?? "", kind, defaults), () => stageId);
 			string? focusedParameter = _editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
 			RefreshStageList(stageId);
 			if (focusedParameter is not null && _editors.TryGetValue(focusedParameter, out Control? next))
@@ -445,9 +621,13 @@ public sealed class FilterEditorControl : UserControl
 			if (HasUnsavedDraft())
 				throw new InvalidOperationException(
 					"Apply or reload the current draft before adding a stage.");
-			FilterStageDefinition stage = FilterDocumentEditor.AddStage(
-				_workspace, _filter);
-			RefreshStageList(stage.StageId);
+			int stageId = _filter.NextStageIdForPersistence;
+			EditHistory(() =>
+			{
+				FilterDocumentEditor.AddStage(_workspace, _filter);
+				return true;
+			}, () => stageId);
+			RefreshStageList(stageId);
 			_changed($"Added stage to Filter {_filter.Name}");
 		}
 		catch (Exception error) { _message.Text = error.Message; }
@@ -464,10 +644,10 @@ public sealed class FilterEditorControl : UserControl
 					"Apply or reload the current draft before removing a stage.");
 			int oldIndex = _filter.Stages.ToList()
 				.FindIndex(stage => stage.StageId == _baseline.StageId);
-			FilterDocumentEditor.RemoveStage(_workspace, _filter,
-				_baseline.StageId, _baseline);
-			int nextId = _filter.Stages[Math.Min(oldIndex,
-				_filter.Stages.Count - 1)].StageId;
+			int nextId = 0;
+			EditHistory(() => FilterDocumentEditor.RemoveStage(_workspace, _filter,
+				_baseline.StageId, _baseline), () => nextId = _filter.Stages[Math.Min(oldIndex,
+				_filter.Stages.Count - 1)].StageId);
 			RefreshStageList(nextId);
 			_changed($"Removed stage from Filter {_filter.Name}");
 		}
@@ -488,8 +668,8 @@ public sealed class FilterEditorControl : UserControl
 			int target = index + direction;
 			if (target < 0 || target >= _filter.Stages.Count)
 				return;
-			if (FilterDocumentEditor.MoveStage(_workspace, _filter,
-				_baseline.StageId, target, _baseline))
+			if (EditHistory(() => FilterDocumentEditor.MoveStage(_workspace, _filter,
+				_baseline.StageId, target, _baseline), () => _baseline.StageId))
 			{
 				int id = _baseline.StageId;
 				RefreshStageList(id);
@@ -501,13 +681,13 @@ public sealed class FilterEditorControl : UserControl
 
 	private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
 	{
-		_workspace.Document.Changed += OnDocumentChanged;
+		_document.Changed += OnDocumentChanged;
 		if (_baseline is not null && !IsBaselineCurrent())
 			HandleExternalEdit();
 	}
 
 	private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
-		=> _workspace.Document.Changed -= OnDocumentChanged;
+		=> _document.Changed -= OnDocumentChanged;
 
 	private bool IsBaselineCurrent()
 		=> _baseline is null
@@ -518,7 +698,7 @@ public sealed class FilterEditorControl : UserControl
 
 	private void OnDocumentChanged(object? sender, SongDocumentChangedEventArgs e)
 	{
-		if (_checkingDocumentChange)
+		if (_checkingDocumentChange || _ownMutation || _ended)
 			return;
 		if (!IsBaselineCurrent())
 			HandleExternalEdit();
