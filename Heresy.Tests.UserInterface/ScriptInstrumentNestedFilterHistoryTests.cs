@@ -13,6 +13,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 using Heresy.Core.Filters;
+using Heresy.UserInterface;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Views;
@@ -155,21 +156,23 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
     }
 
     [AvaloniaTest]
-    public async Task UnassignedFilterStaysDraftAndStaleRowCannotPublish()
+    public async Task NewlySelectedFilterAcceptanceIsOneParentCheckpointAndStaleRowCannotPublish()
     {
-        DocumentWorkspace work = new();
+        MainWindow owner = new() { Width = 1500, Height = 1400 };
+        var work = Field<DocumentWorkspace>(owner, "_workspace");
         var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
         var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script");
         var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
         ScriptInstrumentDocumentEditor.AddTone(work, instrument, source.Id);
         ScriptInstrumentDocumentEditor.AddTone(work, instrument, source.Id, 2, filterConfiguration: new FilterInstance(filter));
         var editor = new ScriptInstrumentEditorControl(work, instrument, () => { }, _ => { });
-        Window owner = new() { Content = editor, Width = 1500, Height = 1400 };
         InstrumentFilterDialog? dialog = null;
         owner.Show();
         async Task Drain() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         try
         {
+            Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!
+                .Invoke(owner, new object?[] { editor, null }), Is.EqualTo(true));
             owner.UpdateLayout();
             await Drain();
             var rows = Field<ListBox>(editor, "_tones");
@@ -191,16 +194,24 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(active.IsVisible, Is.False);
             dialog = null;
             await Drain();
-            Assert.That(instrument.ToneSpecifications[0].FilterConfiguration, Is.Null);
+            Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
             Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
-            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
-            Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update selected")));
-            Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
+            Assert.That(rows.SelectedIndex, Is.Zero);
+            Assert.That(rows.SelectedItem!.ToString(), Does.Contain($"Filter:{filter.Id.Value}"));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
-            editor.ReplayHistory(false);
+            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.True);
+            Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update selected")));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1), "No extra Update is necessary.");
+            owner.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            owner.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             Assert.That(instrument.ToneSpecifications[0].FilterConfiguration, Is.Null);
-            editor.ReplayHistory(true);
+            Assert.That(rows.SelectedIndex, Is.Zero);
+            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.False);
+            Assert.That(Field<MenuItem>(owner, "_redoSongMenuItem").IsEnabled, Is.True);
+            owner.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            owner.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 3));
 
             active = await Open();
             Set(active, "3600");
@@ -220,6 +231,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         finally
         {
             if (dialog?.IsVisible == true) Cancel(dialog);
+            work.New();
             owner.Close();
         }
     }
@@ -275,7 +287,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Set(active, "3600");
             // Bypass the ordinary document mutation intentionally: the
             // dependency guard must also detect changed stage content.
-            filter.RenameStage(1, "Changed externally");
+            filter.RenameStage(1, "Changed_externally");
             uint externalRevision = work.Document.AudioRevision;
             active.Close();
             Assert.That(active.IsVisible, Is.True);

@@ -61,6 +61,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     private readonly Button _editFilter;
     private FilterInstance? _toneFilter;
     private bool _loadingFilter;
+    private bool _refreshingFilterRows;
     private readonly ListBox _tones;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
@@ -141,6 +142,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         _tones = new ListBox { MinWidth = 420, MinHeight = 145 };
         _tones.SelectionChanged += (_, _) =>
         {
+            if (_refreshingFilterRows) return;
             if (_historyReady && !_historyProjecting && !_historyMutating)
                 FlushInstrumentHistory();
             PopulateSelection();
@@ -548,10 +550,10 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                 ? _definition.ToneSpecifications[row] : null;
             if (index.HasValue && target is null)
                 throw new InvalidOperationException("The selected tone no longer exists.");
-            // Existing assigned use publishes on acceptance; a newly chosen
-            // Filter (or insertion form) is still staged until Add/Update.
-            bool publish = target?.FilterConfiguration is FilterInstance assigned
-                && ReferenceEquals(assigned.Definition, original.Definition);
+            // Accepting actual override changes edits the selected authored
+            // tone, including a newly chosen/replacement Filter definition.
+            // Only the insertion form has no authored target to edit.
+            bool publish = target is not null;
             var parent = CaptureInstrument().State;
             var form = CaptureToneForm(clone: true);
             string? fadeDraft = _nnaFadeMilliseconds.Text;
@@ -582,6 +584,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                     if (!publish)
                     {
                         _toneFilter = next.Clone();
+                        _message.Text = "Filter configuration staged. Add tone to commit it.";
                         return;
                     }
                     EditInstrumentAuthored(HistoryField.ToneFilter, () =>
@@ -593,7 +596,17 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                         // baseline changed in this authored operation.
                         if (_toneBaseline is { } baseline)
                             _toneBaseline = baseline with { Filter = _toneFilter.Clone() };
+                        // Refresh the authored row caption without reloading
+                        // other staged fields from the committed tone.
+                        _refreshingFilterRows = true;
+                        try
+                        {
+                            RefreshRows();
+                            _tones.SelectedIndex = index.Value;
+                        }
+                        finally { _refreshingFilterRows = false; }
                     });
+                    _message.Text = "Tone Filter updated.";
                     _changed($"Updated tone Filter in {_definition.Name}");
                 });
             _activeFilterDialog = dialog;
