@@ -1318,6 +1318,9 @@ public sealed class MainWindow : Window
 			&& !ReferenceEquals(_mainContent.Content, _documentView)
 			&& ReferenceEquals(_observedDocument, _workspace.Document))
 			_workspace.RecordSongCheckpoint(_selectedItem?.Node);
+		if (!ReferenceEquals(_mainContent.Content, editor)
+			&& _mainContent.Content is SequenceEditorControl departingSequence)
+			departingSequence.EndHistorySession();
 		_mainContent.Content = editor;
 		UpdateSongUndoActions();
 		return true;
