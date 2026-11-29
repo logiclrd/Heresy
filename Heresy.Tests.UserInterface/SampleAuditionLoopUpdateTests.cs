@@ -144,7 +144,7 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void MetadataApplyValidatesBeforeRenameAndRestoresExactPlacementNames()
+    public void FocusLossCommitsSeparateFieldsAndRestoresExactPlacementNames()
     {
         DocumentWorkspace work = new();
         var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(),
@@ -169,16 +169,22 @@ public sealed class SampleAuditionLoopUpdateTests
         start.Text = "10";
         end.Text = "1000";
         uint revision = work.Document.DocumentRevision;
-        Invoke(dialog, "ApplyMetadata");
+        Invoke(dialog, "CommitLoopFields");
         sample.Name.Should().Be("Original");
         work.Document.DocumentRevision.Should().Be(revision);
-        undo.IsEnabled.Should().BeFalse();
+        end.Text.Should().Be("0", "invalid input reverts to committed values");
+        Invoke(dialog, "CommitNameField");
+        mode.SelectedItem = SampleLoopMode.Forward;
+        start.Text = "10";
         end.Text = "40";
-        Invoke(dialog, "ApplyMetadata");
+        Invoke(dialog, "CommitLoopFields");
         sample.Name.Should().Be("Renamed");
         canonical.Name.Should().Be("Renamed");
         alias.Name.Should().Be("Renamed");
         sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 40));
+        undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        sample.Name.Should().Be("Renamed", "loop and name are separate edits");
+        sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
         undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         sample.Name.Should().Be("Original");
         canonical.Name.Should().Be("Original");
@@ -261,12 +267,63 @@ public sealed class SampleAuditionLoopUpdateTests
             dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
             Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
-            name.Text = "Draft";
-            Invoke(dialog, "ReplayHistory", false);
-            name.Text.Should().Be("Draft");
+            name.Focus().Should().BeTrue();
+            name.Text = "Renamed";
+            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            name.Text.Should().Be("Test Sample");
+            sample.Name.Should().Be("Test Sample");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
+            dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            sample.Name.Should().Be("Renamed");
         }
         finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void RealFocusLossCommitsAndFocusedLoopUndoWorksWithoutApply()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var name = Field<TextBox>(dialog, "_name");
+            var mode = Field<ComboBox>(dialog, "_loopMode");
+            var start = Field<TextBox>(dialog, "_loopStart");
+            var end = Field<TextBox>(dialog, "_loopEnd");
+            name.Focus().Should().BeTrue();
+            name.Text = "New name";
+            start.Focus().Should().BeTrue();
+            sample.Name.Should().Be("New name");
+            mode.Focus().Should().BeTrue();
+            mode.SelectedItem = SampleLoopMode.Forward;
+            start.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
+            start.Text = "10";
+            end.Focus().Should().BeTrue();
+            sample.Loop.StartFrame.Should().Be(10);
+            end.Text = "40";
+            dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 64));
+            dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 40));
+            end.Focus().Should().BeTrue();
+            end.Text = "1000";
+            name.Focus().Should().BeTrue();
+            end.Text.Should().Be("40");
+            sample.Loop.EndFrameExclusive.Should().Be(40);
+            // Closing commits the last still-focused valid field.
+            name.Text = "Final name";
+            Field<MenuItem>(dialog, "_closeMenuItem").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            sample.Name.Should().Be("Final name");
+            dialog.IsVisible.Should().BeFalse();
+        }
+        finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
     [AvaloniaTest]

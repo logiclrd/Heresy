@@ -180,8 +180,22 @@ public sealed class SampleEditorDialog : Window
 		ToolTip.SetTip(_undo, "Ctrl+Z");
 		ToolTip.SetTip(_redo, "Ctrl+Y or Ctrl+Shift+Z");
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
+		_name.LostFocus += (_, _) => CommitNameField();
+		_loopMode.LostFocus += (_, _) => CommitLoopFields();
 		_loopStart.LostFocus += (_, _) => CommitLoopFields();
 		_loopEnd.LostFocus += (_, _) => CommitLoopFields();
+		_name.TextChanged += (_, _) => RefreshHistoryActions();
+		_loopStart.TextChanged += (_, _) => RefreshHistoryActions();
+		_loopEnd.TextChanged += (_, _) => RefreshHistoryActions();
+		_loopMode.SelectionChanged += (_, _) => RefreshHistoryActions();
+		// The waveform may not take focus itself. Commit typed values
+		// before it begins a gesture and overwrites its field projection.
+		_waveform.AddHandler(InputElement.PointerPressedEvent, (_, _) => CommitPendingFields(),
+			RoutingStrategies.Tunnel);
+		Closing += (_, e) =>
+		{
+			if (!CommitPendingFields()) e.Cancel = true;
+		};
 
 		Content = BuildContent();
 		RefreshWaveform();
@@ -246,10 +260,19 @@ public sealed class SampleEditorDialog : Window
 		finally { RefreshHistoryActions(); }
 	}
 
+	private bool HasPendingFields()
+		=> (_name.Text ?? string.Empty).Trim() != _sample.Name
+			|| _loopMode.SelectedItem is not SampleLoopMode mode || mode != _sample.Loop.Mode
+			|| !long.TryParse(_loopStart.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long start)
+			|| start != _sample.Loop.StartFrame
+			|| !long.TryParse(_loopEnd.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long end)
+			|| end != _sample.Loop.EndFrameExclusive;
+
 	private void RefreshHistoryActions()
 	{
-		_undo.IsEnabled = !_closed && _history.CanUndo;
-		_redo.IsEnabled = !_closed && _history.CanRedo;
+		bool pending = !_closed && HasPendingFields();
+		_undo.IsEnabled = !_closed && (pending || _history.CanUndo);
+		_redo.IsEnabled = !_closed && !pending && _history.CanRedo;
 	}
 
 	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
@@ -268,17 +291,21 @@ public sealed class SampleEditorDialog : Window
 		if (_closed || _refreshingHistory) return;
 		try
 		{
-			// Retain unapplied edits rather than replacing them silently.
-			if ((_name.Text ?? string.Empty).Trim() != _sample.Name
-				|| ReadLoopFromFields() != _sample.Loop)
-			{
-				_message.Text = "Apply or revert pending Sample fields before Undo/Redo.";
-				return;
-			}
+			// Finalize a valid focused edit and replay in the same action.
+			// Invalid input is restored without moving the history cursor.
 			uint audioRevision = _sessionDocument.AudioRevision;
 			SampleHistoryPayload before = SampleHistoryPayload.Capture(_sample);
+			if (!CommitPendingFields(restartPreview: false))
+			{
+				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+				return;
+			}
 			_refreshingHistory = true;
-			if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+			if (!(redo ? _history.TryRedo() : _history.TryUndo()))
+			{
+				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+				return;
+			}
 			_name.Text = _sample.Name;
 			_loopMode.SelectedItem = _sample.Loop.Mode;
 			RefreshWaveform();
@@ -384,13 +411,8 @@ public sealed class SampleEditorDialog : Window
 		Button refreshHash = new() { Content = "Accept Current File" };
 		refreshHash.Click += (_, _) => RefreshHash();
 
-		Button apply = new() { Content = "Apply" };
-		apply.Click += (_, _) => ApplyMetadata();
-
 		Button close = new() { Content = "Close", IsCancel = true };
 		close.Click += (_, _) => Close();
-		DialogActionLayout.ConfigureButtons(apply, close);
-		FocusScopedDefaultButton.Bind(apply, _name, _loopMode, _loopStart, _loopEnd);
 
 		StackPanel buttons =
 			new()
@@ -401,7 +423,6 @@ public sealed class SampleEditorDialog : Window
 			};
 		buttons.Children.Add(relink);
 		buttons.Children.Add(refreshHash);
-		buttons.Children.Add(apply);
 		buttons.Children.Add(close);
 
 		Control body = DialogActionLayout.Create(
@@ -441,63 +462,75 @@ public sealed class SampleEditorDialog : Window
 	private Task RestartOngoingNotesAsync()
 		=> _previewPlayback.RestartSoundingAsync();
 
-	/// <summary>Commit the waveform's frame-range on focus loss, without
-	/// forcing the user to click Apply for a loop-audition adjustment.</summary>
-	private async void CommitLoopFields()
+	private bool CommitNameField()
 	{
-		if (_closed || _refreshingHistory) return;
-		try
-		{
-			SampleLoop loop = ReadLoopFromFields();
-			if (loop == _sample.Loop)
-				return;
-			if (!EditHistory(EditTarget.Loop, () => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop))) return;
-			_waveform.SetLoop(loop);
-			await RestartOngoingNotesAsync();
-		}
-		catch (Exception ex)
-		{
-			_message.Text = ex.Message;
-		}
-	}
-
-	private void ApplyMetadata()
-	{
+		if (_closed || _refreshingHistory) return true;
 		try
 		{
 			string name = (_name.Text ?? string.Empty).Trim();
 			if (name.Length == 0)
 				throw new ArgumentException("Sample name must not be empty.");
-
-			SampleLoop loop =
-				ReadLoopFromFields();
-
-			// Validate the loop before renaming: an invalid combined Apply
-			// must not leave a partially committed name outside history.
-			SampleDocumentEditor.ValidateLoop(_sample, loop);
-			bool changed = loop != _sample.Loop;
-			EditHistory(name != _sample.Name ? EditTarget.Name : EditTarget.Loop, () =>
-			{
-				SongTreeEditor.RenameObject(_workspace.Document, _sample.Id, name);
-				SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop);
-			});
+			bool changed = name != _sample.Name && EditHistory(EditTarget.Name,
+				() => SongTreeEditor.RenameObject(_workspace.Document, _sample.Id, name));
 			_name.Text = _sample.Name;
-			_waveform.SetLoop(loop);
-			PreviewWaveformLoop(loop);
-			if (changed)
-				_ = RestartOngoingNotesAsync();
-
 			Title = $"Sample — {_sample.Name}";
-			_message.Text = "Sample metadata updated.";
+			if (changed) _message.Text = "Sample name updated.";
+			return true;
 		}
 		catch (Exception ex)
 		{
+			_name.Text = _sample.Name;
 			_message.Text = ex.Message;
+			return false;
 		}
+		finally { RefreshHistoryActions(); }
+	}
+
+	// Keep this entry point for the ordinary focus-loss boundary.
+	private void CommitLoopFields() => TryCommitLoopFields();
+
+	private bool TryCommitLoopFields(bool restartPreview = true)
+	{
+		if (_closed || _refreshingHistory) return true;
+		try
+		{
+			SampleLoop loop = ReadLoopFromFields();
+			bool changed = loop != _sample.Loop && EditHistory(EditTarget.Loop,
+				() => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop));
+			_waveform.SetLoop(_sample.Loop);
+			_loopMode.SelectedItem = _sample.Loop.Mode;
+			PreviewWaveformLoop(_sample.Loop);
+			if (changed)
+			{
+				_message.Text = "Sample loop updated.";
+				if (restartPreview) _ = RestartOngoingNotesAsync();
+			}
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_waveform.SetLoop(_sample.Loop);
+			_loopMode.SelectedItem = _sample.Loop.Mode;
+			PreviewWaveformLoop(_sample.Loop);
+			_message.Text = ex.Message;
+			return false;
+		}
+		finally { RefreshHistoryActions(); }
+	}
+
+	private bool CommitPendingFields(bool restartPreview = true)
+	{
+		if (_closed || _refreshingHistory) return true;
+		// Only commit fields that actually differ. A focus-only event must
+		// not refresh history metadata or produce a spurious operation.
+		bool nameOk = (_name.Text ?? string.Empty).Trim() == _sample.Name || CommitNameField();
+		bool loopOk = TryCommitLoopFields(restartPreview);
+		return nameOk && loopOk;
 	}
 
 	private async Task RelinkAsync()
 	{
+		if (!CommitPendingFields()) return;
 		if (!StorageProvider.CanOpen)
 		{
 			_message.Text = "This platform does not provide an open-file picker.";
@@ -534,7 +567,7 @@ public sealed class SampleEditorDialog : Window
 
 	private void CommitRelink(string path)
 	{
-		if (_closed) return;
+		if (_closed || !CommitPendingFields()) return;
 		if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Relink(_workspace, _sample, path))) return;
 		RefreshWaveform();
 		RefreshDiagnostics();
@@ -546,6 +579,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		try
 		{
+			if (!CommitPendingFields()) return;
 			if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.RefreshHash(_workspace, _sample))) return;
 			RefreshWaveform();
 			RefreshDiagnostics();
@@ -579,16 +613,21 @@ public sealed class SampleEditorDialog : Window
 			_loopMode.SelectedItem is SampleLoopMode selectedMode
 				? selectedMode
 				: SampleLoopMode.None;
-		return new SampleLoop(
-			loopMode,
-			loopStart,
-			loopEnd);
+		// An untouched empty inactive range has no valid active mode.
+		// Enabling looping on it starts with the entire decoded sample.
+		if (_sample.Loop.Mode == SampleLoopMode.None && loopMode != SampleLoopMode.None
+			&& loopStart == 0 && loopEnd == 0
+			&& _sample.Loop.StartFrame == 0 && _sample.Loop.EndFrameExclusive == 0
+			&& _sample.PcmData is { FrameCount: > 0 } pcm)
+			loopEnd = pcm.FrameCount;
+		return new SampleLoop(loopMode, loopStart, loopEnd);
 	}
 
 	private void FindNaturalLoop()
 	{
 		try
 		{
+			if (!CommitPendingFields()) return;
 			SamplePcmData pcm =
 				_sample.PcmData
 					?? throw new InvalidOperationException(
@@ -631,12 +670,12 @@ public sealed class SampleEditorDialog : Window
 					loop,
 					radiusFrames);
 
-			_waveform.SetLoop(
-				result.SuggestedLoop);
-			_loopMode.SelectedItem =
-				result.SuggestedLoop.Mode;
-			PreviewWaveformLoop(
-				result.SuggestedLoop);
+			bool changed = EditHistory(EditTarget.Loop,
+				() => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, result.SuggestedLoop));
+			_waveform.SetLoop(_sample.Loop);
+			_loopMode.SelectedItem = _sample.Loop.Mode;
+			PreviewWaveformLoop(_sample.Loop);
+			if (changed) _ = RestartOngoingNotesAsync();
 
 			string radiusDescription =
 				$"±{radiusMs:0.###} ms ({radiusFrames} frames)";
@@ -675,7 +714,7 @@ public sealed class SampleEditorDialog : Window
 			}
 
 			_message.Text =
-				$"Suggested loop: frames {result.SuggestedLoop.StartFrame}..{result.SuggestedLoop.EndFrameExclusive} within {radiusDescription}.{improvement} Click Apply to commit.";
+				$"Loop updated: frames {result.SuggestedLoop.StartFrame}..{result.SuggestedLoop.EndFrameExclusive} within {radiusDescription}.{improvement}";
 		}
 		catch (Exception ex)
 		{
@@ -728,6 +767,7 @@ public sealed class SampleEditorDialog : Window
 		if (_closed || _refreshingHistory) return;
 		try
 		{
+			if (!CommitNameField()) return;
 			bool changed = EditHistory(EditTarget.Loop, () => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop));
 			_loopMode.SelectedItem = loop.Mode;
 			PreviewWaveformLoop(loop);
