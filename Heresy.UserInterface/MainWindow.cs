@@ -646,18 +646,18 @@ public sealed class MainWindow : Window
 			Header = "_Undo",
 			IsEnabled = false,
 		};
-		undoImport.Click += (_, _) => ReplaySongHistory(redo: false);
+		undoImport.Click += (_, _) => ReplayActiveHistory(redo: false);
 		ToolTip.SetTip(undoImport,
-			"Ctrl+Z when the song document trees have focus");
+			"Ctrl+Z in the active song view or history-enabled editor");
 		_undoSongMenuItem = undoImport;
 		MenuItem redoImport = new()
 		{
 			Header = "_Redo",
 			IsEnabled = false,
 		};
-		redoImport.Click += (_, _) => ReplaySongHistory(redo: true);
+		redoImport.Click += (_, _) => ReplayActiveHistory(redo: true);
 		ToolTip.SetTip(redoImport,
-			"Ctrl+Y or Ctrl+Shift+Z when the song document trees have focus");
+			"Ctrl+Y or Ctrl+Shift+Z in the active song view or history-enabled editor");
 		_redoSongMenuItem = redoImport;
 		// These menu items have no InputGesture: an application-global
 		// gesture would steal Ctrl+Z from the individual editors.
@@ -1318,10 +1318,16 @@ public sealed class MainWindow : Window
 			&& !ReferenceEquals(_mainContent.Content, _documentView)
 			&& ReferenceEquals(_observedDocument, _workspace.Document))
 			_workspace.RecordSongCheckpoint(_selectedItem?.Node);
-		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& _mainContent.Content is SequenceEditorControl departingSequence)
-			departingSequence.EndHistorySession();
-		_mainContent.Content = editor;
+		if (!ReferenceEquals(_mainContent.Content, editor))
+		{
+			if (_mainContent.Content is IEditorHistoryCommands departingHistory)
+				departingHistory.HistoryStateChanged -= OnEditorHistoryStateChanged;
+			if (_mainContent.Content is SequenceEditorControl departingSequence)
+				departingSequence.EndHistorySession();
+			_mainContent.Content = editor;
+			if (editor is IEditorHistoryCommands incomingHistory)
+				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
+		}
 		UpdateSongUndoActions();
 		return true;
 	}
@@ -2664,6 +2670,7 @@ public sealed class MainWindow : Window
 			return;
 		editor.SetPlaybackPosition(
 			_playbackPositionTransport?.CurrentPlaybackPosition);
+		editor.FocusHistoryTarget();
 		UpdateWindowTitle();
 		SetStatus($"Editing sequence {sequence.Name}");
 	}
@@ -3601,16 +3608,34 @@ public sealed class MainWindow : Window
 				: $"{_workspace.DisplayName} — Heresy";
 	}
 
-	/// <summary>Song-level commands are scoped to the active six-pane view.
-	/// No global menu gesture may steal a local editor's undo shortcut.</summary>
+	/// <summary>Resolve the command tier from the active view, not from
+	/// the focused control. Unsupported editors cannot fall through.</summary>
 	private void UpdateSongUndoActions()
 	{
 		bool inDocumentTrees = _documentView is not null &&
 			ReferenceEquals(_mainContent.Content, _documentView);
+		IEditorHistoryCommands? editor = _mainContent.Content as IEditorHistoryCommands;
 		if (_undoSongMenuItem is not null)
-			_undoSongMenuItem.IsEnabled = inDocumentTrees && _workspace.CanUndoSong;
+			_undoSongMenuItem.IsEnabled = editor?.CanUndo ?? (inDocumentTrees && _workspace.CanUndoSong);
 		if (_redoSongMenuItem is not null)
-			_redoSongMenuItem.IsEnabled = inDocumentTrees && _workspace.CanRedoSong;
+			_redoSongMenuItem.IsEnabled = editor?.CanRedo ?? (inDocumentTrees && _workspace.CanRedoSong);
+	}
+
+	private void OnEditorHistoryStateChanged(object? sender, EventArgs e)
+	{
+		if (ReferenceEquals(sender, _mainContent.Content))
+			UpdateSongUndoActions();
+	}
+
+	private void ReplayActiveHistory(bool redo)
+	{
+		if (_mainContent.Content is IEditorHistoryCommands editor)
+		{
+			editor.ReplayHistory(redo);
+			UpdateSongUndoActions();
+		}
+		else if (ReferenceEquals(_mainContent.Content, _documentView))
+			ReplaySongHistory(redo);
 	}
 
 	private void OnSongUndoKeyDown(object? sender, KeyEventArgs e)
@@ -3729,6 +3754,22 @@ public sealed class MainWindow : Window
 	{
 		if (e.Handled)
 			return;
+
+		// Route before the focused TextBox handles its own editing keys.
+		// Row rebuilding and menu focus need not leave the event source
+		// underneath the editor's own visual tree.
+		if (_mainContent.Content is IEditorHistoryCommands)
+		{
+			bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+			bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+				|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+			if (undo || redo)
+			{
+				e.Handled = true;
+				ReplayActiveHistory(redo);
+				return;
+			}
+		}
 
 		if (e.KeyModifiers == KeyModifiers.None
 			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End

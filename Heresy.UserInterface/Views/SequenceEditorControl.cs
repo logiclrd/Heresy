@@ -25,7 +25,7 @@ namespace Heresy.UserInterface.Views;
 /// Main-workspace editor for a data-driven sequence. Sequence entries remain
 /// stable ObjectId references; this view only projects names and editing controls.
 /// </summary>
-public sealed class SequenceEditorControl : UserControl
+public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly DataSequenceDefinition _sequence;
@@ -172,6 +172,28 @@ public sealed class SequenceEditorControl : UserControl
 		catch (Exception error) { _message.Text = error.Message; return false; }
 	}
 
+	public event EventHandler? HistoryStateChanged;
+	public bool CanUndo => !_historyEnded && !_applyAll.IsEnabled && _history?.CanUndo == true;
+	public bool CanRedo => !_historyEnded && !_applyAll.IsEnabled && _history?.CanRedo == true;
+
+	private void NotifyHistoryStateChanged() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+
+	// Rebuilding a row removes the focused control. Give keyboard input a
+	// surviving target rather than leaving it on a detached row or menu.
+	internal void FocusHistoryTarget()
+	{
+		if (_historyOrder >= 0 && _entryFields.Count != 0)
+		{
+			int order = Math.Min(_historyOrder, _entryFields.Count - 1);
+			_entryFields[order].StartRow.Focus();
+			_entryRows[order].BringIntoView();
+		}
+		else if (_historyOrder == -1 && _setRoot.IsEnabled)
+			_setRoot.Focus();
+		else
+			_addPattern.Focus();
+	}
+
 	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled) return;
@@ -181,6 +203,11 @@ public sealed class SequenceEditorControl : UserControl
 		if (!undo && !redo) return;
 		// Consume even at the local history boundary: no TextBox or song-level fallback.
 		e.Handled = true;
+		ReplayHistory(redo);
+	}
+
+	public void ReplayHistory(bool redo)
+	{
 		try
 		{
 			if (_historyEnded || _history is null) return;
@@ -194,19 +221,13 @@ public sealed class SequenceEditorControl : UserControl
 			_playingOrder = null;
 			RefreshRows();
 			RefreshRootStatus(_setRoot);
-			if (_historyOrder >= 0 && _entryFields.Count != 0)
-			{
-				int order = Math.Min(_historyOrder, _entryFields.Count - 1);
-				_entryFields[order].StartRow.Focus();
-				_entryRows[order].BringIntoView();
-			}
-			else if (_historyOrder == -1 && _setRoot.IsEnabled) _setRoot.Focus();
-			else _addPattern.Focus();
+			FocusHistoryTarget();
 			string message = redo ? "Redid Sequence edit" : "Undid Sequence edit";
 			_message.Text = message;
 			_changed(message);
 		}
 		catch (Exception error) { _message.Text = error.Message; }
+		finally { NotifyHistoryStateChanged(); }
 	}
 
 	internal void EndHistorySession()
@@ -305,6 +326,8 @@ public sealed class SequenceEditorControl : UserControl
 			if (!EditHistory(-1, -1, () => SequenceDocumentEditor.SetRootSequence(_workspace, _sequence)))
 				return;
 			RefreshRootStatus(setRoot);
+			FocusHistoryTarget();
+			NotifyHistoryStateChanged();
 			_changed($"Set {_sequence.Name} as song root sequence");
 		};
 
@@ -521,6 +544,7 @@ public sealed class SequenceEditorControl : UserControl
 			if (!EditHistory(index, index, () => SequenceDocumentEditor.RemoveEntry(_workspace, _sequence, index)))
 				return;
 			RefreshRows();
+			FocusHistoryTarget();
 			_changed($"Removed sequence order {index}");
 		};
 
@@ -575,6 +599,7 @@ public sealed class SequenceEditorControl : UserControl
 		if (!EditHistory(-2, index, () => SequenceDocumentEditor.InsertEntry(
 			_workspace, _sequence, index, pattern.Id, startRow))) return;
 		RefreshRows();
+		FocusHistoryTarget();
 		_changed($"Added {pattern.Name} to {_sequence.Name}");
 	}
 
@@ -598,7 +623,10 @@ public sealed class SequenceEditorControl : UserControl
 	}
 
 	private void RefreshApplyAll()
-		=> _applyAll.IsEnabled = _entryFields.Values.Any(row => row.Apply.IsEnabled);
+	{
+		_applyAll.IsEnabled = _entryFields.Values.Any(row => row.Apply.IsEnabled);
+		NotifyHistoryStateChanged();
+	}
 
 	private void ApplyAll()
 		=> ApplyEntries(_entryFields.Where(pair => pair.Value.Apply.IsEnabled)
@@ -660,6 +688,7 @@ public sealed class SequenceEditorControl : UserControl
 		if (!EditHistory(fromIndex, toIndex, () => SequenceDocumentEditor.MoveEntry(
 			_workspace, _sequence, fromIndex, toIndex))) return;
 		RefreshRows();
+		FocusHistoryTarget();
 		_changed($"Moved sequence order {fromIndex} to {toIndex}");
 	}
 
