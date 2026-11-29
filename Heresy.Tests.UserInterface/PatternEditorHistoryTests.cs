@@ -45,6 +45,11 @@ public sealed class PatternEditorHistoryTests
             }
             Border Cell(int row, int channel) => Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(row,channel)];
             Assert.That(Cell(0,0).Focus(), Is.True);
+            var originalGrid = Field<Grid>(editor, "_patternGrid");
+            Border unchanged = Cell(7,1);
+            Border changed = Cell(0,0);
+            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var originalOffset = scroll.Offset;
             uint revision = work.Document.AudioRevision;
             Press(Key.Z, PhysicalKey.Z, "z");
             Press(Key.X, PhysicalKey.X, "x");
@@ -57,10 +62,16 @@ public sealed class PatternEditorHistoryTests
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(editor.CanRedo, Is.True);
             Assert.That(Cell(0,0).IsKeyboardFocusWithin, Is.True);
+            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(originalGrid));
+            Assert.That(Cell(0,0), Is.SameAs(changed));
+            Assert.That(Cell(7,1), Is.SameAs(unchanged));
+            Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Press(Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control | RawInputModifiers.Shift);
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(Cell(1,0).IsKeyboardFocusWithin, Is.True);
+            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(originalGrid));
+            Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 4));
 
             Press(Key.C, PhysicalKey.C, "c");
@@ -72,6 +83,17 @@ public sealed class PatternEditorHistoryTests
         }
         finally { window.Close(); }
     }
+
+    [TestCase(100, 180, 90, 100, 500, true, 90)]
+    [TestCase(100, 180, 140, 100, 500, true, 100)]
+    [TestCase(100, 180, 10, 100, 500, true, 80)]
+    [TestCase(100, 280, 90, 100, 500, true, 180)]
+    [TestCase(100, 280, 220, 100, 500, false, 100)]
+    [TestCase(420, 510, 200, 100, 500, true, 400)]
+    public void ChangedRangeScrollsMinimallyOrAnchorsPreferredEdge(double start, double end,
+        double current, double viewport, double extent, bool preferEnd, double expected)
+        => Assert.That(PatternHistoryViewport.Offset(start, end, current, viewport, extent, preferEnd),
+            Is.EqualTo(expected));
 
     [AvaloniaTest]
     public async Task LayoutApplyIsSeparateFromGridBatch()

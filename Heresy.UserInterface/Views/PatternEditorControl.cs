@@ -1149,7 +1149,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();
 		FocusCursorCell();
-		RequestPlaybackFollow();
+		if (!_historyReplaying) RequestPlaybackFollow();
 	}
 
 	/// <summary>
@@ -4454,14 +4454,25 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// <summary>Reapply the session preference without rebuilding cells.</summary>
 	public void RefreshSeekHints() => RefreshFlattenedIndications();
 
-	private void RefreshFlattenedIndications()
+	private void RefreshFlattenedIndications(HashSet<(int Row, int Channel)>? changedCells = null)
 	{
+		var previousIndications = _flattenedIndications;
+		var previousSeek = _seekIndications;
 		_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
 			_workspace.Document, _context);
 		_seekIndications = ReplayRequiredSeekWarnings.Analyze(
 			_workspace.Document, _context);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
+			if (changedCells is not null && !changedCells.Contains((row, channel)))
+			{
+				previousIndications.TryGetValue((row, channel), out var oldIndication);
+				_flattenedIndications.TryGetValue((row, channel), out var newIndication);
+				previousSeek.TryGetValue((row, channel), out var oldSeek);
+				_seekIndications.TryGetValue((row, channel), out var newSeek);
+				if (Equals(oldIndication, newIndication) && Equals(oldSeek, newSeek))
+					continue;
+			}
 			if (!_noteFields.TryGetValue((row, channel), out Border? noteField)
 				|| !_volumeFields.TryGetValue((row, channel), out Border? volumeField)
 				|| !_effectStrips.TryGetValue((row, channel),

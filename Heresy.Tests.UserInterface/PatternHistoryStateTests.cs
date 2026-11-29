@@ -97,6 +97,36 @@ public sealed class PatternHistoryStateTests
     }
 
     [Test]
+    public void ReplayReportsOnlyChangedCellsAndRetainsUntouchedLiveCells()
+    {
+        DocumentWorkspace work = new();
+        var a = PatternDocumentEditor.CreateDataPattern(work, "A", 8, 2);
+        var b = PatternDocumentEditor.CreateDataPattern(work, "B", 8, 2);
+        var seq = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
+        seq.Entries.Add(new SequenceEntry(a.Id));
+        seq.Entries.Add(new SequenceEntry(b.Id));
+        seq.Entries.Add(new SequenceEntry(a.Id));
+        var context = PatternEditorContext.ForSequence(work.Document, seq, 0);
+        PatternDocumentEditor.SetNote(work, a, 0, 1, new PatternNoteCut());
+        var untouched = a.Grid[0, 1];
+        var before = PatternHistoryState.Capture(work, context);
+        PatternDocumentEditor.SetNote(work, a, 7, 0, new StartPatternNote());
+        PatternDocumentEditor.SetNote(work, b, 0, 0, new StartPatternNote());
+        var after = PatternHistoryState.Capture(work, context);
+        Assert.That(before.Restore(work, context, out var undo), Is.True);
+        Assert.That(undo.RequiresGridRebuild, Is.False);
+        Assert.That(undo.Cells, Is.EquivalentTo(new[]
+        {
+            new PatternHistoryState.ChangedCell(a, 7, 0),
+            new PatternHistoryState.ChangedCell(b, 0, 0),
+        }));
+        Assert.That(a.Grid[0, 1], Is.SameAs(untouched));
+        Assert.That(after.Restore(work, context, out var redo), Is.True);
+        Assert.That(redo.Cells, Is.EquivalentTo(undo.Cells));
+        Assert.That(a.Grid[0, 1], Is.SameAs(untouched));
+    }
+
+    [Test]
     public void RenameOnlyReplayRestoresEveryTreeOccurrenceWithoutAudioRevision()
     {
         DocumentWorkspace work = new();

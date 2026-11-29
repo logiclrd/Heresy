@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+
+using Avalonia;
 
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -21,6 +24,7 @@ public sealed partial class PatternEditorControl
     private HistoryLocation? _historyLocation;
     private HistoryLocation? _nextHistoryLocation;
     private int? _historyChannel;
+    private PatternHistoryState.ReplayChanges? _historyChanges;
 
     private sealed record HistoryLocation(PatternEditorRow? Row, int Channel, PatternCellField Field);
     private sealed record PatternHistoryEntry(PatternHistoryState State,
@@ -49,7 +53,8 @@ public sealed partial class PatternEditorControl
     private EditorHistorySession<PatternHistoryEntry> NewPatternHistory()
         => new(CapturePatternHistory, entry =>
         {
-            entry.State.Restore(_workspace, _context);
+            entry.State.Restore(_workspace, _context, out var changes);
+            _historyChanges = changes;
             _historyLocation = _historyRedo ? entry.Incoming : entry.Outgoing;
         }, (delay, callback) => DispatcherEditorHistoryScheduler.Schedule(delay, () =>
         {
@@ -149,19 +154,64 @@ public sealed partial class PatternEditorControl
             _historyReplaying = true;
             try
             {
+                _historyChanges = null;
+                Vector previousOffset = _scroll.Offset;
                 if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
                 _historyRevision = _historyDocument.DocumentRevision;
                 var focus = _historyLocation ?? CurrentHistoryLocation();
-                int row = _context.Refresh(focus.Row);
+                var changes = _historyChanges!;
+                int row = changes.RequiresGridRebuild ? _context.Refresh(focus.Row)
+                    : focus.Row is { } logical
+                        ? _context.Rows.ToList().FindIndex(candidate =>
+                            ReferenceEquals(candidate.Pattern, logical.Pattern)
+                            && candidate.PatternRow == logical.PatternRow
+                            && candidate.SequenceEntryIndex == logical.SequenceEntryIndex)
+                        : _cursor.Row;
+                if (row < 0) row = _context.InitialDisplayRow;
                 int channel = _context.Rows.Count == 0 ? 0
                     : Math.Min(focus.Channel, _context.GetRow(row).Pattern.ChannelCount - 1);
                 _cursor.SetPosition(row, channel, focus.Field);
                 _selection.Clear();
                 _sourceFlyout?.Hide();
-                RefreshGrid();
-                TopLevel.GetTopLevel(this)?.UpdateLayout();
-                FocusCursorCell();
-                ScrollCursorIntoView();
+                // The normal focus-driven scroll competes with the range
+                // policy, especially when Undo focuses its first cell.
+                bool autoScroll = _scroll.BringIntoViewOnFocusChange;
+                _scroll.BringIntoViewOnFocusChange = false;
+                try
+                {
+                    var addresses = new HashSet<(int Row, int Channel)>();
+                    var changedByPattern = changes.Cells.ToLookup(cell => (cell.Pattern, cell.Row));
+                    for (int display = 0; display < _context.Rows.Count; display++)
+                    {
+                        var mapped = _context.GetRow(display);
+                        foreach (var cell in changedByPattern[(mapped.Pattern, mapped.PatternRow)])
+                            if (cell.Channel < mapped.Pattern.ChannelCount)
+                                addresses.Add((display, cell.Channel));
+                    }
+                    if (changes.RequiresGridRebuild)
+                        RefreshGrid();
+                    else
+                    {
+                        _volumeInput.Reset();
+                        _volumePreviewAddress = null;
+                        CollapseVisualEffects(collapseCursor: true);
+                        foreach (var address in addresses)
+                            RefreshCell(address.Row, address.Channel);
+                        if (addresses.Count != 0)
+                        {
+                            // Recompute inherited Source/flow/flattening
+                            // decorations once for the entire batch.
+                            RefreshFlattenedIndications(addresses);
+                            RefreshFlattenedRanges();
+                        }
+                        UpdateCurrentPatternControls();
+                        RefreshCursorVisuals();
+                    }
+                    FocusCursorCell();
+                    TopLevel.GetTopLevel(this)?.UpdateLayout();
+                    ScrollHistoryRegion(addresses, previousOffset);
+                }
+                finally { _scroll.BringIntoViewOnFocusChange = autoScroll; }
                 _historyChannel = channel;
                 _changed(redo ? "Redid Pattern edit" : "Undid Pattern edit");
             }
@@ -169,6 +219,29 @@ public sealed partial class PatternEditorControl
         }
         catch (Exception error) { _message.Text = error.Message; }
         finally { NotifyPatternHistory(); }
+    }
+
+    private void ScrollHistoryRegion(HashSet<(int Row, int Channel)> addresses, Vector previous)
+    {
+        if (_patternGrid is not Grid grid) return;
+        Rect? region = null;
+        // Layout-only/name-only replay falls back to the logical cell.
+        if (addresses.Count == 0 && _context.Rows.Count != 0)
+            addresses.Add((_cursor.Row, _cursor.Channel));
+        foreach (var address in addresses)
+        {
+            if (!_cellBorders.TryGetValue(address, out Border? border)
+                || border.TranslatePoint(default, grid) is not Point topLeft)
+                continue;
+            Rect bounds = new(topLeft, border.Bounds.Size);
+            region = region is Rect existing ? existing.Union(bounds) : bounds;
+        }
+        if (region is not Rect area) return;
+        _scroll.Offset = new Vector(
+            PatternHistoryViewport.Offset(area.Left, area.Right, previous.X,
+                _scroll.Viewport.Width, _scroll.Extent.Width, preferEnd: false),
+            PatternHistoryViewport.Offset(area.Top, area.Bottom, previous.Y,
+                _scroll.Viewport.Height, _scroll.Extent.Height, preferEnd: true));
     }
 
     private void OnPatternHistoryKeyDown(object? sender, KeyEventArgs e)

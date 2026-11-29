@@ -19,6 +19,8 @@ namespace Heresy.UserInterface.Documents;
 /// </summary>
 public sealed class PatternHistoryState
 {
+    public readonly record struct ChangedCell(DataPatternDefinition Pattern, int Row, int Channel);
+    public sealed record ReplayChanges(bool RequiresGridRebuild, IReadOnlyList<ChangedCell> Cells);
     private readonly SongDocument _document;
     private readonly PatternEditorContext _context;
     private readonly PatternState[] _patterns;
@@ -84,26 +86,55 @@ public sealed class PatternHistoryState
                 && Placements.Zip(other.Placements).All(pair =>
                     ReferenceEquals(pair.First.Node, pair.Second.Node));
 
-        // Preserve the live Pattern AND PatternGrid identities. All cell
-        // values are prepared before any Pattern is changed. Historical
-        // missing object references are deliberately not normalized.
-        public void Restore(PatternState current, PatternCell[] prepared)
+        public bool RequiresGridRebuild(PatternState current)
+            => Rows != current.Rows || Channels != current.Channels
+                || Minor != current.Minor || Major != current.Major || Name != current.Name;
+
+        // Both arrays are row-major sparse snapshots. Merge the streams
+        // instead of replacing every cell (or allocating a dense diff).
+        public (int Row, int Channel, PatternCell? Value)[] PrepareChanges(PatternState current)
         {
-            if (!SameAudio(current))
+            List<(int Row, int Channel, PatternCell? Value)> changes = [];
+            int i = 0, j = 0;
+            while (i < Cells.Length || j < current.Cells.Length)
             {
-                // Clear even allocated-but-empty cells. Resize retains no
-                // previous entries and the grid's NoteChanged subscriptions
-                // are maintained by its ordinary indexer.
-                for (int row = 0; row < Target.RowCount; row++)
-                    for (int channel = 0; channel < Target.ChannelCount; channel++)
-                        Target.Grid.ClearCell(row, channel);
-                Target.RowCount = Rows;
-                Target.ChannelCount = Channels;
-                Target.MinorHighlightRows = Minor;
-                Target.MajorHighlightRows = Major;
-                for (int i = 0; i < Cells.Length; i++)
-                    Target.Grid[Cells[i].Row, Cells[i].Channel] = prepared[i];
+                Cell? desired = i < Cells.Length ? Cells[i] : null;
+                Cell? previous = j < current.Cells.Length ? current.Cells[j] : null;
+                int comparison = desired is null ? 1 : previous is null ? -1
+                    : desired.Row != previous.Row ? desired.Row.CompareTo(previous.Row)
+                    : desired.Channel.CompareTo(previous.Channel);
+                if (comparison < 0)
+                {
+                    changes.Add((desired!.Row, desired.Channel, desired.Materialize()));
+                    i++;
+                }
+                else if (comparison > 0)
+                {
+                    changes.Add((previous!.Row, previous.Channel, null));
+                    j++;
+                }
+                else
+                {
+                    if (!desired!.SameContent(previous!))
+                        changes.Add((desired.Row, desired.Channel, desired.Materialize()));
+                    i++;
+                    j++;
+                }
             }
+            return changes.ToArray();
+        }
+
+        // Preserve untouched cell identities and grid subscriptions.
+        // Resize itself drops entries outside the restored dimensions.
+        public void Restore((int Row, int Channel, PatternCell? Value)[] prepared)
+        {
+            Target.RowCount = Rows;
+            Target.ChannelCount = Channels;
+            Target.MinorHighlightRows = Minor;
+            Target.MajorHighlightRows = Major;
+            foreach (var cell in prepared)
+                if (cell.Row < Rows && cell.Channel < Channels)
+                    Target.Grid[cell.Row, cell.Channel] = cell.Value;
             Target.Name = Name;
             foreach (Placement placement in Placements)
                 placement.Node.Name = placement.Name;
@@ -168,7 +199,11 @@ public sealed class PatternHistoryState
     /// The caller rebuilds its context projection after this succeeds.
     /// </summary>
     public bool Restore(DocumentWorkspace workspace, PatternEditorContext context)
+        => Restore(workspace, context, out _);
+
+    public bool Restore(DocumentWorkspace workspace, PatternEditorContext context, out ReplayChanges replay)
     {
+        replay = new(false, Array.Empty<ChangedCell>());
         if (!ReferenceEquals(workspace.Document, _document) || !ReferenceEquals(context, _context))
             throw new InvalidOperationException("The Pattern history belongs to a different editor context or song.");
         PatternHistoryState current = Capture(workspace, context);
@@ -180,11 +215,13 @@ public sealed class PatternHistoryState
         var changes = _patterns.Zip(current._patterns)
             .Where(pair => !pair.First.SameContent(pair.Second))
             .Select(pair => (Desired: pair.First, Current: pair.Second,
-                Prepared: pair.First.SameAudio(pair.Second) ? Array.Empty<PatternCell>()
-                    : pair.First.Cells.Select(cell => cell.Materialize()).ToArray())).ToArray();
+                Prepared: pair.First.PrepareChanges(pair.Second))).ToArray();
         bool audio = changes.Any(change => !change.Desired.SameAudio(change.Current));
+        replay = new(changes.Any(change => change.Desired.RequiresGridRebuild(change.Current)),
+            changes.SelectMany(change => change.Prepared.Select(cell =>
+                new ChangedCell(change.Desired.Target, cell.Row, cell.Channel))).ToArray());
         foreach (var change in changes)
-            change.Desired.Restore(change.Current, change.Prepared);
+            change.Desired.Restore(change.Prepared);
         _document.MarkChanged(affectsAudio: audio);
         return true;
     }
