@@ -650,25 +650,26 @@ public sealed class SampleEditorDialog : Window
 		// inputs and active ranges outside PCM remain validation errors.
 		if (loopStart < 0 || loopEnd < 0)
 			throw new ArgumentException("Loop frame positions must not be negative.");
-		long gap = loopMode == SampleLoopMode.None ? 0 : 1;
-		if (loopEnd < loopStart || (gap != 0 && loopEnd == loopStart))
+		bool startChanged = loopStart != _sample.Loop.StartFrame;
+		bool endChanged = loopEnd != _sample.Loop.EndFrameExclusive;
+		// Stored inactive ranges may be empty (notably the initial 0..0).
+		// Merely focusing a field or replaying such a range must not author
+		// a new loop. But an actual endpoint edit always uses the exclusive
+		// end convention, even while the loop mode is None.
+		if (loopEnd <= loopStart
+			&& (startChanged || endChanged || loopMode != SampleLoopMode.None))
 		{
 			// The fallback handles explicit commit boundaries without a
 			// focused endpoint (e.g. a menu action after focus moved).
-			if (editedBoundary is null)
-			{
-				bool startChanged = loopStart != _sample.Loop.StartFrame;
-				bool endChanged = loopEnd != _sample.Loop.EndFrameExclusive;
-				if (startChanged != endChanged)
-					editedBoundary = startChanged ? SampleLoopBoundary.Start : SampleLoopBoundary.End;
-			}
+			if (editedBoundary is null && startChanged != endChanged)
+				editedBoundary = startChanged ? SampleLoopBoundary.Start : SampleLoopBoundary.End;
 			switch (editedBoundary)
 			{
 				case SampleLoopBoundary.Start:
-					loopEnd = checked(loopStart + gap);
+					loopEnd = checked(loopStart + 1);
 					break;
 				case SampleLoopBoundary.End:
-					loopStart = loopEnd - gap;
+					loopStart = loopEnd - 1;
 					break;
 			}
 		}

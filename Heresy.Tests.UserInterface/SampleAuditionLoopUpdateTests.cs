@@ -433,6 +433,69 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public void InactiveLoopBoundaryEditsRespectExclusiveEndWithoutChangingUntouchedDefault()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var start = Field<TextBox>(dialog, "_loopStart");
+            var end = Field<TextBox>(dialog, "_loopEnd");
+            var name = Field<TextBox>(dialog, "_name");
+            var undo = Field<MenuItem>(dialog, "_undo");
+            var redo = Field<MenuItem>(dialog, "_redo");
+            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            uint revision = work.Document.AudioRevision;
+            SampleLoop initial = new(SampleLoopMode.None, 0, 0);
+            start.Focus().Should().BeTrue();
+            end.Focus().Should().BeTrue();
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(initial);
+            work.Document.AudioRevision.Should().Be(revision);
+            undo.IsEnabled.Should().BeFalse();
+
+            start.Focus().Should().BeTrue();
+            start.Text = "22";
+            end.Focus().Should().BeTrue();
+            SampleLoop pushedEnd = new(SampleLoopMode.None, 22, 23);
+            sample.Loop.Should().Be(pushedEnd);
+            end.Text.Should().Be("23");
+            work.Document.AudioRevision.Should().Be(revision + 1);
+
+            end.Text = "10";
+            name.Focus().Should().BeTrue();
+            SampleLoop pushedStart = new(SampleLoopMode.None, 9, 10);
+            sample.Loop.Should().Be(pushedStart);
+            start.Text.Should().Be("9");
+            work.Document.AudioRevision.Should().Be(revision + 2);
+
+            // Equal endpoints are handled the same way as crossing.
+            start.Focus().Should().BeTrue();
+            start.Text = "10";
+            end.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 10, 11));
+            end.Text = "10";
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(pushedStart);
+            work.Document.AudioRevision.Should().Be(revision + 4);
+
+            // The initial empty range remains a valid historical value.
+            for (int i = 0; i < 4; i++) Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(initial);
+            undo.IsEnabled.Should().BeFalse();
+            start.Focus().Should().BeTrue();
+            end.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(initial);
+            redo.IsEnabled.Should().BeTrue();
+            for (int i = 0; i < 4; i++) Invoke(dialog, "ReplayHistory", true);
+            sample.Loop.Should().Be(pushedStart);
+            redo.IsEnabled.Should().BeFalse();
+        }
+        finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
     public void LoopModeSelectionCommitsImmediatelyAndReplayDoesNotCreateAnotherStep()
     {
         var (dialog, sample, playback, events) = Setup();
