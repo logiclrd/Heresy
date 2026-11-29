@@ -20,7 +20,7 @@ public sealed partial class FmSynthEditorControl
     private FmSynthCompoundHistory? _historyCompound;
     private NodeEnvelopeEditorControl? _embeddedHistoryEnvelope;
     private uint _historyRevision;
-    private bool _historyEnded, _historyReplaying, _historyRestartNotice;
+    private bool _historyEnded, _historyReplaying, _historyRestartNotice, _historyRedo;
     private int? _historyField;
     private HistoryFocus _historyFocus = new(null, null);
     private readonly List<Control> _historyControls = [];
@@ -28,7 +28,7 @@ public sealed partial class FmSynthEditorControl
 
     private sealed record EnvelopeFocus(ObjectId Id, NodeEnvelopeEditorControl.HistoryField Field, int Node);
     private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null);
-    private sealed record HistoryEntry(FmSynthCompoundHistory.State State, HistoryFocus Focus);
+    private sealed record HistoryEntry(FmSynthCompoundHistory.State State, HistoryFocus Incoming, HistoryFocus Outgoing);
     private sealed record HistoryText(Func<string> Baseline, Func<bool> Commit);
     private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
     {
@@ -65,21 +65,26 @@ public sealed partial class FmSynthEditorControl
     private HistoryEntry CaptureHistory(FmSynthCompoundHistory compound)
     {
         VerifyHistoryTarget();
-        return new(compound.Capture(), _historyFocus);
+        return new(compound.Capture(), _historyFocus, _historyFocus);
     }
 
     private void RestoreHistory(HistoryEntry entry)
     {
         VerifyHistoryTarget();
         entry.State.Restore();
-        _historyFocus = entry.Focus;
+        _historyFocus = _historyRedo ? entry.Incoming : entry.Outgoing;
     }
 
     private EditorHistorySession<HistoryEntry> NewHistory(FmSynthCompoundHistory compound)
         => new(() => CaptureHistory(compound), RestoreHistory, DispatcherEditorHistoryScheduler.Schedule,
             error => _message.Text = error.Message, new HistoryComparer(),
             new EditorHistoryRevisionGuard<(SongDocument, uint)>(
-                () => (_workspace.Document, _workspace.Document.DocumentRevision)));
+                () => (_workspace.Document, _workspace.Document.DocumentRevision)),
+            mergeMetadata: (old, current) => current with
+            {
+                Incoming = old.Incoming,
+                Outgoing = _historyReplaying ? old.Outgoing : current.Outgoing,
+            });
 
     private void EditGraph(Action mutation, int? node, Func<int?>? afterNode = null)
         => EditGraphResult(() => { mutation(); return true; }, node,
@@ -249,6 +254,7 @@ public sealed partial class FmSynthEditorControl
             if (!TryCommitPendingFilterChanges()) return;
             if (_history is null) return;
 
+            _historyRedo = redo;
             _historyReplaying = true;
             try
             {

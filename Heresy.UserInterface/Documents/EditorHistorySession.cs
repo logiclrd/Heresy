@@ -66,6 +66,7 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
     private readonly TimeProvider _clock;
     private readonly TimeSpan _inactivity;
     private readonly CheckpointHistory<TState> _history;
+    private readonly Func<TState, TState, TState>? _mergeMetadata;
     private EditorEditBoundary? _pending;
     private long _lastEdit;
     private IDisposable? _timer;
@@ -80,13 +81,15 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
         IEqualityComparer<TState>? comparer = null,
         IEditorHistoryRevisionGuard? guard = null,
         TimeProvider? clock = null,
-        TimeSpan? inactivity = null)
+        TimeSpan? inactivity = null,
+        Func<TState, TState, TState>? mergeMetadata = null)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _restore = restore ?? throw new ArgumentNullException(nameof(restore));
         _schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
         _reportTimerError = reportTimerError ?? throw new ArgumentNullException(nameof(reportTimerError));
         _guard = guard;
+        _mergeMetadata = mergeMetadata;
         _clock = clock ?? TimeProvider.System;
         _inactivity = inactivity ?? DefaultInactivity;
         if (_inactivity <= TimeSpan.Zero)
@@ -127,7 +130,7 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
         if (_pending.HasValue && (_pending != boundary || boundary == EditorEditBoundary.Discrete))
             Flush();
         if (!_pending.HasValue)
-            _history.RefreshCurrentMetadata(_capture());
+            RefreshCurrentMetadata();
 
         bool changed;
         _editing = true;
@@ -163,6 +166,17 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
         return recorded;
     }
 
+    // Validate the freshly captured authored content before merging optional
+    // directional metadata. The merger cannot conceal an external mutation.
+    private void RefreshCurrentMetadata()
+    {
+        TState previous = _history.Current;
+        TState captured = _capture();
+        _history.RefreshCurrentMetadata(captured);
+        if (_mergeMetadata is not null)
+            _history.RefreshCurrentMetadata(_mergeMetadata(previous, captured));
+    }
+
     public bool TryUndo() => Replay(redo: false);
     public bool TryRedo() => Replay(redo: true);
 
@@ -176,7 +190,7 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
         Flush();
         // Even without a revision guard, refuse to discard an uncaptured
         // external mutation. A domain comparer ignores location metadata.
-        _history.RefreshCurrentMetadata(_capture());
+        RefreshCurrentMetadata();
         _restoring = true;
         try
         {
