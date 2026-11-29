@@ -1,14 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using AwesomeAssertions;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
@@ -107,6 +112,154 @@ public sealed class SampleAuditionLoopUpdateTests
         events.Should().BeEmpty();
     }
 
+    [AvaloniaTest]
+    public void LocalLoopUndoAndRedoRestartLatchedVoicesAndNoOpDoesNotRestart()
+    {
+        var (dialog, sample, playback, events) = Setup();
+        playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
+            .GetAwaiter().GetResult();
+        events.Clear();
+        SampleLoop initial = sample.Loop;
+        SampleLoop changed = new(SampleLoopMode.Forward, 12, 40);
+        Invoke(dialog, "CommitWaveformLoop", changed);
+        Button undo = Field<Button>(dialog, "_undo");
+        Button redo = Field<Button>(dialog, "_redo");
+        undo.IsEnabled.Should().BeTrue();
+        redo.IsEnabled.Should().BeFalse();
+        events.Clear();
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        sample.Loop.Should().Be(initial);
+        events.Should().ContainSingle();
+        events[0].Commands.Should().Equal(new NoteCutCommand(),
+            new StartNoteCommand(sample.Id, PitchMultiplier: 1));
+        undo.IsEnabled.Should().BeFalse();
+        redo.IsEnabled.Should().BeTrue();
+        events.Clear();
+        redo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        sample.Loop.Should().Be(changed);
+        events.Should().ContainSingle();
+        events.Clear();
+        Invoke(dialog, "ReplayHistory", true);
+        events.Should().BeEmpty();
+    }
+
+    [AvaloniaTest]
+    public void MetadataApplyValidatesBeforeRenameAndRestoresExactPlacementNames()
+    {
+        DocumentWorkspace work = new();
+        var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(),
+            "Original", "test.wav", Wave());
+        work.Document.Add(sample);
+        SongTreeFolder root = work.Document.GetSectionRoot(SongTreeSection.Samples);
+        SongTreeObject canonical = root.Children.OfType<SongTreeObject>().Single();
+        SongTreeFolder folder = new("Other");
+        root.Children.Add(folder);
+        SongTreeObject alias = new("Alias", sample.Id);
+        folder.Children.Add(alias);
+        work.Document.MarkChanged(false);
+        SampleEditorDialog dialog = new(work, sample);
+        TextBox name = Field<TextBox>(dialog, "_name");
+        TextBox start = Field<TextBox>(dialog, "_loopStart");
+        TextBox end = Field<TextBox>(dialog, "_loopEnd");
+        ComboBox mode = Field<ComboBox>(dialog, "_loopMode");
+        Button undo = Field<Button>(dialog, "_undo");
+        var originalAudio = SampleHistoryPayload.Capture(sample);
+        name.Text = "Renamed";
+        mode.SelectedItem = SampleLoopMode.Forward;
+        start.Text = "10";
+        end.Text = "1000";
+        uint revision = work.Document.DocumentRevision;
+        Invoke(dialog, "ApplyMetadata");
+        sample.Name.Should().Be("Original");
+        work.Document.DocumentRevision.Should().Be(revision);
+        undo.IsEnabled.Should().BeFalse();
+        end.Text = "40";
+        Invoke(dialog, "ApplyMetadata");
+        sample.Name.Should().Be("Renamed");
+        canonical.Name.Should().Be("Renamed");
+        alias.Name.Should().Be("Renamed");
+        sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 40));
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        sample.Name.Should().Be("Original");
+        canonical.Name.Should().Be("Original");
+        alias.Name.Should().Be("Alias");
+        sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
+        sample.PendingAsset.Should().BeSameAs(originalAudio.Encoding);
+        sample.PcmData.Should().BeSameAs(originalAudio.Pcm);
+    }
+
+    [AvaloniaTest]
+    public void RelinkReplayUsesOwnedAudioAfterFilesDisappearAndCanSaveAgain()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-sample-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            DocumentWorkspace work = new();
+            var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(),
+                "Audio", "original.wav", Wave(8192));
+            work.Document.Add(sample);
+            string path = Path.Combine(directory, "song.hm");
+            work.SaveAs(path);
+            SampleEditorDialog dialog = new(work, sample);
+            SampleHistoryPayload original = SampleHistoryPayload.Capture(sample);
+            // A metadata-only Undo must not change persisted asset ownership.
+            var asset = sample.Asset;
+            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Asset.Should().BeSameAs(asset);
+            sample.PendingAsset.Should().BeNull();
+
+            string replacement = Path.Combine(directory, "replacement.wav");
+            File.WriteAllBytes(replacement, Wave(-8192));
+            Invoke(dialog, "CommitRelink", replacement);
+            SampleHistoryPayload changed = SampleHistoryPayload.Capture(sample);
+            changed.Encoding.Sha256.Should().NotBe(original.Encoding.Sha256);
+            File.Delete(replacement);
+            File.Delete(path);
+            Invoke(dialog, "ReplayHistory", false);
+            sample.PcmData.Should().BeSameAs(original.Pcm);
+            sample.PendingAsset.Should().BeSameAs(original.Encoding);
+            Invoke(dialog, "ReplayHistory", true);
+            sample.PcmData.Should().BeSameAs(changed.Pcm);
+            sample.PendingAsset.Should().BeSameAs(changed.Encoding);
+            Invoke(dialog, "ReplayHistory", false);
+            string restoredPath = Path.Combine(directory, "restored.hm");
+            work.SaveAs(restoredPath);
+            var restored = (SampleDefinition)SongDocumentStorage.Load(restoredPath).Objects[sample.Id];
+            restored.PcmData!.GetSample(0, 0).Should().Be(0.25f);
+            restored.Asset!.Sha256.Should().Be(original.Encoding.Sha256);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void RealModalWindowKeyboardAndButtonsShareLocalHistory()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            TextBox name = Field<TextBox>(dialog, "_name");
+            name.Focus().Should().BeTrue();
+            dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            sample.Loop.Mode.Should().Be(SampleLoopMode.None);
+            Field<Button>(dialog, "_redo").IsEnabled.Should().BeTrue();
+            dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
+            Field<Button>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            name.Text = "Draft";
+            Invoke(dialog, "ReplayHistory", false);
+            name.Text.Should().Be("Draft");
+            sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
+        }
+        finally { dialog.Close(); }
+    }
+
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
         PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events)
         Setup()
@@ -130,7 +283,7 @@ public sealed class SampleAuditionLoopUpdateTests
             events);
     }
 
-    private static byte[] Wave()
+    private static byte[] Wave(short value = 0)
     {
         using MemoryStream stream = new();
         using (BinaryWriter writer = new(stream, System.Text.Encoding.ASCII, leaveOpen: true))
@@ -141,7 +294,7 @@ public sealed class SampleAuditionLoopUpdateTests
             writer.Write(8000); writer.Write(16000);
             writer.Write((short)2); writer.Write((short)16);
             writer.Write("data"u8); writer.Write(128);
-            for (int i = 0; i < 64; i++) writer.Write((short)0);
+            for (int i = 0; i < 64; i++) writer.Write(value);
         }
         return stream.ToArray();
     }
