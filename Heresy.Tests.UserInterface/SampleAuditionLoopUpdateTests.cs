@@ -270,15 +270,21 @@ public sealed class SampleAuditionLoopUpdateTests
             Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
             name.Focus().Should().BeTrue();
             name.Text = "Renamed";
+            name.CaretIndex = 2;
+            name.SelectionStart = 1;
+            name.SelectionEnd = 3;
             Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
             dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             name.Text.Should().Be("Test Sample");
+            name.IsFocused.Should().BeTrue();
+            AssertCaretAtEnd(name);
             sample.Name.Should().Be("Test Sample");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
             dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             sample.Name.Should().Be("Renamed");
+            AssertCaretAtEnd(name);
         }
         finally { dialog.Close(); }
     }
@@ -309,12 +315,19 @@ public sealed class SampleAuditionLoopUpdateTests
             end.Focus().Should().BeTrue();
             sample.Loop.StartFrame.Should().Be(10);
             end.Text = "40";
+            end.CaretIndex = 1;
+            end.SelectionStart = 0;
+            end.SelectionEnd = 1;
             dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 64));
+            end.IsFocused.Should().BeTrue();
+            AssertCaretAtEnd(end);
             dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 10, 40));
+            end.IsFocused.Should().BeTrue();
+            AssertCaretAtEnd(end);
             end.Focus().Should().BeTrue();
             end.Text = "1000";
             name.Focus().Should().BeTrue();
@@ -441,6 +454,14 @@ public sealed class SampleAuditionLoopUpdateTests
             for (int i = 0; i < 64; i++) writer.Write(value);
         }
         return stream.ToArray();
+    }
+
+    private static void AssertCaretAtEnd(TextBox box)
+    {
+        int length = box.Text!.Length;
+        box.CaretIndex.Should().Be(length);
+        box.SelectionStart.Should().Be(length);
+        box.SelectionEnd.Should().Be(length);
     }
 
     private static T Field<T>(SampleEditorDialog dialog, string name)

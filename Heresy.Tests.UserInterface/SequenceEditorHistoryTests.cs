@@ -213,13 +213,18 @@ public sealed class SequenceEditorHistoryTests
             Click(Field<Button>(editor, "_applyAll"));
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(12));
             Assert.That(undo.IsEnabled, Is.True);
+            Assert.That(Start(0).Focus(), Is.True);
+            Start(0).CaretIndex = 0;
             undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(sequence.Entries[0].StartRow, Is.Zero);
+            Assert.That(Start(0).IsFocused, Is.True);
+            AssertCaretAtEnd(Start(0));
             Assert.That(redo.IsEnabled, Is.True);
             // Even a key routed through the host rather than a row uses
             // the active editor, never the song-level cursor.
             Assert.That(Press(window, Key.Y).Handled, Is.True);
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(12));
+            AssertCaretAtEnd(Start(0));
             Assert.That(work.Document.Objects[sequence.Id], Is.SameAs(sequence));
             typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
                 .Invoke(window, ["Returned", null]);
@@ -233,6 +238,14 @@ public sealed class SequenceEditorHistoryTests
             work.New();
             window.Close();
         }
+    }
+
+    private static void AssertCaretAtEnd(TextBox box)
+    {
+        int length = box.Text!.Length;
+        Assert.That(box.CaretIndex, Is.EqualTo(length));
+        Assert.That(box.SelectionStart, Is.EqualTo(length));
+        Assert.That(box.SelectionEnd, Is.EqualTo(length));
     }
 
     private static T Field<T>(object owner, string name)

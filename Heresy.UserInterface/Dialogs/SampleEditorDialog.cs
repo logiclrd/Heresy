@@ -301,6 +301,13 @@ public sealed class SampleEditorDialog : Window
 		if (_closed || _refreshingHistory) return;
 		try
 		{
+			// Capture the visible text before committing a still-focused edit.
+			// Replay may replace that text in the same command.
+			TextBox[] fields = [_name, _loopStart, _loopEnd, _relativePath,
+				_resolvedPath, _expectedHash, _actualHash];
+			var previousText = fields.ToDictionary(field => field, field => field.Text);
+			TextBox? focusedField = fields.FirstOrDefault(field => field.IsFocused);
+
 			// Finalize a valid focused edit and replay in the same action.
 			// Invalid input is restored without moving the history cursor.
 			uint audioRevision = _sessionDocument.AudioRevision;
@@ -322,9 +329,13 @@ public sealed class SampleEditorDialog : Window
 			// no old-file access. A metadata-only replay leaves diagnostics alone.
 			if (!SameAudio(before, SampleHistoryPayload.Capture(_sample))) RefreshDiagnostics();
 			Title = $"Sample — {_sample.Name}";
-			if (_historyTarget == EditTarget.Name) _name.Focus();
+			if (focusedField is not null && previousText[focusedField] != focusedField.Text)
+				focusedField.Focus();
+			else if (_historyTarget == EditTarget.Name) _name.Focus();
 			else if (_historyTarget == EditTarget.Loop) _loopStart.Focus();
 			else _name.Focus();
+			foreach (TextBox field in fields)
+				HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
 			_message.Text = redo ? "Redid Sample edit" : "Undid Sample edit";
 			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 		}

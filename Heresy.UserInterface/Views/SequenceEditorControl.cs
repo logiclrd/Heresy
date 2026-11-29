@@ -180,13 +180,21 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 
 	// Rebuilding a row removes the focused control. Give keyboard input a
 	// surviving target rather than leaving it on a detached row or menu.
-	internal void FocusHistoryTarget()
+	internal void FocusHistoryTarget() => FocusHistoryTarget(null);
+
+	private void FocusHistoryTarget(IReadOnlyDictionary<int, string?>? previousText)
 	{
 		if (_historyOrder >= 0 && _entryFields.Count != 0)
 		{
 			int order = Math.Min(_historyOrder, _entryFields.Count - 1);
-			_entryFields[order].StartRow.Focus();
+			TextBox field = _entryFields[order].StartRow;
+			field.Focus();
 			_entryRows[order].BringIntoView();
+			if (previousText is not null)
+			{
+				previousText.TryGetValue(order, out string? oldText);
+				HistoryTextBoxCaret.MoveToEndIfChanged(field, oldText);
+			}
 		}
 		else if (_historyOrder == -1 && _setRoot.IsEnabled)
 			_setRoot.Focus();
@@ -217,11 +225,14 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 				_message.Text = "Apply or revert pending row inputs before using Sequence Undo/Redo.";
 				return;
 			}
+			// Rows are rebuilt on replay; compare text by logical order,
+			// not by the identity of the discarded TextBox instances.
+			var previousText = _entryFields.ToDictionary(pair => pair.Key, pair => pair.Value.StartRow.Text);
 			if (!(redo ? History.TryRedo() : History.TryUndo())) return;
 			_playingOrder = null;
 			RefreshRows();
 			RefreshRootStatus(_setRoot);
-			FocusHistoryTarget();
+			FocusHistoryTarget(previousText);
 			string message = redo ? "Redid Sequence edit" : "Undid Sequence edit";
 			_message.Text = message;
 			_changed(message);
