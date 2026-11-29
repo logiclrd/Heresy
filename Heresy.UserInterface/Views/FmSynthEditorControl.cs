@@ -134,11 +134,15 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		{
 			// Parent navigation normally preflights this; retain a final
 			// best-effort commit if another host detaches us unexpectedly.
-			TryCommitPendingFilterChanges();
+			if (!_historyEnded)
+			{
+				TryCommitPendingFilterChanges();
+				TryCommitPendingEnvelopeFields();
+				EndHistorySession();
+			}
 			foreach (Window editor in _sharedVolumeEditors.Values.ToArray())
 				editor.Close();
 			_sharedVolumeEditors.Clear();
-			EndHistorySession();
 		};
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		Content = BuildContent();
@@ -1273,26 +1277,60 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			Title = $"Instrument Volume envelope — {envelope.Name}",
 			Width = 960,
 			Height = 760,
-			Content = new ScrollViewer
+		};
+		NodeEnvelopeEditorControl nodes = new(_workspace, envelope, message =>
+		{
+			_message.Text = message;
+			_changed(message);
+		});
+		MenuItem close = new() { Header = "_Close" };
+		MenuItem undo = new() { Header = "_Undo" };
+		MenuItem redo = new() { Header = "_Redo" };
+		close.Click += (_, _) => editor.Close();
+		undo.Click += (_, _) => ReplayHistoryCore(false, editor);
+		redo.Click += (_, _) => ReplayHistoryCore(true, editor);
+		Menu menu = new()
+		{
+			ItemsSource = new[]
 			{
-				Content = new NodeEnvelopeEditorControl(_workspace, envelope,
-					message =>
-					{
-						_message.Text = message;
-						_changed(message);
-					}),
-				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-				HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+				new MenuItem { Header = "_File", ItemsSource = new[] { close } },
+				new MenuItem { Header = "_Edit", ItemsSource = new[] { undo, redo } },
 			},
 		};
+		DockPanel root = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		root.Children.Add(menu);
+		root.Children.Add(new ScrollViewer
+		{
+			Content = nodes,
+			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+			HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+		});
+		editor.Content = root;
 		_sharedVolumeEditors.Add(envelope.Id, editor);
+		BindHostedEnvelopeHistory(nodes, envelope, _selectedNodeId, modeless: true,
+			() => _sharedVolumeEditors.TryGetValue(envelope.Id, out Window? current)
+				&& ReferenceEquals(current, editor));
+		void UpdateActions(object? sender, EventArgs args)
+		{
+			undo.IsEnabled = CanUndo;
+			redo.IsEnabled = CanRedo;
+		}
+		HistoryStateChanged += UpdateActions;
+		editor.AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown,
+			Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		editor.Closing += (_, e) =>
 		{
-			if (editor.Content is ScrollViewer { Content: NodeEnvelopeEditorControl nodes }
-				&& !nodes.TryCommitPendingFields())
+			if (!_historyEnded && !nodes.TryCommitPendingFields())
 				e.Cancel = true;
 		};
-		editor.Closed += (_, _) => _sharedVolumeEditors.Remove(envelope.Id);
+		editor.Closed += (_, _) =>
+		{
+			HistoryStateChanged -= UpdateActions;
+			_sharedVolumeEditors.Remove(envelope.Id);
+			NotifyHistory();
+		};
+		UpdateActions(null, EventArgs.Empty);
 		editor.Show(owner);
 	}
 
@@ -1316,7 +1354,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	{
 		if (!TryCommitInspectorEnvelopeFields()) return false;
 		foreach (Window window in _sharedVolumeEditors.Values.ToArray())
-			if (window.Content is ScrollViewer { Content: NodeEnvelopeEditorControl editor }
+			if (VolumeHistoryEditor(window) is { } editor
 				&& !editor.TryCommitPendingFields())
 			{
 				window.Activate();

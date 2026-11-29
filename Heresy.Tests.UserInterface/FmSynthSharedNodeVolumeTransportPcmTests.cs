@@ -269,7 +269,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 "the actual modeless Volume action must open the shared editor");
             Assert.That(volumeWindow, Is.Not.Null);
             NodeEnvelopeEditorControl volumeEditor =
-                (NodeEnvelopeEditorControl)((ScrollViewer)volumeWindow!.Content!).Content!;
+                (NodeEnvelopeEditorControl)((DockPanel)volumeWindow!.Content!).Children.OfType<ScrollViewer>().Single().Content!;
             TextBox nodes = Private<TextBox>(volumeEditor, "_nodesInput");
             TextBox nodeCommit = Private<TextBox>(volumeEditor, "_nodesInput");
 
@@ -453,7 +453,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                     editor, "_sharedVolumeEditors");
                 popup = opened[volume.Id];
                 NodeEnvelopeEditorControl volumeEditor = (NodeEnvelopeEditorControl)
-                    ((ScrollViewer)popup.Content!).Content!;
+                    ((DockPanel)popup.Content!).Children.OfType<ScrollViewer>().Single().Content!;
                 Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.25";
                 CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
                 await Task.WhenAll(pending.ToArray())
