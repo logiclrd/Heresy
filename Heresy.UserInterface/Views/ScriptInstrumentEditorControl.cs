@@ -12,6 +12,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
@@ -528,42 +529,83 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             _toneFilter, SelectedToneNna());
     }
 
-    private void EditToneFilter()
+    private InstrumentFilterDialog? _activeFilterDialog;
+
+    private async void EditToneFilter()
     {
         try
         {
-            if (_toneFilter is null)
+            if (_activeFilterDialog is not null || _toneFilter is not FilterInstance original)
                 return;
             Window? owner = TopLevel.GetTopLevel(this) as Window;
             if (owner is null)
                 throw new InvalidOperationException(
                     "Open the Script Instrument editor in a window to edit a tone Filter.");
-            int? selectedIndex = (_tones.SelectedItem as ToneRow)?.Index;
-            FilterInstanceEditSession session = new(
-                () => _toneFilter ?? throw new InvalidOperationException(
-                    "This tone no longer has a Filter."),
-                proposed =>
+            if (!PrepareInstrumentHistoryEdit()) return;
+            _clipboardGeneration++;
+            int? index = SelectedToneIndex;
+            ToneSpecification? target = index is int row && (uint)row < (uint)_definition.ToneSpecifications.Count
+                ? _definition.ToneSpecifications[row] : null;
+            if (index.HasValue && target is null)
+                throw new InvalidOperationException("The selected tone no longer exists.");
+            // Existing assigned use publishes on acceptance; a newly chosen
+            // Filter (or insertion form) is still staged until Add/Update.
+            bool publish = target?.FilterConfiguration is FilterInstance assigned
+                && ReferenceEquals(assigned.Definition, original.Definition);
+            var parent = CaptureInstrument().State;
+            var form = CaptureToneForm(clone: true);
+            string? fadeDraft = _nnaFadeMilliseconds.Text;
+            uint revision = _historyDocument.DocumentRevision;
+            var filterState = FilterDefinitionHistoryState.Capture(original.Definition);
+            void Verify()
+            {
+                VerifyInstrument();
+                if (!ReferenceEquals(TopLevel.GetTopLevel(this), owner)
+                    || _historyDocument.DocumentRevision != revision
+                    || SelectedToneIndex != index
+                    || (index is int i && ((uint)i >= (uint)_definition.ToneSpecifications.Count
+                        || !ReferenceEquals(target, _definition.ToneSpecifications[i])))
+                    || !parent.SameContent(CaptureInstrument().State)
+                    || !SameToneForm(form, CaptureToneForm())
+                    || fadeDraft != _nnaFadeMilliseconds.Text
+                    || !_historyDocument.TryGet(original.DefinitionId, out SongObject? live)
+                    || !ReferenceEquals(live, original.Definition)
+                    || !filterState.SameContent(FilterDefinitionHistoryState.Capture(original.Definition)))
+                    throw new InvalidOperationException(
+                        "The tone or shared Filter changed while the dialog was open. Cancel and reopen.");
+            }
+
+            var dialog = new InstrumentFilterDialog("Tone Filter — " + _definition.Name,
+                original, Verify, next =>
                 {
-                    _toneFilter = proposed;
-                    if (selectedIndex is int index
-                        && (uint)index < (uint)_definition.ToneSpecifications.Count
-                        && _definition.ToneSpecifications[index]
-                            .FilterConfiguration?.DefinitionId == proposed.DefinitionId)
+                    Verify();
+                    if (!publish)
+                    {
+                        _toneFilter = next.Clone();
+                        return;
+                    }
+                    EditInstrumentAuthored(HistoryField.ToneFilter, () =>
                     {
                         ScriptInstrumentDocumentEditor.SetToneFilterConfiguration(
-                            _workspace, _definition, index, proposed);
-                        _changed($"Updated tone Filter in {_definition.Name}");
-                    }
+                            _workspace, _definition, index!.Value, next);
+                        _toneFilter = next.Clone();
+                        // Preserve unrelated staged row inputs. Only the Filter
+                        // baseline changed in this authored operation.
+                        if (_toneBaseline is { } baseline)
+                            _toneBaseline = baseline with { Filter = _toneFilter.Clone() };
+                    });
+                    _changed($"Updated tone Filter in {_definition.Name}");
                 });
-            Window window = new()
+            _activeFilterDialog = dialog;
+            NotifyInstrumentHistory();
+            try { await dialog.ShowDialog(owner); }
+            finally
             {
-                Title = "Tone Filter — " + _definition.Name,
-                Width = 910,
-                Height = 600,
-                Content = new FilterInstanceEditorControl(session,
-                    message => _message.Text = message),
-            };
-            window.Show(owner);
+                _activeFilterDialog = null;
+                NotifyInstrumentHistory();
+            }
+            if (!_historyEnded && ReferenceEquals(_workspace.Document, _historyDocument))
+                _editFilter.Focus();
         }
         catch (Exception error) { _message.Text = error.Message; }
     }

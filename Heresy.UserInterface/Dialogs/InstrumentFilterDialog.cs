@@ -176,7 +176,7 @@ public sealed class InstrumentFilterDialog : Window
         }
     }
 
-    private void Cancel()
+    internal void Cancel()
     {
         _cancelled = true;
         Close();

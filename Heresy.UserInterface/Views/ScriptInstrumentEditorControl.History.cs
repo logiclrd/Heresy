@@ -44,9 +44,9 @@ public sealed partial class ScriptInstrumentEditorControl
         FilterInstance? Filter);
 
     public event EventHandler? HistoryStateChanged;
-    public bool CanUndo => _historyReady && !_historyEnded &&
+    public bool CanUndo => _historyReady && !_historyEnded && _activeFilterDialog is null &&
         (HasNnaFadeDraft || ChangedToneField() is not null || (!_historyFaulted && _history?.CanUndo == true));
-    public bool CanRedo => _historyReady && !_historyEnded && !HasNnaFadeDraft &&
+    public bool CanRedo => _historyReady && !_historyEnded && _activeFilterDialog is null && !HasNnaFadeDraft &&
         ChangedToneField() is null && !_historyFaulted && _history?.CanRedo == true;
     private void NotifyInstrumentHistory() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
 
@@ -131,7 +131,7 @@ public sealed partial class ScriptInstrumentEditorControl
         HistoryField.TonePitchEnvelope => _envelopes[1],
         HistoryField.TonePanningEnvelope => _envelopes[2],
         HistoryField.ToneFilterEnvelope => _envelopes[3],
-        HistoryField.ToneFilter => _filter,
+        HistoryField.ToneFilter => _editFilter.IsEnabled ? _editFilter : _filter,
         _ => _tones,
     };
 
@@ -362,6 +362,12 @@ public sealed partial class ScriptInstrumentEditorControl
             _toneNnaFade.Text ?? string.Empty, Envelope(0), Envelope(1), Envelope(2), Envelope(3),
             clone ? _toneFilter?.Clone() : _toneFilter);
 
+    private static bool SameToneForm(ToneForm a, ToneForm b)
+        => (a with { Filter = null }) == (b with { Filter = null })
+            && (a.Filter is null ? b.Filter is null : b.Filter is not null
+                && ReferenceEquals(a.Filter.Definition, b.Filter.Definition)
+                && a.Filter.HasSameHistoryOverrides(b.Filter));
+
     private void RememberToneBaseline()
         => _toneBaseline = SelectedToneIndex.HasValue ? CaptureToneForm(clone: true) : null;
 
@@ -452,7 +458,7 @@ public sealed partial class ScriptInstrumentEditorControl
 
     public void ReplayHistory(bool redo)
     {
-        if (_historyEnded || _historyProjecting) return;
+        if (_historyEnded || _historyProjecting || _activeFilterDialog is not null) return;
         try
         {
             _clipboardGeneration++;
@@ -514,6 +520,7 @@ public sealed partial class ScriptInstrumentEditorControl
         if (tonesChanged || oldRow != focus.SelectedTone)
             SelectHistoryTone(focus.SelectedTone, refreshRows: tonesChanged, resetEmpty: tonesChanged);
         _historyLocation = focus;
+        if (focus.Field == HistoryField.ToneFilter) control = ControlFor(focus.Field);
         UpdateSaveButtons();
         TopLevel.GetTopLevel(this)?.UpdateLayout();
         if (!control.IsVisible) control = _toneNna;
@@ -542,6 +549,7 @@ public sealed partial class ScriptInstrumentEditorControl
         if (_historyEnded) return;
         _historyEnded = true;
         _clipboardGeneration++;
+        _activeFilterDialog?.Cancel();
         _history?.Dispose();
         _history = null;
     }

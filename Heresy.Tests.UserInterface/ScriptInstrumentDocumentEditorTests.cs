@@ -143,6 +143,30 @@ public sealed class ScriptInstrumentDocumentEditorTests
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
     }
 
+    [Test]
+    public void DormantOverrideDifferencesAreNotDiscardedAsNoOp()
+    {
+        DocumentWorkspace work = new();
+        var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
+        var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script");
+        var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
+        var use = new FilterInstance(filter);
+        use.SetStageParameter(1, "CutoffHz", FilterParameterValue.FromNumber(2300));
+        filter.ChangeStageKind(1, FilterKind.FirLowPass);
+        ScriptInstrumentDocumentEditor.AddTone(work, instrument, source.Id,
+            filterConfiguration: use);
+        uint revision = work.Document.AudioRevision;
+        var empty = new FilterInstance(filter);
+        ScriptInstrumentDocumentEditor.SetToneFilterConfiguration(work, instrument, 0, empty);
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+        Assert.That(instrument.ToneSpecifications[0].FilterConfiguration!.HasSameHistoryOverrides(empty), Is.True);
+        ScriptInstrumentDocumentEditor.UpdateTone(work, instrument, 0, source.Id, filterConfiguration: use);
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 2));
+        Assert.That(instrument.ToneSpecifications[0].FilterConfiguration!.HasSameHistoryOverrides(use), Is.True);
+        ScriptInstrumentDocumentEditor.UpdateTone(work, instrument, 0, source.Id, filterConfiguration: use.Clone());
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 2));
+    }
+
     private static byte[] Wave()
     {
         const int frames = 8;
