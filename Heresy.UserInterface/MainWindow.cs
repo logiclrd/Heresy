@@ -356,9 +356,6 @@ public sealed class MainWindow : Window
 		root.Children.Add(statusBar);
 
 		_documentView = BuildDocumentView();
-		// Restrict song shortcuts to the document trees. Editors retain
-		// complete ownership of their own Ctrl+Z histories.
-		_documentView.KeyDown += OnSongUndoKeyDown;
 		_mainContent.Content = _documentView;
 		root.Children.Add(_scopeHost);
 		return root;
@@ -1307,26 +1304,37 @@ public sealed class MainWindow : Window
 
 	private bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
-		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& _mainContent.Content is ScriptEditorControl leavingScript)
-			leavingScript.FlushScriptHistory();
-		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& _mainContent.Content is ScriptEnvelopeEditorControl leavingEnvelopeScript)
-			leavingEnvelopeScript.FlushEnvelopeHistory();
-		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& _mainContent.Content is ScriptInstrumentEditorControl leavingInstrumentScript)
-			leavingInstrumentScript.FlushInstrumentHistory();
-		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& CurrentScriptSourceEditor is { HasUnsavedScriptSource: true } source)
+		// New/Open have already preflighted and installed their new
+		// document before refreshing the main view. Never try to commit
+		// fields from the old editor against the replacement document.
+		// A failed/cancelled load never changes the document identity,
+		// so it cannot use this bypass or end the current session.
+		bool replacedDocument = ReferenceEquals(editor, _documentView)
+			&& _observedDocument is not null
+			&& !ReferenceEquals(_observedDocument, _workspace.Document);
+		if (!replacedDocument)
 		{
-			if (!_scriptSourcePromptInProgress)
-				_ = RetryEditorTransitionAfterScriptPromptAsync(source, editor, retry);
-			return false;
-		}
+			if (!ReferenceEquals(_mainContent.Content, editor)
+				&& _mainContent.Content is ScriptEditorControl leavingScript)
+				leavingScript.FlushScriptHistory();
+			if (!ReferenceEquals(_mainContent.Content, editor)
+				&& _mainContent.Content is ScriptEnvelopeEditorControl leavingEnvelopeScript)
+				leavingEnvelopeScript.FlushEnvelopeHistory();
+			if (!ReferenceEquals(_mainContent.Content, editor)
+				&& _mainContent.Content is ScriptInstrumentEditorControl leavingInstrumentScript)
+				leavingInstrumentScript.FlushInstrumentHistory();
+			if (!ReferenceEquals(_mainContent.Content, editor)
+				&& CurrentScriptSourceEditor is { HasUnsavedScriptSource: true } source)
+			{
+				if (!_scriptSourcePromptInProgress)
+					_ = RetryEditorTransitionAfterScriptPromptAsync(source, editor, retry);
+				return false;
+			}
 
-		CommitPendingPatternVolume();
-		if (!TryCommitPendingEnvelopeFields() || !TryLeaveSynthEditor())
-			return false;
+			CommitPendingPatternVolume();
+			if (!TryCommitPendingEnvelopeFields() || !TryLeaveSynthEditor())
+				return false;
+		}
 		// Leaving the editor does not stop its audible F6 audition.
 		// It only revokes its transient source-call provenance; ordinary
 		// row tracking and the same music continue in another view.
@@ -3679,21 +3687,6 @@ public sealed class MainWindow : Window
 			ReplaySongHistory(redo);
 	}
 
-	private void OnSongUndoKeyDown(object? sender, KeyEventArgs e)
-	{
-		if (e.Handled || !ReferenceEquals(_mainContent.Content, _documentView))
-			return;
-		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control) ||
-			(e.Key == Key.Z && e.KeyModifiers ==
-				(KeyModifiers.Control | KeyModifiers.Shift));
-		if (undo || redo)
-		{
-			e.Handled = true;
-			ReplaySongHistory(redo);
-		}
-	}
-
 	private void ReplaySongHistory(bool redo)
 	{
 		if (_documentView is null ||
@@ -3796,10 +3789,13 @@ public sealed class MainWindow : Window
 		if (e.Handled)
 			return;
 
-		// Route before the focused TextBox handles its own editing keys.
-		// Row rebuilding and menu focus need not leave the event source
-		// underneath the editor's own visual tree.
-		if (_mainContent.Content is IEditorHistoryCommands)
+		// Resolve both history tiers from the active view, not keyboard
+		// focus. In particular, menu/status/toolbar focus in the song
+		// view must use song history just as a focused tree does.
+		// Nested modal windows have their own routes; unsupported editor
+		// views retain native shortcuts and never fall through to song.
+		if (_mainContent.Content is IEditorHistoryCommands
+			|| ReferenceEquals(_mainContent.Content, _documentView))
 		{
 			bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
 			bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)

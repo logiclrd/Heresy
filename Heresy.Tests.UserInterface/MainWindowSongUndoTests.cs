@@ -1,16 +1,24 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Threading;
 
+using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
+using Heresy.Playback;
+using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
@@ -164,6 +172,210 @@ public sealed class MainWindowSongUndoTests
             workspace.New();
             window.Close();
         }
+    }
+
+    [AvaloniaTest]
+    public async Task RealEditorSessionsSaveAndReplayAcrossTiersWithoutChangingFrozenDocument()
+    {
+        using TempDir temp = new();
+        MainWindow window = new();
+        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var first = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "First", "1.0");
+        var second = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Second", "1.0");
+        ObjectId a = first.Id, b = second.Id;
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        window.Show();
+        try
+        {
+            Refresh(window, "Created");
+            work.SaveAs(path);
+            Refresh(window, "Saved");
+            var (undo, redo) = SongMenu(window);
+            var original = work.Document;
+            async Task<ScriptEnvelopeEditorControl> Open(ScriptEnvelopeDefinition envelope)
+            {
+                typeof(MainWindow).GetMethod("ShowEnvelopeEditor",
+                    BindingFlags.Instance | BindingFlags.NonPublic, null,
+                    [typeof(ScriptEnvelopeDefinition), typeof(SongTreeNode)], null)!
+                    .Invoke(window, [envelope, null]);
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                var editor = (ScriptEnvelopeEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+                Assert.That(Field<TextBox>(editor, "_source").Focus(), Is.True);
+                return editor;
+            }
+            void KeyChord(bool forward)
+            {
+                Key key = forward ? Key.Y : Key.Z;
+                PhysicalKey physical = forward ? PhysicalKey.Y : PhysicalKey.Z;
+                window.KeyPress(key, RawInputModifiers.Control, physical, forward ? "y" : "z");
+                window.KeyRelease(key, RawInputModifiers.Control, physical, forward ? "y" : "z");
+            }
+            async Task Save()
+            {
+                var task = (Task<bool>)typeof(MainWindow).GetMethod("SaveDocumentAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+                Assert.That(await task, Is.True);
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(window.Title, Does.Not.Contain(" *"));
+            }
+
+            var editorA = await Open(first);
+            var source = Field<TextBox>(editorA, "_source");
+            Assert.That(work.CanUndoSong, Is.True);
+            Assert.That(undo.IsEnabled, Is.False);
+            KeyChord(false); // exhausted local cursor, no song replay
+            Assert.That(work.Document, Is.SameAs(original));
+            source.Text = "0.5";
+            Assert.That(editorA.TrySaveScriptSource(), Is.True);
+            source.Text = "0.25";
+            Assert.That(editorA.TrySaveScriptSource(), Is.True);
+            KeyChord(false);
+            Assert.That(first.Source, Is.EqualTo("0.5"));
+            Assert.That(source.Text, Is.EqualTo("0.25"));
+            Assert.That(editorA.HasUnsavedScriptSource, Is.True);
+            KeyChord(false);
+            Assert.That(source.Text, Is.EqualTo("0.5"));
+            await Save(); // persist at a local undone position
+            Assert.That(editorA.CanRedo, Is.True);
+            Assert.That(redo.IsEnabled, Is.True);
+            KeyChord(true);
+            Assert.That(work.IsModified, Is.False, "Draft-only Redo");
+            KeyChord(true);
+            Assert.That(first.Source, Is.EqualTo("0.25"));
+            Assert.That(work.IsModified, Is.True);
+            Assert.That(window.Title, Does.Contain(" *"));
+            await Save();
+            Assert.That(editorA.CanUndo, Is.True);
+
+            // A real editor-to-editor transition, not a synthetic content
+            // placeholder. The entire first editing session is one step.
+            var editorB = await Open(second);
+            Assert.That(editorA.CanUndo, Is.False);
+            Assert.That(undo.IsEnabled, Is.False);
+            KeyChord(false);
+            Assert.That(work.Document, Is.SameAs(original));
+            Field<TextBox>(editorB, "_source").Text = "0.75";
+            Assert.That(editorB.TrySaveScriptSource(), Is.True);
+            Refresh(window, "Returned");
+            Assert.That(editorB.CanUndo, Is.False);
+            Assert.That(undo.IsEnabled, Is.True);
+
+            // Whole-song replay leaves an existing frozen playback
+            // document alone. The indicator must distinguish it from the
+            // newly restored authoring document.
+            typeof(MainWindow).GetField("_playbackSnapshot",
+                BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(window, new PlaybackSnapshotInfo(1, original, original.AudioRevision));
+            // Root/menu focus is not in the six tree controls; the active
+            // song view nevertheless owns the keyboard shortcut.
+            Assert.That(Press(window, Key.Z, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(work.Document, Is.Not.SameAs(original));
+            Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[a]).Source, Is.EqualTo("0.25"));
+            Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[b]).Source, Is.EqualTo("1.0"));
+            Assert.That(second.Source, Is.EqualTo("0.75"));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(Field<TextBlock>(window, "_playbackSnapshotIndicator").Text,
+                Is.EqualTo("Playback uses another song"));
+            Assert.That(redo.IsEnabled, Is.True);
+
+            // A draft-only local edit, undone before departure, cannot
+            // truncate an existing song-level Redo branch.
+            var reopened = await Open((ScriptEnvelopeDefinition)work.Document.Objects[b]);
+            Assert.That(reopened.CanUndo, Is.False);
+            Field<TextBox>(reopened, "_source").Text = "0.125";
+            KeyChord(false);
+            Assert.That(reopened.HasUnsavedScriptSource, Is.False);
+            Assert.That(reopened.CanUndo, Is.False);
+            Refresh(window, "No authored edit");
+            Assert.That(redo.IsEnabled, Is.True);
+            await Save(); // also preserves a song-level Redo branch
+            Assert.That(redo.IsEnabled, Is.True);
+            Assert.That(Press(DocumentView(window), Key.Z,
+                KeyModifiers.Control | KeyModifiers.Shift).Handled, Is.True);
+            Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[b]).Source, Is.EqualTo("0.75"));
+            Assert.That(work.IsModified, Is.True);
+            Press(DocumentView(window), Key.Z, KeyModifiers.Control);
+            Assert.That(work.IsModified, Is.False);
+            Press(DocumentView(window), Key.Z, KeyModifiers.Control);
+            Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[a]).Source, Is.EqualTo("1.0"));
+            Assert.That(work.IsModified, Is.True);
+            Assert.That(work.FilePath, Is.EqualTo(path));
+        }
+        finally { work.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FailedOpenRetainsRealLocalCursorAndSuccessfulOpenEndsIt()
+    {
+        using TempDir temp = new();
+        MainWindow window = new();
+        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Script", "1.0");
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        window.Show();
+        try
+        {
+            Refresh(window, "Created");
+            work.SaveAs(path);
+            Refresh(window, "Saved");
+            var editor = new ScriptEnvelopeEditorControl(work, envelope, () => { }, _ => { });
+            SetEditor(window, editor);
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var source = Field<TextBox>(editor, "_source");
+            source.Text = "0.5";
+            Assert.That(editor.TrySaveScriptSource(), Is.True);
+            editor.ReplayHistory(false);
+            editor.ReplayHistory(false);
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(editor.HasUnsavedScriptSource, Is.False);
+            Assert.That(editor.CanRedo, Is.True);
+
+            var preflight = (Task<bool>)typeof(MainWindow).GetMethod("ConfirmCanReplaceDocumentAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+            Assert.That(await preflight, Is.True);
+            var before = work.Document;
+            Assert.That(() => work.Open(Path.Combine(temp.Path, "missing.hm.json")),
+                Throws.InstanceOf<IOException>());
+            Assert.That(work.Document, Is.SameAs(before));
+            Assert.That(Field<ContentControl>(window, "_mainContent").Content, Is.SameAs(editor));
+            Assert.That(editor.CanRedo, Is.True);
+            Assert.That(SongMenu(window).Redo.IsEnabled, Is.True);
+
+            // Successful replacement has already passed the old-document
+            // preflight. Refresh must end the old cursor rather than run
+            // old controls against the new SongDocument.
+            work.Open(path);
+            Refresh(window, "Opened");
+            Assert.That(work.Document, Is.Not.SameAs(before));
+            Assert.That(Field<ContentControl>(window, "_mainContent").Content, Is.SameAs(DocumentView(window)));
+            Assert.That(editor.CanUndo || editor.CanRedo, Is.False);
+            Assert.That(work.CanUndoSong || work.CanRedoSong, Is.False);
+            Assert.That(SongMenu(window).Undo.IsEnabled || SongMenu(window).Redo.IsEnabled, Is.False);
+            Assert.That(work.IsModified, Is.False);
+            editor.ReplayHistory(true);
+            Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[envelope.Id]).Source, Is.EqualTo("1.0"));
+
+            await (Task)typeof(MainWindow).GetMethod("NewDocumentAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+            Assert.That(work.Document.Objects, Is.Empty);
+            Assert.That(work.FilePath, Is.Null);
+            Assert.That(work.CanUndoSong || work.CanRedoSong, Is.False);
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { work.New(); window.Close(); }
+    }
+
+    private static T Field<T>(object target, string name)
+        => (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "heresy-cross-tier-" + Guid.NewGuid().ToString("N"));
+        public TempDir() => Directory.CreateDirectory(Path);
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
     private static void Refresh(MainWindow window, string status, SongTreeNode? selection = null)
