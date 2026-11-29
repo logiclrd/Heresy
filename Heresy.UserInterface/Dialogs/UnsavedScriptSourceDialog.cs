@@ -15,7 +15,7 @@ namespace Heresy.UserInterface.Dialogs;
 /// </summary>
 public sealed class UnsavedScriptSourceDialog : Window
 {
-    public UnsavedScriptSourceDialog(string sourceName)
+    public UnsavedScriptSourceDialog(string sourceName, bool includesReleaseLimit = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
 
@@ -46,8 +46,11 @@ public sealed class UnsavedScriptSourceDialog : Window
         Content = DialogActionLayout.Create(
             new TextBlock
             {
-                Text = $"Save unsaved script source changes to {sourceName} before leaving? " +
-                    "Save applies the source to the song; Discard keeps the previously applied source.",
+                Text = includesReleaseLimit
+                    ? $"Save unsaved expression or release-limit changes to {sourceName} before leaving? " +
+                        "Save applies both to the song; Discard keeps the previously applied values."
+                    : $"Save unsaved script source changes to {sourceName} before leaving? " +
+                        "Save applies the source to the song; Discard keeps the previously applied source.",
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             },
             actions, new Thickness(18), spacing: 16);

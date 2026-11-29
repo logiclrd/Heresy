@@ -1269,7 +1269,7 @@ public sealed class MainWindow : Window
 			async () =>
 			{
 				UnsavedScriptSourceDialog dialog =
-					new(source.ScriptSourceDisplayName);
+					new(source.ScriptSourceDisplayName, includesReleaseLimit: source is ScriptEnvelopeEditorControl);
 				return await dialog.ShowDialog<UnsavedChangesChoice?>(this)
 					?? UnsavedChangesChoice.Cancel;
 			});

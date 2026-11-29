@@ -130,8 +130,13 @@ public sealed class ScriptEnvelopeHistoryTests
             release.Text = "2";
             Assert.That(editor.TrySaveScriptSource(), Is.True);
             Assert.That(envelope.Source, Is.EqualTo("0.75"));
-            Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.5)));
+            Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(2)));
             Assert.That(release.Text, Is.EqualTo("2"));
+            Assert.That(editor.HasUnsavedScriptSource, Is.False);
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Source, Is.EqualTo("0.25"));
+            Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.5)));
+            Assert.That(source.Text, Is.EqualTo("0.75"));
         }
         finally { window.Close(); }
     }

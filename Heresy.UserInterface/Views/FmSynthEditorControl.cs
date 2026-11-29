@@ -11,6 +11,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
@@ -121,6 +122,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				EditConnectionWaypoints,
 				SelectConnection,
 				document: _workspace.Document);
+		_canvas.SelectionDeferred = () => _embeddedScriptPromptInProgress;
 		_selectedNodeId =
 			synth.Graph.OutputNodeId;
 		ApplyGraphSelection();
@@ -498,27 +500,40 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			_message.Text = "Save this Script Envelope before changing nodes.";
 			return true;
 		}
-		_ = ConfirmEmbeddedSourceThenContinueAsync(editor, owner, continueNavigation);
+		// Mark the selection deferred before returning to the graph's
+		// PointerPressed handler. It must not acquire a new drag capture.
+		_embeddedScriptPromptInProgress = true;
+		Dispatcher.UIThread.Post(() =>
+			_ = ConfirmEmbeddedSourceThenContinueAsync(editor, owner, continueNavigation));
 		return true;
 	}
 
 	private async Task ConfirmEmbeddedSourceThenContinueAsync(
 		IScriptSourceEditor editor, Window owner, Action continueNavigation)
 	{
-		_embeddedScriptPromptInProgress = true;
 		try
 		{
+			if (_historyEnded || !ReferenceEquals(ActiveScriptSourceEditor, editor)
+				|| !ReferenceEquals(TopLevel.GetTopLevel(this), owner))
+				return;
+			// The original pointer event has unwound. Cancel any prior
+			// gesture and restore the authoritative selection before modal show.
+			_canvas.CancelPointerGesture();
+			ApplyGraphSelection();
 			bool canLeave = await ScriptSourceLeaveGuard.CanProceedAsync(
 				editor,
 				async () =>
 				{
 					UnsavedScriptSourceDialog dialog =
-						new(editor.ScriptSourceDisplayName);
+						new(editor.ScriptSourceDisplayName, includesReleaseLimit: true);
 					return await dialog.ShowDialog<UnsavedChangesChoice?>(owner)
 						?? UnsavedChangesChoice.Cancel;
 				});
 			if (canLeave && ReferenceEquals(ActiveScriptSourceEditor, editor))
+			{
+				_embeddedScriptPromptInProgress = false;
 				continueNavigation();
+			}
 		}
 		finally
 		{

@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+
+using Avalonia;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -12,6 +15,8 @@ using Avalonia.Threading;
 using Heresy.Core.FmSynthesis;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Dialogs;
+using Avalonia.VisualTree;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -154,5 +159,59 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 2));
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task DirtyEnvelopePointerSelectionDoesNotCaptureBehindModal()
+    {
+        DocumentWorkspace work = new();
+        var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
+        var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Shared", "1.0");
+        int node = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 350, 180);
+        var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
+        var canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
+        Window window = new() { Width = 1500, Height = 900, Content = editor };
+        window.Show();
+        try
+        {
+            Call(editor, "SelectNode", node);
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var child = Field<StackPanel>(editor, "_inspector").Children.OfType<ScriptEnvelopeEditorControl>().Single();
+            Field<TextBox>(child, "_source").Text = "0.5";
+            var border = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[0];
+            Point point = border.TranslatePoint(new Point(40, 32), window)!.Value;
+            uint revision = work.Document.DocumentRevision;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left);
+            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var dialog = window.OwnedWindows.OfType<UnsavedScriptSourceDialog>().Single();
+            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            // Release the original initiating press, then click Cancel
+            // with real pointer input on the modal. No extra click needed.
+            dialog.MouseUp(new Point(5, 5), MouseButton.Left);
+            dialog.UpdateLayout();
+            var cancel = dialog.GetVisualDescendants().OfType<Button>()
+                .Single(button => Equals(button.Content, "_Cancel"));
+            Point target = cancel.TranslatePoint(new Point(cancel.Bounds.Width / 2,
+                cancel.Bounds.Height / 2), dialog)!.Value;
+            dialog.MouseMove(target);
+            dialog.MouseDown(target, MouseButton.Left);
+            dialog.MouseUp(target, MouseButton.Left);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(window.OwnedWindows.OfType<UnsavedScriptSourceDialog>(), Is.Empty);
+            Assert.That(Field<int?>(editor, "_selectedNodeId"), Is.EqualTo(node));
+            Assert.That(Field<TextBox>(child, "_source").Text, Is.EqualTo("0.5"));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.ToArray()) dialog.Close();
+            work.New();
+            window.Close();
+        }
     }
 }

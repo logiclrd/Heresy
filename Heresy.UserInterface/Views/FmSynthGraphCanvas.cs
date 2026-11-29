@@ -68,6 +68,9 @@ public sealed class FmSynthGraphCanvas : UserControl
 	internal bool HasPendingAuthoredGesture => _dragNodeId.HasValue
 		|| _dragPort is not null || _waypointDrag is not null;
 	internal event EventHandler? PointerGestureStateChanged;
+	// A modal selection preflight can defer the requested selection.
+	// Do not start a drag or mutate a waypoint behind that dialog.
+	internal Func<bool>? SelectionDeferred { get; set; }
 
 	private void NotifyPointerGestureState() => PointerGestureStateChanged?.Invoke(this, EventArgs.Empty);
 
@@ -586,6 +589,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 			Focus();
 			SetSelectedNode(borderPort.NodeId);
 			_selected(borderPort.NodeId);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			_dragPort = borderPort;
 			_dragPortPointer = pointer;
 			_hoverNodeId = borderPort.NodeId;
@@ -611,6 +619,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (e.ClickCount == 2 && waypoint is FmSynthWaypointHit hit)
 		{
 			SelectConnection(hit.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection connection =
 				connections.First(item => item.Connection == hit.Connection);
 			FmSynthRoutePoint[] remaining = FmSynthWaypointGeometry.Remove(
@@ -628,6 +641,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (waypoint is FmSynthWaypointHit old)
 		{
 			SelectConnection(old.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection wire =
 				connections.First(item => item.Connection == old.Connection);
 			_waypointDrag = new WaypointDrag
@@ -645,6 +663,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 			is FmSynthConnectionLineHit line)
 		{
 			SelectConnection(line.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection wire =
 				connections.First(item => item.Connection == line.Connection);
 			FmSynthRoutePoint[] inserted = FmSynthWaypointGeometry.Insert(
@@ -1163,6 +1186,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		Focus();
 		SetSelectedNode(nodeId);
 		_selected(nodeId);
+		if (SelectionDeferred?.Invoke() == true)
+		{
+			e.Handled = true;
+			return;
+		}
 
 		Point pointer = e.GetPosition(_canvas);
 		if (FindPortAt(pointer, nodeId)

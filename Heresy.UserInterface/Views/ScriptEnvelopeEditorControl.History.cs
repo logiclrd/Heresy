@@ -60,7 +60,7 @@ public sealed partial class ScriptEnvelopeEditorControl
                 _source.SelectionStart = Math.Clamp(draft.Start, 0, draft.Buffer.Length);
                 _source.SelectionEnd = Math.Clamp(draft.End, 0, draft.Buffer.Length);
                 _lastSelection = ReadSelection();
-                _saveSource.IsEnabled = HasUnsavedScriptSource;
+                UpdateSaveAvailability();
             }
             finally { _projectingHistory = false; }
         }
@@ -101,7 +101,7 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     private static string FormatRelease(TimeSpan? release)
         => release?.TotalSeconds.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty;
-    private bool HasReleaseDraft => _release.Text != FormatRelease(_envelope.ReleaseDuration);
+    private bool HasReleaseDraft => (_release.Text ?? string.Empty) != FormatRelease(_envelope.ReleaseDuration);
     private SourceSelection ReadSelection() => new(_source.CaretIndex, _source.SelectionStart, _source.SelectionEnd);
 
     private void InitializeEnvelopeHistory()
@@ -382,7 +382,6 @@ public sealed partial class ScriptEnvelopeEditorControl
         _source.SelectionStart = Math.Clamp(state.Selection.Start, 0, state.Buffer.Length);
         _source.SelectionEnd = Math.Clamp(state.Selection.End, 0, state.Buffer.Length);
         _lastSelection = ReadSelection();
-        _saveSource.IsEnabled = HasUnsavedScriptSource;
         if (releaseChanged)
         {
             string? before = _release.Text;
@@ -392,6 +391,7 @@ public sealed partial class ScriptEnvelopeEditorControl
         }
         else
             _source.Focus();
+        UpdateSaveAvailability();
         if (authored) _changed("Restored script Envelope " + _envelope.Name);
     }
 
