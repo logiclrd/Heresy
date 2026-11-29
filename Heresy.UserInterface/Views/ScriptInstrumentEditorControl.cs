@@ -223,7 +223,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
 
     public bool TrySaveScriptSource()
     {
-        if (!FlushInstrumentHistory()) return false;
+        if (!PrepareInstrumentHistoryEdit()) return false;
         if (!HasUnsavedScriptSource)
             return true;
         try
@@ -236,17 +236,17 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             string expression = _expression.Text ?? string.Empty;
             string pitch = _pitchExpression.Text ?? string.Empty;
             string nna = _nnaExpression.Text ?? string.Empty;
-            TimeSpan fade = NnaExpressionDirty
+            bool applyFade = NnaExpressionDirty;
+            TimeSpan fade = applyFade
                 ? InstrumentNnaEditorValues.ParseFadeMilliseconds(
                     _nnaFadeMilliseconds.Text)
                 : _definition.NnaFadeDuration;
-            TimeSpan previousFade = _definition.NnaFadeDuration;
             EditInstrumentAuthored(HistoryExpressionField(), () =>
             {
                 ScriptInstrumentDocumentEditor.SetAllExpressions(
                     _workspace, _definition, expression, pitch, nna, fade);
                 SyncAppliedExpressions();
-                if (fade != previousFade)
+                if (applyFade)
                     _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
             });
             UpdateSaveButtons();
@@ -263,7 +263,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
 
     private bool TrySaveExpressions()
     {
-        if (!FlushInstrumentHistory()) return false;
+        if (!PrepareInstrumentHistoryEdit()) return false;
         if (!ExpressionsDirty)
             return true;
         try
@@ -384,7 +384,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             int index = SelectedIndex();
             UpdateTone();
             return index;
-        }));
+        }, update: true));
         Button remove = new() { Content = "Remove selected" };
         remove.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
@@ -570,7 +570,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
 
     private bool TrySaveNnaExpression()
     {
-        if (!FlushInstrumentHistory()) return false;
+        if (!PrepareInstrumentHistoryEdit()) return false;
         return !NnaExpressionDirty
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
     }

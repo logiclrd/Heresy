@@ -1247,7 +1247,8 @@ public sealed class MainWindow : Window
 			sharedScript.FlushScriptHistory();
 		if (_mainContent.Content is ScriptEnvelopeEditorControl envelopeScript)
 			envelopeScript.FlushEnvelopeHistory();
-		if (_mainContent.Content is ScriptInstrumentEditorControl instrumentScript && !instrumentScript.FlushInstrumentHistory()) return false;
+		if (_mainContent.Content is ScriptInstrumentEditorControl instrumentScript)
+			instrumentScript.FlushInstrumentHistory();
 		if (CurrentScriptSourceEditor is not { HasUnsavedScriptSource: true } script)
 			return true;
 		if (script.TrySaveScriptSource())
@@ -1263,7 +1264,8 @@ public sealed class MainWindow : Window
 			sharedScript.FlushScriptHistory();
 		if (_mainContent.Content is ScriptEnvelopeEditorControl envelopeScript)
 			envelopeScript.FlushEnvelopeHistory();
-		if (_mainContent.Content is ScriptInstrumentEditorControl instrumentScript && !instrumentScript.FlushInstrumentHistory()) return false;
+		if (_mainContent.Content is ScriptInstrumentEditorControl instrumentScript)
+			instrumentScript.FlushInstrumentHistory();
 		if (source is null || !source.HasUnsavedScriptSource)
 			return true;
 		return await ScriptSourceLeaveGuard.CanProceedAsync(
@@ -1312,8 +1314,8 @@ public sealed class MainWindow : Window
 			&& _mainContent.Content is ScriptEnvelopeEditorControl leavingEnvelopeScript)
 			leavingEnvelopeScript.FlushEnvelopeHistory();
 		if (!ReferenceEquals(_mainContent.Content, editor)
-			&& _mainContent.Content is ScriptInstrumentEditorControl leavingInstrumentScript
-			&& !leavingInstrumentScript.FlushInstrumentHistory()) return false;
+			&& _mainContent.Content is ScriptInstrumentEditorControl leavingInstrumentScript)
+			leavingInstrumentScript.FlushInstrumentHistory();
 		if (!ReferenceEquals(_mainContent.Content, editor)
 			&& CurrentScriptSourceEditor is { HasUnsavedScriptSource: true } source)
 		{

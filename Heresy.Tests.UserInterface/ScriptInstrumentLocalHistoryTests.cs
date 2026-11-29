@@ -141,6 +141,8 @@ public sealed class ScriptInstrumentLocalHistoryTests
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 3));
             editor.ReplayHistory(false);
             Assert.That(instrument.ToneSpecifications[0].PitchMultiplier, Is.EqualTo(1.0));
+            Assert.That(ratio.IsFocused, Is.True);
+            Assert.That(ratio.CaretIndex, Is.EqualTo(ratio.Text!.Length));
             editor.ReplayHistory(false);
             Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(100)));
             Assert.That(selector.Text, Is.EqualTo("0"));

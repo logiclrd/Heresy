@@ -194,7 +194,7 @@ public sealed partial class ScriptInstrumentEditorControl
         try
         {
             HistoryField field = ExpressionField(box);
-            if (_typingField != field && !FlushInstrumentHistory())
+            if (_typingField != field && !PrepareInstrumentHistoryEdit())
                 throw new InvalidOperationException("Cannot finish the preceding expression history batch.");
             EditInstrument(EditorEditBoundary.Inactivity, new(field, SelectedToneIndex), () =>
             {
@@ -216,22 +216,37 @@ public sealed partial class ScriptInstrumentEditorControl
         Func<State.Location>? after = null)
     {
         VerifyInstrument();
-        if (_historyFaulted)
-            throw new InvalidOperationException("Reopen this Script Instrument to recover its history.");
-        if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
-            throw new InvalidOperationException("The song changed outside this Script Instrument history. Reopen the editor.");
+        bool stale = InstrumentHistoryStale;
         _historyLocation = location;
-        _history ??= NewInstrumentHistory();
+        var previous = _history;
+        var session = stale || previous is null ? NewInstrumentHistory() : previous;
+        bool fresh = !ReferenceEquals(previous, session);
         _historyMutating = true;
         try
         {
-            _history.Edit(boundary, () =>
+            bool changed = session.Edit(boundary, () =>
             {
-                bool changed = mutation();
+                bool edited = mutation();
                 if (after is not null) _historyLocation = after();
-                return changed;
+                return edited;
             });
-            _historyRevision = _historyDocument.DocumentRevision;
+            if (changed)
+            {
+                if (fresh)
+                {
+                    previous?.Dispose();
+                    _history = session;
+                }
+                _historyRevision = _historyDocument.DocumentRevision;
+                _historyFaulted = false;
+                if (stale) _message.Text = "The song changed outside this Script Instrument history; started a new local history.";
+            }
+            else if (fresh) session.Dispose();
+        }
+        catch
+        {
+            if (fresh) session.Dispose();
+            throw;
         }
         finally
         {
@@ -240,12 +255,29 @@ public sealed partial class ScriptInstrumentEditorControl
         }
     }
 
+    private bool InstrumentHistoryStale => _historyFaulted ||
+        (_history is not null && _historyRevision != _historyDocument.DocumentRevision);
+
+    // A new edit may establish a fresh baseline after a foreign revision.
+    // Never flush or replay the stale cursor, and retain it until an actual
+    // successful mutation. Normal source validation and identity still apply.
+    private bool PrepareInstrumentHistoryEdit()
+    {
+        try
+        {
+            VerifyInstrument();
+            return InstrumentHistoryStale || FlushInstrumentHistory();
+        }
+        catch (Exception error) { _message.Text = error.Message; return false; }
+    }
+
     internal bool FlushInstrumentHistory()
     {
         if (!_historyReady || _historyEnded || _historyProjecting || _historyMutating) return true;
         try
         {
-            if (_historyFaulted) return false;
+            if (InstrumentHistoryStale)
+                throw new InvalidOperationException("The song changed outside this Script Instrument history. Make a new edit or reopen the editor.");
             _history?.Flush();
             _typingField = null;
             return true;
@@ -256,7 +288,7 @@ public sealed partial class ScriptInstrumentEditorControl
 
     private void EditInstrumentAuthored(HistoryField field, Action mutation)
     {
-        if (!FlushInstrumentHistory()) throw new InvalidOperationException("Cannot finish pending expression history.");
+        if (!PrepareInstrumentHistoryEdit()) throw new InvalidOperationException("Cannot finish pending expression history.");
         _clipboardGeneration++;
         EditInstrument(EditorEditBoundary.Discrete, new(field, SelectedToneIndex), () =>
         {
@@ -268,7 +300,7 @@ public sealed partial class ScriptInstrumentEditorControl
 
     private void DiscardExpressionDrafts()
     {
-        if (!FlushInstrumentHistory() || !HasUnsavedScriptSource) return;
+        if (!HasUnsavedScriptSource || !PrepareInstrumentHistoryEdit()) return;
         try
         {
             _clipboardGeneration++;
@@ -317,7 +349,7 @@ public sealed partial class ScriptInstrumentEditorControl
             }
             if (_historyEnded || generation != _clipboardGeneration || before != ReadExpression(box)) return;
             VerifyInstrument();
-            if (!FlushInstrumentHistory()) return;
+            if (!PrepareInstrumentHistoryEdit()) return;
             box.SelectedText = replacement;
             FlushInstrumentHistory();
         }
@@ -374,18 +406,19 @@ public sealed partial class ScriptInstrumentEditorControl
         RememberToneBaseline();
     }
 
-    private void EditToneHistory(Func<int?> mutation)
+    private void EditToneHistory(Func<int?> mutation, bool update = false)
     {
-        if (!FlushInstrumentHistory()) throw new InvalidOperationException("Cannot finish pending expression history.");
+        if (!PrepareInstrumentHistoryEdit()) throw new InvalidOperationException("Cannot finish pending expression history.");
         _clipboardGeneration++;
-        var before = new State.Location(HistoryField.ToneList, SelectedToneIndex);
+        HistoryField field = update ? ChangedToneField() ?? HistoryField.ToneList : HistoryField.ToneList;
+        var before = new State.Location(field, SelectedToneIndex);
         EditInstrument(EditorEditBoundary.Discrete, before, () =>
         {
             uint revision = _historyDocument.DocumentRevision;
             int? row = mutation();
             SelectHistoryTone(row, refreshRows: revision != _historyDocument.DocumentRevision, resetEmpty: true);
             return revision != _historyDocument.DocumentRevision;
-        }, () => new(HistoryField.ToneList, SelectedToneIndex));
+        }, () => new(field, SelectedToneIndex));
     }
 
     private void RollBackOrdinaryDraft(HistoryField field)
@@ -483,6 +516,7 @@ public sealed partial class ScriptInstrumentEditorControl
         _historyLocation = focus;
         UpdateSaveButtons();
         TopLevel.GetTopLevel(this)?.UpdateLayout();
+        if (!control.IsVisible) control = _toneNna;
         control.Focus();
         if (control is TextBox text && !_expressionMirrors.ContainsKey(text))
             HistoryTextBoxCaret.MoveToEndIfChanged(text, oldText);
