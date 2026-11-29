@@ -22,6 +22,8 @@ public sealed partial class ScriptEditorControl
     private bool _historyEnded;
     private bool _historyProjecting;
     private bool _historyFaulted;
+    private bool _dispatchingNativeClipboard;
+    private EditorEditBoundary _textUpdateBoundary;
     private uint _scriptHistoryRevision;
     private Button? _historyRootButton;
 
@@ -41,6 +43,8 @@ public sealed partial class ScriptEditorControl
         _source.Document.UndoStack.SizeLimit = 0;
         _source.Document.UpdateStarted += OnScriptTextUpdateStarted;
         _source.Document.UpdateFinished += OnScriptTextUpdateFinished;
+        BindClipboardHistory(AvaloniaEdit.ApplicationCommands.Cut, cut: true);
+        BindClipboardHistory(AvaloniaEdit.ApplicationCommands.Paste, cut: false);
         _source.TextArea.LostFocus += (_, _) => FlushScriptHistory();
         AddHandler(InputElement.PointerPressedEvent, OnScriptHistoryPointerPressed,
             RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -95,10 +99,51 @@ public sealed partial class ScriptEditorControl
             new EditorHistoryRevisionGuard<(SongDocument, uint)>(
                 () => (_workspace.Document, _workspace.Document.DocumentRevision)));
 
+    // Decorate the actual native command, not just its keyboard gesture.
+    // The reentrancy guard makes our binding decline the nested dispatch
+    // so AvaloniaEdit's original binding handles it with its usual
+    // clipboard, selection, read-only and normalization behavior.
+    private void BindClipboardHistory(AvaloniaEdit.RoutedCommand command, bool cut)
+    {
+        var area = _source.TextArea;
+        area.CommandBindings.Insert(0, new AvaloniaEdit.RoutedCommandBinding(command,
+            (_, e) =>
+            {
+                FlushScriptHistory();
+                _dispatchingNativeClipboard = true;
+                try
+                {
+                    // Cut can remove several native segments. Give it
+                    // one outer group, even in that case. Native Paste
+                    // already opens its own group before its async read.
+                    if (cut) _source.Document.BeginUpdate();
+                    try { command.Execute(e.Parameter, area); }
+                    finally { if (cut) _source.Document.EndUpdate(); }
+                }
+                finally { _dispatchingNativeClipboard = false; }
+                e.Handled = true;
+            },
+            (_, e) =>
+            {
+                if (_dispatchingNativeClipboard || _historyEnded)
+                {
+                    e.CanExecute = false;
+                    return;
+                }
+                _dispatchingNativeClipboard = true;
+                try { e.CanExecute = command.CanExecute(e.Parameter, area); }
+                finally { _dispatchingNativeClipboard = false; }
+            }));
+    }
+
     private void OnScriptTextUpdateStarted(object? sender, EventArgs e)
     {
         if (_historyEnded || _historyProjecting) return;
         _beforeTextSelection = ReadScriptSelection(_historyBuffer.Length);
+        // Keep the boundary on the outer native document update itself:
+        // Paste may finish asynchronously after command dispatch returns.
+        _textUpdateBoundary = _dispatchingNativeClipboard
+            ? EditorEditBoundary.Discrete : EditorEditBoundary.Inactivity;
     }
 
     private void OnScriptTextUpdateFinished(object? sender, EventArgs e)
@@ -115,7 +160,7 @@ public sealed partial class ScriptEditorControl
             var session = _scriptHistory;
             if (session is null || stale)
                 replacement = session = NewScriptHistory();
-            session.Edit(EditorEditBoundary.Inactivity, () =>
+            session.Edit(_textUpdateBoundary, () =>
             {
                 // Mutate the detached mirror inside the history transaction.
                 // AvaloniaEdit has already completed its own native update.

@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using AvaloniaEdit;
 
@@ -162,5 +163,74 @@ public sealed class ScriptEditorLocalHistoryTests
             Assert.That(workspace.Document.RootSequenceId, Is.EqualTo(sequence.Id));
         }
         finally { sequenceWindow.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ClipboardCommandsAreDiscreteBetweenTypingBatches()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Clipboard");
+        pattern.Source = "// A";
+        var editor = new ScriptEditorControl(workspace, pattern, () => { }, _ => { });
+        Window window = new() { Content = editor, Width = 1200, Height = 900 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var source = Field<TextEditor>(editor, "_source");
+            Assert.That(source.TextArea.Focus(), Is.True);
+            uint revision = workspace.Document.AudioRevision;
+
+            // All edits occur without waiting for the inactivity timer.
+            source.Document.Insert(source.Document.TextLength, "BC");
+            source.Select(4, 2);
+            source.Cut(); // native routed command, not just a shortcut
+            Assert.That(source.Text, Is.EqualTo("// A"));
+            source.Document.Insert(source.Document.TextLength, "D");
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// A"));
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// ABC"));
+            Assert.That(source.SelectionStart, Is.EqualTo(4));
+            Assert.That(source.SelectionLength, Is.EqualTo(2));
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// A"));
+            Assert.That(editor.CanUndo, Is.False);
+            editor.ReplayHistory(true);
+            editor.ReplayHistory(true);
+            editor.ReplayHistory(true);
+            Assert.That(source.Text, Is.EqualTo("// AD"));
+
+            source.Document.Insert(source.Document.TextLength, "E");
+            source.Select(source.Text.Length, 0);
+            // Keep the transfer alive across the native asynchronous read.
+            using DataTransfer data = new();
+            DataTransferItem item = new();
+            item.Set(DataFormat.Text, "FG");
+            data.Add(item);
+            await window.Clipboard!.SetDataAsync(data);
+            source.Paste();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(source.Text, Is.EqualTo("// ADEFG"));
+            source.Document.Insert(source.Document.TextLength, "H");
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// ADEFG"));
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// ADE"));
+            editor.ReplayHistory(false);
+            Assert.That(source.Text, Is.EqualTo("// AD"));
+            editor.ReplayHistory(true);
+            editor.ReplayHistory(true);
+            editor.ReplayHistory(true);
+            Assert.That(source.Text, Is.EqualTo("// ADEFGH"));
+            editor.ReplayHistory(false);
+            source.Select(3, 1);
+            source.Copy();
+            Assert.That(editor.CanRedo, Is.True);
+            Assert.That(pattern.Source, Is.EqualTo("// A"));
+            Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+        }
+        finally { window.Close(); }
     }
 }
