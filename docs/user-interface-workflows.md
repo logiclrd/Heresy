@@ -1069,14 +1069,34 @@ therefore change the mapped channel's remembered source before a later parent
 row, even when the child merely selects a source without starting a note.
 Source changes in skipped rows do not execute; standalone raw-note generator
 callers retain their previous eager resolution behavior.
+Pitched names and octave digits share the script editor's installed
+monospace font selection and meet at their shared field boundary without
+inter-field padding. Their text layout is independent of the cursor
+outlines. Note focus outlines the entire pitched note, centred on its
+glyphs; Octave focus outlines the octave text with 20% extra width.
+The outer cell selection stroke also leaves content positions unchanged.
+CUT and OFF use the full combined 66-DIP Note/Octave pitch-region
+outline for either pitch focus stop, excluding Source, Volume and Effects.
+Moving vertically preserves logical Octave focus through those rows.
+Entering a pitched note there with a physical piano key promotes the
+cursor to Note only if a pitch is applied (including across Skip).
+Pitched rows use a narrower Note input region and wider Octave region
+(including multi-digit/signed octaves); CUT/OFF retain the wider Note
+region. The combined width stays constant, so Source layout and optional
+indicator space remain unchanged. Pointer hits use the arranged input
+columns, not the fitted cursor rectangles.
+
 The cursor order is **Note-name → Octave → Source → Volume → Effect
 Command → Effect Parameter**. The Octave digit is a separately focusable
-subfield: physical top-row or keypad digits change only an existing pitched
-Note's octave (preserving its pitch class and other cell properties), then
-advance by Skip within that same field; a blank, OFF or CUT Note is not
-replaced. Piano keys and the physical QWERTY comma/period positions do nothing
-in Octave focus. Clicking any field moves the cursor there, including blank
-space.
+subfield: when a pitched Note exists, physical top-row or keypad digits
+change only its octave (preserving pitch class and other cell properties),
+then advance by Skip within that same field. On CUT/OFF, physical piano
+keys (including the number-row sharps) instead enter a pitch and promote
+the cursor to Note when the Note edit mask permits it. With the Note mask
+disabled, the cursor retains Octave. Other octave digits do not fabricate
+or replace a Note, and blank rows retain their existing octave-input
+behavior. Physical QWERTY comma/period positions do nothing in Octave
+focus. Clicking any field moves the cursor there, including blank space.
 
 Plain **Page Up/Page Down** moves the focused Pattern cursor by
 `floor(grid viewport height / complete row height)` rows—the same effect

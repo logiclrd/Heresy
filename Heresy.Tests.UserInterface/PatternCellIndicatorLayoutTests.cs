@@ -40,6 +40,12 @@ public sealed class PatternCellIndicatorLayoutTests
         Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
         // The headless cell is not attached to a LayoutManager. Explicitly
         // request a pass, as the live window would after a layout invalidation.
+        if (cell.Child is Grid content)
+        {
+            foreach (Control child in content.Children)
+                child.InvalidateMeasure();
+            content.InvalidateMeasure();
+        }
         cell.InvalidateMeasure();
         cell.Measure(new Size(CellWidth, 28));
         cell.Arrange(new Rect(0, 0, CellWidth, 28));
@@ -61,9 +67,12 @@ public sealed class PatternCellIndicatorLayoutTests
     {
         double sourceWidthForHitTest =
             CellWidth - 34 - 54 - SourceLeft(editor, row);
+        Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
+        Grid grid = (Grid)cell.Child!;
         return PatternCellFieldGeometry.HitTest(
             x, CellWidth, sourceWidthForHitTest, 34, 54, 0, true,
-            octaveLeft: 44, octaveWidth: 22);
+            octaveLeft: grid.ColumnDefinitions[0].ActualWidth + cell.BorderThickness.Left,
+            octaveWidth: grid.ColumnDefinitions[1].ActualWidth);
     }
 
     [AvaloniaTest]
@@ -289,4 +298,107 @@ public sealed class PatternCellIndicatorLayoutTests
                 Does.Contain("12345678901234567890123456789"));
         });
     }
+    [AvaloniaTest]
+    public void PitchedGlyphsMeetAtIndependentStopsAndLifecycleLabelsRetainWidth()
+    {
+        DocumentWorkspace workspace = new();
+        DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
+            workspace, "Pitch spacing", rowCount: 2, channelCount: 1);
+        PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
+        TextBlock note = Fields<TextBlock>(editor, "_noteTexts")[(0, 0)];
+        TextBlock octave = Fields<TextBlock>(editor, "_octaveTexts")[(0, 0)];
+        TextBlock suffix = Fields<TextBlock>(editor, "_noteSuffixTexts")[(0, 0)];
+        Border nameField = Fields<Border>(editor, "_noteFields")[(0, 0)];
+        Border octaveField = Fields<Border>(editor, "_octaveFields")[(0, 0)];
+        Border cell = Fields<Border>(editor, "_cellBorders")[(0, 0)];
+        MethodInfo setParts = typeof(PatternEditorControl).GetMethod(
+            "SetNoteParts", BindingFlags.NonPublic | BindingFlags.Static)!;
+        void Set(string text, string prefix = "")
+        {
+            setParts.Invoke(null, [note, octave, suffix, text, prefix]);
+            ArrangeCell(editor, 0);
+        }
+
+        Set("CUT");
+        double baselineSource = SourceLeft(editor, 0);
+        double lifecycleWidth = nameField.Bounds.Width;
+        Assert.That(lifecycleWidth, Is.EqualTo(66).Within(1.1));
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+        Assert.That(note.Text, Is.EqualTo("CUT"));
+        Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+        foreach (var (pitch, name, number) in new[]
+        {
+            ("G-3", "G-", "3"), ("F#10", "F#", "10"), ("C--1", "C-", "-1"),
+        })
+        {
+            Set(pitch);
+            Assert.That(note.Text, Is.EqualTo(name));
+            Assert.That(octave.Text, Is.EqualTo(number));
+            Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+            Assert.That(nameField.Bounds.Center.X,
+                Is.EqualTo((note.Bounds.Left + octave.Bounds.Right) / 2).Within(0.1));
+            Assert.That(octaveField.Bounds.Center.X, Is.EqualTo(octave.Bounds.Center.X).Within(0.1));
+            Assert.That(octaveField.Bounds.Width, Is.EqualTo(octave.Bounds.Width * 1.2).Within(0.1));
+            if (number.Length == 1)
+                Assert.That(octaveField.Bounds.Right, Is.LessThan(nameField.Bounds.Right));
+            Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
+            Assert.That(note.FontFamily, Is.EqualTo(octave.FontFamily));
+            Assert.That(octave.Bounds.Left - note.Bounds.Right, Is.EqualTo(0).Within(0.1),
+                "no cursor padding separates the two glyph runs");
+            Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+            Assert.That(octave.Bounds.Width, Is.GreaterThanOrEqualTo(octave.TextLayout.Width - 0.1));
+            double inset = cell.BorderThickness.Left;
+            Assert.That(FieldAt(editor, 0, note.Bounds.Center.X + inset),
+                Is.EqualTo(PatternCellField.Note));
+            Assert.That(FieldAt(editor, 0, octave.Bounds.Center.X + inset),
+                Is.EqualTo(PatternCellField.Octave));
+            Assert.That(FieldAt(editor, 0, 65 + inset),
+                Is.EqualTo(PatternCellField.Octave), "empty space retains the input stop");
+            var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
+                .GetField("_cursor", PrivateInstance)!.GetValue(editor)!;
+            MethodInfo refresh = typeof(PatternEditorControl).GetMethod("RefreshCursorVisuals", PrivateInstance)!;
+            cursor.SetPosition(0, 0, PatternCellField.Note);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Rect beforeNote = note.Bounds, beforeOctave = octave.Bounds;
+            Rect beforeContent = cell.Child!.Bounds;
+            Assert.That(nameField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.BorderBrush, Is.EqualTo(Brushes.Transparent));
+            cursor.SetPosition(0, 0, PatternCellField.Octave);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Assert.That(nameField.BorderBrush, Is.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
+            Assert.That(octaveField.Bounds.Width, Is.LessThan(nameField.Bounds.Width));
+            Assert.That(note.Bounds, Is.EqualTo(beforeNote));
+            Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
+            cursor.SetPosition(1, 0, PatternCellField.Note);
+            refresh.Invoke(editor, null);
+            ArrangeCell(editor, 0);
+            Assert.That(cell.Child!.Bounds, Is.EqualTo(beforeContent),
+                "the outer selection stroke must not move content");
+            Assert.That(note.Bounds, Is.EqualTo(beforeNote));
+            Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
+        }
+
+        Set("G#12 s×0.75 [mix]", "↳ ⏱ ");
+        Assert.That(note.Text, Is.EqualTo("G#"));
+        Assert.That(octave.Text, Is.EqualTo("12"));
+        Assert.That(suffix.Text, Is.EqualTo("↳⏱ [mix] s×0.75"));
+        Assert.That(IndicatorArea(editor, 0).Bounds.Right,
+            Is.LessThanOrEqualTo(Fields<Border>(editor, "_sourceFields")[(0, 0)].Bounds.Left + 0.01));
+        Set("OFF", "⚠ ");
+        Assert.That(note.Text, Is.EqualTo("OFF"));
+        Assert.That(octave.Text, Is.Empty);
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+        Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
+        Assert.That(note.Bounds.Width, Is.GreaterThanOrEqualTo(note.TextLayout.Width - 0.1));
+        Set("—");
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(1));
+        Set("CUT");
+        Assert.That(Grid.GetColumnSpan(nameField), Is.EqualTo(2));
+        Assert.That(nameField.Bounds.Width, Is.EqualTo(lifecycleWidth));
+        Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
+    }
+
 }

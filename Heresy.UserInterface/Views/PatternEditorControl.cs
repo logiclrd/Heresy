@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -43,6 +44,42 @@ public sealed class PatternEditorControl : UserControl
 	private const double EffectWidth = 54;
 	private const double NoteNameWidth = 44;
 	private const double NoteOctaveWidth = 22;
+	private const double PitchedNoteNameWidth = 26;
+	private const double PitchedNoteOctaveWidth = NoteNameWidth + NoteOctaveWidth - PitchedNoteNameWidth;
+
+	// The input stops remain Grid columns; the cursor is an overlay fitted
+	// after the labels are arranged. No cursor measurement changes the text.
+	private sealed class PitchCellGrid(
+		TextBlock note, TextBlock octave, Border noteCursor, Border octaveCursor) : Grid
+	{
+		public Border CellCursor { get; } = new()
+		{
+			BorderThickness = new Thickness(1),
+			BorderBrush = Brushes.Transparent,
+			IsHitTestVisible = false,
+		};
+
+		protected override Size ArrangeOverride(Size arrangeSize)
+		{
+			Size result = base.ArrangeOverride(arrangeSize);
+			if (!string.IsNullOrEmpty(octave.Text))
+			{
+				// Keep the old left edge and mirror its clearance at the
+				// right. For a very wide pitch, stay inside its allocation.
+				double limit = ColumnDefinitions[0].ActualWidth
+					+ ColumnDefinitions[1].ActualWidth;
+				double pad = Math.Max(0, Math.Min(note.Bounds.Left,
+					limit - octave.Bounds.Right));
+				double left = Math.Max(0, note.Bounds.Left - pad);
+				double right = octave.Bounds.Right + pad;
+				noteCursor.Arrange(new Rect(left, 0, Math.Max(0, right - left), arrangeSize.Height));
+				double width = octave.Bounds.Width * 1.2;
+				octaveCursor.Arrange(new Rect(octave.Bounds.Center.X - width / 2,
+					0, width, arrangeSize.Height));
+			}
+			return result;
+		}
+	}
 
 	private readonly Window _owner;
 	private readonly DocumentWorkspace _workspace;
@@ -1207,13 +1244,12 @@ public sealed class PatternEditorControl : UserControl
 		};
 		Border noteField = new()
 		{
-			Width = NoteNameWidth,
+			UseLayoutRounding = false,
 			Height = RowHeight - 4,
 			VerticalAlignment = VerticalAlignment.Center,
 			BorderBrush = Brushes.Transparent,
-			BorderThickness = new Thickness(1),
+			BorderThickness = new Thickness(2),
 			Background = Brushes.Transparent,
-			Child = note,
 		};
 		TextBlock octaveText = new()
 		{
@@ -1223,14 +1259,19 @@ public sealed class PatternEditorControl : UserControl
 		};
 		Border octaveField = new()
 		{
-			Width = NoteOctaveWidth,
+			UseLayoutRounding = false,
 			Height = RowHeight - 4,
 			VerticalAlignment = VerticalAlignment.Center,
 			BorderBrush = Brushes.Transparent,
-			BorderThickness = new Thickness(1),
+			BorderThickness = new Thickness(2),
 			Background = Brushes.Transparent,
-			Child = octaveText,
 		};
+		// Both text labels share the same installed fixed-width family.
+		// Their layout is independent of the cursor overlays.
+		ScriptEditorFonts.ApplyTo(note);
+		ScriptEditorFonts.ApplyTo(octaveText);
+		note.UseLayoutRounding = false;
+		octaveText.UseLayoutRounding = false;
 		TextBlock noteSuffix = new()
 		{
 			VerticalAlignment = VerticalAlignment.Center,
@@ -1388,20 +1429,16 @@ public sealed class PatternEditorControl : UserControl
 			(displayRow, channel), out FlattenedSourceEditorIndication? indication);
 		_seekIndications.TryGetValue(
 			(displayRow, channel), out ReplayRequiredSeekIndication? seek);
-		ApplyEditorIndications(note, octaveText, noteSuffix,
-			noteField, octaveField, volumeField,
-			effects, view.NoteText, indication, seek);
-
 		// The cell parent retains the theme/row/selection shade. Its child
 		// provides the source tint across Note, Source, Volume and the effect
 		// edge, while the effect tabs remain opaque independently coloured
 		// children painted on top.
-		Grid content = new()
+		PitchCellGrid content = new(note, octaveText, noteField, octaveField)
 		{
 			Background = GetSourceTintBrush(displayRow, channel),
 			ClipToBounds = true,
 		};
-		// Fixed Note/Octave stops followed by an Auto-sized optional
+		// Fixed combined Note/Octave area followed by an Auto-sized optional
 		// indicator and a star-sized Source; Volume/Effect stay at right.
 		content.ColumnDefinitions.Add(
 			new ColumnDefinition(new GridLength(NoteNameWidth)));
@@ -1423,6 +1460,8 @@ public sealed class PatternEditorControl : UserControl
 		Grid.SetColumnSpan(rangeLayer, 6);
 		PopulateRangeOverlays(rangeLayer, _flattenedRanges!,
 			(displayRow, channel));
+		Grid.SetColumn(note, 0);
+		Grid.SetColumn(octaveText, 1);
 		Grid.SetColumn(noteField, 0);
 		Grid.SetColumn(octaveField, 1);
 		Grid.SetColumn(indicatorArea, 2);
@@ -1431,12 +1470,25 @@ public sealed class PatternEditorControl : UserControl
 		Grid.SetColumn(effects, 0);
 		Grid.SetColumnSpan(effects, 6);
 		content.Children.Add(rangeLayer);
+		content.Children.Add(note);
+		content.Children.Add(octaveText);
+		// Draw independent cursor overlays above the labels. A Note
+		// cursor spans both pitch components; the Octave cursor spans
+		// only its own region. Neither border contributes text padding.
 		content.Children.Add(noteField);
 		content.Children.Add(octaveField);
 		content.Children.Add(indicatorArea);
 		content.Children.Add(sourceField);
 		content.Children.Add(volumeField);
+		// The extra active-cell stroke is painted inside the fixed 1-DIP
+		// outer border, rather than changing its content inset on focus.
+		// Keep opaque effect stickers above this stroke and all tint layers.
+		Grid.SetColumnSpan(content.CellCursor, 6);
+		content.Children.Add(content.CellCursor);
 		content.Children.Add(effects);
+		ApplyEditorIndications(note, octaveText, noteSuffix,
+			noteField, octaveField, volumeField,
+			effects, view.NoteText, indication, seek);
 
 		Border cell =
 			new()
@@ -1506,6 +1558,18 @@ public sealed class PatternEditorControl : UserControl
 			_sourceFields.TryGetValue((row, channel), out Border? arrangedSource)
 				? arrangedSource.Bounds.Left + cell.BorderThickness.Left
 				: NoteNameWidth + NoteOctaveWidth;
+		// Hit testing follows the input columns, never the fitted outline.
+		// This retains the empty part of the Octave column as a hit target.
+		Grid? pitchGrid = cell.Child as Grid;
+		double octaveLeft = cell.BorderThickness.Left
+			+ (pitchGrid is null ? NoteNameWidth :
+				pitchGrid.ColumnDefinitions[0].ActualWidth > 0
+					? pitchGrid.ColumnDefinitions[0].ActualWidth
+					: pitchGrid.ColumnDefinitions[0].Width.Value);
+		double octaveWidth = pitchGrid is null ? NoteOctaveWidth :
+			pitchGrid.ColumnDefinitions[1].ActualWidth > 0
+				? pitchGrid.ColumnDefinitions[1].ActualWidth
+				: pitchGrid.ColumnDefinitions[1].Width.Value;
 		PatternCellField field =
 			PatternCellFieldGeometry.HitTest(
 				point.X,
@@ -1515,8 +1579,8 @@ public sealed class PatternEditorControl : UserControl
 				EffectWidth,
 				effectCount,
 				singleTrackerStyle,
-				octaveLeft: NoteNameWidth,
-				octaveWidth: NoteOctaveWidth);
+				octaveLeft: octaveLeft,
+				octaveWidth: octaveWidth);
 
 		if (_expandedCell == (row, channel))
 			CollapseVisualEffects(collapseCursor: true);
@@ -1590,10 +1654,16 @@ public sealed class PatternEditorControl : UserControl
 			return;
 		}
 
-		// The separately focused octave digit accepts a decimal key but no
-		// tracker piano key, mask punctuation or whole-cell Clear command.
-		// Physical key positions keep digit entry layout-independent.
-		if (_cursor.Field == PatternCellField.Octave)
+		// A lifecycle event has no octave to edit. Allow the physical piano
+		// keys (including its number-row sharps) to replace it, without
+		// changing logical focus merely because we navigated onto this row.
+		bool lifecyclePitchEntry = _cursor.Field == PatternCellField.Octave
+			&& editorRow.Pattern.Grid[editorRow.PatternRow, channel]?.Note
+				is PatternNoteOff or PatternNoteCut
+			&& PatternNoteKeyboard.TryGetSemitoneOffset(e.PhysicalKey, out _)
+			&& (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0;
+		// Otherwise the existing octave digit and suppression rules apply.
+		if (_cursor.Field == PatternCellField.Octave && !lifecyclePitchEntry)
 		{
 			if (PatternOctaveKeyboardEditor.TryGetDigit(
 				e.PhysicalKey, e.KeyModifiers, out int enteredOctave))
@@ -1632,7 +1702,7 @@ public sealed class PatternEditorControl : UserControl
 			}
 		}
 
-		if (_cursor.Field == PatternCellField.Note
+		if ((_cursor.Field == PatternCellField.Note || lifecyclePitchEntry)
 			&& PatternPreviewKeyRouting.IsPreviewOnly(
 				_heldPreviewKeys, e.PhysicalKey, e.KeyModifiers))
 		{
@@ -2036,12 +2106,16 @@ public sealed class PatternEditorControl : UserControl
 			e.Handled = true;
 			return;
 		}
-		if (_cursor.Field == PatternCellField.Note
+		if ((_cursor.Field == PatternCellField.Note || lifecyclePitchEntry)
 			&& (e.KeyModifiers & noteBlockingModifiers) == 0)
 		{
 			int editedRow = _cursor.Row;
 			int editedChannel = _cursor.Channel;
 			PatternEditorRow edited = _context.GetRow(editedRow);
+			// Use the existing Note editor, including its mask, chord and Skip
+			// semantics. Restore the Octave field unless a pitch was applied.
+			if (lifecyclePitchEntry)
+				_cursor.SetPosition(editedRow, editedChannel, PatternCellField.Note);
 
 			if (_chordInputState.IsActive)
 			{
@@ -2060,6 +2134,8 @@ public sealed class PatternEditorControl : UserControl
 
 				if (chordResult.Handled)
 				{
+					if (lifecyclePitchEntry && edited.Pattern.Grid[edited.PatternRow, editedChannel]?.Note is not StartPatternNote)
+						_cursor.SetPosition(_cursor.Row, _cursor.Channel, PatternCellField.Octave);
 					// The edit and Skip have already moved the cursor. Consume
 					// the physical key and redirect focus before awaiting audio:
 					// an old-cell TextInput can arrive during the await.
@@ -2108,6 +2184,8 @@ public sealed class PatternEditorControl : UserControl
 							_noteInputState,
 							e.PhysicalKey));
 
+			if (lifecyclePitchEntry && edited.Pattern.Grid[edited.PatternRow, editedChannel]?.Note is not StartPatternNote)
+				_cursor.SetPosition(_cursor.Row, _cursor.Channel, PatternCellField.Octave);
 			if (noteResult.Handled)
 			{
 				// KeyDown can produce TextInput from the previously focused
@@ -4281,7 +4359,7 @@ public sealed class PatternEditorControl : UserControl
 		SetNoteParts(note, octave, suffix, noteText, prefix);
 	}
 
-	/// <summary>Keep Note/Octave keyboard stops fixed and place indicators,
+	/// <summary>Keep the combined Note/Octave width fixed and place indicators,
 	/// Mixdown and musical suffixes directly after the pitch or CUT/OFF.
 	/// The Auto-sized indicator yields all unused space to Source. Long
 	/// combinations can ellipsize, with complete text in the tooltip.</summary>
@@ -4303,12 +4381,14 @@ public sealed class PatternEditorControl : UserControl
 		ToolTip.SetTip(suffix, string.IsNullOrEmpty(indicators)
 			? fullText : indicators + " " + fullText);
 		string mixdown = isMixdown ? mixdownSuffix : string.Empty;
-		if (noteText.Length >= 3
+		int octaveStart = noteText.Length > 2 && noteText[2] == '-' ? 3 : 2;
+		bool pitched = noteText.Length > octaveStart
 			&& noteText[0] is >= 'A' and <= 'G'
 			&& noteText[1] is '-' or '#'
-			&& char.IsDigit(noteText[2]))
+			&& char.IsDigit(noteText[octaveStart]);
+		if (pitched)
 		{
-			int end = 2;
+			int end = octaveStart;
 			while (end < noteText.Length && char.IsDigit(noteText[end]))
 				end++;
 			note.Text = noteText[..2];
@@ -4320,6 +4400,36 @@ public sealed class PatternEditorControl : UserControl
 			note.Text = noteText;
 			octave.Text = string.Empty;
 			suffix.Text = indicators + mixdown;
+		}
+		// Align the glyph advances at their shared boundary with no
+		// artificial inter-field margin. The separate cursor overlays
+		// never change the measured glyph positions as focus moves.
+		note.HorizontalAlignment = pitched ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+		note.Margin = pitched ? new Thickness(0) : new Thickness(3, 0);
+		octave.HorizontalAlignment = pitched ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+		if (note.Parent is Grid pitchGrid)
+		{
+			double nameWidth = pitched ? PitchedNoteNameWidth : NoteNameWidth;
+			double octaveWidth = pitched ? PitchedNoteOctaveWidth : NoteOctaveWidth;
+			// Ordinary warning refreshes do not invalidate the whole cell
+			// if the geometry has not changed.
+			if (pitchGrid.ColumnDefinitions[0].Width.Value != nameWidth)
+			{
+				pitchGrid.ColumnDefinitions[0].Width = new GridLength(nameWidth);
+				pitchGrid.ColumnDefinitions[1].Width = new GridLength(octaveWidth);
+				pitchGrid.InvalidateMeasure();
+			}
+			// Lifecycle labels have no separate octave value: both logical
+			// focus stops use the full combined 66-DIP pitch region. Update
+			// span even when a blank and lifecycle row share the same stops.
+			Border noteCursor = pitchGrid.Children.OfType<Border>()
+				.First(field => Grid.GetColumn(field) == 0);
+			int span = pitched || note.Text is "OFF" or "CUT" ? 2 : 1;
+			if (Grid.GetColumnSpan(noteCursor) != span)
+			{
+				Grid.SetColumnSpan(noteCursor, span);
+				pitchGrid.InvalidateMeasure();
+			}
 		}
 		// Collapsing the wrapper is essential: its 3-DIP padding must
 		// disappear when there is no text to show.
@@ -4528,28 +4638,28 @@ public sealed class PatternEditorControl : UserControl
 			}
 			border.BorderBrush =
 				active ? cursorBrush : Brushes.Gray;
-			border.BorderThickness =
-				active ? new Thickness(2) : new Thickness(1);
+			if (border.Child is PitchCellGrid pitchGrid)
+				pitchGrid.CellCursor.BorderBrush =
+					active ? cursorBrush : Brushes.Transparent;
+			bool lifecycle = _noteTexts.TryGetValue((row, channel), out TextBlock? noteText)
+				&& noteText.Text is "OFF" or "CUT";
 			if (_noteFields.TryGetValue(
 				(row, channel),
 				out Border? noteField))
 			{
 				bool noteActive =
-					active && _cursor.Field == PatternCellField.Note;
+					active && (_cursor.Field == PatternCellField.Note
+						|| lifecycle && _cursor.Field == PatternCellField.Octave);
 				noteField.BorderBrush =
 					noteActive ? cursorBrush : Brushes.Transparent;
-				noteField.BorderThickness =
-					noteActive ? new Thickness(2) : new Thickness(1);
 			}
 			if (_octaveFields.TryGetValue(
 				(row, channel), out Border? octaveField))
 			{
 				bool octaveActive =
-					active && _cursor.Field == PatternCellField.Octave;
+					active && !lifecycle && _cursor.Field == PatternCellField.Octave;
 				octaveField.BorderBrush =
 					octaveActive ? cursorBrush : Brushes.Transparent;
-				octaveField.BorderThickness =
-					octaveActive ? new Thickness(2) : new Thickness(1);
 			}
 			if (_sourceFields.TryGetValue(
 				(row, channel),
