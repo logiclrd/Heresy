@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Patterns;
@@ -26,6 +27,7 @@ public enum SongReferenceKind
 	FmSynthEnvelope,
 	FmSynthSoundSource,
 	ScriptObject,
+	FmSynthFilter,
 }
 
 public sealed record SongReference(
@@ -99,6 +101,12 @@ public static class SongReferenceAnalyzer
 							instrument.Id,
 							SongReferenceKind.InstrumentToneFilter);
 					}
+					CollectScriptReferences(instrument.Source, instrument.Id,
+						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
+					CollectScriptReferences(instrument.PitchExpression, instrument.Id,
+						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
+					CollectScriptReferences(instrument.NnaExpression, instrument.Id,
+						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
 					break;
 
 				case InstrumentDefinition instrument:
@@ -156,6 +164,9 @@ public static class SongReferenceAnalyzer
 							fmSynth.Id,
 							SongReferenceKind.FmSynthEnvelope);
 					}
+					foreach (FmFilterNode filterNode in fmSynth.Graph.Nodes.OfType<FmFilterNode>())
+						AddReference(references, filterNode.Configuration?.DefinitionId,
+							fmSynth.Id, SongReferenceKind.FmSynthFilter);
 					break;
 
 				case DataPatternDefinition pattern:
@@ -194,6 +205,11 @@ public static class SongReferenceAnalyzer
 							sequence.Id,
 							SongReferenceKind.SequencePattern);
 					}
+					break;
+
+				case ScriptEnvelopeDefinition scriptEnvelope:
+					CollectScriptReferences(scriptEnvelope.Source, scriptEnvelope.Id,
+						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
 					break;
 
 				case ScriptPatternDefinition scriptPattern:
