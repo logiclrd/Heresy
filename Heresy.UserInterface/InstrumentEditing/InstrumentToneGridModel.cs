@@ -40,7 +40,7 @@ public sealed class InstrumentToneGridModel
 
 	// Complete editor-local state: preserve the exact persisted mapping,
 	// including unused/shared specifications, plus source-less drafts.
-	// Entry input is location/draft metadata, not itself a song edit.
+	// The reserved insertion template is a tool, not historical state.
 	internal sealed class HistoryState
 	{
 		internal readonly double Divisions;
@@ -50,8 +50,6 @@ public sealed class InstrumentToneGridModel
 		internal readonly ToneSpecification[] Tones;
 		internal readonly int[] Table;
 		internal readonly Dictionary<int, InstrumentToneGridCells> Drafts;
-		internal readonly int? EntryIndex;
-		internal readonly InstrumentToneGridCells EntryCells;
 
 		internal HistoryState(InstrumentToneGridModel model)
 		{
@@ -63,8 +61,6 @@ public sealed class InstrumentToneGridModel
 			Tones = instrument.ToneSpecifications.Select(CloneTone).ToArray();
 			Table = instrument.ToneTable.ToArray();
 			Drafts = model._drafts.ToDictionary(pair => pair.Key, pair => CloneCells(pair.Value));
-			EntryIndex = model.EntryIndex;
-			EntryCells = CloneCells(model.EntryCells);
 		}
 
 		internal bool SameAuthored(HistoryState other)
@@ -110,7 +106,6 @@ public sealed class InstrumentToneGridModel
 		// Prepare independent copies before mutating either live list.
 		var tones = state.Tones.Select(CloneTone).ToArray();
 		var drafts = state.Drafts.ToDictionary(pair => pair.Key, pair => CloneCells(pair.Value));
-		var entry = CloneCells(state.EntryCells);
 		_instrument.ToneSpecifications.EnsureCapacity(tones.Length);
 		_instrument.ToneTable.EnsureCapacity(state.Table.Length);
 		_drafts.EnsureCapacity(drafts.Count);
@@ -124,8 +119,8 @@ public sealed class InstrumentToneGridModel
 		_instrument.ToneTable.AddRange(state.Table);
 		_drafts.Clear();
 		foreach (var pair in drafts) _drafts.Add(pair.Key, pair.Value);
-		EntryIndex = state.EntryIndex;
-		EntryCells = entry;
+		EntryIndex = null;
+		EntryCells = new();
 		if (authoredChanged) _workspace.Document.MarkChanged(affectsAudio: true);
 	}
 

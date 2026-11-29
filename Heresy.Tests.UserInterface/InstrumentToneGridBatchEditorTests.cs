@@ -410,7 +410,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	}
 
 	[AvaloniaTest]
-	public void LookupAndBlanketNnaReplayPreserveExactToneMappingAndEntryDraft()
+	public void LookupAndBlanketNnaReplayPreserveExactToneMappingButClearEntryTemplate()
 	{
 		DocumentWorkspace workspace = new();
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Lookup");
@@ -443,8 +443,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 		Assert.That(instrument.Divisions, Is.EqualTo(12));
 		Assert.That(instrument.Offset, Is.Zero);
 		Assert.That(instrument.ToneTable, Is.EqualTo(table));
-		Assert.That(model.EntryIndex, Is.EqualTo(120));
-		Assert.That(model.EntryCells.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(model.EntryIndex, Is.Null);
+		Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
 		Assert.That(model.Rows.Single(r => r.Index == 90).Cells.PitchMultiplier, Is.EqualTo(1.75));
 		var restored = instrument.ToneSpecifications[instrument.ToneTable[5]].FilterConfiguration!;
 		Assert.That(restored.Definition, Is.SameAs(filter));
@@ -513,7 +513,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	}
 
 	[AvaloniaTest]
-	public async Task UndoInsertionRestoresDisarmedDraftAndFocusLossDoesNotReinsert()
+	public async Task UndoInsertionClearsTemplateAndFocusLossDoesNotReinsert()
 	{
 		DocumentWorkspace workspace = new();
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion");
@@ -548,14 +548,16 @@ public sealed class InstrumentToneGridBatchEditorTests
 			Assert.That(model.EntryIndex, Is.Null);
 			editor.ReplayHistory(false);
 			await Drain();
-			Assert.That(model.EntryIndex, Is.EqualTo(5));
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
+			Assert.That(Entry<TextBox>(0).Text, Is.Null.Or.Empty);
 			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
 			uint revision = workspace.Document.AudioRevision;
 			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
 			Assert.That(header.Focus(), Is.True);
 			await Drain();
 			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
-			Assert.That(model.EntryIndex, Is.EqualTo(5));
+			Assert.That(model.EntryIndex, Is.Null);
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(editor.CanRedo, Is.True);
 			editor.ReplayHistory(true);
@@ -566,7 +568,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 			await Drain();
 			index = Entry<TextBox>(0);
 			Assert.That(index.Focus(), Is.True);
-			index.Text = "6"; // Explicitly edit the restored draft to rearm.
+			Assert.That(index.Text, Is.Null.Or.Empty);
+			index.Text = "6";
+			box = Entry<ComboBox>(2);
+			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
 			Assert.That(header.Focus(), Is.True);
 			await Drain();
 			Assert.That(model.Rows.Single(r => r.Index == 6).Cells.SourceId, Is.EqualTo(source));

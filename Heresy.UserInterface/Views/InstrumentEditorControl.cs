@@ -71,9 +71,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private readonly SongDocument _document;
 	private EditorHistorySession<HistoryEntry>? _history;
 	private bool _ended, _replaying;
-	// Restoring an entry draft is not an instruction to insert it again.
-	// Only an actual edit of the reserved row arms its focus-loss commit.
-	private bool _entryCommitArmed;
 	private int _rowGeneration;
 	private string? _headerTarget;
 	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
@@ -127,7 +124,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	{
 		VerifyTarget();
 		_model.RestoreHistory(entry.State);
-		_entryCommitArmed = false;
 		_selection.Restore(entry.Anchor, entry.Extent, entry.Cell);
 		_headerTarget = entry.Header;
 	}
@@ -529,7 +525,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				NumberStyles.Integer, CultureInfo.CurrentCulture,
 				out int i) ? i : null;
 			_model.SetEntryDraft(entered, cells);
-			_entryCommitArmed = true;
 		}
 
 		bool CommitField(
@@ -803,7 +798,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					// ComboBox popups live in a separate visual tree,
 					// so opening one can temporarily move keyboard focus
 					// outside this row. It must not commit an insertion.
-					if (!CurrentRow() || !_entryCommitArmed || border.IsKeyboardFocusWithin
+					if (!CurrentRow() || border.IsKeyboardFocusWithin
 						|| source.IsDropDownOpen
 						|| volume.IsDropDownOpen
 						|| pitchEnvelope.IsDropDownOpen
@@ -819,8 +814,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					try
 					{
 						bool changed = EditHistory(() => _model.CommitEntry());
-						if (_model.EntryIndex is null)
-							_entryCommitArmed = false;
 						if (!changed && _model.EntryIndex is not null)
 							return;
 						_message.Text = "Inserted/overwrote tone table row.";
@@ -880,11 +873,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			EditHistory(() =>
 			{
 				InstrumentDocumentEditor.UpdateLookup(_workspace, _instrument, divisions, offset);
-				if (reconfigured)
-				{
-					_model.OnDivisionsChanged();
-					_entryCommitArmed = false;
-				}
+				if (reconfigured) _model.OnDivisionsChanged();
 			}, HeaderTarget ?? "divisions");
 			RefreshRows();
 			_changed($"Updated lookup for {_instrument.Name}");
