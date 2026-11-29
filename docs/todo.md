@@ -99,6 +99,34 @@ Do not reintroduce completed-task checklists here.
   and integrate tree-level Duplicate/import as ordinary song checkpoints.
   **Separate future project, not part of PR #38.**
 
+## Sample storage and song tree UX
+
+- [ ] **Move Sample Relink and file acceptance into the storage section.**
+  Move both buttons out of the Close-button area and place them immediately
+  beneath the textbox labelled Storage in the main Sample editor. Rename
+  **Accept Current File** to **Check & Accept Updated File**. Disable
+  **Relink...** during initial import. Enable **Check & Accept Updated File**
+  only when Storage is Filesystem and Full path has been edited; keep
+  existing validation, file checking and acceptance behavior. Verify initial
+  import, existing embedded/filesystem samples, path edits and reverting
+  the path, and Undo/Redo/commit behavior.
+
+- [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
+  a single generic `pcm` directory, derive the directory name from the
+  song filename by replacing the full `.hm.json` suffix with `.pcm`.
+  E.g. saving `synthtests.hm.json` places its PCM data in
+  `synthtests.pcm`. Allow multiple songs in the same parent directory
+  without shared PCM storage collisions. Review load compatibility with
+  existing saved songs, relative paths, Save As, export/cleanup and
+  migration of existing generic PCM directories; never overwrite or
+  delete another song's data.
+
+- [ ] **Route Delete on the song object tree to Delete Object...** Use the
+  same command, eligibility, confirmation and reference/dependency handling
+  as the existing **Delete Object...** context-menu action. Do not delete
+  an object when focus is in an unrelated text field or editor. Preserve
+  normal song-level Undo/Redo and selection behavior.
+
 ## Node Envelope and Synth graph editor improvements
 
 - [ ] **Scale, translate or normalize an entire Node Envelope.** Add two
