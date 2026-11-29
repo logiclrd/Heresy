@@ -1324,6 +1324,8 @@ public sealed class MainWindow : Window
 				departingHistory.HistoryStateChanged -= OnEditorHistoryStateChanged;
 			if (_mainContent.Content is SequenceEditorControl departingSequence)
 				departingSequence.EndHistorySession();
+			if (_mainContent.Content is EnvelopeEditorControl departingEnvelope)
+				departingEnvelope.EndHistorySession();
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
