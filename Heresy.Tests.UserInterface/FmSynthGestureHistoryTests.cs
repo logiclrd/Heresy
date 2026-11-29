@@ -201,11 +201,27 @@ public sealed class FmSynthGestureHistoryTests
             Assert.That(Waypoint(), Is.EqualTo(moved));
             window.UpdateLayout();
 
+            // The prior press was on this same waypoint. Headless events
+            // arrive within the double-click interval; another immediate
+            // press there would delete the waypoint, not initiate a drag.
+            // A separate presentation-only node selection breaks the pair.
+            Border body = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[0];
+            Point bodyPoint = body.TranslatePoint(new Point(40, 32), window)!.Value;
+            uint beforeCancel = work.Document.DocumentRevision;
+            window.MouseMove(bodyPoint);
+            window.MouseDown(bodyPoint, MouseButton.Left);
+            window.MouseUp(bodyPoint, MouseButton.Left);
+            window.UpdateLayout();
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeCancel));
+
             start = Hit();
             window.MouseMove(start);
             window.MouseDown(start, MouseButton.Left);
+            Assert.That(Field<object?>(canvas, "_waypointDrag"), Is.Not.Null,
+                "a drag must have started, not waypoint deletion");
             window.MouseMove(start + new Vector(45, 35));
-            uint beforeCancel = work.Document.DocumentRevision;
+            Assert.That(Waypoint(), Is.EqualTo(moved));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeCancel));
             Assert.That(editor.CanUndo, Is.True);
             editor.ReplayHistory(false);
             Assert.That(Waypoint(), Is.EqualTo(moved));
