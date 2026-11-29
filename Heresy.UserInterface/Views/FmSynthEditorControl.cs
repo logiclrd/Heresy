@@ -127,6 +127,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		// Only graph focus should delete graph nodes. Inspector TextBoxes
 		// retain their normal Delete-key text editing behavior.
 		_canvas.KeyDown += OnGraphKeyDown;
+		_canvas.PointerGestureStateChanged += (_, _) => NotifyHistory();
 		// A modeless shared-envelope editor must not outlive the Synth
 		// preview's view; leaving this view still stops its voices.
 		DetachedFromVisualTree += (_, _) =>

@@ -63,6 +63,14 @@ public sealed class FmSynthGraphCanvas : UserControl
 	private IPointer? _gesturePointer;
 	private IInputElement? _gestureCaptureOwner;
 
+	// The graph owns only an uncommitted preview until release. Panning
+	// is camera state, not an authored edit or a history cancellation step.
+	internal bool HasPendingAuthoredGesture => _dragNodeId.HasValue
+		|| _dragPort is not null || _waypointDrag is not null;
+	internal event EventHandler? PointerGestureStateChanged;
+
+	private void NotifyPointerGestureState() => PointerGestureStateChanged?.Invoke(this, EventArgs.Empty);
+
 	private sealed class WaypointDrag
 	{
 		public required FmSynthConnectionCandidate Connection { get; init; }
@@ -513,6 +521,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		_gesturePointer = pointer;
 		_gestureCaptureOwner = owner;
 		pointer.Capture(owner);
+		NotifyPointerGestureState();
 	}
 
 	private void ReleaseGesture(IPointer pointer)
@@ -523,6 +532,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			_gestureCaptureOwner = null;
 		}
 		pointer.Capture(null);
+		NotifyPointerGestureState();
 	}
 
 	private void ForgetLostGesture()
@@ -536,8 +546,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		IPointer? pointer = _gesturePointer;
 		IInputElement? owner = _gestureCaptureOwner;
 		ForgetLostGesture();
-		bool changedExtent = _dragNodeId.HasValue || _dragPort is not null
-			|| _waypointDrag is not null;
+		bool changedExtent = HasPendingAuthoredGesture;
 		if (_dragNodeId is int nodeId
 			&& _nodeControls.TryGetValue(nodeId, out Border? border))
 		{
@@ -558,6 +567,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			UpdateContentExtent();
 		_connectionLayer.InvalidateVisual();
 		_portLayer.InvalidateVisual();
+		if (changedExtent) NotifyPointerGestureState();
 	}
 
 	private void OnWirePointerPressed(
@@ -778,6 +788,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (previewChangedExtent)
 			UpdateContentExtent();
 		_connectionLayer.InvalidateVisual();
+		NotifyPointerGestureState();
 	}
 
 	private void DrawConnectionPorts(
@@ -1280,6 +1291,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			_hoverNodeId = null;
 			UpdateContentExtent();
 			_portLayer.InvalidateVisual();
+			NotifyPointerGestureState();
 			return;
 		}
 		if (_dragNodeId != nodeId)
@@ -1296,6 +1308,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		UpdateContentExtent();
 		_connectionLayer.InvalidateVisual();
 		_portLayer.InvalidateVisual();
+		NotifyPointerGestureState();
 	}
 
 	private void ApplySelectionVisuals()

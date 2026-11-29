@@ -24,7 +24,7 @@ public sealed class FmSynthGestureHistoryTests
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 
     [AvaloniaTest]
-    public void NodeDragsCommitOnceAtReleaseAndIncompleteDragCannotSurviveUndo()
+    public void NodeDragUndoCancelsPreviewBeforeMovingHistoryEvenWithMouseHeld()
     {
         DocumentWorkspace work = new();
         var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Gesture");
@@ -59,6 +59,13 @@ public sealed class FmSynthGestureHistoryTests
                 window.UpdateLayout();
             }
 
+            void Undo()
+            {
+                window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+                window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+                window.UpdateLayout();
+            }
+
             var initial = Position();
             uint doc = work.Document.DocumentRevision;
             uint audio = work.Document.AudioRevision;
@@ -68,7 +75,7 @@ public sealed class FmSynthGestureHistoryTests
             Move(start + new Vector(50, 35));
             Assert.That(Position(), Is.EqualTo(initial));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(doc));
-            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(editor.CanUndo, Is.True, "Undo can cancel a preview without a checkpoint");
             window.MouseUp(start + new Vector(50, 35), MouseButton.Left);
             window.UpdateLayout();
             var first = Position();
@@ -94,11 +101,18 @@ public sealed class FmSynthGestureHistoryTests
             Assert.That(Position(), Is.EqualTo(first));
             Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.EqualTo(extra));
             uint beforeUndo = work.Document.DocumentRevision;
-            editor.ReplayHistory(false);
-            window.UpdateLayout();
-            Assert.That(Position(), Is.EqualTo(initial));
+            Undo();
+            Assert.That(Position(), Is.EqualTo(first), "first Undo cancels only the preview");
+            Assert.That(Field<Dictionary<int, FmSynthNodePosition>>(canvas, "_positions")[extra],
+                Is.EqualTo(first));
             Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
             Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeUndo));
+            Assert.That(editor.CanUndo, Is.True);
+            Assert.That(editor.CanRedo, Is.True, "cancellation preserves the existing future");
+            // Still holding the original mouse button, issue another chord.
+            Undo();
+            Assert.That(Position(), Is.EqualTo(initial));
             window.MouseUp(start + new Vector(30, 25), MouseButton.Left);
             window.UpdateLayout();
             Assert.That(Position(), Is.EqualTo(initial));
@@ -110,7 +124,12 @@ public sealed class FmSynthGestureHistoryTests
             Start(start);
             Move(start + new Vector(35, 30));
             uint emptyRevision = work.Document.DocumentRevision;
-            editor.ReplayHistory(false);
+            Assert.That(editor.CanUndo, Is.True);
+            Undo();
+            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(Field<Dictionary<int, FmSynthNodePosition>>(canvas, "_positions")[extra],
+                Is.EqualTo(initial));
+            Undo();
             window.MouseUp(start + new Vector(35, 30), MouseButton.Left);
             Assert.That(Position(), Is.EqualTo(initial));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(emptyRevision));
@@ -158,7 +177,7 @@ public sealed class FmSynthGestureHistoryTests
             window.UpdateLayout();
             Assert.That(Waypoint(), Is.EqualTo(original));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(doc));
-            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(editor.CanUndo, Is.True);
             window.MouseUp(start + new Vector(50, 70), MouseButton.Left);
             window.UpdateLayout();
             var moved = Waypoint();
@@ -180,6 +199,24 @@ public sealed class FmSynthGestureHistoryTests
             Assert.That(editor.CanUndo, Is.False);
             editor.ReplayHistory(true);
             Assert.That(Waypoint(), Is.EqualTo(moved));
+            window.UpdateLayout();
+
+            start = Hit();
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(start + new Vector(45, 35));
+            uint beforeCancel = work.Document.DocumentRevision;
+            Assert.That(editor.CanUndo, Is.True);
+            editor.ReplayHistory(false);
+            Assert.That(Waypoint(), Is.EqualTo(moved));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeCancel));
+            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            editor.ReplayHistory(false);
+            Assert.That(Waypoint(), Is.EqualTo(original));
+            window.MouseUp(start + new Vector(45, 35), MouseButton.Left);
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeCancel + 1));
+            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(editor.CanRedo, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
         }
         finally { window.Close(); }

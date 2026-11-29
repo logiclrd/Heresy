@@ -33,7 +33,7 @@ public sealed partial class FmSynthEditorControl
     }
 
     public event EventHandler? HistoryStateChanged;
-    public bool CanUndo => !_historyEnded && (HasPendingHistoryText
+    public bool CanUndo => !_historyEnded && (_canvas.HasPendingAuthoredGesture || HasPendingHistoryText
         || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true || _history?.CanUndo == true);
     public bool CanRedo => !_historyEnded && !HasPendingHistoryText
         && _activeFilterInstanceEditor?.HasPendingHistoryDraft != true && _history?.CanRedo == true;
@@ -173,9 +173,14 @@ public sealed partial class FmSynthEditorControl
         if (_historyEnded || _historyReplaying) return;
         try
         {
-            // Incomplete graph gestures are not authored history. Cancel
-            // even at an empty history boundary.
+            // Undo of an incomplete authored pointer gesture cancels only
+            // its preview, even with older checkpoints present. A second
+            // Undo can replay immediately, without waiting for mouse-up.
+            // Camera panning remains presentation-only, and Redo retains
+            // its existing cancel-then-replay behavior.
+            bool cancelOnly = !redo && _canvas.HasPendingAuthoredGesture;
             _canvas.CancelPointerGesture();
+            if (cancelOnly) return;
             VerifyHistoryTarget();
             if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
                 throw new InvalidOperationException(
