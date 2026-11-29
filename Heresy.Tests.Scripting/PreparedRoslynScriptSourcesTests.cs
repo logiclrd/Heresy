@@ -125,4 +125,95 @@ public sealed class PreparedRoslynScriptSourcesTests
 
 		Pick(factory).Should().Equal(Pick(factory));
 	}
+
+	[Test]
+	public void SharedCacheReusesFactoriesAcrossSnapshotsButNotChangedInputs()
+	{
+		var cache = new IncrementalScriptCompilationCache();
+		var document = new SongDocument();
+		var pattern = new ScriptPatternDefinition((ObjectId)11U, "Pattern")
+		{
+			Source = "Cut(0, 0);", RowCount = 1, ChannelCount = 1,
+		};
+		var sequence = new ScriptSequenceDefinition((ObjectId)12U, "Sequence")
+		{
+			Source = "return sequenceIndex == 0 ? Play(_O(11)) : null;",
+		};
+		document.Add(pattern);
+		document.Add(sequence);
+		PreparedRoslynIncrementalScriptSources Prepare(bool trace = false)
+			=> new(SongDocumentSnapshot.Create(document),
+				trace ? sequence.Id : null, trace ? pattern.Id : null, cache);
+		IIncrementalRawPatternNoteGenerator Pattern(PreparedRoslynIncrementalScriptSources prepared)
+		{
+			prepared.TryResolve(pattern.Id, out var source).Should().BeTrue();
+			return prepared.CompilePattern((ScriptPatternDefinition)source!);
+		}
+		ISequenceEntrySourceFactory Sequence(PreparedRoslynIncrementalScriptSources prepared)
+		{
+			prepared.TryResolve(sequence.Id, out var source).Should().BeTrue();
+			return prepared.CompileSequence((ScriptSequenceDefinition)source!);
+		}
+		var first = Prepare();
+		var second = Prepare();
+		Pattern(first).Should().BeSameAs(Pattern(second));
+		Sequence(first).Should().BeSameAs(Sequence(second));
+		first.TryResolve(pattern.Id, out var a);
+		second.TryResolve(pattern.Id, out var b);
+		a.Should().NotBeSameAs(b);
+		var traced = Prepare(true);
+		Pattern(traced).Should().NotBeSameAs(Pattern(first));
+		Sequence(traced).Should().NotBeSameAs(Sequence(first));
+		Pattern(Prepare(true)).Should().BeSameAs(Pattern(traced));
+		Sequence(Prepare()).Should().BeSameAs(Sequence(first));
+
+		// Fresh execution per snapshot, even when factories are shared.
+		foreach (var prepared in new[] { first, second })
+		{
+			using var timeline = prepared.CreateTimeline(new SequencingContext());
+			timeline.AddRoot(sequence.Id);
+			List<NoteEvent> notes = [];
+			while (timeline.TryStep(out var step))
+				if (step is IncrementalPatternTimelineStep.Emit emit) notes.Add(emit.Note);
+			notes.Should().ContainSingle();
+			notes[0].Commands.Single().Should().BeOfType<NoteCutCommand>();
+		}
+		pattern.RowCount = 2;
+		var resized = Prepare();
+		Pattern(resized).Should().NotBeSameAs(Pattern(first));
+		pattern.ChannelCount = 2;
+		Pattern(Prepare()).Should().NotBeSameAs(Pattern(resized));
+		pattern.Source = "Off(0, 0);";
+		sequence.Source = "return null;";
+		var edited = Prepare();
+		Pattern(edited).Should().NotBeSameAs(Pattern(resized));
+		Sequence(edited).Should().NotBeSameAs(Sequence(first));
+		pattern.Source = "Cut(0, 0);";
+		pattern.RowCount = 1;
+		pattern.ChannelCount = 1;
+		Pattern(Prepare()).Should().BeSameAs(Pattern(first));
+	}
+
+	[Test]
+	public void CacheIsBoundedAndInvalidSourceDoesNotPoisonCorrectedSource()
+	{
+		var cache = new IncrementalScriptCompilationCache(capacity: 2);
+		var pattern = new ScriptPatternDefinition((ObjectId)1U, "Pattern")
+		{
+			Source = "Cut(0, 0);", RowCount = 1, ChannelCount = 1,
+		};
+		var first = cache.CompilePattern(pattern);
+		pattern.Source = "Off(0, 0);";
+		var second = cache.CompilePattern(pattern);
+		pattern.Source = "Cut(0, 0);";
+		cache.CompilePattern(pattern).Should().BeSameAs(first); // refresh LRU
+		pattern.Source = "System.IO.File.ReadAllText(\"forbidden\");";
+		Action invalid = () => cache.CompilePattern(pattern);
+		invalid.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
+		invalid.Should().Throw<NotSupportedException>().WithMessage("*HRS2001*");
+		pattern.Source = "Cut(0, 0);";
+		cache.CompilePattern(pattern).Should().BeSameAs(first);
+		pattern.Source = "Off(0, 0);";
+		cache.CompilePattern(pattern).Should().NotBeSameAs(second);
+	}
 }

@@ -40,7 +40,8 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 
 	public PreparedRoslynIncrementalScriptSources(
 		SongDocumentSnapshot snapshot, ObjectId? editorSequenceCallsites = null,
-		ObjectId? editorPatternCallsites = null)
+		ObjectId? editorPatternCallsites = null,
+		IncrementalScriptCompilationCache? compilationCache = null)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 
@@ -48,7 +49,7 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 		// for reading; take another clone so that the caller cannot mutate
 		// the definitions after we prepare them. PCM remains shared/immutable.
 		_document = SongDocumentSnapshot.Create(snapshot.Document).Document;
-		RoslynIncrementalScriptSourceCompiler compiler = new();
+		IncrementalScriptCompilationCache compiler = compilationCache ?? new();
 		foreach (SongObject source in _document.Objects.Values)
 		{
 			switch (source)
