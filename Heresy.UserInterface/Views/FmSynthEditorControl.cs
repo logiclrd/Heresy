@@ -1275,7 +1275,9 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		Window editor = new()
 		{
 			Title = $"Instrument Volume envelope — {envelope.Name}",
-			Width = 960,
+			// The 1000-DIP form should fit on first open, even when
+			// a vertical scrollbar consumes part of the client width.
+			Width = 1040,
 			Height = 760,
 		};
 		NodeEnvelopeEditorControl nodes = new(_workspace, envelope, message =>

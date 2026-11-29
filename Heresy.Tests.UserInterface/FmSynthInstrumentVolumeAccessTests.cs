@@ -69,11 +69,14 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			popup.UpdateLayout();
 			Assert.That(volume.MinWidth, Is.EqualTo(1000));
 			Assert.That(double.IsNaN(volume.Width), Is.True, "layout owns width");
-			Assert.That(volume.Bounds.Width, Is.EqualTo(1000).Within(1));
-			Assert.That(scroll.Extent.Width, Is.EqualTo(1000).Within(1),
-				"unbounded horizontal measure must not stretch the graph to its unwrapped help text");
+			Assert.That(scroll.Viewport.Width, Is.GreaterThanOrEqualTo(1000),
+				"the initial window should fit the minimum form");
+			Assert.That(volume.Bounds.Width, Is.EqualTo(scroll.Viewport.Width).Within(1));
+			Assert.That(scroll.Extent.Width, Is.LessThanOrEqualTo(scroll.Viewport.Width + 1),
+				"the initial window should not require horizontal scrolling");
 			var graph = Field<NodeEnvelopeGraphControl>(volume, "_graph");
 			double initialGraphWidth = graph.Bounds.Width;
+			double initialViewportWidth = scroll.Viewport.Width;
 			// Explicitly drive the layout constraint: changing Width on a
 			// shown headless Window did not actually resize its platform
 			// client area in the earlier CI run.
@@ -89,7 +92,7 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			Assert.That(graph.Bounds.Width, Is.GreaterThan(initialGraphWidth));
 			LayoutAt(700);
 			Assert.That(volume.Bounds.Width, Is.EqualTo(1000).Within(1));
-			Assert.That(graph.Bounds.Width, Is.EqualTo(initialGraphWidth).Within(1));
+			Assert.That(graph.Bounds.Width, Is.EqualTo(initialGraphWidth - (initialViewportWidth - 1000)).Within(1));
 			Assert.That(scroll.Extent.Width, Is.GreaterThan(scroll.Viewport.Width));
 			Assert.That(double.IsNaN(volume.Width), Is.True);
 			popup.UpdateLayout();
