@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Patterns;
@@ -101,12 +100,6 @@ public static class SongReferenceAnalyzer
 							instrument.Id,
 							SongReferenceKind.InstrumentToneFilter);
 					}
-					CollectScriptReferences(instrument.Source, instrument.Id,
-						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
-					CollectScriptReferences(instrument.PitchExpression, instrument.Id,
-						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
-					CollectScriptReferences(instrument.NnaExpression, instrument.Id,
-						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
 					break;
 
 				case InstrumentDefinition instrument:
@@ -205,11 +198,6 @@ public static class SongReferenceAnalyzer
 							sequence.Id,
 							SongReferenceKind.SequencePattern);
 					}
-					break;
-
-				case ScriptEnvelopeDefinition scriptEnvelope:
-					CollectScriptReferences(scriptEnvelope.Source, scriptEnvelope.Id,
-						scriptReferenceAnalyzer, references, ref hasOpaqueScriptReferences);
 					break;
 
 				case ScriptPatternDefinition scriptPattern:

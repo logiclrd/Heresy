@@ -201,7 +201,7 @@ public sealed class SongContentIdentityTests
     }
 
     [Test]
-    public void ReferenceAnalysisIncludesSynthFilterAndAllScriptedObjectFields()
+    public void ReferenceAnalysisIncludesSynthFilterButScalarScriptsHaveNoObjectLookups()
     {
         SongDocument song = new();
         FilterDefinition filter = new(song.AllocateObjectId(), "Filter");
@@ -217,23 +217,15 @@ public sealed class SongContentIdentityTests
         song.Add(instrument);
         ScriptEnvelopeDefinition envelope = new(song.AllocateObjectId(), "Envelope") { Source = "envelope" };
         song.Add(envelope);
-        SongReferenceAnalysis analysis = SongReferenceAnalyzer.Analyze(song, new FieldAnalyzer());
+        SongReferenceAnalysis analysis = SongReferenceAnalyzer.Analyze(song);
         Assert.That(analysis.References, Does.Contain(new SongReference(filter.Id, synth.Id, SongReferenceKind.FmSynthFilter)));
-        Assert.That(analysis.References.Where(r => r.SourceObjectId == instrument.Id && r.Kind == SongReferenceKind.ScriptObject)
-            .Select(r => r.TargetId.Value), Is.EquivalentTo(new uint[] { 10, 11, 12 }));
-        Assert.That(analysis.References, Does.Contain(new SongReference(new ObjectId(13), envelope.Id, SongReferenceKind.ScriptObject)));
+        Assert.That(analysis.References.Any(r => r.Kind == SongReferenceKind.ScriptObject), Is.False);
         Assert.That(analysis.HasOpaqueScriptReferences, Is.False);
     }
 
     private sealed class TestAnalyzer(ObjectId target, bool reliable) : IScriptObjectReferenceAnalyzer
     {
         public ScriptObjectReferenceSet AnalyzeObjectReferences(string source) => new([target], reliable);
-    }
-
-    private sealed class FieldAnalyzer : IScriptObjectReferenceAnalyzer
-    {
-        public ScriptObjectReferenceSet AnalyzeObjectReferences(string source) =>
-            new([new ObjectId(source switch { "source" => 10u, "pitch" => 11u, "nna" => 12u, _ => 13u })], true);
     }
 
     private static byte[] Wave(short sample)

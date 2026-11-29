@@ -28,12 +28,18 @@ public sealed class SharedAudioObjectCommittedEventArgs(
 
 public sealed class DocumentWorkspace
 {
-	private uint _savedDocumentRevision;
+	private SongSavedBaseline _savedBaseline;
+	private readonly CheckpointHistory<SongHistorySnapshot> _songHistory;
+	private SongContentIdentity? _cachedContent;
+	private uint _cachedRevision;
 
 	public DocumentWorkspace()
 	{
 		Document = new SongDocument();
-		_savedDocumentRevision = Document.DocumentRevision;
+		SongHistorySnapshot initial = CaptureCheckpoint(Document);
+		_songHistory = new(initial, SongHistorySnapshot.HistoryComparer);
+		_savedBaseline = new(initial.SavedContent);
+		CacheContent(initial.SavedContent);
 	}
 
 	public SongDocument Document { get; private set; }
@@ -65,17 +71,68 @@ public sealed class DocumentWorkspace
 			? "Untitled"
 			: Path.GetFileName(FilePath);
 
-	public bool IsModified
-		=> Document.DocumentRevision != _savedDocumentRevision;
+	public bool IsModified => _savedBaseline.IsModified(CurrentContent());
 
-	public void New()
+	public bool CanUndoSong => _songHistory.CanUndo;
+	public bool CanRedoSong => _songHistory.CanRedo;
+
+	/// <summary>Call only at a completed authored operation or editor
+	/// session boundary, not on each Changed notification.</summary>
+	public bool RecordSongCheckpoint()
 	{
-		ImportUndo.Clear();
-		Document = new SongDocument();
-		FilePath = null;
-		JsonPathMode = null;
-		_savedDocumentRevision = Document.DocumentRevision;
+		SongHistorySnapshot snapshot = CaptureCheckpoint(Document);
+		bool recorded = _songHistory.Record(snapshot);
+		CacheContent(snapshot.SavedContent);
+		return recorded;
 	}
+
+	/// <summary>Only the main song view may invoke these operations. The
+	/// caller completes any pending session before replay and rebinds all
+	/// views and audio consumers after a successful document replacement.</summary>
+	public bool TryUndoSong() => _songHistory.TryUndo(RestoreCheckpoint);
+	public bool TryRedoSong() => _songHistory.TryRedo(RestoreCheckpoint);
+
+	private static SongHistorySnapshot CaptureCheckpoint(SongDocument document)
+		=> SongHistorySnapshot.Capture(document, RoslynScriptObjectReferenceAnalyzer.Instance);
+
+	private SongContentIdentity CurrentContent()
+	{
+		if (_cachedContent is null || _cachedRevision != Document.DocumentRevision)
+			CacheContent(SongContentIdentity.Capture(Document,
+				RoslynScriptObjectReferenceAnalyzer.Instance));
+		return _cachedContent!;
+	}
+
+	private void CacheContent(SongContentIdentity content)
+	{
+		_cachedContent = content;
+		_cachedRevision = Document.DocumentRevision;
+	}
+
+	private void RestoreCheckpoint(SongHistorySnapshot snapshot)
+	{
+		// Stage the complete detached replacement before changing the live
+		// workspace. Do not publish events from inside the history callback.
+		SongDocument restored = snapshot.Materialize();
+		ImportUndo.Clear(); // transitional: removed with main-view routing
+		Document = restored;
+		CacheContent(snapshot.SavedContent);
+	}
+
+	private void ReplaceDocument(SongDocument document, string? path,
+		JsonAssetPathMode? mode, bool recovered = false)
+	{
+		SongHistorySnapshot initial = CaptureCheckpoint(document);
+		_songHistory.Reset(initial);
+		ImportUndo.Clear();
+		Document = document;
+		FilePath = path;
+		JsonPathMode = mode;
+		_savedBaseline = new(initial.SavedContent, recovered);
+		CacheContent(initial.SavedContent);
+	}
+
+	public void New() => ReplaceDocument(new SongDocument(), null, null);
 
 	public void Open(string path)
 	{
@@ -90,11 +147,7 @@ public sealed class DocumentWorkspace
 		JsonAssetPathMode? mode = SongDocumentStorage.IsJsonPath(fullPath)
 			? SongDocumentStorage.DetectJsonPathMode(fullPath)
 			: null;
-		ImportUndo.Clear();
-		Document = document;
-		FilePath = fullPath;
-		JsonPathMode = mode;
-		_savedDocumentRevision = document.DocumentRevision;
+		ReplaceDocument(document, fullPath, mode);
 	}
 
 
@@ -120,13 +173,9 @@ public sealed class DocumentWorkspace
 		bool recovered = document.Objects.Values
 			.OfType<SampleDefinition>()
 			.Any(sample => sample.PendingAsset is not null);
-		ImportUndo.Clear();
-		Document = document;
-		FilePath = fullPath;
-		JsonPathMode = mode;
-		_savedDocumentRevision = document.DocumentRevision;
 		if (recovered)
 			document.MarkChanged(affectsAudio: false);
+		ReplaceDocument(document, fullPath, mode, recovered);
 	}
 
 	public void Save()
@@ -140,7 +189,18 @@ public sealed class DocumentWorkspace
 			Document,
 			JsonPathMode ?? JsonAssetPathMode.Relative,
 			RoslynScriptObjectReferenceAnalyzer.Instance);
-		_savedDocumentRevision = Document.DocumentRevision;
+		EstablishSavedBaseline();
+	}
+
+	private void EstablishSavedBaseline()
+	{
+		// Save may relocate assets or prune tombstones without incrementing
+		// revision. Recompute explicitly; neither Save nor Save As resets
+		// or advances the song history.
+		SongContentIdentity content = SongContentIdentity.Capture(Document,
+			RoslynScriptObjectReferenceAnalyzer.Instance);
+		_savedBaseline = new(content);
+		CacheContent(content);
 	}
 
 	public void SaveAs(
@@ -160,6 +220,6 @@ public sealed class DocumentWorkspace
 		JsonPathMode = SongDocumentStorage.IsJsonPath(fullPath)
 			? jsonPathMode
 			: null;
-		_savedDocumentRevision = Document.DocumentRevision;
+		EstablishSavedBaseline();
 	}
 }
