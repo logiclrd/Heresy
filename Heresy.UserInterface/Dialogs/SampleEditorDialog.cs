@@ -182,8 +182,8 @@ public sealed class SampleEditorDialog : Window
 		ToolTip.SetTip(_redo, "Ctrl+Y or Ctrl+Shift+Z");
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 		_name.LostFocus += (_, _) => CommitNameField();
-		_loopStart.LostFocus += (_, _) => CommitLoopFields();
-		_loopEnd.LostFocus += (_, _) => CommitLoopFields();
+		_loopStart.LostFocus += (_, _) => TryCommitLoopFields(editedBoundary: SampleLoopBoundary.Start);
+		_loopEnd.LostFocus += (_, _) => TryCommitLoopFields(editedBoundary: SampleLoopBoundary.End);
 		_name.TextChanged += (_, _) => RefreshHistoryActions();
 		_loopStart.TextChanged += (_, _) => RefreshHistoryActions();
 		_loopEnd.TextChanged += (_, _) => RefreshHistoryActions();
@@ -314,12 +314,19 @@ public sealed class SampleEditorDialog : Window
 			SampleHistoryPayload before = SampleHistoryPayload.Capture(_sample);
 			if (!CommitPendingFields(restartPreview: false))
 			{
+				// Validation has already restored the last committed text.
+				// This is an Undo of the draft, even though the authored
+				// cursor did not move.
+				foreach (TextBox field in fields)
+					HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
 				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 				return;
 			}
 			_refreshingHistory = true;
 			if (!(redo ? _history.TryRedo() : _history.TryUndo()))
 			{
+				foreach (TextBox field in fields)
+					HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
 				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 				return;
 			}
@@ -509,12 +516,12 @@ public sealed class SampleEditorDialog : Window
 	// Keep this entry point for the ordinary focus-loss boundary.
 	private void CommitLoopFields() => TryCommitLoopFields();
 
-	private bool TryCommitLoopFields(bool restartPreview = true)
+	private bool TryCommitLoopFields(bool restartPreview = true, SampleLoopBoundary? editedBoundary = null)
 	{
 		if (_closed || _refreshingHistory) return true;
 		try
 		{
-			SampleLoop loop = ReadLoopFromFields();
+			SampleLoop loop = ReadLoopFromFields(editedBoundary);
 			bool changed = loop != _sample.Loop && EditHistory(EditTarget.Loop,
 				() => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, loop));
 			ProjectCommittedLoop();
@@ -540,7 +547,9 @@ public sealed class SampleEditorDialog : Window
 		// Only commit fields that actually differ. A focus-only event must
 		// not refresh history metadata or produce a spurious operation.
 		bool nameOk = (_name.Text ?? string.Empty).Trim() == _sample.Name || CommitNameField();
-		bool loopOk = TryCommitLoopFields(restartPreview);
+		SampleLoopBoundary? boundary = _loopStart.IsFocused ? SampleLoopBoundary.Start
+			: _loopEnd.IsFocused ? SampleLoopBoundary.End : null;
+		bool loopOk = TryCommitLoopFields(restartPreview, boundary);
 		return nameOk && loopOk;
 	}
 
@@ -608,7 +617,7 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
-	private SampleLoop ReadLoopFromFields()
+	private SampleLoop ReadLoopFromFields(SampleLoopBoundary? editedBoundary = null)
 	{
 		if (!long.TryParse(
 			_loopStart.Text,
@@ -636,6 +645,33 @@ public sealed class SampleEditorDialog : Window
 			&& _sample.Loop.StartFrame == 0 && _sample.Loop.EndFrameExclusive == 0
 			&& _sample.PcmData is { FrameCount: > 0 } pcm)
 			loopEnd = pcm.FrameCount;
+		// A typed endpoint is authoritative. Push the opposite endpoint
+		// only as far as necessary to keep a legal interval. Negative
+		// inputs and active ranges outside PCM remain validation errors.
+		if (loopStart < 0 || loopEnd < 0)
+			throw new ArgumentException("Loop frame positions must not be negative.");
+		long gap = loopMode == SampleLoopMode.None ? 0 : 1;
+		if (loopEnd < loopStart || (gap != 0 && loopEnd == loopStart))
+		{
+			// The fallback handles explicit commit boundaries without a
+			// focused endpoint (e.g. a menu action after focus moved).
+			if (editedBoundary is null)
+			{
+				bool startChanged = loopStart != _sample.Loop.StartFrame;
+				bool endChanged = loopEnd != _sample.Loop.EndFrameExclusive;
+				if (startChanged != endChanged)
+					editedBoundary = startChanged ? SampleLoopBoundary.Start : SampleLoopBoundary.End;
+			}
+			switch (editedBoundary)
+			{
+				case SampleLoopBoundary.Start:
+					loopEnd = checked(loopStart + gap);
+					break;
+				case SampleLoopBoundary.End:
+					loopStart = loopEnd - gap;
+					break;
+			}
+		}
 		return new SampleLoop(loopMode, loopStart, loopEnd);
 	}
 

@@ -343,6 +343,96 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public void InvalidFocusedDraftUndoRestoresTextAndCaretWithoutConsumingAuthoredHistory()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var start = Field<TextBox>(dialog, "_loopStart");
+            var name = Field<TextBox>(dialog, "_name");
+            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            start.Focus().Should().BeTrue();
+            start.Text = "-1";
+            start.CaretIndex = 1;
+            start.SelectionStart = 0;
+            start.SelectionEnd = 1;
+            uint revision = work.Document.DocumentRevision;
+            dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            start.Text.Should().Be("12");
+            start.IsFocused.Should().BeTrue();
+            AssertCaretAtEnd(start);
+            work.Document.DocumentRevision.Should().Be(revision);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            name.Focus().Should().BeTrue();
+            name.Text = "";
+            Invoke(dialog, "ReplayHistory", false);
+            name.Text.Should().Be("Test Sample");
+            AssertCaretAtEnd(name);
+            work.Document.DocumentRevision.Should().Be(revision);
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
+        }
+        finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void TypedBoundaryPushesOppositeEndpointAndReplaysAsOneEdit()
+    {
+        var (dialog, sample, _, _) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var start = Field<TextBox>(dialog, "_loopStart");
+            var end = Field<TextBox>(dialog, "_loopEnd");
+            var name = Field<TextBox>(dialog, "_name");
+            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            uint revision = work.Document.AudioRevision;
+            start.Focus().Should().BeTrue();
+            start.Text = "50";
+            end.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 50, 51));
+            end.Text.Should().Be("51");
+            work.Document.AudioRevision.Should().Be(revision + 1);
+            end.Text = "20";
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 19, 20));
+            start.Text.Should().Be("19");
+            work.Document.AudioRevision.Should().Be(revision + 2);
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 50, 51));
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            Invoke(dialog, "ReplayHistory", true);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 50, 51));
+            Invoke(dialog, "ReplayHistory", true);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 19, 20));
+
+            // Equality also requires a one-frame active interval.
+            start.Focus().Should().BeTrue();
+            start.Text = "20";
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 20, 21));
+            // Impossible typed positions are rejected rather than pushed
+            // outside the sample or below zero.
+            start.Focus().Should().BeTrue();
+            start.Text = "64";
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 20, 21));
+            end.Focus().Should().BeTrue();
+            end.Text = "0";
+            name.Focus().Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 20, 21));
+        }
+        finally { dialog.Close(); }
+    }
+
+    [AvaloniaTest]
     public void LoopModeSelectionCommitsImmediatelyAndReplayDoesNotCreateAnotherStep()
     {
         var (dialog, sample, playback, events) = Setup();
