@@ -84,6 +84,128 @@ public sealed class PatternEditorHistoryTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task ToolbarAndChannelRoundTripCloseBatchesWithoutRecordingPreferences()
+    {
+        DocumentWorkspace work = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 12, 2);
+        Window window = new() { Width = 1400, Height = 900 };
+        var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+        window.Content = editor;
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            void Press(Key key, PhysicalKey physical, string text, RawInputModifiers mods = RawInputModifiers.None)
+            {
+                window.KeyPress(key, mods, physical, text);
+                window.KeyRelease(key, mods, physical, text);
+                window.UpdateLayout();
+            }
+            Border Cell(int row, int channel) => Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(row,channel)];
+            var octave = Field<ComboBox>(editor, "_noteOctave");
+            var skip = Field<NumericUpDown>(editor, "_skipEditor");
+            Assert.That(Cell(0,0).Focus(), Is.True);
+            Press(Key.Z, PhysicalKey.Z, "z");
+            Press(Key.X, PhysicalKey.X, "x");
+            octave.SelectedItem = 5;
+            Press(Key.C, PhysicalKey.C, "c");
+            // Merely visiting another channel and coming back is a boundary.
+            Press(Key.Right, PhysicalKey.ArrowRight, "", RawInputModifiers.Alt);
+            Press(Key.Left, PhysicalKey.ArrowLeft, "", RawInputModifiers.Alt);
+            Press(Key.V, PhysicalKey.V, "v");
+            skip.Value = 2;
+            Press(Key.B, PhysicalKey.B, "b");
+            Assert.That(pattern.Grid[4,0]!.Note, Is.TypeOf<StartPatternNote>());
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid[4,0], Is.Null);
+            Assert.That(pattern.Grid[3,0]!.Note, Is.TypeOf<StartPatternNote>());
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid[3,0], Is.Null);
+            Assert.That(pattern.Grid[2,0]!.Note, Is.TypeOf<StartPatternNote>());
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid[2,0], Is.Null);
+            Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+            Assert.That(editor.CanUndo, Is.False);
+            Assert.That(octave.SelectedItem, Is.EqualTo(5));
+            Assert.That(skip.Value, Is.EqualTo(2m));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FocusOutsideGridWithoutPreferenceChangeClosesBatch()
+    {
+        DocumentWorkspace work = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+        Window window = new() { Width = 1400, Height = 900 };
+        var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+        window.Content = editor;
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            void Note()
+            {
+                window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
+                window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
+                window.UpdateLayout();
+            }
+            var cells = Field<Dictionary<(int,int), Border>>(editor, "_cellBorders");
+            Assert.That(cells[(0,0)].Focus(), Is.True);
+            Note();
+            Assert.That(Field<TextBox>(editor, "_rowCount").Focus(), Is.True);
+            Assert.That(cells[(1,0)].Focus(), Is.True);
+            Note();
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid[1,0], Is.Null);
+            Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
+            editor.ReplayHistory(false);
+            Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ReorderedExpandedEffectRestoresSelectedStackMemberInBothDirections()
+    {
+        DocumentWorkspace work = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+        var cell = pattern.Grid.GetOrCreateCell(0,0);
+        cell.Effects.Add(new TrackerSpeedPatternEffect(3));
+        cell.Effects.Add(new TrackerTempoPatternEffect(125));
+        work.Document.MarkChanged(true);
+        Window window = new() { Width = 1400, Height = 900 };
+        var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+        window.Content = editor;
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+            typeof(PatternEditorControl).GetMethod("SelectExpandedEffect", Flags)!
+                .Invoke(editor, [0, 0, 0, ExpandedEffectField.Parameter]);
+            typeof(PatternEditorControl).GetMethod("ReorderEffectByDrag", Flags)!
+                .Invoke(editor, [0, 0, 0, 1]);
+            Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+            Assert.That(pattern.Grid[0,0]!.Effects[1], Is.TypeOf<TrackerSpeedPatternEffect>());
+            editor.ReplayHistory(false);
+            Assert.That(cursor.IsExpanded, Is.True);
+            Assert.That(cursor.ExpandedEffectIndex, Is.Zero);
+            Assert.That(pattern.Grid[0,0]!.Effects[0], Is.TypeOf<TrackerSpeedPatternEffect>());
+            editor.ReplayHistory(true);
+            Assert.That(cursor.IsExpanded, Is.True);
+            Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+            Assert.That(pattern.Grid[0,0]!.Effects[1], Is.TypeOf<TrackerSpeedPatternEffect>());
+        }
+        finally { window.Close(); }
+    }
+
     [TestCase(100, 180, 90, 100, 500, true, 90)]
     [TestCase(100, 180, 140, 100, 500, true, 100)]
     [TestCase(100, 180, 10, 100, 500, true, 80)]
@@ -118,6 +240,9 @@ public sealed class PatternEditorHistoryTests
             Assert.That(pattern.RowCount, Is.EqualTo(8));
             editor.ReplayHistory(false);
             Assert.That(pattern.RowCount, Is.EqualTo(4));
+            var rows = Field<TextBox>(editor, "_rowCount");
+            Assert.That(rows.IsFocused, Is.True);
+            Assert.That(rows.CaretIndex, Is.EqualTo(rows.Text!.Length));
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             editor.ReplayHistory(false);
             Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);

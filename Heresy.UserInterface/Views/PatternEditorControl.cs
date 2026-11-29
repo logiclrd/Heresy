@@ -15,6 +15,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -371,6 +372,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				&& value >= 0 && value <= int.MaxValue
 				&& value == decimal.Truncate(value))
 			{
+				if (_noteInputState.SkipRows != (int)value) InterruptPatternHistory();
 				_noteInputState.SkipRows = (int)value;
 			}
 			else if (candidate.HasValue)
@@ -395,6 +397,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			};
 		_noteSource.SelectionChanged += (_, _) =>
 		{
+			InterruptPatternHistory();
 			_noteInputState.SourceId =
 				_noteSource.SelectedItem is PatternSourceOption option
 					? option.Id
@@ -412,7 +415,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_noteOctave.SelectionChanged += (_, _) =>
 		{
 			if (_noteOctave.SelectedItem is int octave)
+			{
+				InterruptPatternHistory();
 				_noteInputState.BaseOctave = octave;
+			}
 			FocusCursorCell();
 		};
 
@@ -478,6 +484,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		UpdateChordStatus();
 		_owner.Deactivated += OnOwnerDeactivated;
 		_historyDocument = workspace.Document;
+		_cursor.ChannelChanging += OnHistoryChannelChanging;
 		AddHandler(InputElement.KeyDownEvent, OnPatternHistoryKeyDown, RoutingStrategies.Tunnel);
 		RefreshGrid();
 	}
@@ -497,6 +504,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void SetFollowPlayback(bool enabled)
 	{
+		if (_followPlayback != enabled) InterruptPatternHistory();
 		_followPlayback = enabled;
 		if (_followCheckbox.IsChecked != enabled)
 			_followCheckbox.IsChecked = enabled;
@@ -907,6 +915,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	{
 		if (_editingTitlePattern is not null)
 			return;
+		InterruptPatternHistory();
 		_editingTitlePattern = GetCurrentPattern();
 		_titleEditor.Text = _editingTitlePattern.Name;
 		_titleEditor.Width = Math.Max(160, _title.Bounds.Width + 24);
@@ -1004,13 +1013,18 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					return;
 			}
 
+			LayoutHistoryField? changedField = rows != pattern.RowCount ? LayoutHistoryField.Rows
+				: channels != pattern.ChannelCount ? LayoutHistoryField.Channels
+				: minor != pattern.MinorHighlightRows ? LayoutHistoryField.Minor
+				: major != pattern.MajorHighlightRows ? LayoutHistoryField.Major : null;
 			EditPatternAction(() => PatternDocumentEditor.UpdateLayout(
 				_workspace,
 				pattern,
 				rows,
 				channels,
 				minor,
-				major), EditorEditBoundary.Discrete);
+				major), EditorEditBoundary.Discrete,
+				CurrentHistoryLocation() with { Layout = changedField });
 
 			int displayRow = _context.Refresh(preferred);
 			if (_context.Rows.Count != 0)
@@ -1074,7 +1088,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			if (e.Property == InputElement.IsKeyboardFocusWithinProperty
 				&& ReferenceEquals(_patternGrid, grid))
+			{
+				if (!grid.IsKeyboardFocusWithin) InterruptPatternHistory();
 				RefreshCursorVisuals();
+			}
 		};
 		int channelCount = _context.MaxChannelCount;
 		grid.ColumnDefinitions.Add(
@@ -1642,6 +1659,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			_volumeInput.Reset();
 			RefreshVolumePreview();
+			NotifyPatternHistory();
 			e.Handled = true;
 			return;
 		}
@@ -1651,6 +1669,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (PatternSkipKeyboard.TryGetValue(
 			e.PhysicalKey, e.KeyModifiers, out int skipRows))
 		{
+			InterruptPatternHistory();
 			_noteInputState.SkipRows = skipRows;
 			UpdateSkipValueDisplay();
 			_message.Text = $"Tracker note skip set to {skipRows}.";
@@ -1743,6 +1762,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			switch (punctuation)
 			{
 				case PatternPunctuationCommand.ToggleEditMask:
+					InterruptPatternHistory();
 					_noteInputState.EditMask =
 						PatternEditMaskEditor.Toggle(
 							_noteInputState.EditMask, _cursor.Field);
@@ -1825,6 +1845,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			e.KeyModifiers,
 			out PatternChordCommand chordCommand))
 		{
+			InterruptPatternHistory();
 			HandleChordCommand(chordCommand);
 			UpdateChordStatus();
 			e.Handled = true;
@@ -1838,6 +1859,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_noteInputState.BaseOctave,
 			out int octave))
 		{
+			InterruptPatternHistory();
 			_noteInputState.BaseOctave = octave;
 			_noteOctave.SelectedItem = octave;
 			_message.Text = $"Tracker octave set to {octave}.";
@@ -2535,6 +2557,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		CommitPendingVolumeOnLeavingEditor();
 		EndHistorySession();
 		_owner.Deactivated -= OnOwnerDeactivated;
+		_cursor.ChannelChanging -= OnHistoryChannelChanging;
 		_followRepeatKeys.Clear();
 		_previewRepeatKeys.Clear();
 		_ = ReleaseAllHeldPreviewsAsync();
@@ -2750,6 +2773,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (!volumeResult.Completed && !volumeResult.Rejected
 				&& _volumeInput.PendingTensDigit.HasValue)
 				_volumePreviewAddress = (editedRow, editedChannel);
+			NotifyPatternHistory();
 
 			if (volumeResult.Rejected)
 			{
@@ -4020,6 +4044,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		object? sender,
 		PointerPressedEventArgs e)
 	{
+		if (_patternGrid is not Grid grid || e.Source is not Visual source
+			|| (!ReferenceEquals(source, grid)
+				&& !source.GetVisualAncestors().Any(ancestor => ReferenceEquals(ancestor, grid))))
+			InterruptPatternHistory();
 		if (_expandedCell is not (int row, int channel)
 			|| !_effectStrips.TryGetValue(
 				(row, channel),

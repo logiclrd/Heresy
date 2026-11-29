@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.PatternEditing;
 
@@ -20,13 +21,19 @@ public sealed partial class PatternEditorControl
     private bool _historyEnded;
     private bool _historyReplaying;
     private bool _historyRedo;
+    private bool _historyEditing;
+    private bool _historyChangedChannel;
+    private bool _historyInterrupting;
     private uint _historyRevision;
     private HistoryLocation? _historyLocation;
     private HistoryLocation? _nextHistoryLocation;
     private int? _historyChannel;
     private PatternHistoryState.ReplayChanges? _historyChanges;
 
-    private sealed record HistoryLocation(PatternEditorRow? Row, int Channel, PatternCellField Field);
+    private enum LayoutHistoryField { Rows, Channels, Minor, Major }
+    private sealed record HistoryLocation(PatternEditorRow? Row, int Channel, PatternCellField Field,
+        int? EffectIndex = null, ExpandedEffectField EffectField = default,
+        LayoutHistoryField? Layout = null);
     private sealed record PatternHistoryEntry(PatternHistoryState State,
         HistoryLocation? Incoming, HistoryLocation? Outgoing);
 
@@ -45,7 +52,65 @@ public sealed partial class PatternEditorControl
     private HistoryLocation HistoryLocationAt(int row, int channel, PatternCellField field)
         => new((uint)row < (uint)_context.Rows.Count ? _context.GetRow(row) : null, channel, field);
     private HistoryLocation CurrentHistoryLocation()
-        => HistoryLocationAt(_cursor.Row, _cursor.Channel, _cursor.Field);
+        => HistoryLocationAt(_cursor.Row, _cursor.Channel, _cursor.Field) with
+        {
+            EffectIndex = _cursor.IsExpanded ? _cursor.ExpandedEffectIndex : null,
+            EffectField = _cursor.ExpandedField,
+        };
+
+    // A focus or pointer interaction outside the grid is a semantic
+    // boundary even when it does not change a persisted preference.
+    private void InterruptPatternHistory()
+    {
+        if (_historyEnded || _historyReplaying || _historyEditing || _historyInterrupting
+            || !ReferenceEquals(_historyDocument, _workspace.Document)) return;
+        _historyInterrupting = true;
+        try
+        {
+            CommitPendingVolumeOnFocusLoss();
+            FlushPatternHistory();
+        }
+        finally { _historyInterrupting = false; }
+    }
+
+    private void OnHistoryChannelChanging()
+    {
+        if (_historyEditing)
+        {
+            _historyChangedChannel = true;
+            return;
+        }
+        InterruptPatternHistory();
+    }
+
+    private TextBox LayoutHistoryBox(LayoutHistoryField field) => field switch
+    {
+        LayoutHistoryField.Rows => _rowCount,
+        LayoutHistoryField.Channels => _channelCount,
+        LayoutHistoryField.Minor => _minorHighlight,
+        LayoutHistoryField.Major => _majorHighlight,
+        _ => throw new ArgumentOutOfRangeException(nameof(field)),
+    };
+
+    private void RestoreExpandedHistoryFocus(HistoryLocation focus)
+    {
+        if (focus.EffectIndex is not int index || _context.Rows.Count == 0
+            || focus.Field is not (PatternCellField.EffectCommand or PatternCellField.EffectParameter))
+            return;
+        var row = _context.GetRow(_cursor.Row);
+        PatternCell? cell = row.Pattern.Grid[row.PatternRow, _cursor.Channel];
+        if (cell is null || cell.Effects.Count == 0) return;
+        index = Math.Min(index, cell.Effects.Count - 1);
+        var field = PatternEffectCodec.IsTrackerStyle(cell.Effects[index])
+            ? focus.EffectField == ExpandedEffectField.Parameter
+                ? ExpandedEffectField.Parameter : ExpandedEffectField.Command
+            : ExpandedEffectField.Native;
+        _cursor.SetPosition(_cursor.Row, _cursor.Channel,
+            field == ExpandedEffectField.Parameter ? PatternCellField.EffectParameter : PatternCellField.EffectCommand);
+        _cursor.SetExpandedSelection(cell, index, field);
+        ExpandVisualEffects(_cursor.Row, _cursor.Channel);
+        RefreshCursorVisuals();
+    }
 
     private PatternHistoryEntry CapturePatternHistory()
         => new(PatternHistoryState.Capture(_workspace, _context), _historyLocation, _historyLocation);
@@ -96,9 +161,22 @@ public sealed partial class PatternEditorControl
             bool changed = session.Edit(boundary, () =>
             {
                 uint before = _historyDocument.DocumentRevision;
-                result = mutation();
+                _historyChangedChannel = false;
+                _historyEditing = true;
+                try { result = mutation(); }
+                finally { _historyEditing = false; }
                 bool actual = before != _historyDocument.DocumentRevision;
-                if (actual) _historyLocation = target;
+                if (actual)
+                {
+                    // Stack operations may move the selected effect within
+                    // the same cell. Keep the actual post-edit stop for Redo.
+                    var after = CurrentHistoryLocation();
+                    _historyLocation = target.Layout is null
+                        && target.Field is PatternCellField.EffectCommand or PatternCellField.EffectParameter
+                        && Equals(target.Row, after.Row) && target.Channel == after.Channel
+                        ? target with { Field = after.Field, EffectIndex = after.EffectIndex, EffectField = after.EffectField }
+                        : target;
+                }
                 return actual;
             });
             if (changed)
@@ -113,9 +191,10 @@ public sealed partial class PatternEditorControl
                 _historyChannel = target.Channel;
                 // Entry can clamp the channel while crossing a narrower
                 // Sequence segment. Do not merge across channels.
-                if (_cursor.Channel != target.Channel) session.Flush();
+                if (_historyChangedChannel || _cursor.Channel != target.Channel) session.Flush();
             }
             else if (fresh) session.Dispose();
+            else if (_historyChangedChannel) session.Flush();
             return result;
         }
         catch
@@ -156,6 +235,9 @@ public sealed partial class PatternEditorControl
             {
                 _historyChanges = null;
                 Vector previousOffset = _scroll.Offset;
+                var previousPattern = GetCurrentPattern();
+                string?[] previousLayoutText = [_rowCount.Text, _channelCount.Text,
+                    _minorHighlight.Text, _majorHighlight.Text];
                 if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
                 _historyRevision = _historyDocument.DocumentRevision;
                 var focus = _historyLocation ?? CurrentHistoryLocation();
@@ -207,8 +289,17 @@ public sealed partial class PatternEditorControl
                         UpdateCurrentPatternControls();
                         RefreshCursorVisuals();
                     }
+                    RestoreExpandedHistoryFocus(focus);
                     FocusCursorCell();
                     TopLevel.GetTopLevel(this)?.UpdateLayout();
+                    if (focus.Layout is LayoutHistoryField layout)
+                    {
+                        TextBox box = LayoutHistoryBox(layout);
+                        box.Focus();
+                        HistoryTextBoxCaret.MoveToEndIfChanged(box,
+                            ReferenceEquals(previousPattern, GetCurrentPattern())
+                                ? previousLayoutText[(int)layout] : null);
+                    }
                     ScrollHistoryRegion(addresses, previousOffset);
                 }
                 finally { _scroll.BringIntoViewOnFocusChange = autoScroll; }
