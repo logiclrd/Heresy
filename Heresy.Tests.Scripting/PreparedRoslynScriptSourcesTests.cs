@@ -191,8 +191,10 @@ public sealed class PreparedRoslynScriptSourcesTests
 			notes.Should().ContainSingle();
 			notes[0].Commands.Single().Should().BeOfType<NoteCutCommand>();
 		}
-		pattern.Source = pattern.Source;
-		sequence.Source = sequence.Source;
+		string unchangedPatternSource = pattern.Source;
+		string unchangedSequenceSource = sequence.Source;
+		pattern.Source = unchangedPatternSource;
+		sequence.Source = unchangedSequenceSource;
 		pattern.Name = "Renamed";
 		pattern.MinorHighlightRows = 2;
 		pattern.RowCount = 1;
@@ -240,6 +242,20 @@ public sealed class PreparedRoslynScriptSourcesTests
 		holder.Prepare(true, () => traced);
 		holder.GetPrepared(true).Should().BeSameAs(traced);
 		holder.GetPrepared(false).Should().BeSameAs(ordinary);
+	}
+
+	[Test]
+	public void UnexpectedPreparationFailureCanBeRetriedButPlaybackNeverCompiles()
+	{
+		var holder = new PreparedScriptCache<object>();
+		Action read = () => holder.GetPrepared(false);
+		read.Should().Throw<InvalidOperationException>();
+		Action fail = () => holder.Prepare(false, () => throw new InvalidOperationException("Transient failure"));
+		fail.Should().Throw<InvalidOperationException>().WithMessage("Transient failure");
+		holder.IsPrepared(false).Should().BeFalse();
+		var expected = new object();
+		holder.Prepare(false, () => expected);
+		holder.GetPrepared(false).Should().BeSameAs(expected);
 	}
 
 	[Test]
@@ -313,13 +329,15 @@ public sealed class PreparedRoslynScriptSourcesTests
 		Parallel.Invoke(
 			() => first = new PreparedRoslynIncrementalScriptSources(a),
 			() => second = new PreparedRoslynIncrementalScriptSources(b));
-		first!.TryResolve(pattern.Id, out var p1);
-		second!.TryResolve(pattern.Id, out var p2);
-		first.CompilePattern((ScriptPatternDefinition)p1!).Should()
-			.BeSameAs(second.CompilePattern((ScriptPatternDefinition)p2!));
-		first.TryResolve(sequence.Id, out var s1);
-		second.TryResolve(sequence.Id, out var s2);
-		first.CompileSequence((ScriptSequenceDefinition)s1!).Should()
-			.BeSameAs(second.CompileSequence((ScriptSequenceDefinition)s2!));
+		var preparedFirst = first ?? throw new InvalidOperationException("First preparation did not complete.");
+		var preparedSecond = second ?? throw new InvalidOperationException("Second preparation did not complete.");
+		preparedFirst.TryResolve(pattern.Id, out var p1);
+		preparedSecond.TryResolve(pattern.Id, out var p2);
+		preparedFirst.CompilePattern((ScriptPatternDefinition)p1!).Should()
+			.BeSameAs(preparedSecond.CompilePattern((ScriptPatternDefinition)p2!));
+		preparedFirst.TryResolve(sequence.Id, out var s1);
+		preparedSecond.TryResolve(sequence.Id, out var s2);
+		preparedFirst.CompileSequence((ScriptSequenceDefinition)s1!).Should()
+			.BeSameAs(preparedSecond.CompileSequence((ScriptSequenceDefinition)s2!));
 	}
 }
