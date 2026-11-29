@@ -659,6 +659,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			return;
 		_historyControls.Clear();
 		_historyTexts.Clear();
+		_embeddedHistoryEnvelope = null;
 		_activeFilterInspectorNodeId = null;
 		_activeFilterInstanceEditor = null;
 		_activeFilterStageSummary = null;
@@ -1489,12 +1490,14 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			Text = "Node envelope (shared object)",
 			FontWeight = FontWeight.SemiBold,
 		});
-		_inspector.Children.Add(new NodeEnvelopeEditorControl(
+		NodeEnvelopeEditorControl editor = new(
 			_workspace, nodes, message =>
 			{
 				_message.Text = message;
 				_changed(message);
-			}));
+			});
+		BindEmbeddedEnvelopeHistory(editor, nodes, node.Id);
+		_inspector.Children.Add(editor);
 	}
 
 	private void AssignEnvelope(int nodeId, ObjectId envelopeId)

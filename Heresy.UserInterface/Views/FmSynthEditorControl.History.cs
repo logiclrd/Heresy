@@ -5,6 +5,8 @@ using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Input;
 
+using Heresy.Core.Envelopes;
+using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
@@ -15,6 +17,8 @@ public sealed partial class FmSynthEditorControl
 {
     private readonly SongDocument _historyDocument;
     private EditorHistorySession<HistoryEntry>? _history;
+    private FmSynthCompoundHistory? _historyCompound;
+    private NodeEnvelopeEditorControl? _embeddedHistoryEnvelope;
     private uint _historyRevision;
     private bool _historyEnded, _historyReplaying, _historyRestartNotice;
     private int? _historyField;
@@ -22,8 +26,9 @@ public sealed partial class FmSynthEditorControl
     private readonly List<Control> _historyControls = [];
     private readonly Dictionary<TextBox, HistoryText> _historyTexts = [];
 
-    private sealed record HistoryFocus(int? Node, int? Field);
-    private sealed record HistoryEntry(FmSynthHistoryState State, HistoryFocus Focus);
+    private sealed record EnvelopeFocus(ObjectId Id, NodeEnvelopeEditorControl.HistoryField Field, int Node);
+    private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null);
+    private sealed record HistoryEntry(FmSynthCompoundHistory.State State, HistoryFocus Focus);
     private sealed record HistoryText(Func<string> Baseline, Func<bool> Commit);
     private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
     {
@@ -34,8 +39,11 @@ public sealed partial class FmSynthEditorControl
 
     public event EventHandler? HistoryStateChanged;
     public bool CanUndo => !_historyEnded && (_canvas.HasPendingAuthoredGesture || HasPendingHistoryText
+        || _embeddedHistoryEnvelope?.HasPendingHistoryInput == true
+        || _embeddedHistoryEnvelope?.HasPendingHistoryDrag == true
         || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true || _history?.CanUndo == true);
     public bool CanRedo => !_historyEnded && !HasPendingHistoryText
+        && _embeddedHistoryEnvelope?.HasPendingHistoryInput != true
         && _activeFilterInstanceEditor?.HasPendingHistoryDraft != true && _history?.CanRedo == true;
 
     private bool HasCurrentInspectorNode => _selectedNodeId is int node
@@ -54,21 +62,21 @@ public sealed partial class FmSynthEditorControl
             throw new InvalidOperationException("The Synth editor's target is no longer current.");
     }
 
-    private HistoryEntry CaptureHistory()
+    private HistoryEntry CaptureHistory(FmSynthCompoundHistory compound)
     {
         VerifyHistoryTarget();
-        return new(FmSynthHistoryState.Capture(_workspace, _synth), _historyFocus);
+        return new(compound.Capture(), _historyFocus);
     }
 
     private void RestoreHistory(HistoryEntry entry)
     {
         VerifyHistoryTarget();
-        entry.State.Restore(_workspace, _synth);
+        entry.State.Restore();
         _historyFocus = entry.Focus;
     }
 
-    private EditorHistorySession<HistoryEntry> NewHistory()
-        => new(CaptureHistory, RestoreHistory, DispatcherEditorHistoryScheduler.Schedule,
+    private EditorHistorySession<HistoryEntry> NewHistory(FmSynthCompoundHistory compound)
+        => new(() => CaptureHistory(compound), RestoreHistory, DispatcherEditorHistoryScheduler.Schedule,
             error => _message.Text = error.Message, new HistoryComparer(),
             new EditorHistoryRevisionGuard<(SongDocument, uint)>(
                 () => (_workspace.Document, _workspace.Document.DocumentRevision)));
@@ -78,6 +86,12 @@ public sealed partial class FmSynthEditorControl
             afterNode is null ? null : _ => afterNode());
 
     private T EditGraphResult<T>(Func<T> mutation, int? node, Func<T, int?>? afterNode = null)
+        => EditOwned(mutation, new HistoryFocus(node, _historyField),
+            result => new HistoryFocus(afterNode is null ? node : afterNode(result), _historyField));
+
+    private T EditOwned<T>(Func<T> mutation, HistoryFocus before, Func<T, HistoryFocus> after,
+        EditorEditBoundary boundary = EditorEditBoundary.Discrete,
+        Action<FmSynthCompoundHistory>? track = null)
     {
         VerifyHistoryTarget();
         if (_historyReplaying)
@@ -88,18 +102,24 @@ public sealed partial class FmSynthEditorControl
         // them as history. Stale replay refuses; only a successful new
         // graph edit starts a fresh cursor, with an explicit diagnostic.
         bool stale = _history is not null && _historyRevision != _historyDocument.DocumentRevision;
-        _historyFocus = new(node, _historyField);
-        EditorHistorySession<HistoryEntry> session = stale || _history is null
-            ? NewHistory() : _history;
-        bool fresh = !ReferenceEquals(session, _history);
+        bool fresh = stale || _history is null;
+        // Close the preceding gesture before changing its focus metadata.
+        if (!fresh && boundary != EditorEditBoundary.Gesture)
+            _history!.Flush();
+        FmSynthCompoundHistory compound = fresh
+            ? new(_workspace, _synth) : _historyCompound!;
+        track?.Invoke(compound);
+        _historyFocus = before;
+        EditorHistorySession<HistoryEntry> session = fresh
+            ? NewHistory(compound) : _history!;
         T result = default!;
         try
         {
-            bool changed = session.Edit(EditorEditBoundary.Discrete, () =>
+            bool changed = session.Edit(boundary, () =>
             {
                 uint revision = _historyDocument.DocumentRevision;
                 result = mutation();
-                _historyFocus = new(afterNode is null ? node : afterNode(result), _historyField);
+                _historyFocus = after(result);
                 return revision != _historyDocument.DocumentRevision;
             });
             if (changed)
@@ -108,6 +128,7 @@ public sealed partial class FmSynthEditorControl
                 {
                     _history?.Dispose();
                     _history = session;
+                    _historyCompound = compound;
                     _historyRestartNotice = stale;
                 }
                 _historyRevision = _historyDocument.DocumentRevision;
@@ -122,6 +143,34 @@ public sealed partial class FmSynthEditorControl
             throw;
         }
         finally { NotifyHistory(); }
+    }
+
+    private void BindEmbeddedEnvelopeHistory(NodeEnvelopeEditorControl editor,
+        NodeEnvelopeDefinition envelope, int nodeId)
+    {
+        _embeddedHistoryEnvelope = editor;
+        editor.HistoryEdit = (control, selected, boundary, mutation) =>
+        {
+            if (!ReferenceEquals(_embeddedHistoryEnvelope, editor) || _historyReplaying || _historyEnded
+                || !_synth.Graph.Nodes.Any(node => node is FmEnvelopeNode env
+                    && env.Id == nodeId && env.EnvelopeId == envelope.Id))
+                throw new InvalidOperationException("The embedded Envelope editor is no longer current.");
+            var field = editor.GetHistoryField(control);
+            HistoryFocus Focus(int index) => new(nodeId, null, new(envelope.Id, field, index));
+            EditOwned(() => { mutation(); return true; }, Focus(editor.HistorySelectedNode),
+                _ => Focus(selected), boundary, compound => compound.Track(envelope));
+        };
+        editor.HistoryFlush = () =>
+        {
+            if (_historyEnded || _historyReplaying || !ReferenceEquals(_embeddedHistoryEnvelope, editor))
+                return;
+            _history?.Flush();
+            NotifyHistory();
+        };
+        editor.HistoryStateChanged += (_, _) =>
+        {
+            if (ReferenceEquals(_embeddedHistoryEnvelope, editor)) NotifyHistory();
+        };
     }
 
     private void RegisterHistoryControl(Control control) => _historyControls.Add(control);
@@ -178,20 +227,25 @@ public sealed partial class FmSynthEditorControl
             // Undo can replay immediately, without waiting for mouse-up.
             // Camera panning remains presentation-only, and Redo retains
             // its existing cancel-then-replay behavior.
-            bool cancelOnly = !redo && _canvas.HasPendingAuthoredGesture;
+            bool cancelOnly = !redo && (_canvas.HasPendingAuthoredGesture
+                || _embeddedHistoryEnvelope?.HasPendingHistoryDrag == true);
             _canvas.CancelPointerGesture();
+            _embeddedHistoryEnvelope?.CancelHistoryDrag();
             if (cancelOnly) return;
             VerifyHistoryTarget();
             if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
                 throw new InvalidOperationException(
                     "The song changed outside this Synth history. Reopen the editor or make a new edit to start fresh.");
-            if (redo && (HasPendingHistoryText || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true))
+            if (redo && (HasPendingHistoryText || _embeddedHistoryEnvelope?.HasPendingHistoryInput == true
+                || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true))
                 return;
 
             TextBox? focused = _historyControls.OfType<TextBox>().FirstOrDefault(box => box.IsFocused);
             string? previousText = focused?.Text;
             int previousIndex = focused is null ? -1 : _historyControls.IndexOf(focused);
             int? previousNode = _selectedNodeId;
+            var previousEnvelopeText = _embeddedHistoryEnvelope?.FocusedHistoryText();
+            if (_embeddedHistoryEnvelope is { } embedded && !embedded.PrepareHistoryReplay()) return;
             if (!TryCommitPendingFilterChanges()) return;
             if (_history is null) return;
 
@@ -212,12 +266,24 @@ public sealed partial class FmSynthEditorControl
                     && field >= 0 && field < _historyControls.Count
                     && _historyControls[field].IsVisible && _historyControls[field].IsEnabled
                     ? _historyControls[field] : _canvas;
-                target.Focus();
-                if (target is TextBox restored)
+                if (_historyFocus.Envelope is { } envelopeFocus
+                    && _embeddedHistoryEnvelope is { } restoredEnvelope
+                    && restoredEnvelope.HistoryObjectId == envelopeFocus.Id)
                 {
-                    string? old = previousNode == _selectedNodeId && previousIndex == _historyFocus.Field
-                        ? previousText : null;
-                    HistoryTextBoxCaret.MoveToEndIfChanged(restored, old);
+                    string? old = previousNode == _selectedNodeId
+                        && previousEnvelopeText is { } prior && prior.Field == envelopeFocus.Field
+                        ? prior.Text : null;
+                    restoredEnvelope.FocusHistoryField(envelopeFocus.Field, envelopeFocus.Node, old);
+                }
+                else
+                {
+                    target.Focus();
+                    if (target is TextBox restored)
+                    {
+                        string? old = previousNode == _selectedNodeId && previousIndex == _historyFocus.Field
+                            ? previousText : null;
+                        HistoryTextBoxCaret.MoveToEndIfChanged(restored, old);
+                    }
                 }
                 _message.Text = string.Empty;
                 _changed(redo ? "Redid Synth edit" : "Undid Synth edit");
@@ -246,5 +312,6 @@ public sealed partial class FmSynthEditorControl
         _canvas.CancelPointerGesture();
         _history?.Dispose();
         _history = null;
+        _historyCompound = null;
     }
 }

@@ -80,6 +80,58 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	internal event EventHandler? HistoryStateChanged;
 	internal bool HasPendingHistoryInput => HasPendingChanges();
 	internal int HistorySelectedNode => _graph.SelectedNodeIndex;
+	internal ObjectId HistoryObjectId => _envelope.Id;
+	internal bool HasPendingHistoryDrag => _graph.HasPendingHistoryDrag;
+	internal void CancelHistoryDrag() => _graph.CancelHistoryDrag();
+
+	internal enum HistoryField { Graph, Nodes, SustainStart, SustainEnd, LoopMode, Vmin, Vmax, RangeLink }
+
+	private Control ResolveHistoryField(HistoryField field) => field switch
+	{
+		HistoryField.Graph => _graph, HistoryField.Nodes => _nodesInput,
+		HistoryField.SustainStart => _sustainStart, HistoryField.SustainEnd => _sustainEnd,
+		HistoryField.LoopMode => _loopMode, HistoryField.Vmin => _vmin,
+		HistoryField.Vmax => _vmax, HistoryField.RangeLink => _rangeLink,
+		_ => throw new ArgumentOutOfRangeException(nameof(field)),
+	};
+
+	internal HistoryField GetHistoryField(Control target)
+		=> Enum.GetValues<HistoryField>().Single(field => ReferenceEquals(ResolveHistoryField(field), target));
+
+	internal (HistoryField Field, string? Text)? FocusedHistoryText()
+	{
+		foreach (HistoryField field in Enum.GetValues<HistoryField>())
+			if (ResolveHistoryField(field) is TextBox box && box.IsFocused)
+				return (field, box.Text);
+		return null;
+	}
+
+	internal void FocusHistoryField(HistoryField field, int node, string? previousText)
+	{
+		_graph.SelectNode(node);
+		Control target = ResolveHistoryField(field);
+		if (ReferenceEquals(target, _graph)) _graph.FocusNode(node);
+		else target.Focus();
+		if (target is TextBox box) HistoryTextBoxCaret.MoveToEndIfChanged(box, previousText);
+	}
+
+	// The parent cursor may replay a different Synth node. Finalize a valid
+	// draft before replay, or discard only the unresolved draft and stop.
+	internal bool PrepareHistoryReplay()
+	{
+		_graph.FinishKeyboardGesture();
+		if (!HasPendingChanges()) return true;
+		var previous = FocusedHistoryText();
+		if (CommitPendingFields(showError: false)) return true;
+		RefreshFromEnvelope();
+		_message.Text = "Invalid Envelope draft restored to accepted values.";
+		if (previous is { } prior && ResolveHistoryField(prior.Field) is TextBox box)
+		{
+			box.Focus();
+			HistoryTextBoxCaret.MoveToEndIfChanged(box, prior.Text);
+		}
+		return false;
+	}
 
 	private void CommitDomainEdit(Control target, int selectedNode, Action mutation,
 		EditorEditBoundary boundary = EditorEditBoundary.Discrete)
@@ -122,6 +174,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_graph.CanEditNode = CanEditGraphNode;
 		_graph.CommitEdit = CommitGraphEdit;
 		_graph.KeyboardGestureEnded += FlushKeyboardHistory;
+		_graph.PointerGestureStateChanged += NotifyHistoryStateChanged;
 		_graph.ReplaceInvalidRequested += ReplaceInvalidNodeData;
 		_invalidFlashTimer.Tick += (_, _) => AdvanceInvalidFlash();
 		_nodesInput.Classes.Add("envelope-node-list");

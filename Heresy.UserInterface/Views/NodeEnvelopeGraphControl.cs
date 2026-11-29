@@ -55,6 +55,9 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	internal bool IsKeyboardNudgeCommit => _surface.IsKeyboardNudgeCommit;
 	internal event Action? KeyboardGestureEnded;
 	internal void FinishKeyboardGesture() => _surface.FinishKeyboardGesture();
+	internal bool HasPendingHistoryDrag => _surface.IsDragging;
+	internal void CancelHistoryDrag() => _surface.CancelDrag();
+	internal event Action? PointerGestureStateChanged;
 	internal event Action? ReplaceInvalidRequested;
 	internal void SelectNode(int index) => _surface.Select(index);
 	internal void SetRecoveryState(bool desynchronized)
@@ -92,6 +95,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		};
 		_surface.CommitRequested += Commit;
 		_surface.KeyboardGestureEnded += () => KeyboardGestureEnded?.Invoke();
+		_surface.PointerGestureStateChanged += () => PointerGestureStateChanged?.Invoke();
 		_surface.DomainChanged += UpdateFit;
 		_match.Click += (_, _) => MatchSelected();
 		_fit.Click += (_, _) => _surface.FitTimeDomain();
@@ -261,6 +265,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private int _selected = -1;
 	private int _dragNode = -1;
 	private int _dragGuide = -1;
+	private IPointer? _dragCapture;
 	private int _originalSustainStart;
 	private int _originalSustainEnd;
 	private int _previewSustainStart;
@@ -278,6 +283,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	public Func<int, bool>? CanEditNode { get; set; }
 	public event Action<NodeEnvelopeGraphEdit>? CommitRequested;
 	public event Action? KeyboardGestureEnded;
+	public event Action? PointerGestureStateChanged;
 	private (Key Key, PhysicalKey Physical, KeyModifiers Modifiers)? _nudgeKey;
 	public bool IsKeyboardNudgeCommit { get; private set; }
 
@@ -360,11 +366,15 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	{
 		if (!IsDragging)
 			return;
+		IPointer? capture = _dragCapture;
+		_dragCapture = null;
 		_dragNode = -1;
 		_dragGuide = -1;
 		_dragMoved = false;
 		_dragControlHeld = false;
 		_fixedLayout = null;
+		if (capture is not null && ReferenceEquals(capture.Captured, this))
+			capture.Capture(null);
 		Cursor = NormalCursor;
 		_previewNodes = _envelope.Nodes.ToArray();
 		ExpandTimeDomainToFinalNode();
@@ -372,6 +382,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		_previewSustainEnd = _envelope.SustainEndIndex;
 		InvalidateVisual();
 		DomainChanged?.Invoke();
+		PointerGestureStateChanged?.Invoke();
 	}
 
 	private static FormattedText Label(string content, IBrush foreground,
@@ -683,7 +694,9 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 				: guide == _originalSustainStart
 					|| guide == _originalSustainEnd
 					? EndpointCursor : RangeCursor;
+			_dragCapture = e.Pointer;
 			e.Pointer.Capture(this);
+			PointerGestureStateChanged?.Invoke();
 		}
 		e.Handled = true;
 	}
@@ -820,7 +833,9 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		_dragMoved = false;
 		_dragControlHeld = false;
 		_fixedLayout = null;
+		_dragCapture = null;
 		e.Pointer.Capture(null);
+		PointerGestureStateChanged?.Invoke();
 		UpdateHoverCursor(e.GetPosition(this));
 		if (changed)
 			CommitRequested?.Invoke(result);
