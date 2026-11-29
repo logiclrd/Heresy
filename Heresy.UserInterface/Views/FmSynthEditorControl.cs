@@ -1300,12 +1300,29 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		DockPanel root = new();
 		DockPanel.SetDock(menu, Dock.Top);
 		root.Children.Add(menu);
-		root.Children.Add(new ScrollViewer
+		ScrollViewer scroll = new()
 		{
 			Content = nodes,
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-		});
+		};
+		// Horizontal scrolling measures its content without a finite width.
+		// Give the wrapping form a width derived from the actual viewport,
+		// never the monitor/virtual desktop or unwrapped help text.
+		const double minimumEditorWidth = 1000;
+		nodes.Width = minimumEditorWidth;
+		void UpdateContentWidth()
+		{
+			double viewport = scroll.Viewport.Width;
+			if (double.IsFinite(viewport) && viewport > 0)
+				nodes.Width = Math.Max(minimumEditorWidth, viewport);
+		}
+		scroll.PropertyChanged += (_, args) =>
+		{
+			if (args.Property == ScrollViewer.ViewportProperty)
+				UpdateContentWidth();
+		};
+		root.Children.Add(scroll);
 		editor.Content = root;
 		_sharedVolumeEditors.Add(envelope.Id, editor);
 		BindHostedEnvelopeHistory(nodes, envelope, _selectedNodeId, modeless: true,

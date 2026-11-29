@@ -3612,8 +3612,8 @@ public sealed class FmSynthInspectorTransportPcmTests
                 Is.True, "actual modeless shared editor opens from Source");
             Assert.That(volumeWindow, Is.Not.Null);
             NodeEnvelopeEditorControl volumeEditor =
-                (NodeEnvelopeEditorControl)((ScrollViewer)
-                    volumeWindow!.Content!).Content!;
+                (NodeEnvelopeEditorControl)((DockPanel)volumeWindow!.Content!)
+                    .Children.OfType<ScrollViewer>().Single().Content!;
             TextBox nodes = (TextBox)typeof(NodeEnvelopeEditorControl)
                 .GetField("_nodesInput",
                     BindingFlags.Instance | BindingFlags.NonPublic)!

@@ -65,6 +65,18 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			ScrollViewer scroll = ((DockPanel)popup.Content!).Children.OfType<ScrollViewer>().Single();
 			NodeEnvelopeEditorControl volume =
 				(NodeEnvelopeEditorControl)scroll.Content!;
+			popup.UpdateLayout();
+			Assert.That(volume.Width, Is.EqualTo(1000).Within(1));
+			Assert.That(scroll.Extent.Width, Is.EqualTo(1000).Within(1),
+				"unbounded horizontal measure must not stretch the graph to its unwrapped help text");
+			popup.Width = 1300;
+			popup.UpdateLayout();
+			Assert.That(scroll.Viewport.Width, Is.GreaterThan(1000));
+			Assert.That(volume.Width, Is.EqualTo(scroll.Viewport.Width).Within(1));
+			popup.Width = 700;
+			popup.UpdateLayout();
+			Assert.That(volume.Width, Is.EqualTo(1000).Within(1));
+			Assert.That(scroll.Extent.Width, Is.GreaterThan(scroll.Viewport.Width));
 			uint audioRevision = workspace.Document.AudioRevision;
 			Field<TextBox>(volume, "_nodesInput").Text =
 				"0, 0.4\n0.01, 0.8\n0.02, 0.2\n0.09, 0";
