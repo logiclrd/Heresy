@@ -326,3 +326,6 @@ Owner requested shared Script Envelope layout: header, intro, release label/text
 
 
 U5h4 refinement follow-up: owner requested explicit dirty marker on the Expression label. Display `Expression*` iff canonical expression text differs from its applied source, independently of release-only drafts. The shared control updates the marker on text mutation, promotion, discard, standalone history replay and hosted reconstruction, including authored-only Undo where visible text does not change. Keep the unified Save enabled state based on either field. Added assertions for initial/dirty/save/discard, release-only and authored-only replay in both contexts. CI #46312245823 failed four existing live PCM tests solely at the obsolete "Apply expression" caption selector; update those four selectors to "Save", retaining all PCM/publication/validation assertions. ARM64 job passed. Corrected CI and owner refinement acceptance pending.
+
+
+U5h4 refinement accepted: owner confirmed all desktop tests passed at ec063ab2b5a2, including the Expression* marker. CI #46312675390 failed three existing PCM validation tests at obsolete "Cannot apply" diagnostic prefix assertions; ARM64 passed. Correct the expected prefix to "Cannot save Envelope" to match unified Save; no production or audio assertion changes. Corrected CI pending.

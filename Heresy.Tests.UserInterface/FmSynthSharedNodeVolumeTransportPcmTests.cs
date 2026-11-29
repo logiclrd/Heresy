@@ -917,7 +917,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         Click(apply);
         Assert.Multiple(() =>
         {
-            Assert.That(feedback.Text, Does.Contain("Cannot apply"));
+            Assert.That(feedback.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
             Assert.That(callbacks, Is.Zero);
             Assert.That(notifications, Is.Empty);
@@ -1299,7 +1299,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         Click(apply);
         Assert.Multiple(() =>
         {
-            Assert.That(feedback.Text, Does.Contain("Cannot apply"));
+            Assert.That(feedback.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
             Assert.That(notifications, Is.Empty);
             Assert.That(callbacks, Is.Zero);

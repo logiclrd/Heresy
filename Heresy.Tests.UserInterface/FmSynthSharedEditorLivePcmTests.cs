@@ -105,7 +105,7 @@ public sealed class FmSynthSharedEditorLivePcmTests
         Click();
         Assert.Multiple(() =>
         {
-            Assert.That(message.Text, Does.Contain("Cannot apply Envelope"));
+            Assert.That(message.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(originalRevision));
             Assert.That(notifications, Is.Empty);
             Assert.That(transport.Factory.PreparedIds, Is.Empty);
