@@ -16,6 +16,7 @@ using Heresy.Render.Filters;
 using Heresy.Render.FmSynthesis;
 using Heresy.Render.Instruments;
 using Heresy.Render.Playback;
+using Heresy.Render.Realtime;
 using Heresy.Render.Samples;
 using Heresy.Render.Sounds;
 using Heresy.Scripting.Compilation;
@@ -96,6 +97,7 @@ internal sealed class PlaybackSnapshotSoundResolver
 	/// </summary>
 	public void PrepareDirectSources()
 	{
+		AuditionLatencyTrace.Mark("prepare.filters.begin");
 		if (_toneFilterPlans is not null)
 		{
 			// Both Instrument kinds select from a finite, persisted list
@@ -120,13 +122,21 @@ internal sealed class PlaybackSnapshotSoundResolver
 			}
 			_toneFilterPlans.Freeze();
 		}
+		AuditionLatencyTrace.Mark("prepare.filters.end");
+		AuditionLatencyTrace.Mark("prepare.sounds.begin");
 		foreach (SongObject source in _document.Objects.Values)
 			if (source is SampleDefinition or InstrumentDefinition
 				or ScriptInstrumentDefinition or FmSynthDefinition)
+			{
+				AuditionLatencyTrace.Mark("prepare.sound.begin", source.Id.Value);
 				TryResolve(source.Id, mixdown: false, out _);
+				AuditionLatencyTrace.Mark("prepare.sound.end", source.Id.Value);
+			}
+		AuditionLatencyTrace.Mark("prepare.sounds.end");
 
 		// All data-grid expression sources must compile *before* any PCM work,
 		// including unreachable patterns and private nested invocations.
+		AuditionLatencyTrace.Mark("prepare.parametric.begin");
 		foreach (DataPatternDefinition pattern in _document.Objects.Values
 			.OfType<DataPatternDefinition>())
 			foreach ((_, _, PatternCell cell) in pattern.Grid.EnumerateNonEmptyCells())
@@ -134,9 +144,16 @@ internal sealed class PlaybackSnapshotSoundResolver
 					.OfType<ParametricPatternEffect>())
 					PrepareParametricEvaluator(effect.Expression);
 
+		AuditionLatencyTrace.Mark("prepare.parametric.end");
+		AuditionLatencyTrace.Mark("prepare.envelopes.begin");
 		foreach (SongObject source in _document.Objects.Values)
 			if (source is EnvelopeDefinition)
+			{
+				AuditionLatencyTrace.Mark("prepare.envelope.begin", source.Id.Value);
 				TryResolve(source.Id, out IEnvelopeCurve? _);
+				AuditionLatencyTrace.Mark("prepare.envelope.end", source.Id.Value);
+			}
+		AuditionLatencyTrace.Mark("prepare.envelopes.end");
 	}
 
 	public bool TryResolve(
