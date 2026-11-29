@@ -52,6 +52,9 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	internal Func<bool>? PrepareEdit { get => _surface.PrepareEdit; set => _surface.PrepareEdit = value; }
 	internal Func<int, bool>? CanEditNode { get => _surface.CanEditNode; set => _surface.CanEditNode = value; }
 	internal Func<NodeEnvelopeGraphEdit, bool>? CommitEdit { get; set; }
+	internal bool IsKeyboardNudgeCommit => _surface.IsKeyboardNudgeCommit;
+	internal event Action? KeyboardGestureEnded;
+	internal void FinishKeyboardGesture() => _surface.FinishKeyboardGesture();
 	internal event Action? ReplaceInvalidRequested;
 	internal void SelectNode(int index) => _surface.Select(index);
 	internal void SetRecoveryState(bool desynchronized)
@@ -88,6 +91,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 			SelectionChanged?.Invoke(this, EventArgs.Empty);
 		};
 		_surface.CommitRequested += Commit;
+		_surface.KeyboardGestureEnded += () => KeyboardGestureEnded?.Invoke();
 		_surface.DomainChanged += UpdateFit;
 		_match.Click += (_, _) => MatchSelected();
 		_fit.Click += (_, _) => _surface.FitTimeDomain();
@@ -161,6 +165,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
 	{
 		_envelope.Changed -= OnEnvelopeChanged;
+		_surface.FinishKeyboardGesture();
 		_surface.CancelDrag();
 	}
 
@@ -272,6 +277,20 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	public Func<bool>? PrepareEdit { get; set; }
 	public Func<int, bool>? CanEditNode { get; set; }
 	public event Action<NodeEnvelopeGraphEdit>? CommitRequested;
+	public event Action? KeyboardGestureEnded;
+	private (Key Key, PhysicalKey Physical, KeyModifiers Modifiers)? _nudgeKey;
+	public bool IsKeyboardNudgeCommit { get; private set; }
+
+	private static bool SameDirectionKey(Key key, PhysicalKey physical, Key otherKey, PhysicalKey otherPhysical)
+		=> physical != PhysicalKey.None && otherPhysical != PhysicalKey.None
+			? physical == otherPhysical : key == otherKey;
+
+	public void FinishKeyboardGesture()
+	{
+		if (_nudgeKey is null) return;
+		_nudgeKey = null;
+		KeyboardGestureEnded?.Invoke();
+	}
 	public event Action? SelectionChanged;
 	public event Action? DomainChanged;
 	public bool HasUnusedTimeDomain =>
@@ -289,6 +308,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	public bool IsDragging => _dragNode >= 0 || _dragGuide >= 0;
 	public NodeEnvelopeGraphSurface(NodeEnvelopeDefinition envelope)
 	{
+		LostFocus += (_, _) => FinishKeyboardGesture();
 		_envelope = envelope;
 		_previewNodes = envelope.Nodes.ToArray();
 		_timeDomainTicks = Math.Max(1, envelope.Nodes[^1].Time.Ticks);
@@ -573,6 +593,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	protected override void OnPointerPressed(PointerPressedEventArgs e)
 	{
 		base.OnPointerPressed(e);
+		FinishKeyboardGesture();
 		if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
 			return;
 		// A local invalid text draft must not be silently replaced by a
@@ -833,9 +854,15 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 
 	private bool HandleGraphKey(Key key, KeyModifiers modifiers, PhysicalKey physical)
 	{
+		(int dx, int dy) = Direction(key, physical);
+		bool nudge = (dx != 0 || dy != 0)
+			&& modifiers is KeyModifiers.Alt or KeyModifiers.Shift;
+		if (_nudgeKey is { } active && (!nudge
+			|| active.Modifiers != modifiers
+			|| !SameDirectionKey(key, physical, active.Key, active.Physical)))
+			FinishKeyboardGesture();
 		if (modifiers is not (KeyModifiers.None or KeyModifiers.Alt or KeyModifiers.Shift))
 			return false;
-		(int dx, int dy) = Direction(key, physical);
 		if (dx == 0 && dy == 0)
 			return false;
 		if (IsDragging) return true;
@@ -862,8 +889,14 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		{
 			EnvelopeNode[] nodes = _previewNodes.ToArray();
 			nodes[_selected] = updated;
-			CommitRequested?.Invoke(new NodeEnvelopeGraphEdit(
-				nodes, _previewSustainStart, _previewSustainEnd, _selected));
+			_nudgeKey ??= (key, physical, modifiers);
+			IsKeyboardNudgeCommit = true;
+			try
+			{
+				CommitRequested?.Invoke(new NodeEnvelopeGraphEdit(
+					nodes, _previewSustainStart, _previewSustainEnd, _selected));
+			}
+			finally { IsKeyboardNudgeCommit = false; }
 		}
 		return true;
 	}
@@ -903,6 +936,10 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	{
 		if (e.Key is Key.LeftCtrl or Key.RightCtrl)
 			UpdateDragControlHeld(false);
+		if (_nudgeKey is { } active
+			&& (SameDirectionKey(e.Key, e.PhysicalKey, active.Key, active.Physical)
+				|| (e.KeyModifiers & active.Modifiers) == 0))
+			FinishKeyboardGesture();
 		base.OnKeyUp(e);
 	}
 

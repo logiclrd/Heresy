@@ -59,7 +59,7 @@ public sealed class EnvelopeEditorControl : UserControl, IEditorHistoryCommands
 		_node = entry.Node;
 	}
 
-	private void Edit(Control target, int selectedNode, Action mutation)
+	private void Edit(Control target, int selectedNode, EditorEditBoundary boundary, Action mutation)
 	{
 		VerifyTarget();
 		_target = target;
@@ -68,15 +68,22 @@ public sealed class EnvelopeEditorControl : UserControl, IEditorHistoryCommands
 			_editor.ReportHistoryError, new HistoryComparer(),
 			new EditorHistoryRevisionGuard<(SongDocument, uint)>(
 				() => (_workspace.Document, _workspace.Document.DocumentRevision)));
-		// Graph movement is preview-only until release, so the final
-		// curve publication is one discrete history operation.
-		_history.Edit(EditorEditBoundary.Discrete, () =>
+		// Pointer movement is preview-only until release. Keyboard
+		// repeats publish live, but share a Gesture until key release.
+		_history.Edit(boundary, () =>
 		{
 			uint revision = _document.DocumentRevision;
 			mutation();
 			_node = selectedNode;
 			return revision != _document.DocumentRevision;
 		});
+		HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+	}
+
+	private void FlushHistory()
+	{
+		if (_ended) return;
+		_history?.Flush();
 		HistoryStateChanged?.Invoke(this, EventArgs.Empty);
 	}
 
@@ -151,6 +158,7 @@ public sealed class EnvelopeEditorControl : UserControl, IEditorHistoryCommands
 
 		_editor = new NodeEnvelopeEditorControl(workspace, envelope, changed);
 		_editor.HistoryEdit = Edit;
+		_editor.HistoryFlush = FlushHistory;
 		_editor.HistoryStateChanged += (_, _) => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 		DockPanel root = new();

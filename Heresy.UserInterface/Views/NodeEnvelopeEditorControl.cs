@@ -75,15 +75,24 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	// Hosting view owns the cursor. In particular a Synth inspector must
 	// never acquire a private stack when it mounts/replaces this control.
 	// The callback wraps the actual synchronous domain mutation, not Changed.
-	internal Action<Control, int, Action>? HistoryEdit { get; set; }
+	internal Action<Control, int, EditorEditBoundary, Action>? HistoryEdit { get; set; }
+	internal Action? HistoryFlush { get; set; }
 	internal event EventHandler? HistoryStateChanged;
 	internal bool HasPendingHistoryInput => HasPendingChanges();
 	internal int HistorySelectedNode => _graph.SelectedNodeIndex;
 
-	private void CommitDomainEdit(Control target, int selectedNode, Action mutation)
+	private void CommitDomainEdit(Control target, int selectedNode, Action mutation,
+		EditorEditBoundary boundary = EditorEditBoundary.Discrete)
 	{
-		if (HistoryEdit is { } edit) edit(target, selectedNode, mutation);
+		if (HistoryEdit is { } edit) edit(target, selectedNode, boundary, mutation);
 		else mutation();
+	}
+
+	private void FlushKeyboardHistory()
+	{
+		try { HistoryFlush?.Invoke(); }
+		catch (Exception error) { ReportHistoryError(error); }
+		finally { NotifyHistoryStateChanged(); }
 	}
 
 	private void NotifyHistoryStateChanged() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
@@ -112,6 +121,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_graph.PrepareEdit = PrepareGraphEdit;
 		_graph.CanEditNode = CanEditGraphNode;
 		_graph.CommitEdit = CommitGraphEdit;
+		_graph.KeyboardGestureEnded += FlushKeyboardHistory;
 		_graph.ReplaceInvalidRequested += ReplaceInvalidNodeData;
 		_invalidFlashTimer.Tick += (_, _) => AdvanceInvalidFlash();
 		_nodesInput.Classes.Add("envelope-node-list");
@@ -345,7 +355,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	/// <summary>Commit the node batch and focus-loss parameters independently
 	/// before a view transition or song Save. A second pass permits related
 	/// valid bounds or sustain indices to be entered in either order.</summary>
-	public bool TryCommitPendingFields() => CommitPendingFields(showError: true);
+	public bool TryCommitPendingFields()
+	{
+		_graph.FinishKeyboardGesture();
+		return CommitPendingFields(showError: true);
+	}
 
 	private bool CommitPendingFields(bool showError)
 	{
@@ -695,6 +709,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		TextBox? focused = fields.FirstOrDefault(field => field.IsFocused);
 		try
 		{
+			_graph.FinishKeyboardGesture();
 			if (HasPendingChanges() && !CommitPendingFields(showError: false))
 			{
 				// Existing node-list semantics may have accepted independent
@@ -765,7 +780,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		{
 			CommitDomainEdit(_graph, edit.SelectedNodeIndex, () =>
 				EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope, edit.Nodes,
-					edit.SustainStartIndex, edit.SustainEndIndex, _envelope.SustainLoopMode));
+					edit.SustainStartIndex, edit.SustainEndIndex, _envelope.SustainLoopMode),
+				_graph.IsKeyboardNudgeCommit ? EditorEditBoundary.Gesture : EditorEditBoundary.Discrete);
 		}
 		catch (Exception error)
 		{

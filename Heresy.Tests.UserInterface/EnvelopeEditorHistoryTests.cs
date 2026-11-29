@@ -118,6 +118,70 @@ public sealed class EnvelopeEditorHistoryTests
     }
 
     [AvaloniaTest]
+    public void RepeatedKeyboardNudgesAreOneLiveGesturePerPhysicalKeyPress()
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
+        var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
+        var surface = Field<Control>(graph, "_surface");
+        Window window = new() { Width = 900, Height = 850, Content = editor };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            surface.GetType().GetMethod("Select")!.Invoke(surface, [2]);
+            Assert.That(surface.Focus(), Is.True);
+            var original = envelope.Nodes.ToArray();
+            uint audio = work.Document.AudioRevision;
+            void Down() => window.KeyPress(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+            void Up() => window.KeyRelease(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+            for (int i = 0; i < 5; i++) Down();
+            var first = envelope.Nodes.ToArray();
+            Assert.That(first[2].Value, Is.LessThan(original[2].Value));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio + 5),
+                "each repeat continues to publish the live curve");
+            Assert.That(editor.CanUndo, Is.True);
+            Up();
+            for (int i = 0; i < 3; i++) Down();
+            Up();
+            var second = envelope.Nodes.ToArray();
+            Assert.That(second[2].Value, Is.LessThan(first[2].Value));
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Nodes, Is.EqualTo(first));
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Nodes, Is.EqualTo(original));
+            Assert.That(editor.CanUndo, Is.False);
+            editor.ReplayHistory(true);
+            Assert.That(envelope.Nodes, Is.EqualTo(first));
+            editor.ReplayHistory(true);
+            Assert.That(envelope.Nodes, Is.EqualTo(second));
+            Assert.That(editor.CanRedo, Is.False);
+
+            // Losing focus closes a held gesture even if key-up is routed
+            // elsewhere. A subsequent press must start a separate step.
+            Down(); Down();
+            var beforeFocusLoss = envelope.Nodes.ToArray();
+            Assert.That(Field<TextBox>(child, "_vmin").Focus(), Is.True);
+            Assert.That(surface.Focus(), Is.True);
+            Down(); Up();
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Nodes, Is.EqualTo(beforeFocusLoss));
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Nodes, Is.EqualTo(second));
+
+            // Undo while the key is still down flushes and undoes the
+            // whole open gesture, not just its final repeat.
+            Down(); Down();
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Nodes, Is.EqualTo(second));
+            Up();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public void StandaloneReplaysNodeListSustainAndLinkedRangeAndRejectsStaleHistory()
     {
         DocumentWorkspace work = new();
@@ -169,7 +233,7 @@ public sealed class EnvelopeEditorHistoryTests
         var journal = new List<(ObjectId Id, uint Before, uint After)>();
         void Bind(NodeEnvelopeEditorControl editor, NodeEnvelopeDefinition envelope)
         {
-            Action<Control, int, Action> edit = (_, _, mutation) =>
+            Action<Control, int, EditorEditBoundary, Action> edit = (_, _, _, mutation) =>
             {
                 uint before = work.Document.DocumentRevision;
                 mutation();
