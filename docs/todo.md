@@ -84,22 +84,97 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
-## Undo/Redo — tiered redesign
+## Sample storage and song tree UX
 
-- [ ] **Implement two-tier Undo/Redo** as specified in
-  [tiered Undo/Redo design](tiered-undo-redo-design.md): song-level view
-  boundary checkpoints plus editor-session-local domain snapshots with
-  five-second idle batching, forced grid/source flush boundaries,
-  complete state restoration, focus metadata and dirty-state
-  saved-content identity. A Pattern-grid interaction outside the grid
-  closes the note batch even if it changes only Octave/Skip; those settings
-  themselves remain outside Pattern Undo state. A script text timer
-  checkpoints its *buffer* only and never auto-applies to the song.
-  Replace the old one-level Synth import history rather than extending it,
-  and integrate tree-level Duplicate/import as ordinary song checkpoints.
-  **Separate future project, not part of PR #38.**
+- [ ] **Move Sample Relink and file acceptance into the storage section.**
+  Move both buttons out of the Close-button area and place them immediately
+  beneath the textbox labelled Storage in the main Sample editor. Rename
+  **Accept Current File** to **Check & Accept Updated File**. Disable
+  **Relink...** during initial import. Enable **Check & Accept Updated File**
+  only when Storage is Filesystem and Full path has been edited; keep
+  existing validation, file checking and acceptance behavior. Verify initial
+  import, existing embedded/filesystem samples, path edits and reverting
+  the path, and Undo/Redo/commit behavior.
+
+- [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
+  a single generic `pcm` directory, derive the directory name from the
+  complete song filename by appending `.pcm` (do not strip `.hm.json`).
+  E.g. saving `synthtests.hm.json` places its PCM data in
+  `synthtests.hm.json.pcm`. Allow multiple songs in the same parent directory
+  without shared PCM storage collisions. Review load compatibility with
+  existing saved songs, relative paths, Save As, export/cleanup and
+  migration of existing generic PCM directories; never overwrite or
+  delete another song's data.
+
+- [ ] **Route Delete on the song object tree to Delete Object...** Use the
+  same command, eligibility, confirmation and reference/dependency handling
+  as the existing **Delete Object...** context-menu action. Do not delete
+  an object when focus is in an unrelated text field or editor. Preserve
+  normal song-level Undo/Redo and selection behavior.
+
+## Node Envelope and Synth graph editor improvements
+
+- [ ] **Scale, translate or normalize an entire Node Envelope.** Add two
+  numeric inputs, Time and Value, both initially 1, a mode dropdown and a
+  **Scale** button immediately below the node-data textbox and above the
+  sustain controls. Modes:
+  - **Multiply**: multiply every node's time and value by the corresponding
+    inputs.
+  - **Multiply (%)**: same transform, dividing both inputs by 100.
+    Entering this mode multiplies the current textbox values by 100;
+    leaving it divides them by 100, preserving their represented values.
+  - **Translate**: add the inputs to every node's time and value.
+    Clip the resulting graph to X >= 0; if its first remaining node is
+    at X > 0, insert a new (0, 0) node at the start.
+  - **Normalize (start)** and **Normalize (end)**: transform all points
+    so the time domain is exactly the Time input and the value range
+    (max minus min) is exactly the Value input; offset the values so the
+    first node (start mode) or last node (end mode) has value zero.
+  Resolve edge cases during implementation: zero-width domain/range,
+  clipping at a segment crossing zero or removing every node, negative
+  factors, coincident/rounded times, sustain-index mapping and invalid
+  numeric input. Preserve existing curve invariants and publish one
+  validated authored edit/Undo step per successful Scale click, with the
+  same behavior in standalone and Synth-hosted editors. Mode conversion
+  itself must not transform the Envelope.
+
+- [ ] **Move Node Envelope Loop mode above Sustain start/end.** Place
+  the existing Loop mode row immediately before both sustain-boundary
+  controls, consistent with the Sample editor, retaining its current
+  semantics and focus/commit behavior.
+
+- [ ] **Re-evaluate a rejected Vmin/Vmax edit when the other bound changes.**
+  When editing both bounds sequentially, the first edit can temporarily
+  make Vmin equal Vmax and be rejected. Retain that pending input and
+  re-evaluate it after the opposite bound is edited; accept the now-valid
+  pair without requiring re-entry of the first field. Preserve strict
+  Vmin < Vmax validation, linked-range behavior and coherent Undo/Redo;
+  verify both edit orders and genuinely invalid final pairs.
+
+- [ ] **Add an Untangle button to the Operator graph node inspector.**
+  Place **Untangle** immediately below the Input node IDs textbox.
+  Reorder Operator inputs on a best-effort basis to match their physical
+  incoming positions in the graph, reducing crossed/overlapping connectors.
+  For example, when nodes 1 (above) and 2 (below) form a column to the left
+  of Operator node 3, and its input IDs read `2, 1`, Untangle should
+  reorder them to `1, 2`. Handle common arrangements well; a globally
+  optimal solution or untangling every intractable arrangement is not
+  required. Retain all input occurrences (including duplicates), use
+  deterministic ordering for ties, reconcile routing metadata as needed,
+  and make any actual reorder one normal graph edit/Undo step. An
+  already-ordered input list should be a no-op.
 
 ## Script objects and editor UX
+
+- [ ] **Make the Script Sequence Song Root controls consistent with the
+  Data Sequence editor.** Replace the minimal root-assignment presentation
+  with the same persistent current-root status ("● Song root" /
+  "○ Not song root") and "Set as Song Root" button behavior used by Data
+  Sequences, including disabling the button when the edited Sequence is
+  already the root. Show the correct status immediately on opening or
+  reopening, refresh after root assignment and relevant Undo/Redo, and
+  verify switching the root between Data and Script Sequences. Keep this
+  as a separate UI consistency item from the tiered Undo/Redo project.
 
 - [ ] **Polish script-object editors and generated return behavior.**
   Apply consistently to Script Sequences, Script Patterns, Script Envelopes,
