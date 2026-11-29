@@ -17,7 +17,7 @@ namespace Heresy.UserInterface.Documents;
 /// The enclosing EditorHistorySession must guard the document revision and
 /// verify its current checkpoint before mutation/replay.
 /// </summary>
-internal sealed class FmSynthCompoundHistory
+public sealed class FmSynthCompoundHistory
 {
     private readonly DocumentWorkspace _workspace;
     private readonly SongDocument _document;
@@ -27,7 +27,7 @@ internal sealed class FmSynthCompoundHistory
     private readonly Dictionary<FilterDefinition, FilterDefinitionHistoryState> _filters =
         new(ReferenceEqualityComparer.Instance);
 
-    internal FmSynthCompoundHistory(DocumentWorkspace workspace, FmSynthDefinition synth)
+    public FmSynthCompoundHistory(DocumentWorkspace workspace, FmSynthDefinition synth)
     {
         _workspace = workspace;
         _document = workspace.Document;
@@ -35,14 +35,14 @@ internal sealed class FmSynthCompoundHistory
         VerifyAttached(synth);
     }
 
-    internal void Track(NodeEnvelopeDefinition envelope)
+    public void Track(NodeEnvelopeDefinition envelope)
     {
         VerifyAttached(envelope);
         if (!_envelopes.ContainsKey(envelope))
             _envelopes.Add(envelope, NodeEnvelopeHistoryState.Capture(envelope));
     }
 
-    internal void Track(FilterDefinition filter)
+    public void Track(FilterDefinition filter)
     {
         VerifyAttached(filter);
         if (!_filters.ContainsKey(filter))
@@ -65,7 +65,7 @@ internal sealed class FmSynthCompoundHistory
         foreach (var filter in _filters.Keys) VerifyAttached(filter);
     }
 
-    internal State Capture()
+    public State Capture()
     {
         VerifyTargets();
         return new(this, FmSynthHistoryState.Capture(_workspace, _synth),
@@ -73,7 +73,7 @@ internal sealed class FmSynthCompoundHistory
             _filters.Keys.ToDictionary(f => f, FilterDefinitionHistoryState.Capture));
     }
 
-    internal sealed class State
+    public sealed class State
     {
         private readonly FmSynthCompoundHistory _owner;
         internal FmSynthHistoryState Graph { get; }
@@ -96,13 +96,13 @@ internal sealed class FmSynthCompoundHistory
         internal FilterDefinitionHistoryState Filter(FilterDefinition filter)
             => _filters.TryGetValue(filter, out var state) ? state : _owner._filters[filter];
 
-        internal bool SameContent(State other)
+        public bool SameContent(State other)
             => ReferenceEquals(_owner, other._owner)
                 && Graph.SameContent(other.Graph)
                 && _owner._envelopes.Keys.All(e => Envelope(e).SameContent(other.Envelope(e)))
                 && _owner._filters.Keys.All(f => Filter(f).SameContent(other.Filter(f)));
 
-        internal void Restore() => _owner.Restore(this);
+        public void Restore() => _owner.Restore(this);
     }
 
     /// <summary>
