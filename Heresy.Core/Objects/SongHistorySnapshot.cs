@@ -9,6 +9,7 @@ using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
+using Heresy.Core.Scripting;
 
 namespace Heresy.Core.Objects;
 
@@ -23,21 +24,31 @@ public sealed class SongHistorySnapshot
 {
     private const string FilterKey = "historyFilterIndex";
 
-    private sealed record FilterUse(FilterInstance Configuration, bool IsDocumentDefinition);
+    private sealed record FilterUse(FilterInstance Configuration, bool IsDocumentDefinition, int DefinitionGroup);
 
     private readonly string _json;
     private readonly Dictionary<ObjectId, SampleHistoryPayload> _samples;
     private readonly FilterUse[] _filters;
 
+    public SongContentIdentity SavedContent { get; }
+
+    /// <summary>For the history cursor, compare meaningful authored state
+    /// plus history-only Filter state, not persistence housekeeping.</summary>
+    public static IEqualityComparer<SongHistorySnapshot> HistoryComparer { get; } =
+        new AuthoredComparer();
+
     private SongHistorySnapshot(string json,
-        Dictionary<ObjectId, SampleHistoryPayload> samples, FilterUse[] filters)
+        Dictionary<ObjectId, SampleHistoryPayload> samples, FilterUse[] filters,
+        SongContentIdentity savedContent)
     {
         _json = json;
         _samples = samples;
         _filters = filters;
+        SavedContent = savedContent;
     }
 
-    public static SongHistorySnapshot Capture(SongDocument document)
+    public static SongHistorySnapshot Capture(SongDocument document,
+        IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         Dictionary<ObjectId, SampleHistoryPayload> samples = [];
@@ -51,23 +62,26 @@ public sealed class SongHistorySnapshot
             sample => Path.Combine(Path.GetTempPath(), $"heresy-history-{sample.Id.Value}.sample"),
             pruneUnreferencedTombstones: false);
         JsonObject root = JsonNode.Parse(json)!.AsObject();
+        SongContentIdentity savedContent = SongContentIdentity.FromSerialized(
+            document, root, scriptReferenceAnalyzer);
         JsonObject objects = root["objects"]!.AsObject();
         List<FilterUse> filters = [];
-        Dictionary<FilterDefinition, FilterDefinition> definitions =
+        Dictionary<FilterDefinition, (FilterDefinition Definition, int Group)> definitions =
             new(ReferenceEqualityComparer.Instance);
 
         void CaptureFilter(JsonObject serialized, FilterInstance configuration)
         {
             FilterDefinition definition = configuration.Definition;
-            if (!definitions.TryGetValue(definition, out FilterDefinition? detached))
+            if (!definitions.TryGetValue(definition, out var detached))
             {
-                detached = CopyDefinition(definition);
+                detached = (CopyDefinition(definition), definitions.Count);
                 definitions.Add(definition, detached);
             }
             bool inDocument = document.TryGet(definition.Id, out SongObject? live)
                 && ReferenceEquals(live, definition);
             serialized[FilterKey] = filters.Count;
-            filters.Add(new FilterUse(configuration.CloneForDefinition(detached), inDocument));
+            filters.Add(new FilterUse(configuration.CloneForDefinition(detached.Definition),
+                inDocument, detached.Group));
         }
 
         void CaptureTones(JsonObject owner, IReadOnlyList<ToneSpecification> tones)
@@ -78,7 +92,7 @@ public sealed class SongHistorySnapshot
                     CaptureFilter(serialized[index]!["filterConfiguration"]!.AsObject(), configuration);
         }
 
-        foreach (SongObject obj in document.Objects.Values)
+        foreach (SongObject obj in document.Objects.Values.OrderBy(item => item.Id.Value))
         {
             JsonObject owner = objects[obj.Id.Value.ToString(
                 System.Globalization.CultureInfo.InvariantCulture)]!.AsObject();
@@ -101,7 +115,7 @@ public sealed class SongHistorySnapshot
             }
         }
 
-        return new SongHistorySnapshot(root.ToJsonString(), samples, filters.ToArray());
+        return new SongHistorySnapshot(root.ToJsonString(), samples, filters.ToArray(), savedContent);
     }
 
     /// <summary>
@@ -147,6 +161,42 @@ public sealed class SongHistorySnapshot
         foreach ((ObjectId id, SampleHistoryPayload sample) in _samples)
             sample.RestoreInto((SampleDefinition)restored.Objects[id]);
         return restored;
+    }
+
+    private sealed class AuthoredComparer : IEqualityComparer<SongHistorySnapshot>
+    {
+        public bool Equals(SongHistorySnapshot? left, SongHistorySnapshot? right)
+        {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left is null || right is null || left.SavedContent != right.SavedContent
+                || left._filters.Length != right._filters.Length
+                || left._samples.Count != right._samples.Count)
+                return false;
+            foreach ((ObjectId id, SampleHistoryPayload sample) in left._samples)
+                if (!right._samples.TryGetValue(id, out SampleHistoryPayload? other)
+                    || !sample.Pcm.HasSameAudio(other.Pcm))
+                    return false;
+            for (int index = 0; index < left._filters.Length; index++)
+            {
+                FilterUse a = left._filters[index];
+                FilterUse b = right._filters[index];
+                FilterDefinition aDefinition = a.Configuration.Definition;
+                FilterDefinition bDefinition = b.Configuration.Definition;
+                if (a.IsDocumentDefinition != b.IsDocumentDefinition
+                    || a.DefinitionGroup != b.DefinitionGroup
+                    || aDefinition.Id != bDefinition.Id
+                    || aDefinition.Name != bDefinition.Name
+                    || !a.Configuration.HasSameHistoryOverrides(b.Configuration)
+                    || !JsonNode.DeepEquals(FilterJson.WriteDefinition(aDefinition),
+                        FilterJson.WriteDefinition(bDefinition)))
+                    return false;
+            }
+            return true;
+        }
+
+        public int GetHashCode(SongHistorySnapshot snapshot)
+            => snapshot.SavedContent.GetHashCode();
     }
 
     private static FilterDefinition CopyDefinition(FilterDefinition source)

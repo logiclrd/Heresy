@@ -191,24 +191,7 @@ public static class SongDocumentJson
 		ArgumentNullException.ThrowIfNull(assetPathSelector);
 
 		if (pruneUnreferencedTombstones)
-		{
-			SongReferenceAnalysis referenceAnalysis =
-				SongReferenceAnalyzer.Analyze(
-					document,
-					scriptReferenceAnalyzer);
-			HashSet<ObjectId> referencedIds =
-				referenceAnalysis.References
-					.Select(reference => reference.TargetId)
-					.ToHashSet();
-
-			if (referenceAnalysis.HasOpaqueScriptReferences)
-			{
-				foreach (ObjectId id in document.Tombstones.Keys)
-					referencedIds.Add(id);
-			}
-
-			document.PruneTombstones(referencedIds);
-		}
+			document.PruneTombstones(GetRetainedTombstoneIds(document, scriptReferenceAnalyzer));
 
 		JsonObject root =
 			new()
@@ -243,6 +226,18 @@ public static class SongDocumentJson
 		root["tree"] = WriteTreeNode(document.Root);
 
 		return root.ToJsonString(JsonOptions);
+	}
+
+	// Shared save/identity policy. Computing this set never mutates the song.
+	internal static HashSet<ObjectId> GetRetainedTombstoneIds(
+		SongDocument document, IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer)
+	{
+		if (document.Tombstones.Count == 0)
+			return [];
+		SongReferenceAnalysis analysis = SongReferenceAnalyzer.Analyze(document, scriptReferenceAnalyzer);
+		return analysis.HasOpaqueScriptReferences
+			? document.Tombstones.Keys.ToHashSet()
+			: analysis.References.Select(reference => reference.TargetId).ToHashSet();
 	}
 
 	public static SongDocument Deserialize(
