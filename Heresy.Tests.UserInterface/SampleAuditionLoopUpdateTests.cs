@@ -63,9 +63,10 @@ public sealed class SampleAuditionLoopUpdateTests
         double fifth = Math.Pow(2, 7.0 / 12);
         playback.HandleAsync(new PianoPreviewNoteOn(2, 7, fifth, true))
             .GetAwaiter().GetResult();
-        events.Clear();
         Field<ComboBox>(dialog, "_loopMode").SelectedItem =
             SampleLoopMode.Forward;
+        sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
+        events.Clear();
         Field<TextBox>(dialog, "_loopStart").Text = "7";
         Field<TextBox>(dialog, "_loopEnd").Text = "35";
 
@@ -165,19 +166,19 @@ public sealed class SampleAuditionLoopUpdateTests
         MenuItem undo = Field<MenuItem>(dialog, "_undo");
         var originalAudio = SampleHistoryPayload.Capture(sample);
         name.Text = "Renamed";
-        mode.SelectedItem = SampleLoopMode.Forward;
+        // Invalid active range must not change the mode or add history.
         start.Text = "10";
         end.Text = "1000";
         uint revision = work.Document.DocumentRevision;
-        Invoke(dialog, "CommitLoopFields");
+        mode.SelectedItem = SampleLoopMode.Forward;
         sample.Name.Should().Be("Original");
         work.Document.DocumentRevision.Should().Be(revision);
         end.Text.Should().Be("0", "invalid input reverts to committed values");
         Invoke(dialog, "CommitNameField");
-        mode.SelectedItem = SampleLoopMode.Forward;
+        // Set the range and mode in one selection commit for this fixture.
         start.Text = "10";
         end.Text = "40";
-        Invoke(dialog, "CommitLoopFields");
+        mode.SelectedItem = SampleLoopMode.Forward;
         sample.Name.Should().Be("Renamed");
         canonical.Name.Should().Be("Renamed");
         alias.Name.Should().Be("Renamed");
@@ -300,8 +301,10 @@ public sealed class SampleAuditionLoopUpdateTests
             sample.Name.Should().Be("New name");
             mode.Focus().Should().BeTrue();
             mode.SelectedItem = SampleLoopMode.Forward;
+            mode.IsFocused.Should().BeTrue();
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64),
+                "mode selection commits before focus moves");
             start.Focus().Should().BeTrue();
-            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
             start.Text = "10";
             end.Focus().Should().BeTrue();
             sample.Loop.StartFrame.Should().Be(10);
@@ -324,6 +327,52 @@ public sealed class SampleAuditionLoopUpdateTests
             dialog.IsVisible.Should().BeFalse();
         }
         finally { if (dialog.IsVisible) dialog.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void LoopModeSelectionCommitsImmediatelyAndReplayDoesNotCreateAnotherStep()
+    {
+        var (dialog, sample, playback, events) = Setup();
+        dialog.Show();
+        try
+        {
+            dialog.UpdateLayout();
+            var mode = Field<ComboBox>(dialog, "_loopMode");
+            var undo = Field<MenuItem>(dialog, "_undo");
+            var redo = Field<MenuItem>(dialog, "_redo");
+            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            uint revision = work.Document.AudioRevision;
+            mode.Focus().Should().BeTrue();
+            mode.SelectedItem = SampleLoopMode.Forward;
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
+            mode.IsFocused.Should().BeTrue();
+            work.Document.AudioRevision.Should().Be(revision + 1);
+            events.Should().ContainSingle();
+            mode.SelectedItem = SampleLoopMode.PingPong;
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.PingPong, 0, 64));
+            work.Document.AudioRevision.Should().Be(revision + 2);
+            events.Should().HaveCount(2);
+            undo.IsEnabled.Should().BeTrue();
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
+            mode.SelectedItem.Should().Be(SampleLoopMode.Forward);
+            work.Document.AudioRevision.Should().Be(revision + 3);
+            Invoke(dialog, "ReplayHistory", false);
+            sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
+            mode.SelectedItem.Should().Be(SampleLoopMode.None);
+            undo.IsEnabled.Should().BeFalse();
+            redo.IsEnabled.Should().BeTrue();
+            Invoke(dialog, "ReplayHistory", true);
+            Invoke(dialog, "ReplayHistory", true);
+            sample.Loop.Mode.Should().Be(SampleLoopMode.PingPong);
+            mode.SelectedItem.Should().Be(SampleLoopMode.PingPong);
+            redo.IsEnabled.Should().BeFalse();
+            work.Document.AudioRevision.Should().Be(revision + 6);
+            events.Should().HaveCount(6);
+        }
+        finally { dialog.Close(); }
     }
 
     [AvaloniaTest]
