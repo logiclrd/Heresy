@@ -696,6 +696,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 			var stages = ControlField<ListBox>(child, "_stages");
 			stages.SelectedIndex = 1;
 			Set(child, "3200");
+			Assert.That(Value(child).Focus(), Is.True);
 			Undo();
 			Assert.That(ControlField<ListBox>(child, "_stages").SelectedIndex, Is.EqualTo(1));
 			Assert.That(Value(child).Text, Is.EqualTo("1000"));
@@ -727,6 +728,89 @@ public sealed class InstrumentToneGridBatchEditorTests
 			Assert.That(Cutoff(84), Is.EqualTo(2500));
 			Assert.That(Cutoff(83), Is.EqualTo(2500));
 			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 3));
+		}
+		finally
+		{
+			if (dialog?.IsVisible == true)
+				typeof(InstrumentFilterDialog).GetMethod("Cancel", flags)!.Invoke(dialog, []);
+			owner.Close();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task NestedFilterOnEntryTemplateDoesNotCommitUntilLeavingEntryRow()
+	{
+		DocumentWorkspace work = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Entry Filter");
+		ObjectId source = AddSource(work);
+		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
+		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		Window owner = new() { Width = 1800, Height = 850, Content = editor };
+		owner.Show();
+		const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+		InstrumentFilterDialog? dialog = null;
+		try
+		{
+			async Task Drain()
+			{
+				owner.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				owner.UpdateLayout();
+			}
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			T Entry<T>(int column) where T : Control
+				=> (T)(visible[new(null, column)].TryGetTarget(out Border? cell)
+					? cell!.Child! : throw new InvalidOperationException("Entry row not realized."));
+			await Drain();
+			var index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			index.Text = "7";
+			var sourceBox = Entry<ComboBox>(2);
+			sourceBox.SelectedItem = sourceBox.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+			var filterCell = Entry<StackPanel>(10);
+			var choice = filterCell.Children.OfType<ComboBox>().Single();
+			choice.SelectedItem = choice.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == filter.Id);
+			var button = filterCell.Children.OfType<Button>().Single();
+			Assert.That(button.Focus(), Is.True);
+			uint revision = work.Document.AudioRevision;
+			button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
+			Assert.That(dialog, Is.Not.Null);
+			await Drain();
+			var child = (FilterInstanceEditorControl)typeof(InstrumentFilterDialog).GetField("_editor", flags)!.GetValue(dialog)!;
+			var toggles = (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl).GetField("_overrideToggles", flags)!.GetValue(child)!;
+			var fields = (Dictionary<string, Control>)typeof(FilterInstanceEditorControl).GetField("_editors", flags)!.GetValue(child)!;
+			toggles["CutoffHz"].IsChecked = true;
+			((TextBox)fields["CutoffHz"]).Text = "4567";
+			Assert.That(model.EntryIndex, Is.EqualTo(7));
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			dialog!.Close();
+			await Drain();
+			Assert.That(model.EntryIndex, Is.EqualTo(7));
+			Assert.That(model.EntryCells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(4567));
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(editor.CanUndo, Is.False);
+			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+				Is.EqualTo(4567));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+			editor.ReplayHistory(false);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			await Drain();
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+				Is.EqualTo(4567));
 		}
 		finally
 		{
