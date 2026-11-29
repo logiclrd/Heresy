@@ -250,11 +250,13 @@ public sealed class SongPlaybackTransport
 	public Task PlayAdHocAsync(
 		SongDocument document,
 		NoteSchedule schedule)
-		=> PlayRequestAsync(
-			AdHocPlaybackRequest.Create(
-				document,
-				schedule),
-			document);
+		{
+		using var latency = AuditionLatencyTrace.Begin("transport.adhoc");
+		AuditionLatencyTrace.Mark("transport.snapshot.begin");
+		var request = AdHocPlaybackRequest.Create(document, schedule);
+		AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
+		return PlayRequestAsync(request, document);
+	}
 
 	public async Task SendLiveEventAsync(
 		SongDocument document,
@@ -264,12 +266,16 @@ public sealed class SongPlaybackTransport
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(commands);
 
+		using var latency = AuditionLatencyTrace.Begin("transport.live", document.AudioRevision, commands.Count);
+		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			AuditionLatencyTrace.Mark("transport.gate.acquired", document.AudioRevision);
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
 				.ConfigureAwait(false);
+			AuditionLatencyTrace.Mark("transport.live.enqueue");
 			await _controller.SendLiveEventAsync(
 					target,
 					commands)
@@ -475,9 +481,11 @@ public sealed class SongPlaybackTransport
 	{
 		ArgumentNullException.ThrowIfNull(request);
 
+		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			AuditionLatencyTrace.Mark("transport.gate.acquired", sourceDocument.AudioRevision);
 			_liveAuditionActive = false;
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
@@ -535,6 +543,7 @@ public sealed class SongPlaybackTransport
 				|| (ReferenceEquals(_liveAuditionDocument, document)
 					&& _liveAuditionAudioRevision == document.AudioRevision)))
 		{
+			AuditionLatencyTrace.Mark("transport.live.reuse", document.AudioRevision, _liveAuditionAudioRevision);
 			return;
 		}
 
@@ -549,6 +558,7 @@ public sealed class SongPlaybackTransport
 			&& TryGetDirectSynthStarts(document, commands,
 				out IReadOnlyList<ObjectId> synthStarts))
 		{
+			AuditionLatencyTrace.Mark("transport.live.synth-refresh", document.AudioRevision, _liveAuditionAudioRevision);
 			SongDocumentSnapshot? snapshot = null;
 			foreach (ObjectId sourceId in synthStarts)
 			{
@@ -556,7 +566,12 @@ public sealed class SongPlaybackTransport
 					out uint publishedRevision)
 					&& publishedRevision == document.AudioRevision)
 					continue;
-				snapshot ??= SongDocumentSnapshot.Create(document);
+				if (snapshot is null)
+				{
+					AuditionLatencyTrace.Mark("transport.snapshot.begin");
+					snapshot = SongDocumentSnapshot.Create(document);
+					AuditionLatencyTrace.Mark("transport.snapshot.end", snapshot.AudioRevision);
+				}
 				await _controller.PublishLiveSynthAsync(snapshot, sourceId)
 					.ConfigureAwait(false);
 				_preparedSynthRevisions[sourceId] = snapshot.AudioRevision;
@@ -566,9 +581,12 @@ public sealed class SongPlaybackTransport
 
 		try
 		{
+			AuditionLatencyTrace.Mark("transport.live.restart", document.AudioRevision, _liveAuditionAudioRevision);
+			AuditionLatencyTrace.Mark("transport.snapshot.begin");
 			PlaybackRequest request = AdHocPlaybackRequest.Create(
 				document, new NoteScheduleBuilder().Freeze(),
 				reserveSynthMultiHeadroom: true);
+			AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
 			await _controller.PlayAsync(request).ConfigureAwait(false);
 			PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
 			lock (_positionGate)

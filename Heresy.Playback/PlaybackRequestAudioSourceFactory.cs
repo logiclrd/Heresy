@@ -364,7 +364,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			}, () => positions?.EditorCallsiteTracingEnabled == true,
 				nextEditorPositionBoundaryFrame);
 		}
-		LiveRecursiveSource live = new(plan, positions);
+		LiveRecursiveSource live = new(plan, positions, AuditionLatencyTrace.CurrentId);
 		lock (_gate)
 		{
 			_active.Clear();
@@ -416,12 +416,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions) : ILiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		PlaybackPositionTimeline? positions, long creationTraceId) : ILiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
-		private sealed record NoteAction(LivePlaybackEvent Event) : LiveAction;
+		private sealed record NoteAction(LivePlaybackEvent Event, long TraceId) : LiveAction;
+		private long _firstRenderTraceId = creationTraceId;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
@@ -448,7 +449,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			ArgumentNullException.ThrowIfNull(commands);
 			_commands.Enqueue(new NoteAction(
-				new LivePlaybackEvent(target, commands.ToArray())));
+				new LivePlaybackEvent(target, commands.ToArray()), AuditionLatencyTrace.CurrentId));
 		}
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
 		{
@@ -462,11 +463,18 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		}
 		public void Render(int frameCount, Span<float> destination)
 		{
+			long first = _firstRenderTraceId;
+			if (first != 0)
+			{
+				_firstRenderTraceId = 0;
+				AuditionLatencyTrace.Mark(first, "pcm.first-render", plan.Source.NextFrame, frameCount, Format.SampleRate);
+			}
 			while (_commands.TryDequeue(out LiveAction? action))
 			{
 				switch (action)
 				{
 					case NoteAction note:
+						AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, Format.SampleRate);
 						plan.Source.ApplyLiveEvent(
 							note.Event.Target, note.Event.Commands);
 						break;

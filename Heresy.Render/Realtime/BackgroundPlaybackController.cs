@@ -18,7 +18,10 @@ public sealed class BackgroundPlaybackController
 	: IDisposable
 {
 	private abstract record Command(
-		TaskCompletionSource Completion);
+		TaskCompletionSource Completion)
+	{
+		public long TraceId { get; set; }
+	}
 
 	private sealed record PlayCommand(
 		PlaybackRequest Request,
@@ -192,6 +195,8 @@ public sealed class BackgroundPlaybackController
 				throw new ObjectDisposedException(
 					nameof(BackgroundPlaybackController));
 
+			command.TraceId = AuditionLatencyTrace.CurrentId;
+			AuditionLatencyTrace.Mark("worker.enqueue");
 			_commands.Add(command);
 		}
 	}
@@ -200,6 +205,8 @@ public sealed class BackgroundPlaybackController
 	{
 		foreach (Command command in _commands.GetConsumingEnumerable())
 		{
+			using var latency = AuditionLatencyTrace.Attach(command.TraceId);
+			AuditionLatencyTrace.Mark("worker.begin");
 			try
 			{
 				switch (command)
@@ -250,13 +257,19 @@ public sealed class BackgroundPlaybackController
 	private void ReplacePlayback(
 		PlaybackRequest request)
 	{
+		AuditionLatencyTrace.Mark("worker.stop.begin");
 		StopCurrent();
+		AuditionLatencyTrace.Mark("worker.stop.end");
 
+		AuditionLatencyTrace.Mark("worker.prepare.begin");
 		IAudioOutputSource source = _sourceFactory.Create(request);
+		AuditionLatencyTrace.Mark("worker.prepare.end");
 		IAudioOutputSession session;
 		try
 		{
+			AuditionLatencyTrace.Mark("worker.device.open.begin");
 			session = _backend.Open(source.Format, source);
+			AuditionLatencyTrace.Mark("worker.device.open.end");
 		}
 		catch
 		{
@@ -266,7 +279,9 @@ public sealed class BackgroundPlaybackController
 
 		try
 		{
+			AuditionLatencyTrace.Mark("worker.device.start.begin");
 			session.Start();
+			AuditionLatencyTrace.Mark("worker.device.start.end");
 			_source = source;
 			_session = session;
 			Volatile.Write(ref _audioSession, new AudioSession(
@@ -292,7 +307,9 @@ public sealed class BackgroundPlaybackController
 		// All potentially expensive work stays on this background control
 		// worker. The fully prepared sound is then queued before any later
 		// NoteOn from this same serialized command stream.
+		AuditionLatencyTrace.Mark("worker.synth.prepare.begin", sourceId.Value);
 		var prepared = factory.PrepareLiveSynthSource(snapshot, sourceId);
+		AuditionLatencyTrace.Mark("worker.synth.prepare.end", sourceId.Value);
 		if (applyToExistingVoices)
 			live.EnqueueLiveSynthParameters(sourceId, prepared);
 		else
@@ -312,6 +329,7 @@ public sealed class BackgroundPlaybackController
 		liveSource.EnqueueLiveEvent(
 			target,
 			commands);
+		AuditionLatencyTrace.Mark("worker.live.enqueued");
 	}
 
 	private void StopCurrent()
