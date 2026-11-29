@@ -10,6 +10,7 @@ using Avalonia.Input;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.Views;
