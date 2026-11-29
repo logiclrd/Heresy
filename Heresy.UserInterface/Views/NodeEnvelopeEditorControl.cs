@@ -352,6 +352,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		RefreshFromEnvelope();
 	}
 
+	// A horizontally scrollable host measures us with infinite width.
+	// When it specifies a minimum form width, use that width for the
+	// intrinsic measurement instead of letting unwrapped help text (or
+	// a long node-data line) determine the horizontal scroll extent.
+	// The host remains free to arrange us wider; no resize callbacks,
+	// Width assignments or additional layout invalidations are needed.
+	protected override Size MeasureOverride(Size availableSize)
+	{
+		if (double.IsPositiveInfinity(availableSize.Width) && MinWidth > 0
+			&& double.IsFinite(MinWidth))
+			availableSize = new Size(MinWidth, availableSize.Height);
+		return base.MeasureOverride(availableSize);
+	}
+
 	private static void AddField(
 		Grid grid, string label, Control editor, int row, int col)
 	{

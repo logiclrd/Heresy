@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
@@ -66,17 +67,32 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			NodeEnvelopeEditorControl volume =
 				(NodeEnvelopeEditorControl)scroll.Content!;
 			popup.UpdateLayout();
-			Assert.That(volume.Width, Is.EqualTo(1000).Within(1));
+			Assert.That(volume.MinWidth, Is.EqualTo(1000));
+			Assert.That(double.IsNaN(volume.Width), Is.True, "layout owns width");
+			Assert.That(volume.Bounds.Width, Is.EqualTo(1000).Within(1));
 			Assert.That(scroll.Extent.Width, Is.EqualTo(1000).Within(1),
 				"unbounded horizontal measure must not stretch the graph to its unwrapped help text");
-			popup.Width = 1300;
-			popup.UpdateLayout();
+			var graph = Field<NodeEnvelopeGraphControl>(volume, "_graph");
+			double initialGraphWidth = graph.Bounds.Width;
+			// Explicitly drive the layout constraint: changing Width on a
+			// shown headless Window did not actually resize its platform
+			// client area in the earlier CI run.
+			void LayoutAt(double width)
+			{
+				double height = scroll.Bounds.Height;
+				scroll.Measure(new Size(width, height));
+				scroll.Arrange(new Rect(0, 0, width, height));
+			}
+			LayoutAt(1300);
 			Assert.That(scroll.Viewport.Width, Is.GreaterThan(1000));
-			Assert.That(volume.Width, Is.EqualTo(scroll.Viewport.Width).Within(1));
-			popup.Width = 700;
-			popup.UpdateLayout();
-			Assert.That(volume.Width, Is.EqualTo(1000).Within(1));
+			Assert.That(volume.Bounds.Width, Is.EqualTo(scroll.Viewport.Width).Within(1));
+			Assert.That(graph.Bounds.Width, Is.GreaterThan(initialGraphWidth));
+			LayoutAt(700);
+			Assert.That(volume.Bounds.Width, Is.EqualTo(1000).Within(1));
+			Assert.That(graph.Bounds.Width, Is.EqualTo(initialGraphWidth).Within(1));
 			Assert.That(scroll.Extent.Width, Is.GreaterThan(scroll.Viewport.Width));
+			Assert.That(double.IsNaN(volume.Width), Is.True);
+			popup.UpdateLayout();
 			uint audioRevision = workspace.Document.AudioRevision;
 			Field<TextBox>(volume, "_nodesInput").Text =
 				"0, 0.4\n0.01, 0.8\n0.02, 0.2\n0.09, 0";
