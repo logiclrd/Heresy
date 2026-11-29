@@ -3204,15 +3204,18 @@ public sealed class FmSynthInspectorTransportPcmTests
         int sourceLabel = inspector.Children.Select((control, i) => (control, i))
             .Single(x => x.control is TextBlock text
                 && text.Text == "Source (Sample / Instrument / Synth)").i;
-        ComboBox selector = (ComboBox)inspector.Children[sourceLabel + 1];
-        object bChoice = selector.Items.OfType<object>().Single(item =>
-            item.ToString()!.Contains("C2(j) sample B"));
-        object noneChoice = selector.Items.OfType<object>().Single(item =>
-            item.ToString() == "(None)");
+        // Source changes rebuild the inspector. Drive the current control,
+        // not a detached selector from a previous source's inspector.
+        void SelectSource(string label)
+        {
+            ComboBox selector = (ComboBox)inspector.Children[sourceLabel + 1];
+            selector.SelectedItem = selector.Items.OfType<object>().Single(item =>
+                item.ToString()!.Contains(label, StringComparison.Ordinal));
+        }
         uint oldAudio = workspace.Document.AudioRevision;
         uint oldDocument = workspace.Document.DocumentRevision;
 
-        selector.SelectedItem = bChoice;
+        SelectSource("C2(j) sample B");
         await Task.WhenAll(pending.ToArray());
         Assert.Multiple(() =>
         {
@@ -3260,7 +3263,7 @@ public sealed class FmSynthInspectorTransportPcmTests
             Assert.That(backend.OpenCount, Is.EqualTo(1));
         });
 
-        selector.SelectedItem = bChoice; // unchanged real UI choice
+        SelectSource("C2(j) sample B"); // unchanged real UI choice
         await transport.PublishSynthEditAsync(workspace.Document, synth.Id);
         Assert.Multiple(() =>
         {
@@ -3272,7 +3275,7 @@ public sealed class FmSynthInspectorTransportPcmTests
 
         // The bounded Sample->None path requires no child preparation.
         // The outgoing Sample's original clock is kept for the 100-ms fade.
-        selector.SelectedItem = noneChoice;
+        SelectSource("(None)");
         await Task.WhenAll(pending.ToArray());
         Assert.Multiple(() =>
         {
@@ -3298,7 +3301,7 @@ public sealed class FmSynthInspectorTransportPcmTests
             Assert.That(backend.Render(12),
                 Is.All.EqualTo(0f).Within(3e-5f));
         });
-        selector.SelectedItem = noneChoice;
+        SelectSource("(None)");
         await transport.PublishSynthEditAsync(workspace.Document, synth.Id);
         Assert.Multiple(() =>
         {
@@ -3755,20 +3758,20 @@ public sealed class FmSynthInspectorTransportPcmTests
         typeof(FmSynthEditorControl).GetMethod("SelectNode",
             BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(editor, [source]);
-        ComboBox selector = Field<ComboBox>(
-            Inspector(editor), "Source (Sample / Instrument / Synth)");
-        object sampleChoice = selector.Items.Cast<object>().Single(choice =>
-            choice.ToString()!.Contains("C2(v) reenter Sample",
-                StringComparison.Ordinal));
-        object noneChoice = selector.Items.Cast<object>().Single(choice =>
-            choice.ToString() == "(None)");
+        void SelectSource(string label)
+        {
+            ComboBox selector = Field<ComboBox>(
+                Inspector(editor), "Source (Sample / Instrument / Synth)");
+            selector.SelectedItem = selector.Items.Cast<object>().Single(choice =>
+                choice.ToString()!.Contains(label, StringComparison.Ordinal));
+        }
         IFirPreparationAudioSource preparing =
             (IFirPreparationAudioSource)backend.Source!;
         using FirPreparationScheduler scheduler = new();
 
-        async Task Select(object choice, ObjectId selected, int ordinal)
+        async Task Select(string choice, ObjectId selected, int ordinal)
         {
-            selector.SelectedItem = choice;
+            SelectSource(choice);
             await Task.WhenAll(pending.ToArray())
                 .WaitAsync(TimeSpan.FromSeconds(8));
             Assert.Multiple(() =>
@@ -3817,12 +3820,12 @@ public sealed class FmSynthInspectorTransportPcmTests
             });
         }
 
-        await Select(sampleChoice, sampleId, 1);
+        await Select("C2(v) reenter Sample", sampleId, 1);
         await BringInSample(1, 20);
         Assert.That(backend.Render(9),
             Is.All.EqualTo(0.625f).Within(3e-5f));
 
-        await Select(noneChoice, ObjectId.None, 2);
+        await Select("(None)", ObjectId.None, 2);
         preparing.AdoptPreparedFirControls();
         float[] removed = backend.Render(101);
         CheckSmoothstep(removed, 0.625f, 0.125f, 130);
@@ -3831,11 +3834,11 @@ public sealed class FmSynthInspectorTransportPcmTests
             Is.All.EqualTo(0.125f).Within(3e-5f),
             "Sample tail completed without retiring its Constant-backed note");
 
-        await Select(sampleChoice, sampleId, 3);
+        await Select("C2(v) reenter Sample", sampleId, 3);
         await BringInSample(2, 239);
         Assert.That(backend.Render(7),
             Is.All.EqualTo(0.625f).Within(3e-5f));
-        selector.SelectedItem = sampleChoice;
+        SelectSource("C2(v) reenter Sample");
         await transport.PublishSynthEditAsync(workspace.Document, synth.Id);
         Assert.Multiple(() =>
         {

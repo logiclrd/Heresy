@@ -291,12 +291,13 @@ public sealed class FmSynthSourceOscillatorLivePcmTests
         CheckBox exponential = inspector.Children.OfType<CheckBox>()
             .Single(c => Equals(c.Content,
                 "Exponential multiplier (semitones)"));
-        ComboBox source = (ComboBox)Field<Control>(inspector,
-            "Source (Sample / Instrument / Synth)");
-        object choiceB = source.Items.OfType<object>()
-            .Single(v => v.ToString()!.Contains("B_Frozen"));
-        object choiceNone = source.Items.OfType<object>()
-            .Single(v => v.ToString()!.Contains("(None)"));
+        void SelectSource(string label)
+        {
+            ComboBox source = Field<ComboBox>(Inspector(editor),
+                "Source (Sample / Instrument / Synth)");
+            source.SelectedItem = source.Items.OfType<object>().Single(v =>
+                v.ToString()!.Contains(label, StringComparison.Ordinal));
+        }
         uint initialAudio = workspace.Document.AudioRevision;
         uint initialDocument = workspace.Document.DocumentRevision;
         using FirPreparationScheduler worker = new();
@@ -381,17 +382,18 @@ public sealed class FmSynthSourceOscillatorLivePcmTests
             new FmSoundSourceNode(sourceNodeId, aId, neutral * 1.5,
                 multiplierNodeId: multiplierId, exponentialMultiplier: true,
                 constant: true), false, false);
-        Change(() => source.SelectedItem = choiceB,
+        Change(() => SelectSource("B_Frozen"),
             new FmSoundSourceNode(sourceNodeId, bId, neutral * 1.5,
                 multiplierNodeId: multiplierId, exponentialMultiplier: true,
                 constant: true), true, true);
-        Change(() => source.SelectedItem = choiceNone,
+        Change(() => SelectSource("(None)"),
             new FmSoundSourceNode(sourceNodeId, ObjectId.None, neutral * 1.5,
                 multiplierNodeId: multiplierId, exponentialMultiplier: true,
                 constant: true), false, true, expectRetire: true);
         uint noOpRevision = workspace.Document.AudioRevision;
-        source.SelectedItem = choiceNone;
-        constant.IsChecked = true;
+        SelectSource("(None)");
+        Inspector(editor).Children.OfType<CheckBox>()
+            .Single(c => Equals(c.Content, "Constant")).IsChecked = true;
         Assert.Multiple(() =>
         {
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(noOpRevision));
