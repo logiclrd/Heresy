@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Heresy.Core.Envelopes;
+using Heresy.Core.Filters;
+using Heresy.Core.FmSynthesis;
+
 namespace Heresy.Core.Objects;
 
 /// <summary>
@@ -103,6 +107,110 @@ public sealed class SongDocument
 		destination.Children.Add(
 			new SongTreeObject(songObject.Name, songObject.Id));
 		MarkChanged(affectsAudio);
+	}
+
+	/// <summary>Prepare a new shared Envelope or Filter at the unallocated ID,
+	/// with an exact append placement. Preparation is side-effect free. The
+	/// owning Synth history must guard the full authored checkpoint as well
+	/// as the revision passed to each subsequent transition.</summary>
+	public SynthSharedObjectCreation PrepareSynthSharedObjectCreation(
+		FmSynthDefinition synth, SongObject candidate,
+		SongTreeFolder? destinationFolder = null)
+	{
+		ArgumentNullException.ThrowIfNull(synth);
+		ArgumentNullException.ThrowIfNull(candidate);
+		if (!_objects.TryGetValue(synth.Id, out var stored) || !ReferenceEquals(stored, synth))
+			throw new InvalidOperationException("The Synth no longer belongs to this song.");
+		if (candidate is not NodeEnvelopeDefinition && candidate is not FilterDefinition)
+			throw new ArgumentException("Only node Envelopes and Filters can be created here.", nameof(candidate));
+		if (_nextObjectId == 0 || candidate.Id.Value != _nextObjectId
+			|| _objects.ContainsKey(candidate.Id) || _tombstones.ContainsKey(candidate.Id))
+			throw new InvalidOperationException("The candidate ID is not the next unused object ID.");
+		var folder = ResolveObjectDestination(SongTreeSections.ForKind(candidate.Kind), destinationFolder);
+		return new(this, synth, candidate, folder, folder.Children.Count);
+	}
+
+	/// <summary>Publish the membership and graph transition together. Unlike
+	/// ordinary deletion, reversing creation does not create a tombstone
+	/// and rolls back the allocator. All validation and capacity reservation
+	/// occur before mutation; observers see one completed audio edit.
+	/// The caller supplies an already prepared adjacent graph and routes.</summary>
+	internal void ReplaySynthSharedObjectCreation(SynthSharedObjectCreation edit,
+		bool present, uint expectedRevision, FmSynthGraph expectedGraph,
+		FmSynthGraph replacement, IReadOnlyList<FmSynthConnectionRoutingHint> routes)
+	{
+		ArgumentNullException.ThrowIfNull(replacement);
+		ArgumentNullException.ThrowIfNull(routes);
+		if (!ReferenceEquals(edit.Document, this)
+			|| DocumentRevision != expectedRevision
+			|| !_objects.TryGetValue(edit.Synth.Id, out var synth)
+			|| !ReferenceEquals(synth, edit.Synth)
+			|| !ReferenceEquals(edit.Synth.Graph, expectedGraph))
+			throw new InvalidOperationException("The Synth or song changed before the creation transition.");
+
+		var obj = edit.Object;
+		var folder = ResolveObjectDestination(SongTreeSections.ForKind(obj.Kind), edit.Folder);
+		uint before = obj.Id.Value;
+		uint after = unchecked(before + 1);
+		bool attached = _objects.TryGetValue(obj.Id, out var current);
+		if (_tombstones.ContainsKey(obj.Id)
+			|| (present
+				? attached || _nextObjectId != before || folder.Children.Count != edit.Index
+				: !attached || !ReferenceEquals(current, obj) || _nextObjectId != after
+					|| folder.Children.Count != edit.Index + 1
+					|| !ReferenceEquals(folder.Children[edit.Index], edit.TreeNode)))
+			throw new InvalidOperationException("The shared object, allocator or tree placement changed.");
+
+		// Creation and its inverse are exactly one assignment. In particular,
+		// an unrelated explicit reference must never silently bind to a new
+		// object or become dangling on Undo. Opaque script references remain
+		// subject to the owner session's normal freshness policy.
+		int References(FmSynthGraph graph) => graph.Nodes.Count(node => node switch
+		{
+			FmEnvelopeNode envelope => obj is NodeEnvelopeDefinition && envelope.EnvelopeId == obj.Id,
+			FmFilterNode filter => obj is FilterDefinition && ReferenceEquals(filter.Configuration?.Definition, obj),
+			_ => false,
+		});
+		if (References(expectedGraph) != (present ? 0 : 1)
+			|| References(replacement) != (present ? 1 : 0)
+			|| replacement.Nodes.Any(node => node is FmSoundSourceNode source && source.SourceId == obj.Id
+				|| node is FmEnvelopeNode envelope && envelope.EnvelopeId == obj.Id && obj is not NodeEnvelopeDefinition
+				|| node is FmFilterNode filter && filter.Configuration?.DefinitionId == obj.Id
+					&& !ReferenceEquals(filter.Configuration.Definition, obj)))
+			throw new InvalidOperationException("The creation transition does not match a single shared assignment.");
+
+		var existingReferences = SongReferenceAnalyzer.Analyze(this).References
+			.Where(reference => reference.TargetId == obj.Id).ToArray();
+		var expectedKind = obj is NodeEnvelopeDefinition
+			? SongReferenceKind.FmSynthEnvelope : SongReferenceKind.FmSynthFilter;
+		if (present ? existingReferences.Length != 0
+			: existingReferences.Length != 2
+				|| existingReferences.Count(reference => reference.Kind == SongReferenceKind.Tree) != 1
+				|| existingReferences.Count(reference => reference.SourceObjectId == edit.Synth.Id
+					&& reference.Kind == expectedKind) != 1)
+			throw new InvalidOperationException("The new shared object has unexpected references.");
+
+		FmSoundSourceReferences.Validate(this, edit.Synth.Id, replacement);
+		var preparedRoutes = routes.ToArray();
+		edit.Synth.ConnectionRoutingHints.EnsureCapacity(preparedRoutes.Length);
+		if (present)
+		{
+			_objects.EnsureCapacity(_objects.Count + 1);
+			folder.Children.EnsureCapacity(folder.Children.Count + 1);
+			_objects.Add(obj.Id, obj);
+			folder.Children.Add(edit.TreeNode);
+			_nextObjectId = after;
+		}
+		else
+		{
+			folder.Children.RemoveAt(edit.Index);
+			_objects.Remove(obj.Id);
+			_nextObjectId = before;
+		}
+		edit.Synth.Graph = replacement;
+		edit.Synth.ConnectionRoutingHints.Clear();
+		edit.Synth.ConnectionRoutingHints.AddRange(preparedRoutes);
+		MarkChanged(affectsAudio: true);
 	}
 
 	public bool TryGet(ObjectId id, out SongObject? songObject)
