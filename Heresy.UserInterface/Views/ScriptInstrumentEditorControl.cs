@@ -553,7 +553,6 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             // Accepting actual override changes edits the selected authored
             // tone, including a newly chosen/replacement Filter definition.
             // Only the insertion form has no authored target to edit.
-            bool publish = target is not null;
             var parent = CaptureInstrument().State;
             var form = CaptureToneForm(clone: true);
             string? fadeDraft = _nnaFadeMilliseconds.Text;
@@ -581,7 +580,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                 original, Verify, next =>
                 {
                     Verify();
-                    if (!publish)
+                    if (index is not int selectedRow)
                     {
                         _toneFilter = next.Clone();
                         _message.Text = "Filter configuration staged. Add tone to commit it.";
@@ -590,7 +589,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                     EditInstrumentAuthored(HistoryField.ToneFilter, () =>
                     {
                         ScriptInstrumentDocumentEditor.SetToneFilterConfiguration(
-                            _workspace, _definition, index!.Value, next);
+                            _workspace, _definition, selectedRow, next);
                         _toneFilter = next.Clone();
                         // Preserve unrelated staged row inputs. Only the Filter
                         // baseline changed in this authored operation.
@@ -602,7 +601,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                         try
                         {
                             RefreshRows();
-                            _tones.SelectedIndex = index.Value;
+                            _tones.SelectedIndex = selectedRow;
                         }
                         finally { _refreshingFilterRows = false; }
                     });
