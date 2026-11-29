@@ -474,7 +474,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				switch (action)
 				{
 					case NoteAction note:
-						AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, Format.SampleRate);
+						if (note.TraceId != 0)
+							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, creationTraceId);
 						plan.Source.ApplyLiveEvent(
 							note.Event.Target, note.Event.Commands);
 						break;

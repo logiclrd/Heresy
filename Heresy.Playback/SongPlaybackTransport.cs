@@ -250,7 +250,7 @@ public sealed class SongPlaybackTransport
 	public Task PlayAdHocAsync(
 		SongDocument document,
 		NoteSchedule schedule)
-		{
+	{
 		using var latency = AuditionLatencyTrace.Begin("transport.adhoc");
 		AuditionLatencyTrace.Mark("transport.snapshot.begin");
 		var request = AdHocPlaybackRequest.Create(document, schedule);
@@ -535,6 +535,7 @@ public sealed class SongPlaybackTransport
 			}
 		}
 
+		AuditionLatencyTrace.Mark("transport.live.classified", newNote ? 1 : 0);
 		// A held note must be released in its existing session even when
 		// an edit has changed the document meanwhile. The NEXT note start
 		// reconstructs the playback snapshot from the current audio model.
