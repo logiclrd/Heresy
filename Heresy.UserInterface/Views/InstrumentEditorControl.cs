@@ -20,6 +20,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
@@ -70,7 +71,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private FilterChoice[] _filters = [];
 	private readonly SongDocument _document;
 	private EditorHistorySession<HistoryEntry>? _history;
-	private bool _ended, _replaying;
+	private bool _ended, _replaying, _nestedFilterOpen;
 	private int _rowGeneration;
 	private string? _headerTarget;
 	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
@@ -150,7 +151,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 	public void ReplayHistory(bool redo)
 	{
-		if (_ended) return;
+		if (_ended || _nestedFilterOpen) return;
 		try
 		{
 			VerifyTarget();
@@ -515,7 +516,6 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		};
 		At(grid, toneNnaCell, 5);
 
-		bool editingFilter = false;
 		bool changingNearest = false;
 
 		void UpdateEntry()
@@ -706,45 +706,77 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			editFilter.IsEnabled = instance is not null;
 			CommitField(10, old => old with { FilterConfiguration = instance });
 		};
-		editFilter.Click += (_, _) =>
+		editFilter.Click += async (_, _) =>
 		{
+			if (_nestedFilterOpen || !CurrentRow()) return;
 			try
 			{
-				if (cells.FilterConfiguration is null)
-					return;
-				Window? owner = TopLevel.GetTopLevel(this) as Window;
-				if (owner is null)
+				if (TopLevel.GetTopLevel(this) is not Window owner)
 					throw new InvalidOperationException(
 						"Open the Instrument editor in a window to edit a tone Filter.");
+				VerifyTarget();
 				InstrumentToneGridCells CurrentCells()
 					=> projected.IsEntry ? _model.EntryCells
 						: _model.Rows.Single(row => row.Index == index).Cells;
-				FilterInstanceEditSession session = new(
-					() => CurrentCells().FilterConfiguration
-						?? throw new InvalidOperationException(
-							"This tone no longer has a Filter."),
-					next =>
+				FilterInstance? original = CurrentCells().FilterConfiguration;
+				if (original is null) return;
+				var edited = new InstrumentToneGridSelection.Cell(index, 10);
+				_selection.PrepareEdit(edited, _projectedRows);
+				RefreshSelectionVisuals();
+				int[] targets = projected.IsEntry ? []
+					: _selection.EditTargetRows(edited, _projectedRows).ToArray();
+				uint revision = _document.DocumentRevision;
+				var definition = FilterDefinitionHistoryState.Capture(original.Definition);
+				var openedState = _model.CaptureHistory();
+				void Verify()
+				{
+					VerifyTarget();
+					if (_document.DocumentRevision != revision
+						|| !openedState.SameContent(_model.CaptureHistory())
+						|| !definition.SameContent(FilterDefinitionHistoryState.Capture(original.Definition))
+						|| !_document.TryGet(original.DefinitionId, out SongObject? filterObject)
+						|| !ReferenceEquals(filterObject, original.Definition))
+						throw new InvalidOperationException(
+							"The Instrument or shared Filter changed while the dialog was open. Cancel and reopen.");
+				}
+				bool changed = false;
+				var dialog = new InstrumentFilterDialog("Tone Filter — " + _instrument.Name,
+					original, Verify, next =>
 					{
-						if (!CommitField(10, old => old with
-							{ FilterConfiguration = next }))
-							throw new InvalidOperationException(
-								"Could not apply the selected tone Filter.");
+						Verify();
+						if (projected.IsEntry)
+						{
+							// The insertion tool remains outside parent history.
+							_model.SetEntryDraft(_model.EntryIndex,
+								_model.EntryCells with { FilterConfiguration = next.Clone() });
+							changed = true;
+						}
+						else
+						{
+							changed = EditHistory(() => _model.EditRows(targets,
+								(_, old) => old with { FilterConfiguration = next }));
+						}
 					});
-				Window window = new()
+				_nestedFilterOpen = true;
+				try { await dialog.ShowDialog(owner); }
+				finally { _nestedFilterOpen = false; }
+				if (_ended || !ReferenceEquals(_workspace.Document, _document)) return;
+				if (changed)
 				{
-					Title = "Tone Filter — " + _instrument.Name,
-					Width = 910,
-					Height = 600,
-					Content = new FilterInstanceEditorControl(session,
-						message => _message.Text = message),
-				};
-				editingFilter = true;
-				window.Closed += (_, _) =>
-				{
-					editingFilter = false;
 					RefreshRows(index);
-				};
-				window.Show(owner);
+					_message.Text = "Updated tone Filter configuration.";
+					_changed($"Updated tone Filter in {_instrument.Name}");
+				}
+				// The entry template is not committed by modal navigation.
+				// Restore the initiating cell after layout; only a later
+				// deliberate departure from the entry row can insert it.
+				int generation = _rowGeneration;
+				Dispatcher.UIThread.Post(() =>
+				{
+					if (!_ended && generation == _rowGeneration
+						&& _selection.Focused == edited)
+						FocusSelectedCell(edited);
+				}, DispatcherPriority.Loaded);
 			}
 			catch (Exception ex) { _message.Text = ex.Message; }
 		};
@@ -798,15 +830,14 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					// ComboBox popups live in a separate visual tree,
 					// so opening one can temporarily move keyboard focus
 					// outside this row. It must not commit an insertion.
-					if (!CurrentRow() || border.IsKeyboardFocusWithin
+					if (!CurrentRow() || _nestedFilterOpen || border.IsKeyboardFocusWithin
 						|| source.IsDropDownOpen
 						|| volume.IsDropDownOpen
 						|| pitchEnvelope.IsDropDownOpen
 						|| panning.IsDropDownOpen
 						|| filter.IsDropDownOpen
 						|| toneFilter.IsDropDownOpen
-						|| toneNna.IsDropDownOpen
-						|| editingFilter)
+						|| toneNna.IsDropDownOpen)
 						return;
 					int? enteredIndex = _model.EntryIndex;
 					if (enteredIndex is null)

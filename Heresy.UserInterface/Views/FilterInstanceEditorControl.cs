@@ -83,6 +83,64 @@ public sealed class FilterInstanceEditorControl : UserControl
 
 	public bool BatchChanges => _batchChanges.IsChecked == true;
 
+	// Optional history host hooks. The Synth inspector remains stackless;
+	// the Instrument's modal host owns the nested history.
+	internal event EventHandler? HistoryStateChanged;
+	internal bool HasPendingHistoryDraft => HasUnsavedDraft();
+	internal int? HistoryStageId => _loadedStage?.StageId;
+	internal string? HistoryField =>
+		_editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key is string name
+			? "value:" + name
+			: _overrideToggles.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key is string toggle
+				? "toggle:" + toggle : null;
+
+	internal Control? ResolveHistoryField(string? field)
+	{
+		if (field is null) return null;
+		if (field.StartsWith("value:", StringComparison.Ordinal)
+			&& _editors.TryGetValue(field[6..], out Control? value)) return value;
+		if (field.StartsWith("toggle:", StringComparison.Ordinal)
+			&& _overrideToggles.TryGetValue(field[7..], out CheckBox? toggle)) return toggle;
+		return null;
+	}
+
+	internal bool UndoFocusedDraft()
+	{
+		if (HistoryField is not string field || !field.StartsWith("value:", StringComparison.Ordinal)
+			|| ResolveHistoryField(field) is not TextBox text
+			|| !_loadedValues.TryGetValue(field[6..], out string? loaded)
+			|| text.Text == loaded) return false;
+		string? previous = text.Text;
+		text.Text = loaded;
+		HistoryTextBoxCaret.MoveToEndIfChanged(text, previous);
+		_message.Text = "Unapplied Filter field restored.";
+		NotifyHistory();
+		return true;
+	}
+
+	internal void ProjectHistory(int? stage, string? field, int? previousStage,
+		string? previousField, string? previousText, string message)
+	{
+		_session.Reload();
+		RefreshStages(stage);
+		Control target = ResolveHistoryField(field) ?? _stages;
+		if (!target.IsEnabled && field is not null && field.StartsWith("value:", StringComparison.Ordinal))
+			target = ResolveHistoryField("toggle:" + field[6..]) ?? _stages;
+		target.Focus();
+		if (target is TextBox text)
+			HistoryTextBoxCaret.MoveToEndIfChanged(text,
+				previousStage == HistoryStageId && previousField == field ? previousText : null);
+		_message.Text = message;
+		NotifyHistory();
+	}
+
+	internal void ReportHistoryError(Exception error) => _message.Text = error.Message;
+
+	private void NotifyHistory()
+	{
+		if (!_loading) HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+	}
+
 	/// <summary>Returns false and retains the original controls if a dirty
 	/// draft cannot be safely committed before its owner navigates away.</summary>
 	public bool TryCommitPendingChanges()
@@ -302,8 +360,13 @@ public sealed class FilterInstanceEditorControl : UserControl
 				toggle.PropertyChanged += (_, change) =>
 				{
 					if (change.Property == ToggleButton.IsCheckedProperty)
+					{
 						editor.IsEnabled = toggle.IsChecked == true;
+						NotifyHistory();
+					}
 				};
+				if (editor is TextBox text) text.TextChanged += (_, _) => NotifyHistory();
+				else if (editor is ComboBox box) box.SelectionChanged += (_, _) => NotifyHistory();
 				if (_synthBatchMode)
 				{
 					toggle.LostFocus += (_, _) => ApplyOnFocusLoss();
@@ -344,7 +407,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 				.Concat(_editors.Values).ToArray());
 			_message.Text = "";
 		}
-		finally { _loading = false; }
+		finally { _loading = false; NotifyHistory(); }
 	}
 
 	private static string Format(FilterParameterValue value)
@@ -459,7 +522,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 				_loadedOverrideFlags[name] = overrides.ContainsKey(name);
 			}
 		}
-		finally { _loading = false; }
+		finally { _loading = false; NotifyHistory(); }
 	}
 
 	private void Reload()
