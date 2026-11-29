@@ -264,7 +264,8 @@ public static class SongDocumentJson
 
 	internal static SongDocument Deserialize(
 		string json,
-		Func<string, string> assetPathResolver)
+		Func<string, string> assetPathResolver,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter = null)
 	{
 		ArgumentNullException.ThrowIfNull(json);
 		ArgumentNullException.ThrowIfNull(assetPathResolver);
@@ -319,7 +320,7 @@ public static class SongDocumentJson
 				throw new InvalidDataException($"Object {key} must be a JSON object.");
 
 			SongObject restored =
-				ReadSongObject(id, objectNode, assetPathResolver, document);
+				ReadSongObject(id, objectNode, assetPathResolver, document, restoreHistoryFilter);
 			if (objectNode["sourceColourArgb"] is JsonNode storedColour)
 			{
 				try
@@ -486,7 +487,8 @@ public static class SongDocumentJson
 	}
 
 	private static List<ToneSpecification> ReadToneSpecifications(
-		JsonObject owner, SongDocument document)
+		JsonObject owner, SongDocument document,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
 	{
 		List<ToneSpecification> tones = [];
 		foreach (JsonNode? raw in RequiredArray(owner, "toneSpecifications"))
@@ -498,10 +500,10 @@ public static class SongDocumentJson
 				?? throw new InvalidDataException("Tone specification is missing.");
 			source.Nna.Validate();
             FilterInstance? filter = node["filterConfiguration"] is JsonNode config
-				? FilterJson.ReadInstance(config as JsonObject
+				? ReadConfiguredFilter(config as JsonObject
 					?? throw new InvalidDataException(
 						"Tone Filter configuration must be a JSON object."),
-					document)
+					document, restoreHistoryFilter)
 				: null;
 			tones.Add(new ToneSpecification
 			{
@@ -699,7 +701,8 @@ public static class SongDocumentJson
 		ObjectId id,
 		JsonObject node,
 		Func<string, string> assetPathResolver,
-		SongDocument document)
+		SongDocument document,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
 	{
 		string type = RequiredString(node, "type");
 		string name = RequiredString(node, "name");
@@ -757,7 +760,7 @@ public static class SongDocumentJson
 					id,
 					name,
 					RequiredObject(node, "graph"),
-					RequiredObject(node, "editorLayout"), document);
+					RequiredObject(node, "editorLayout"), document, restoreHistoryFilter);
 
 			case "scriptInstrument":
 				{
@@ -777,7 +780,7 @@ public static class SongDocumentJson
                         throw new InvalidDataException(
                             "Script Instrument NNA Fade duration must be positive.");
 					scripted.ToneSpecifications.AddRange(
-						ReadToneSpecifications(node, document));
+						ReadToneSpecifications(node, document, restoreHistoryFilter));
 					return scripted;
 				}
 
@@ -800,7 +803,7 @@ public static class SongDocumentJson
                         throw new InvalidDataException("Invalid Instrument NNA override.");
 
 					List<ToneSpecification> tones =
-						ReadToneSpecifications(node, document);
+						ReadToneSpecifications(node, document, restoreHistoryFilter);
 					instrument.ToneSpecifications.AddRange(tones);
 
 					List<int> toneTable =
@@ -1092,11 +1095,21 @@ public static class SongDocumentJson
 		};
 	}
 
+	// History-only callers may supply a detached full-state resolver. Normal
+	// persistence never consumes history sidecars and retains its validation.
+	private static FilterInstance ReadConfiguredFilter(
+		JsonObject node, SongDocument document,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
+		=> restoreHistoryFilter is null
+			? FilterJson.ReadInstance(node, document)
+			: restoreHistoryFilter(node, document);
+
 	private static FmFilterNode ReadFmFilterNode(
-		int nodeId, JsonObject node, SongDocument document)
+		int nodeId, JsonObject node, SongDocument document,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
 	{
 		FilterInstance? configuration = node["configuration"] is JsonObject item
-			? FilterJson.ReadInstance(item, document) : null;
+			? ReadConfiguredFilter(item, document, restoreHistoryFilter) : null;
 		List<FmFilterParameterConnection> connections = [];
 		foreach (JsonNode? raw in RequiredArray(node, "parameterConnections"))
 		{
@@ -1126,7 +1139,8 @@ public static class SongDocumentJson
 		string name,
 		JsonObject graphNode,
 		JsonObject editorLayout,
-		SongDocument document)
+		SongDocument document,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
 	{
 		List<FmSynthNode> nodes = [];
 		foreach (JsonNode? rawNode in RequiredArray(graphNode, "nodes"))
@@ -1192,7 +1206,7 @@ public static class SongDocumentJson
 								RequiredUInt32(
 									node,
 									"envelopeId"))),
-					"filter" => ReadFmFilterNode(nodeId, node, document),
+					"filter" => ReadFmFilterNode(nodeId, node, document, restoreHistoryFilter),
 					"operator" =>
 						new FmOperatorNode(
 							nodeId,
