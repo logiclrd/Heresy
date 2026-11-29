@@ -60,8 +60,43 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 			=> ReferenceEquals(a, b) || (a is not null && b is not null && a.State.SameContent(b.State));
 		public int GetHashCode(HistoryEntry entry) => 0;
 	}
-	public bool CanUndo => !_ended && (HasUnsavedDraft() || _history?.CanUndo == true);
-	public bool CanRedo => !_ended && !HasUnsavedDraft() && _history?.CanRedo == true;
+	// A hosted editor has no independent cursor. The parent wraps the
+	// actual mutation and supplies shared command availability.
+	internal Func<int?, string?, Func<bool>, Func<int?>, bool>? HostedHistoryEdit { get; set; }
+	internal Action<bool>? HostedHistoryReplay { get; set; }
+	internal Func<bool>? HostedCanUndo { get; set; }
+	internal Func<bool>? HostedCanRedo { get; set; }
+	internal bool HasPendingHostedDraft => !_ended && HasUnsavedDraft();
+	internal (int? Stage, string? Field, string? Text) CaptureHostedFocus()
+	{
+		string? field = FocusedField();
+		return (_baseline?.StageId, field, (ResolveField(field) as TextBox)?.Text);
+	}
+	internal bool UndoHostedDraft()
+	{
+		if (!HasPendingHostedDraft) return false;
+		ReplayLocalHistory(false);
+		return true;
+	}
+	internal void ProjectHostedHistory(int? stage, string? field,
+		(int? Stage, string? Field, string? Text) previous, bool redo)
+	{
+		RefreshStageList(stage);
+		TopLevel.GetTopLevel(this)?.UpdateLayout();
+		Control target = ResolveField(field) ?? _stages;
+		target.Focus();
+		if (target is TextBox box)
+			HistoryTextBoxCaret.MoveToEndIfChanged(box,
+				previous.Stage == _baseline?.StageId && previous.Field == field
+					? previous.Text : null);
+		_message.Text = redo ? "Redid Filter edit" : "Undid Filter edit";
+		NotifyHistory();
+	}
+
+	public bool CanUndo => !_ended && (HostedCanUndo?.Invoke()
+		?? (HasUnsavedDraft() || _history?.CanUndo == true));
+	public bool CanRedo => !_ended && (HostedCanRedo?.Invoke()
+		?? (!HasUnsavedDraft() && _history?.CanRedo == true));
 	public event EventHandler? HistoryStateChanged;
 	private void NotifyHistory() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
 
@@ -103,13 +138,15 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		VerifyTarget();
 		_historyStage = _baseline?.StageId;
 		_historyField = FocusedField();
-		_history ??= new(Capture, Restore, DispatcherEditorHistoryScheduler.Schedule,
-			error => _message.Text = error.Message, new HistoryComparer(),
-			new EditorHistoryRevisionGuard<(SongDocument, uint)>(
-				() => (_workspace.Document, _workspace.Document.DocumentRevision)));
 		_ownMutation = true;
 		try
 		{
+			if (HostedHistoryEdit is { } hosted)
+				return hosted(_historyStage, _historyField, mutation, selectedAfter);
+			_history ??= new(Capture, Restore, DispatcherEditorHistoryScheduler.Schedule,
+				error => _message.Text = error.Message, new HistoryComparer(),
+				new EditorHistoryRevisionGuard<(SongDocument, uint)>(
+					() => (_workspace.Document, _workspace.Document.DocumentRevision)));
 			return _history.Edit(EditorEditBoundary.Discrete, () =>
 			{
 				bool changed = mutation();
@@ -150,6 +187,13 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 	}
 
 	public void ReplayHistory(bool redo)
+	{
+		if (_ended) return;
+		if (HostedHistoryReplay is { } hosted) hosted(redo);
+		else ReplayLocalHistory(redo);
+	}
+
+	private void ReplayLocalHistory(bool redo)
 	{
 		if (_ended) return;
 		int? previousStage = _baseline?.StageId;

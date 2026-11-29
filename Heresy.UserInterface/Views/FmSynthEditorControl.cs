@@ -143,6 +143,9 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			foreach (Window editor in _sharedVolumeEditors.Values.ToArray())
 				editor.Close();
 			_sharedVolumeEditors.Clear();
+			foreach (var host in _sharedFilterEditors.Values.ToArray())
+				host.Window.Close();
+			_sharedFilterEditors.Clear();
 		};
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		Content = BuildContent();
@@ -1357,8 +1360,8 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		return true;
 	}
 
-	/// <summary>Both the embedded inspector and owned modeless Envelope
-	/// editors participate in document Save/leave validation.</summary>
+	/// <summary>Embedded and owned modeless editors participate in
+	/// document Save/leave validation.</summary>
 	public bool TryCommitPendingEnvelopeFields()
 	{
 		if (!TryCommitInspectorEnvelopeFields()) return false;
@@ -1370,7 +1373,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				_message.Text = "Correct invalid Envelope data in the shared Volume editor.";
 				return false;
 			}
-		return true;
+		return TryLeaveHostedFilters();
 	}
 
 	private void AddEnvelopeInspector(FmEnvelopeNode node)
@@ -1825,30 +1828,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				FmFilterNode active = (FmFilterNode)CurrentNode(node.Id);
 				if (active.Configuration is not FilterInstance configuration)
 					return;
-				Window? owner = TopLevel.GetTopLevel(this) as Window;
-				if (owner is null)
-					throw new InvalidOperationException(
-						"Open the FM editor in a window to edit a definition.");
-				Window popup = new()
-				{
-					Title = $"Edit Filter — {configuration.Definition.Name}",
-					Width = 950,
-					Height = 690,
-				};
-				popup.Content = new FilterEditorControl(
-					_workspace, configuration.Definition,
-					() => popup.Close(), message =>
-					{
-						_message.Text = message;
-						_changed(message);
-						OnSharedFilterDefinitionCommitted(node.Id);
-					});
-				// Reconcile once more when the modal-less shared editor closes.
-				// A clean instance editor reloads immediately, while a pending
-				// per-use override draft is retained and marked stale.
-				popup.Closed += (_, _) =>
-					OnSharedFilterDefinitionCommitted(node.Id);
-				popup.Show(owner);
+				OpenSharedFilterEditor(configuration.Definition, node.Id);
 			}
 			catch (Exception ex)
 			{
@@ -2050,6 +2030,87 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	/// rebuild the inspector here: an unapplied override draft must survive.
 	/// If the popup outlives this selection, do not touch another node's UI.
 	/// </summary>
+	private void OpenSharedFilterEditor(FilterDefinition definition, int nodeId)
+	{
+		if (_sharedFilterEditors.TryGetValue(definition.Id, out var existing))
+		{
+			existing.Window.Activate();
+			return;
+		}
+		if (TopLevel.GetTopLevel(this) is not Window owner)
+			throw new InvalidOperationException("Open the FM editor in a window to edit a definition.");
+		Window popup = new()
+		{
+			Title = $"Edit Filter — {definition.Name}", Width = 950, Height = 690,
+		};
+		FilterEditorControl editor = new(_workspace, definition, () => popup.Close(), message =>
+		{
+			_message.Text = message;
+			_changed(message);
+			RefreshSharedFilterDefinition(definition.Id);
+		});
+		HostedFilter host = new(popup, editor);
+		_sharedFilterEditors.Add(definition.Id, host);
+		BindSharedFilterHistory(host, definition, nodeId);
+		MenuItem close = new() { Header = "_Close" };
+		MenuItem undo = new() { Header = "_Undo" };
+		MenuItem redo = new() { Header = "_Redo" };
+		close.Click += (_, _) => popup.Close();
+		undo.Click += (_, _) => ReplayHistoryCore(false, popup);
+		redo.Click += (_, _) => ReplayHistoryCore(true, popup);
+		Menu menu = new()
+		{
+			ItemsSource = new[]
+			{
+				new MenuItem { Header = "_File", ItemsSource = new[] { close } },
+				new MenuItem { Header = "_Edit", ItemsSource = new[] { undo, redo } },
+			},
+		};
+		DockPanel root = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		root.Children.Add(menu);
+		root.Children.Add(editor);
+		popup.Content = root;
+		void UpdateActions(object? sender, EventArgs args)
+		{
+			undo.IsEnabled = CanUndo;
+			redo.IsEnabled = CanRedo;
+		}
+		HistoryStateChanged += UpdateActions;
+		popup.AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown,
+			Avalonia.Interactivity.RoutingStrategies.Tunnel);
+		popup.Closing += (_, args) =>
+		{
+			if (!_historyEnded && !editor.CanLeaveWithCommittedStage())
+				args.Cancel = true;
+		};
+		popup.Closed += (_, _) =>
+		{
+			HistoryStateChanged -= UpdateActions;
+			_sharedFilterEditors.Remove(definition.Id);
+			editor.EndHistorySession();
+			if (!_historyEnded) RefreshSharedFilterDefinition(definition.Id);
+			NotifyHistory();
+		};
+		UpdateActions(null, EventArgs.Empty);
+		popup.Show(owner);
+	}
+
+	private void RefreshSharedFilterDefinition(ObjectId definitionId)
+	{
+		// A different node can use the same definition. Refresh the
+		// currently visible use without replacing a pending override draft.
+		if (_selectedNodeId is int selected
+			&& _synth.Graph.Nodes.FirstOrDefault(n => n.Id == selected) is FmFilterNode current
+			&& current.Configuration?.DefinitionId == definitionId)
+			OnSharedFilterDefinitionCommitted(selected);
+		else
+		{
+			_canvas.Refresh();
+			ApplyGraphSelection();
+		}
+	}
+
 	private void OnSharedFilterDefinitionCommitted(int filterNodeId)
 	{
 		_canvas.Refresh();

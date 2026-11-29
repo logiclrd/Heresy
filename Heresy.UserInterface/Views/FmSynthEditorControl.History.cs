@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 
 using Heresy.Core.Envelopes;
+using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
@@ -27,7 +28,11 @@ public sealed partial class FmSynthEditorControl
     private readonly Dictionary<TextBox, HistoryText> _historyTexts = [];
 
     private sealed record EnvelopeFocus(ObjectId Id, NodeEnvelopeEditorControl.HistoryField Field, int Node, bool Modeless = false);
-    private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null);
+    private sealed record SharedFilterFocus(ObjectId Id, int? Stage, string? Field);
+    private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null,
+        SharedFilterFocus? SharedFilter = null);
+    private sealed record HostedFilter(Window Window, FilterEditorControl Editor);
+    private readonly Dictionary<ObjectId, HostedFilter> _sharedFilterEditors = [];
     private sealed record HistoryEntry(FmSynthCompoundHistory.State State, HistoryFocus Incoming, HistoryFocus Outgoing);
     private sealed record HistoryText(Func<string> Baseline, Func<bool> Commit);
     private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
@@ -40,9 +45,11 @@ public sealed partial class FmSynthEditorControl
     public event EventHandler? HistoryStateChanged;
     public bool CanUndo => !_historyEnded && (_canvas.HasPendingAuthoredGesture || HasPendingHistoryText
         || HostedHistoryEnvelopes().Any(editor => editor.HasPendingHistoryInput || editor.HasPendingHistoryDrag)
+        || _sharedFilterEditors.Values.Any(host => host.Editor.HasPendingHostedDraft)
         || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true || _history?.CanUndo == true);
     public bool CanRedo => !_historyEnded && !HasPendingHistoryText
         && !HostedHistoryEnvelopes().Any(editor => editor.HasPendingHistoryInput)
+        && !_sharedFilterEditors.Values.Any(host => host.Editor.HasPendingHostedDraft)
         && _activeFilterInstanceEditor?.HasPendingHistoryDraft != true && _history?.CanRedo == true;
 
     private static NodeEnvelopeEditorControl? VolumeHistoryEditor(Window window)
@@ -198,6 +205,42 @@ public sealed partial class FmSynthEditorControl
         };
     }
 
+    private void BindSharedFilterHistory(HostedFilter host, FilterDefinition filter, int nodeId)
+    {
+        var editor = host.Editor;
+        editor.HostedHistoryEdit = (stage, field, mutation, selectedAfter) =>
+        {
+            if (_historyEnded || _historyReplaying
+                || !_sharedFilterEditors.TryGetValue(filter.Id, out var active)
+                || !ReferenceEquals(active, host))
+                throw new InvalidOperationException("The hosted Filter editor is no longer current.");
+            HistoryFocus Focus(int? selected) => new(nodeId, null,
+                SharedFilter: new(filter.Id, selected, field));
+            return EditOwned(mutation, Focus(stage), _ => Focus(selectedAfter()),
+                track: compound => compound.Track(filter));
+        };
+        editor.HostedHistoryReplay = redo => ReplayHistoryCore(redo, host.Window);
+        editor.HostedCanUndo = () => CanUndo;
+        editor.HostedCanRedo = () => CanRedo;
+        editor.HistoryStateChanged += (_, _) =>
+        {
+            if (_sharedFilterEditors.TryGetValue(filter.Id, out var current)
+                && ReferenceEquals(current, host)) NotifyHistory();
+        };
+    }
+
+    private bool TryLeaveHostedFilters()
+    {
+        foreach (var host in _sharedFilterEditors.Values.ToArray())
+            if (!host.Editor.CanLeaveWithCommittedStage())
+            {
+                host.Window.Activate();
+                _message.Text = "Apply or reload the unsaved shared Filter stage before leaving or saving.";
+                return false;
+            }
+        return true;
+    }
+
     private void RegisterHistoryControl(Control control) => _historyControls.Add(control);
 
     private bool IsCurrentHistoryControl(Control control)
@@ -264,15 +307,33 @@ public sealed partial class FmSynthEditorControl
             if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
                 throw new InvalidOperationException(
                     "The song changed outside this Synth history. Reopen the editor or make a new edit to start fresh.");
+            var filters = _sharedFilterEditors.Values.ToArray();
             if (redo && (HasPendingHistoryText || hosted.Any(editor => editor.HasPendingHistoryInput)
+                || filters.Any(host => host.Editor.HasPendingHostedDraft)
                 || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true))
                 return;
+            // Definition drafts are explicitly applied, never committed by
+            // history navigation. Roll back one pending draft before moving
+            // the cursor; prioritize the invoking definition window.
+            if (!redo)
+            {
+                var pendingFilter = filters.OrderBy(host => ReferenceEquals(host.Window, origin) ? 0 : 1)
+                    .FirstOrDefault(host => host.Editor.HasPendingHostedDraft);
+                if (pendingFilter is not null)
+                {
+                    pendingFilter.Window.Activate();
+                    pendingFilter.Editor.UndoHostedDraft();
+                    return;
+                }
+            }
 
             TextBox? focused = _historyControls.OfType<TextBox>().FirstOrDefault(box => box.IsFocused);
             string? previousText = focused?.Text;
             int previousIndex = focused is null ? -1 : _historyControls.IndexOf(focused);
             int? previousNode = _selectedNodeId;
             var previousEnvelopeText = _embeddedHistoryEnvelope?.FocusedHistoryText();
+            var previousFilterFocus = _sharedFilterEditors.ToDictionary(pair => pair.Key,
+                pair => pair.Value.Editor.CaptureHostedFocus());
             var previousVolumeTexts = _sharedVolumeEditors
                 .ToDictionary(pair => pair.Key, pair => VolumeHistoryEditor(pair.Value)?.FocusedHistoryText());
             NodeEnvelopeEditorControl? invoking = origin is null
@@ -289,7 +350,7 @@ public sealed partial class FmSynthEditorControl
                     return;
                 }
             }
-            if (origin is null && !TryCommitPendingFilterChanges()) return;
+            if ((origin is null || invoking is null) && !TryCommitPendingFilterChanges()) return;
             if (_history is null) return;
 
             _historyRedo = redo;
@@ -299,7 +360,10 @@ public sealed partial class FmSynthEditorControl
                 bool replayed = redo ? _history.TryRedo() : _history.TryUndo();
                 if (!replayed) return;
                 _historyRevision = _historyDocument.DocumentRevision;
-                bool modelessTarget = _historyFocus.Envelope?.Modeless == true;
+                bool modelessTarget = _historyFocus.Envelope?.Modeless == true
+                    || _historyFocus.SharedFilter is not null;
+                if (_historyFocus.SharedFilter is { } shared)
+                    RefreshSharedFilterDefinition(shared.Id);
                 if (!modelessTarget)
                 {
                     _selectedConnection = null;
@@ -319,7 +383,15 @@ public sealed partial class FmSynthEditorControl
                     && field >= 0 && field < _historyControls.Count
                     && _historyControls[field].IsVisible && _historyControls[field].IsEnabled
                     ? _historyControls[field] : _canvas;
-                if (_historyFocus.Envelope is { Modeless: true } volumeFocus
+                if (_historyFocus.SharedFilter is { } filterFocus
+                    && _sharedFilterEditors.TryGetValue(filterFocus.Id, out var filterHost))
+                {
+                    filterHost.Window.Activate();
+                    filterHost.Window.UpdateLayout();
+                    previousFilterFocus.TryGetValue(filterFocus.Id, out var previous);
+                    filterHost.Editor.ProjectHostedHistory(filterFocus.Stage, filterFocus.Field, previous, redo);
+                }
+                else if (_historyFocus.Envelope is { Modeless: true } volumeFocus
                     && _sharedVolumeEditors.TryGetValue(volumeFocus.Id, out Window? volumeWindow)
                     && VolumeHistoryEditor(volumeWindow) is { } volumeEditor)
                 {
