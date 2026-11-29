@@ -89,9 +89,10 @@ public sealed class FmSynthHostedFilterHistoryTests
             var item = kind.Items.OfType<ComboBoxItem>()
                 .Single(choice => Equals(choice.Tag, FilterKind.FirLowPass));
             kind.SelectedItem = item;
-            name.Text = "Changed name";
+            name.Text = "Changed_name";
             Call(definitionEditor, "ApplyDraft");
-            Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.FirLowPass));
+            Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.FirLowPass),
+                Field<TextBlock>(definitionEditor, "_message").Text);
             Assert.That(node.StaleConnections, Is.EqualTo(new[] { wire }));
             Assert.That(otherUse.GetOverrides(1), Is.Empty);
             Assert.That(Command(popup, 0).IsEnabled, Is.True);
@@ -108,7 +109,7 @@ public sealed class FmSynthHostedFilterHistoryTests
             Command(popup, 1).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(node.StaleConnections, Is.EqualTo(new[] { wire }));
             Assert.That(name.IsFocused, Is.True);
-            Assert.That(name.Text, Is.EqualTo("Changed name"));
+            Assert.That(name.Text, Is.EqualTo("Changed_name"));
             Call(editor, "SelectNode", 2);
             Call(editor, "SelectNode", 0);
             popup.Close();
