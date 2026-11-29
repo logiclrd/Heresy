@@ -159,6 +159,9 @@ public sealed class FilterInstanceEditorControlTests
 			batchChangesChanged: state => lastPreference = state);
 		CheckBox batch = Field<CheckBox>(editor, "_batchChanges");
 		Assert.That(batch.IsChecked, Is.True);
+		var apply = Field<Button>(editor, "_apply");
+		var reload = Field<Button>(editor, "_reload");
+		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
 		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
 		var values = Field<Dictionary<string, Control>>(editor, "_editors");
 		foreach (string name in new[] { "LowCutoffHz", "HighCutoffHz", "PhaseResponse" })
@@ -176,9 +179,11 @@ public sealed class FilterInstanceEditorControlTests
 			.GetParameter("LowCutoffHz").NumericValue, Is.EqualTo(2000));
 		batch.IsChecked = false;
 		Assert.That(lastPreference, Is.False);
+		Assert.That(apply.IsVisible || reload.IsVisible, Is.False);
 		Assert.That(publishes, Is.EqualTo(1),
 			"changing batch preference alone cannot mutate the song");
 		batch.IsChecked = true;
+		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
 		var refreshed = Field<Dictionary<string, Control>>(editor, "_editors");
 		((TextBox)refreshed["LowCutoffHz"]).Text = "2500";
 		batch.IsChecked = false;

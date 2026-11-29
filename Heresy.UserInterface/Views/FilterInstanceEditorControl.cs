@@ -62,10 +62,12 @@ public sealed class FilterInstanceEditorControl : UserControl
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		_synthBatchMode = synthBatchMode;
 		_batchChanges.IsChecked = initialBatchChanges;
+		UpdateBatchButtonVisibility();
 		_batchChanges.PropertyChanged += (_, change) =>
 		{
 			if (change.Property != ToggleButton.IsCheckedProperty)
 				return;
+			UpdateBatchButtonVisibility();
 			batchChangesChanged?.Invoke(BatchChanges);
 			// If an unapplied batch already exists, disabling batching is an
 			// explicit return to auto-commit; publish it now rather than waiting
@@ -82,6 +84,9 @@ public sealed class FilterInstanceEditorControl : UserControl
 	}
 
 	public bool BatchChanges => _batchChanges.IsChecked == true;
+
+	private void UpdateBatchButtonVisibility()
+		=> _apply.IsVisible = _reload.IsVisible = !_synthBatchMode || BatchChanges;
 
 	// Optional history host hooks. The Synth inspector remains stackless;
 	// the Instrument's modal host owns the nested history.

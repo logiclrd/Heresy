@@ -33,6 +33,7 @@ public sealed partial class FmSynthEditorControl
         SharedFilterFocus? SharedFilter = null);
     private sealed record HostedFilter(Window Window, FilterEditorControl Editor);
     private readonly Dictionary<ObjectId, HostedFilter> _sharedFilterEditors = [];
+    private readonly Dictionary<ObjectId, int> _lastSeenFilterNodes = [];
     private sealed record HistoryEntry(FmSynthCompoundHistory.State State, HistoryFocus Incoming, HistoryFocus Outgoing);
     private sealed record HistoryText(Func<string> Baseline, Func<bool> Commit);
     private sealed class HistoryComparer : IEqualityComparer<HistoryEntry>
@@ -205,6 +206,20 @@ public sealed partial class FmSynthEditorControl
         };
     }
 
+    private int? LastSeenFilterNode(ObjectId id, int? historicalNode)
+    {
+        bool Matches(int candidate) => _synth.Graph.Nodes.Any(node =>
+            node.Id == candidate && node is FmFilterNode filter
+                && filter.Configuration?.DefinitionId == id);
+        if (_lastSeenFilterNodes.TryGetValue(id, out int lastSeen) && Matches(lastSeen))
+            return lastSeen;
+        if (historicalNode is int historical && Matches(historical))
+            return historical;
+        return _synth.Graph.Nodes.OfType<FmFilterNode>()
+            .Where(filter => filter.Configuration?.DefinitionId == id)
+            .Select(filter => (int?)filter.Id).FirstOrDefault();
+    }
+
     private void BindSharedFilterHistory(HostedFilter host, FilterDefinition filter, int nodeId)
     {
         var editor = host.Editor;
@@ -363,7 +378,17 @@ public sealed partial class FmSynthEditorControl
                 bool modelessTarget = _historyFocus.Envelope?.Modeless == true
                     || _historyFocus.SharedFilter is not null;
                 if (_historyFocus.SharedFilter is { } shared)
+                {
                     RefreshSharedFilterDefinition(shared.Id);
+                    if (!_sharedFilterEditors.ContainsKey(shared.Id)
+                        && LastSeenFilterNode(shared.Id, _historyFocus.Node) is int lastSeen)
+                    {
+                        _selectedNodeId = lastSeen;
+                        _selectedConnection = null;
+                        ApplyGraphSelection();
+                        RebuildInspector();
+                    }
+                }
                 if (!modelessTarget)
                 {
                     _selectedConnection = null;

@@ -133,7 +133,8 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 			: field is not null && field.StartsWith("parameter:", StringComparison.Ordinal)
 				&& _editors.TryGetValue(field[10..], out Control? editor) ? editor : null;
 
-	private bool EditHistory(Func<bool> mutation, Func<int?> selectedAfter)
+	private bool EditHistory(Func<bool> mutation, Func<int?> selectedAfter,
+		string? hostedChangedField = null)
 	{
 		VerifyTarget();
 		_historyStage = _baseline?.StageId;
@@ -142,7 +143,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		try
 		{
 			if (HostedHistoryEdit is { } hosted)
-				return hosted(_historyStage, _historyField, mutation, selectedAfter);
+				return hosted(_historyStage, hostedChangedField, mutation, selectedAfter);
 			_history ??= new(Capture, Restore, DispatcherEditorHistoryScheduler.Schedule,
 				error => _message.Text = error.Message, new HistoryComparer(),
 				new EditorHistoryRevisionGuard<(SongDocument, uint)>(
@@ -285,7 +286,10 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		FilterDocumentEditor.ValidateAttached(workspace, filter);
 		_document = workspace.Document;
 		_ownedRevision = _document.DocumentRevision;
-		_name.TextChanged += (_, _) => NotifyHistory();
+		_name.PropertyChanged += (_, change) =>
+		{
+			if (change.Property == TextBox.TextProperty) NotifyHistory();
+		};
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
 
 		_title = new TextBlock
@@ -577,7 +581,11 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 				control = numeric;
 				_loadedTexts[descriptor.Name] = numeric.Text ?? "";
 			}
-			if (control is TextBox input) input.TextChanged += (_, _) => NotifyHistory();
+			if (control is TextBox input)
+				input.PropertyChanged += (_, change) =>
+				{
+					if (change.Property == TextBox.TextProperty) NotifyHistory();
+				};
 			else if (control is ComboBox choice) choice.SelectionChanged += (_, _) => NotifyHistory();
 			_editors.Add(descriptor.Name, control);
 			StackPanel field = new()
@@ -670,9 +678,17 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 				defaults.Add(new(descriptor.Name, descriptor.Normalize(value)));
 			}
 
+			// One Apply may change several fields; identify the first
+			// authored difference in the same order as the form, not
+			// the button or control that happened to invoke Apply.
+			string? changedField = (_name.Text ?? "").Trim() != _baseline.Name ? "name"
+				: kind != _baseline.Kind ? "kind"
+				: defaults.Where(pair => !_baseline.DefaultParameters.TryGetValue(
+					pair.Key, out var old) || !Equals(old, pair.Value))
+					.Select(pair => "parameter:" + pair.Key).FirstOrDefault();
 			bool changed = EditHistory(() => FilterDocumentEditor.ApplyStage(
 				_workspace, _filter, stageId, _baseline,
-				_name.Text ?? "", kind, defaults), () => stageId);
+				_name.Text ?? "", kind, defaults), () => stageId, changedField);
 			string? focusedParameter = _editors.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
 			RefreshStageList(stageId);
 			if (focusedParameter is not null && _editors.TryGetValue(focusedParameter, out Control? next))

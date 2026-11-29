@@ -1795,6 +1795,8 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 	private void AddFilterInspector(FmFilterNode node)
 	{
+		if (node.Configuration is { } seen)
+			_lastSeenFilterNodes[seen.DefinitionId] = node.Id;
 		ComboBoxItem newItem = new()
 		{
 			Content = new TextBlock
