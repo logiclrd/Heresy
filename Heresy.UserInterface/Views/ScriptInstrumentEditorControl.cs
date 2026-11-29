@@ -16,6 +16,8 @@ using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
 
+using HistoryField = Heresy.UserInterface.Documents.ScriptInstrumentHistoryState.EditorField;
+
 namespace Heresy.UserInterface.Views;
 
 /// <summary>
@@ -23,7 +25,7 @@ namespace Heresy.UserInterface.Views;
 /// of source/pitch/Envelope tone definitions. Referenced song objects remain
 /// discoverable even when the expression does not select them.
 /// </summary>
-public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget
+public sealed partial class ScriptInstrumentEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
     private sealed record Choice(ObjectId? Id, string Text)
     {
@@ -136,10 +138,21 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
         };
         _editFilter.Click += (_, _) => EditToneFilter();
         _tones = new ListBox { MinWidth = 420, MinHeight = 145 };
-        _tones.SelectionChanged += (_, _) => PopulateSelection();
+        _tones.SelectionChanged += (_, _) =>
+        {
+            if (_historyReady && !_historyProjecting && !_historyMutating)
+                FlushInstrumentHistory();
+            PopulateSelection();
+            if (_historyReady)
+            {
+                RememberToneBaseline();
+                NotifyInstrumentHistory();
+            }
+        };
         Content = BuildContent();
         RefreshChoices();
         RefreshRows();
+        InitializeInstrumentHistory();
     }
 
     public string ScriptSourceDisplayName => _definition.Name;
@@ -205,14 +218,12 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
 
     public void DiscardUnsavedScriptSource()
     {
-        _expression.Text = _appliedExpression;
-        _pitchExpression.Text = _appliedPitchExpression;
-        _nnaExpression.Text = _loadedNnaExpression;
-        UpdateSaveButtons();
+        DiscardExpressionDrafts();
     }
 
     public bool TrySaveScriptSource()
     {
+        if (!FlushInstrumentHistory()) return false;
         if (!HasUnsavedScriptSource)
             return true;
         try
@@ -229,12 +240,15 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
                 ? InstrumentNnaEditorValues.ParseFadeMilliseconds(
                     _nnaFadeMilliseconds.Text)
                 : _definition.NnaFadeDuration;
-            ScriptInstrumentDocumentEditor.SetAllExpressions(
-                _workspace, _definition, expression, pitch, nna, fade);
-            _appliedExpression = _definition.Source;
-            _appliedPitchExpression = _definition.PitchExpression;
-            _loadedNnaExpression = _definition.NnaExpression;
-            _loadedNnaFade = _definition.NnaFadeDuration;
+            TimeSpan previousFade = _definition.NnaFadeDuration;
+            EditInstrumentAuthored(HistoryExpressionField(), () =>
+            {
+                ScriptInstrumentDocumentEditor.SetAllExpressions(
+                    _workspace, _definition, expression, pitch, nna, fade);
+                SyncAppliedExpressions();
+                if (fade != previousFade)
+                    _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
+            });
             UpdateSaveButtons();
             _message.Text = "Script Instrument expressions saved to the song.";
             _changed("Updated script Instrument " + _definition.Name);
@@ -249,16 +263,19 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
 
     private bool TrySaveExpressions()
     {
+        if (!FlushInstrumentHistory()) return false;
         if (!ExpressionsDirty)
             return true;
         try
         {
             string expression = _expression.Text ?? string.Empty;
             string pitch = _pitchExpression.Text ?? string.Empty;
-            ScriptInstrumentDocumentEditor.SetExpressions(
-                _workspace, _definition, expression, pitch);
-            _appliedExpression = expression;
-            _appliedPitchExpression = pitch;
+            EditInstrumentAuthored(HistoryExpressionField(nna: false), () =>
+            {
+                ScriptInstrumentDocumentEditor.SetExpressions(
+                    _workspace, _definition, expression, pitch);
+                SyncAppliedExpressions();
+            });
             UpdateSaveButtons();
             _message.Text = "Script Instrument expressions saved to the song.";
             _changed("Updated script Instrument " + _definition.Name);
@@ -356,25 +373,27 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
         StackPanel actions = new()
         { Orientation = Orientation.Horizontal, Spacing = 10 };
         Button add = new() { Content = "Add tone" };
-        add.Click += (_, _) => Execute(() =>
+        add.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
             AddTone();
-            RefreshRows();
-        });
+            return _definition.ToneSpecifications.Count - 1;
+        }));
         Button update = new() { Content = "Update selected" };
-        update.Click += (_, _) => Execute(() =>
+        update.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
+            int index = SelectedIndex();
             UpdateTone();
-            RefreshRows();
-        });
+            return index;
+        }));
         Button remove = new() { Content = "Remove selected" };
-        remove.Click += (_, _) => Execute(() =>
+        remove.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
             int index = SelectedIndex();
             ScriptInstrumentDocumentEditor.RemoveTone(
                 _workspace, _definition, index);
-            RefreshRows();
-        });
+            return _definition.ToneSpecifications.Count == 0 ? null
+                : Math.Min(index, _definition.ToneSpecifications.Count - 1);
+        }));
         actions.Children.Add(add);
         actions.Children.Add(update);
         actions.Children.Add(remove);
@@ -551,6 +570,7 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
 
     private bool TrySaveNnaExpression()
     {
+        if (!FlushInstrumentHistory()) return false;
         return !NnaExpressionDirty
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
     }
@@ -565,10 +585,13 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
                     "Script Instrument NNA changed elsewhere. Reopen this editor to reload.");
             TimeSpan fade = InstrumentNnaEditorValues.ParseFadeMilliseconds(
                 _nnaFadeMilliseconds.Text);
-            ScriptInstrumentDocumentEditor.SetNnaExpression(
-                _workspace, _definition, source, fade);
-            _loadedNnaExpression = _definition.NnaExpression;
-            _loadedNnaFade = _definition.NnaFadeDuration;
+            EditInstrumentAuthored(saveSource ? HistoryField.Nna : HistoryField.NnaFade, () =>
+            {
+                ScriptInstrumentDocumentEditor.SetNnaExpression(
+                    _workspace, _definition, source, fade);
+                SyncAppliedExpressions();
+                _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
+            });
             if (saveSource)
                 UpdateSaveButtons();
             _message.Text = "Script Instrument NNA updated.";
