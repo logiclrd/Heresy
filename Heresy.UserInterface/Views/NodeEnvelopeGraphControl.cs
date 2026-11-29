@@ -615,7 +615,10 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		int guide = selected < 0
 			&& _envelope.SustainLoopMode != EnvelopeSustainLoopMode.None
 			? graph.HitGuide(pointer.X, pointer.Y) : -1;
-		if (e.ClickCount >= 2)
+		// Avalonia counts consecutive presses (1, 2, 3, 4, ...).
+		// Pair them without overlap: press 3 begins a fresh single
+		// click/drag, and only press 4 completes the next double-click.
+		if (e.ClickCount >= 2 && (e.ClickCount & 1) == 0)
 		{
 			if (selected < 0)
 				Select(-1);
