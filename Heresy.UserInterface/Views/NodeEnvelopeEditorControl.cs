@@ -197,8 +197,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		foreach (TextBox input in new[] { _nodesInput, _sustainStart, _sustainEnd, _vmin, _vmax })
 			input.TextChanged += (_, _) => NotifyHistoryStateChanged();
 		_loopMode.SelectionChanged += (_, _) => NotifyHistoryStateChanged();
-		_sustainStart.LostFocus += (_, _) => TryCommitField(_sustainStart);
-		_sustainEnd.LostFocus += (_, _) => TryCommitField(_sustainEnd);
+		_sustainStart.LostFocus += (_, _) => CommitSustainOnFocusLoss(_sustainStart);
+		_sustainEnd.LostFocus += (_, _) => CommitSustainOnFocusLoss(_sustainEnd);
 		_loopMode.LostFocus += (_, _) => TryCommitField(_loopMode);
 		_vmin.LostFocus += (_, _) => TryCommitField(_vmin);
 		_vmax.LostFocus += (_, _) => TryCommitField(_vmax);
@@ -380,7 +380,65 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			if (showError && TopLevel.GetTopLevel(_nodesInput) is not null)
 				FocusFirstInvalidLine();
 		}
+		else if (!valid && showError && TopLevel.GetTopLevel(this) is not null)
+		{
+			// Save/leave can be requested before LostFocus. Direct focus
+			// restoration is safe here and gives the same correction UX.
+			foreach (var (field, label) in new[]
+			{
+				(_sustainStart, "Sustain start"), (_sustainEnd, "Sustain end"),
+			})
+			{
+				try { ParseSustainIndex(field, label); }
+				catch (ArgumentException error)
+				{
+					FocusRejectedSustain(field, error.Message);
+					break;
+				}
+			}
+		}
 		return valid && !_lineState.HasErrors;
+	}
+
+	private void CommitSustainOnFocusLoss(TextBox field)
+	{
+		if (TryCommitField(field)) return;
+		string? rejected = field.Text;
+		string? diagnostic = _message.Text;
+		TopLevel? host = TopLevel.GetTopLevel(field);
+		if (host is null) return;
+		// LostFocus is raised in the course of a focus transition. Restore
+		// focus after that transition, rather than reentering the focus
+		// manager. A corrected/replayed value or removed view cancels this
+		// queued request.
+		Dispatcher.UIThread.Post(() =>
+		{
+			if (!ReferenceEquals(TopLevel.GetTopLevel(field), host)
+				|| !host.IsVisible || !field.IsEffectivelyEnabled
+				|| field.Text != rejected
+				|| field.Text == (ReferenceEquals(field, _sustainStart)
+					? _loadedStartText : _loadedEndText))
+				return;
+			FocusRejectedSustain(field, diagnostic);
+		}, DispatcherPriority.Input);
+	}
+
+	private void FocusRejectedSustain(TextBox field, string? diagnostic)
+	{
+		field.Focus();
+		field.CaretIndex = field.Text?.Length ?? 0;
+		field.SelectionStart = 0;
+		field.SelectionEnd = field.Text?.Length ?? 0;
+		_message.Text = diagnostic;
+	}
+
+	private int ParseSustainIndex(TextBox field, string label)
+	{
+		int index = ParseIndex(field, label);
+		if ((uint)index >= (uint)_envelope.Nodes.Count)
+			throw new ArgumentException(
+				$"{label} must be a node index from 0 to {_envelope.Nodes.Count - 1}.");
+		return index;
 	}
 
 	/// <summary>Each field commits against the currently accepted shared
@@ -411,11 +469,18 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		try
 		{
 			int start = ReferenceEquals(field, _sustainStart)
-				? ParseIndex(_sustainStart, "Sustain start")
+				? ParseSustainIndex(_sustainStart, "Sustain start")
 				: _envelope.SustainStartIndex;
 			int end = ReferenceEquals(field, _sustainEnd)
-				? ParseIndex(_sustainEnd, "Sustain end")
+				? ParseSustainIndex(_sustainEnd, "Sustain end")
 				: _envelope.SustainEndIndex;
+			// Sustain references are inclusive node indices. Preserve the
+			// explicitly edited index, pushing the opposite boundary only
+			// if necessary. Validate the edited index before either moves.
+			bool pushedStart = ReferenceEquals(field, _sustainEnd) && end < start;
+			bool pushedEnd = ReferenceEquals(field, _sustainStart) && start > end;
+			if (pushedStart) start = end;
+			if (pushedEnd) end = start;
 			EnvelopeSustainLoopMode mode = ReferenceEquals(field, _loopMode)
 				? _loopMode.SelectedItem is EnvelopeSustainLoopMode selected
 					? selected
@@ -444,6 +509,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			}
 			finally { _publishing = false; }
 			SyncFieldFromEnvelope(field);
+			if (pushedStart) SyncFieldFromEnvelope(_sustainStart);
+			if (pushedEnd) SyncFieldFromEnvelope(_sustainEnd);
 			if (linked && ReferenceEquals(field, _vmin))
 				SyncFieldFromEnvelope(_vmax);
 			else if (linked && ReferenceEquals(field, _vmax))

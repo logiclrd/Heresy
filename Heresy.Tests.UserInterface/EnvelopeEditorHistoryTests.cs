@@ -9,6 +9,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.Objects;
@@ -115,6 +116,83 @@ public sealed class EnvelopeEditorHistoryTests
             Assert.That(((NodeEnvelopeDefinition)work.Document.Objects[envelope.Id]).Nodes, Is.EqualTo(original));
         }
         finally { work.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void SustainIndexEditsPushOppositeBoundaryAndRejectInvalidFocusLoss()
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Sustain");
+        var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var start = Field<TextBox>(child, "_sustainStart");
+        var end = Field<TextBox>(child, "_sustainEnd");
+        var min = Field<TextBox>(child, "_vmin");
+        var message = Field<TextBlock>(child, "_message");
+        Window window = new() { Width = 900, Height = 900, Content = editor };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            uint audio = work.Document.AudioRevision;
+            void AssertRange(int a, int b)
+            {
+                Assert.That(envelope.SustainStartIndex, Is.EqualTo(a));
+                Assert.That(envelope.SustainEndIndex, Is.EqualTo(b));
+                Assert.That(start.Text, Is.EqualTo(a.ToString()));
+                Assert.That(end.Text, Is.EqualTo(b.ToString()));
+            }
+
+            Assert.That(start.Focus(), Is.True);
+            start.Text = "3";
+            Assert.That(end.Focus(), Is.True);
+            AssertRange(3, 3);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio + 1));
+            end.Text = "1";
+            Assert.That(min.Focus(), Is.True);
+            AssertRange(1, 1);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio + 2));
+            editor.ReplayHistory(false);
+            AssertRange(3, 3);
+            editor.ReplayHistory(false);
+            AssertRange(2, 2);
+            Assert.That(editor.CanUndo, Is.False);
+            editor.ReplayHistory(true);
+            AssertRange(3, 3);
+            editor.ReplayHistory(true);
+            AssertRange(1, 1);
+            Assert.That(editor.CanRedo, Is.False);
+
+            uint before = work.Document.DocumentRevision;
+            foreach (var (field, rejected) in new[] { (start, "4"), (end, "-1"), (start, "bad") })
+            {
+                Assert.That(field.Focus(), Is.True);
+                field.Text = rejected;
+                min.Focus();
+                Dispatcher.UIThread.RunJobs();
+                Assert.That(field.IsFocused, Is.True, "failed index commit restores focus");
+                Assert.That(field.Text, Is.EqualTo(rejected));
+                Assert.That(field.SelectedText, Is.EqualTo(rejected));
+                Assert.That(message.Text, Does.Contain("node index"));
+                Assert.That(envelope.SustainStartIndex, Is.EqualTo(1));
+                Assert.That(envelope.SustainEndIndex, Is.EqualTo(1));
+                Assert.That(work.Document.DocumentRevision, Is.EqualTo(before));
+                Assert.That(editor.TryCommitPendingFields(), Is.False);
+                Assert.That(field.IsFocused, Is.True);
+                editor.ReplayHistory(false);
+                AssertRange(1, 1);
+                Assert.That(field.IsFocused, Is.True);
+                Assert.That(field.CaretIndex, Is.EqualTo(field.Text!.Length));
+                Assert.That(work.Document.DocumentRevision, Is.EqualTo(before));
+            }
+            // A correction is accepted normally after rejected focus loss.
+            Assert.That(end.Focus(), Is.True);
+            end.Text = "2";
+            Assert.That(min.Focus(), Is.True);
+            AssertRange(1, 2);
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(before + 1));
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]
