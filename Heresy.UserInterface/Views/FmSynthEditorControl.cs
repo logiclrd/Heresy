@@ -464,11 +464,14 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 	/// <summary>Validate and publish the outgoing Filter's pending overrides
 	/// before switching editors, nodes, or closing the owning window.</summary>
-	public bool TryCommitPendingFilterChanges()
+	public bool TryCommitPendingFilterChanges() => TryCommitPendingFilterChangesCore(allowScriptDraft: false);
+
+	private bool TryCommitPendingFilterChangesCore(bool allowScriptDraft)
 	{
+		if (_embeddedHistoryScript is { } script && !script.FlushEnvelopeHistory()) return false;
 		if (!TryCommitHistoryFields() || !TryCommitInspectorEnvelopeFields())
 			return false;
-		if (ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
+		if (!allowScriptDraft && ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
 		{
 			_message.Text = "The embedded Script Envelope has unsaved source. "
 				+ "Save it or use its Back button to discard before changing the graph.";
@@ -656,7 +659,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	{
 		// Other graph updates may rebuild this panel without a selection
 		// transition. Preserve an unfinished shared Script Envelope buffer.
-		if (ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
+		if (!_historyReplaying && ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
 		{
 			_message.Text = "Save or discard the embedded Script Envelope "
 				+ "source before rebuilding its inspector.";
@@ -667,6 +670,9 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		_historyControls.Clear();
 		_historyTexts.Clear();
 		_embeddedHistoryEnvelope = null;
+		_embeddedHistoryScript?.EndHistorySession();
+		_embeddedHistoryScript = null;
+		_embeddedScriptDefinition = null;
 		_activeFilterInspectorNodeId = null;
 		_activeFilterInstanceEditor = null;
 		_activeFilterStageSummary = null;
@@ -1510,14 +1516,16 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				Text = "Script Envelope (shared object)",
 				FontWeight = FontWeight.SemiBold,
 			});
-			_inspector.Children.Add(new ScriptEnvelopeEditorControl(
+			ScriptEnvelopeEditorControl scriptEditor = new(
 				_workspace, scripted,
 				() => SelectNode(node.Id),
 				message =>
 				{
 					_message.Text = message;
 					_changed(message);
-				}, enableLocalHistory: false));
+				}, enableLocalHistory: false);
+			BindEmbeddedScriptHistory(scriptEditor, scripted, node.Id);
+			_inspector.Children.Add(scriptEditor);
 			return;
 		}
 

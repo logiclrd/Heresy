@@ -20,6 +20,8 @@ public sealed partial class FmSynthEditorControl
     private EditorHistorySession<HistoryEntry>? _history;
     private FmSynthCompoundHistory? _historyCompound;
     private NodeEnvelopeEditorControl? _embeddedHistoryEnvelope;
+    private ScriptEnvelopeEditorControl? _embeddedHistoryScript;
+    private ScriptEnvelopeDefinition? _embeddedScriptDefinition;
     private uint _historyRevision;
     private bool _historyEnded, _historyReplaying, _historyRestartNotice, _historyRedo;
     private int? _historyField;
@@ -30,8 +32,10 @@ public sealed partial class FmSynthEditorControl
     private sealed record EnvelopeFocus(ObjectId Id, NodeEnvelopeEditorControl.HistoryField Field, int Node, bool Modeless = false);
     private sealed record SharedFilterFocus(ObjectId Id, int? Stage, string? Field);
     private sealed record ConfiguredFilterFocus(ObjectId Id, int? Stage, string? Field);
+    private sealed record ScriptFocus(ObjectId Id, bool Release);
     private sealed record HistoryFocus(int? Node, int? Field, EnvelopeFocus? Envelope = null,
-        SharedFilterFocus? SharedFilter = null, ConfiguredFilterFocus? ConfiguredFilter = null);
+        SharedFilterFocus? SharedFilter = null, ConfiguredFilterFocus? ConfiguredFilter = null,
+        ScriptFocus? Script = null);
     private sealed record HostedFilter(Window Window, FilterEditorControl Editor);
     private readonly Dictionary<ObjectId, HostedFilter> _sharedFilterEditors = [];
     private readonly Dictionary<ObjectId, int> _lastSeenFilterNodes = [];
@@ -48,11 +52,13 @@ public sealed partial class FmSynthEditorControl
     public bool CanUndo => !_historyEnded && (_canvas.HasPendingAuthoredGesture || HasPendingHistoryText
         || HostedHistoryEnvelopes().Any(editor => editor.HasPendingHistoryInput || editor.HasPendingHistoryDrag)
         || _sharedFilterEditors.Values.Any(host => host.Editor.HasPendingHostedDraft)
-        || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true || _history?.CanUndo == true);
+        || _activeFilterInstanceEditor?.HasPendingHistoryDraft == true
+        || _embeddedHistoryScript?.HasHostedReleaseDraft == true || _history?.CanUndo == true);
     public bool CanRedo => !_historyEnded && !HasPendingHistoryText
         && !HostedHistoryEnvelopes().Any(editor => editor.HasPendingHistoryInput)
         && !_sharedFilterEditors.Values.Any(host => host.Editor.HasPendingHostedDraft)
-        && _activeFilterInstanceEditor?.HasPendingHistoryDraft != true && _history?.CanRedo == true;
+        && _activeFilterInstanceEditor?.HasPendingHistoryDraft != true
+        && _embeddedHistoryScript?.HasHostedReleaseDraft != true && _history?.CanRedo == true;
 
     private static NodeEnvelopeEditorControl? VolumeHistoryEditor(Window window)
         => (window.Content as DockPanel)?.Children.OfType<ScrollViewer>()
@@ -84,6 +90,13 @@ public sealed partial class FmSynthEditorControl
     private HistoryEntry CaptureHistory(FmSynthCompoundHistory compound)
     {
         VerifyHistoryTarget();
+        if (_embeddedHistoryScript is { } editor && _embeddedScriptDefinition is { } script
+            && compound.TryGetScriptDraft(script, out var draft))
+        {
+            var live = editor.CaptureHostedDraft();
+            if (draft.Buffer == live.Buffer)
+                compound.SetScriptDraft(script, live);
+        }
         return new(compound.Capture(), _historyFocus, _historyFocus);
     }
 
@@ -115,7 +128,7 @@ public sealed partial class FmSynthEditorControl
 
     private T EditOwned<T>(Func<T> mutation, HistoryFocus before, Func<T, HistoryFocus> after,
         EditorEditBoundary boundary = EditorEditBoundary.Discrete,
-        Action<FmSynthCompoundHistory>? track = null)
+        Action<FmSynthCompoundHistory>? track = null, Func<T, bool>? changedWithoutRevision = null)
     {
         VerifyHistoryTarget();
         if (_historyReplaying)
@@ -128,7 +141,10 @@ public sealed partial class FmSynthEditorControl
         bool stale = _history is not null && _historyRevision != _historyDocument.DocumentRevision;
         bool fresh = stale || _history is null;
         // Close the preceding gesture before changing its focus metadata.
-        if (!fresh && (boundary != EditorEditBoundary.Gesture
+        bool sameScriptBatch = boundary == EditorEditBoundary.Inactivity
+            && before.Script is not null && before.Script == _historyFocus.Script
+            && before.Node == _historyFocus.Node;
+        if (!fresh && !sameScriptBatch && (boundary != EditorEditBoundary.Gesture
             || before.Envelope?.Id != _historyFocus.Envelope?.Id
             || before.Envelope?.Modeless != _historyFocus.Envelope?.Modeless
             || before.Node != _historyFocus.Node))
@@ -147,7 +163,7 @@ public sealed partial class FmSynthEditorControl
                 uint revision = _historyDocument.DocumentRevision;
                 result = mutation();
                 _historyFocus = after(result);
-                return revision != _historyDocument.DocumentRevision;
+                return revision != _historyDocument.DocumentRevision || changedWithoutRevision?.Invoke(result) == true;
             });
             if (changed)
             {
@@ -233,6 +249,46 @@ public sealed partial class FmSynthEditorControl
         editor.HistoryStateChanged += (_, _) =>
         {
             if (isCurrent()) NotifyHistory();
+        };
+    }
+
+    private void BindEmbeddedScriptHistory(ScriptEnvelopeEditorControl editor,
+        ScriptEnvelopeDefinition envelope, int nodeId)
+    {
+        _embeddedHistoryScript = editor;
+        _embeddedScriptDefinition = envelope;
+        bool Current() => !_historyEnded && !_historyReplaying
+            && ReferenceEquals(_embeddedHistoryScript, editor)
+            && _synth.Graph.Nodes.Any(node => node is FmEnvelopeNode env
+                && env.Id == nodeId && env.EnvelopeId == envelope.Id);
+        FmSynthCompoundHistory.ScriptDraft? restored = null;
+        if (_historyCompound?.TryGetScriptDraft(envelope, out var draft) == true)
+            restored = draft;
+        editor.BindHostedHistory((boundary, mutation, release) =>
+        {
+            if (!Current())
+                throw new InvalidOperationException("The hosted Script Envelope is no longer current.");
+            var focus = new HistoryFocus(nodeId, null, Script: new(envelope.Id, release));
+            FmSynthCompoundHistory? owner = null;
+            EditOwned(() =>
+            {
+                bool changed = mutation();
+                owner!.SetScriptDraft(envelope, editor.CaptureHostedDraft());
+                return changed;
+            }, focus, _ => focus, boundary, compound =>
+            {
+                owner = compound;
+                compound.Track(envelope, editor.CaptureHostedDraft());
+            }, changedWithoutRevision: changed => changed);
+        }, () =>
+        {
+            if (!Current()) return;
+            _history?.Flush();
+            NotifyHistory();
+        }, Current, restored);
+        editor.HistoryStateChanged += (_, _) =>
+        {
+            if (Current()) NotifyHistory();
         };
     }
 
@@ -363,6 +419,16 @@ public sealed partial class FmSynthEditorControl
             if (_history is not null && _historyRevision != _historyDocument.DocumentRevision)
                 throw new InvalidOperationException(
                     "The song changed outside this Synth history. Reopen the editor or make a new edit to start fresh.");
+            if (_embeddedHistoryScript is { } activeScript)
+            {
+                activeScript.CancelHostedClipboard();
+                if (!activeScript.FlushEnvelopeHistory()) return;
+                if (activeScript.HasHostedReleaseDraft)
+                {
+                    if (!redo) activeScript.RollBackHostedRelease();
+                    return;
+                }
+            }
             var filters = _sharedFilterEditors.Values.ToArray();
             if (redo && (HasPendingHistoryText || hosted.Any(editor => editor.HasPendingHistoryInput)
                 || filters.Any(host => host.Editor.HasPendingHostedDraft)
@@ -413,14 +479,14 @@ public sealed partial class FmSynthEditorControl
             foreach (var child in hosted.OrderBy(child => ReferenceEquals(child, invoking) ? 1 : 0))
             {
                 if (ReferenceEquals(child, invoking) && origin is not null
-                    && !TryCommitPendingFilterChanges()) return;
+                    && !TryCommitPendingFilterChangesCore(allowScriptDraft: true)) return;
                 if (!child.PrepareHistoryReplay())
                 {
                     if (TopLevel.GetTopLevel(child) is Window draftWindow) draftWindow.Activate();
                     return;
                 }
             }
-            if ((origin is null || invoking is null) && !TryCommitPendingFilterChanges()) return;
+            if ((origin is null || invoking is null) && !TryCommitPendingFilterChangesCore(allowScriptDraft: true)) return;
             if (_history is null) return;
 
             _historyRedo = redo;
@@ -494,6 +560,13 @@ public sealed partial class FmSynthEditorControl
                         && previous is { } prior && prior.Field == volumeFocus.Field ? prior.Text : null;
                     volumeEditor.FocusHistoryField(volumeFocus.Field, volumeFocus.Node, old);
                 }
+                else if (_historyFocus.Script is { } scriptFocus
+                    && _embeddedHistoryScript is { } restoredScript
+                    && _embeddedScriptDefinition?.Id == scriptFocus.Id)
+                {
+                    if (TopLevel.GetTopLevel(this) is Window mainWindow) mainWindow.Activate();
+                    restoredScript.FocusHostedHistory(scriptFocus.Release);
+                }
                 else if (_historyFocus.Envelope is { } envelopeFocus
                     && _embeddedHistoryEnvelope is { } restoredEnvelope
                     && restoredEnvelope.HistoryObjectId == envelopeFocus.Id)
@@ -540,6 +613,7 @@ public sealed partial class FmSynthEditorControl
     {
         if (_historyEnded) return;
         _historyEnded = true;
+        _embeddedHistoryScript?.EndHistorySession();
         _canvas.CancelPointerGesture();
         foreach (var child in HostedHistoryEnvelopes().ToArray()) child.CancelHistoryDrag();
         _history?.Dispose();

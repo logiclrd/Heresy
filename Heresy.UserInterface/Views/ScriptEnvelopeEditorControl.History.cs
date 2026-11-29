@@ -31,6 +31,62 @@ public sealed partial class ScriptEnvelopeEditorControl
     private SongDocument _historyDocument = null!;
     private EditorHistorySession<EnvelopeCheckpoint>? _history;
     private bool _localHistoryEnabled, _historyEnded, _projectingHistory, _historyFaulted;
+    private Action<EditorEditBoundary, Func<bool>, bool>? _hostEdit;
+    private Action? _hostFlush;
+    private Func<bool>? _hostCurrent;
+    internal bool HasHostedReleaseDraft => _hostEdit is not null && !_historyEnded && HasReleaseDraft;
+    internal FmSynthCompoundHistory.ScriptDraft CaptureHostedDraft()
+    {
+        var selection = (_source.Text ?? string.Empty) == _buffer ? ReadSelection() : _lastSelection;
+        return new(_buffer, selection.Caret, selection.Start, selection.End);
+    }
+
+    internal void BindHostedHistory(Action<EditorEditBoundary, Func<bool>, bool> edit,
+        Action flush, Func<bool> isCurrent, FmSynthCompoundHistory.ScriptDraft? restored)
+    {
+        _hostEdit = edit;
+        _hostFlush = flush;
+        _hostCurrent = isCurrent;
+        InitializeEnvelopeHistory();
+        _localHistoryEnabled = false;
+        if (restored is { } draft)
+        {
+            _projectingHistory = true;
+            try
+            {
+                _buffer = draft.Buffer;
+                _source.Text = draft.Buffer;
+                _source.CaretIndex = Math.Clamp(draft.Caret, 0, draft.Buffer.Length);
+                _source.SelectionStart = Math.Clamp(draft.Start, 0, draft.Buffer.Length);
+                _source.SelectionEnd = Math.Clamp(draft.End, 0, draft.Buffer.Length);
+                _lastSelection = ReadSelection();
+                _saveSource.IsEnabled = HasUnsavedScriptSource;
+            }
+            finally { _projectingHistory = false; }
+        }
+    }
+
+    internal void FocusHostedHistory(bool release)
+    {
+        if (release)
+        {
+            _release.Focus();
+            HistoryTextBoxCaret.MoveToEndIfChanged(_release, null);
+        }
+        else _source.Focus();
+    }
+
+    internal void RollBackHostedRelease()
+    {
+        string? before = _release.Text;
+        _release.Text = FormatRelease(_envelope.ReleaseDuration);
+        _release.Focus();
+        HistoryTextBoxCaret.MoveToEndIfChanged(_release, before);
+        _message.Text = "Unapplied release input restored.";
+    }
+
+    internal void CancelHostedClipboard() => _clipboardGeneration++;
+
     private string _buffer = string.Empty;
     private SourceSelection _lastSelection;
     private long _clipboardGeneration;
@@ -81,7 +137,7 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     private void VerifyEnvelope()
     {
-        if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document)
+        if (_historyEnded || (_hostCurrent is not null && !_hostCurrent()) || !ReferenceEquals(_historyDocument, _workspace.Document)
             || !_historyDocument.TryGet(_envelope.Id, out SongObject? live)
             || !ReferenceEquals(live, _envelope))
             throw new InvalidOperationException("The Script Envelope editing session is no longer current.");
@@ -125,6 +181,14 @@ public sealed partial class ScriptEnvelopeEditorControl
         try
         {
             VerifyEnvelope();
+            if (_hostEdit is not null)
+            {
+                _hostEdit(EditorEditBoundary.Inactivity, () => { _buffer = next; return true; }, false);
+                _lastSelection = ReadSelection();
+                _historyFaulted = false;
+                NotifyEnvelopeHistory();
+                return;
+            }
             bool stale = _historyFaulted || (_history is not null &&
                 _historyRevision != _historyDocument.DocumentRevision);
             var session = _history;
@@ -201,11 +265,12 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     internal bool FlushEnvelopeHistory()
     {
-        if (!_localHistoryEnabled || _historyEnded || _projectingHistory) return true;
+        if (_historyEnded || _projectingHistory || (!_localHistoryEnabled && _hostEdit is null)) return true;
         try
         {
             if (_historyFaulted) return false;
-            _history?.Flush();
+            if (_hostFlush is not null) _hostFlush();
+            else _history?.Flush();
             return true;
         }
         catch (Exception error) { _message.Text = error.Message; return false; }
@@ -214,6 +279,21 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     private void EditEnvelopeAuthored(string source, TimeSpan? release)
     {
+        if (_hostEdit is not null)
+        {
+            if (!FlushEnvelopeHistory()) throw new InvalidOperationException("Cannot complete pending history.");
+            VerifyEnvelope();
+            _clipboardGeneration++;
+            bool releaseChanged = release != _envelope.ReleaseDuration;
+            _hostEdit(EditorEditBoundary.Discrete, () =>
+            {
+                uint before = _historyDocument.DocumentRevision;
+                EnvelopeDocumentEditor.UpdateScriptEnvelope(_workspace, _envelope, source, release);
+                _appliedSource = source;
+                return before != _historyDocument.DocumentRevision;
+            }, releaseChanged);
+            return;
+        }
         if (!_localHistoryEnabled)
         {
             EnvelopeDocumentEditor.UpdateScriptEnvelope(_workspace, _envelope, source, release);
@@ -237,7 +317,7 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     private void OnEnvelopeHistoryKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled) return;
+        if (e.Handled || _hostEdit is not null) return;
         bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
         bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
             || (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
@@ -317,7 +397,7 @@ public sealed partial class ScriptEnvelopeEditorControl
 
     internal void EndHistorySession()
     {
-        if (!_localHistoryEnabled || _historyEnded) return;
+        if ((!_localHistoryEnabled && _hostEdit is null) || _historyEnded) return;
         _historyEnded = true;
         _clipboardGeneration++;
         _history?.Dispose();

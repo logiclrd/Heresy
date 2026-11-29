@@ -179,7 +179,7 @@ public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSo
 					double.Parse(text, CultureInfo.InvariantCulture));
 			string source = _source.Text ?? string.Empty;
 			EditEnvelopeAuthored(source, release);
-			if (_localHistoryEnabled)
+			if (_localHistoryEnabled || _hostEdit is not null)
 				_release.Text = FormatRelease(_envelope.ReleaseDuration);
 			NotifyEnvelopeHistory();
 			_saveSource.IsEnabled = false;

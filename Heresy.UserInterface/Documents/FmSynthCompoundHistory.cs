@@ -24,6 +24,16 @@ public sealed class FmSynthCompoundHistory
     private readonly FmSynthDefinition _synth;
     private readonly Dictionary<NodeEnvelopeDefinition, NodeEnvelopeHistoryState> _envelopes =
         new(ReferenceEqualityComparer.Instance);
+    internal readonly record struct ScriptDraft(string Buffer, int Caret, int Start, int End);
+    internal sealed record ScriptState(ScriptDraft Draft, string Applied, TimeSpan? Release)
+    {
+        internal bool SameContent(ScriptState other)
+            => Draft.Buffer == other.Draft.Buffer && Applied == other.Applied && Release == other.Release;
+    }
+    private readonly Dictionary<ScriptEnvelopeDefinition, ScriptState> _scriptBaselines =
+        new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<ScriptEnvelopeDefinition, ScriptDraft> _scriptDrafts =
+        new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FilterDefinition, FilterDefinitionHistoryState> _filters =
         new(ReferenceEqualityComparer.Instance);
 
@@ -96,6 +106,25 @@ public sealed class FmSynthCompoundHistory
             _envelopes.Add(envelope, NodeEnvelopeHistoryState.Capture(envelope));
     }
 
+    internal void Track(ScriptEnvelopeDefinition envelope, ScriptDraft draft)
+    {
+        VerifyAttached(envelope);
+        if (_scriptBaselines.ContainsKey(envelope)) return;
+        _scriptBaselines.Add(envelope, new(draft, envelope.Source, envelope.ReleaseDuration));
+        _scriptDrafts.Add(envelope, draft);
+    }
+
+    internal bool TryGetScriptDraft(ScriptEnvelopeDefinition envelope, out ScriptDraft draft)
+        => _scriptDrafts.TryGetValue(envelope, out draft);
+
+    internal void SetScriptDraft(ScriptEnvelopeDefinition envelope, ScriptDraft draft)
+    {
+        VerifyAttached(envelope);
+        if (!_scriptDrafts.ContainsKey(envelope))
+            throw new InvalidOperationException("Script Envelope has not been registered with Synth history.");
+        _scriptDrafts[envelope] = draft;
+    }
+
     public void Track(FilterDefinition filter)
     {
         VerifyAttached(filter);
@@ -117,6 +146,7 @@ public sealed class FmSynthCompoundHistory
         VerifyAttached(_synth);
         foreach (var envelope in _envelopes.Keys)
             if (!_creations.ContainsKey(envelope)) VerifyAttached(envelope);
+        foreach (var script in _scriptBaselines.Keys) VerifyAttached(script);
         foreach (var filter in _filters.Keys)
             if (!_creations.ContainsKey(filter)) VerifyAttached(filter);
         foreach (var pair in _creations)
@@ -141,6 +171,8 @@ public sealed class FmSynthCompoundHistory
         return new(this, FmSynthHistoryState.Capture(_workspace, _synth),
             _envelopes.Keys.Where(Included).ToDictionary(e => e, NodeEnvelopeHistoryState.Capture),
             _filters.Keys.Where(Included).ToDictionary(f => f, FilterDefinitionHistoryState.Capture),
+            _scriptDrafts.ToDictionary(pair => pair.Key,
+                pair => new ScriptState(pair.Value, pair.Key.Source, pair.Key.ReleaseDuration)),
             present, _document.NextUnallocatedObjectId);
     }
 
@@ -151,6 +183,7 @@ public sealed class FmSynthCompoundHistory
         private readonly IReadOnlyDictionary<NodeEnvelopeDefinition, NodeEnvelopeHistoryState> _envelopes;
         private readonly IReadOnlyDictionary<FilterDefinition, FilterDefinitionHistoryState> _filters;
 
+        private readonly IReadOnlyDictionary<ScriptEnvelopeDefinition, ScriptState> _scripts;
         private readonly HashSet<SongObject> _present;
         internal ObjectId NextId { get; }
         internal bool Contains(SongObject obj) => _present.Contains(obj);
@@ -159,12 +192,14 @@ public sealed class FmSynthCompoundHistory
         internal State(FmSynthCompoundHistory owner, FmSynthHistoryState graph,
             IReadOnlyDictionary<NodeEnvelopeDefinition, NodeEnvelopeHistoryState> envelopes,
             IReadOnlyDictionary<FilterDefinition, FilterDefinitionHistoryState> filters,
+            IReadOnlyDictionary<ScriptEnvelopeDefinition, ScriptState> scripts,
             HashSet<SongObject> present, ObjectId nextId)
         {
             _owner = owner;
             Graph = graph;
             _envelopes = envelopes;
             _filters = filters;
+            _scripts = scripts;
             _present = present;
             NextId = nextId;
         }
@@ -175,15 +210,24 @@ public sealed class FmSynthCompoundHistory
         internal FilterDefinitionHistoryState Filter(FilterDefinition filter)
             => _filters.TryGetValue(filter, out var state) ? state : _owner._filters[filter];
 
+        internal ScriptState Script(ScriptEnvelopeDefinition envelope)
+            => _scripts.TryGetValue(envelope, out var state) ? state : _owner._scriptBaselines[envelope];
+
         public bool SameContent(State other)
             => ReferenceEquals(_owner, other._owner)
                 && NextId == other.NextId
                 && _present.SetEquals(other._present)
                 && Graph.SameContent(other.Graph)
                 && _owner._envelopes.Keys.Where(Includes).All(e => Envelope(e).SameContent(other.Envelope(e)))
-                && _owner._filters.Keys.Where(Includes).All(f => Filter(f).SameContent(other.Filter(f)));
+                && _owner._filters.Keys.Where(Includes).All(f => Filter(f).SameContent(other.Filter(f)))
+                && _owner._scriptBaselines.Keys.All(e => Script(e).SameContent(other.Script(e)));
 
-        public void Restore() => _owner.Restore(this);
+        public void Restore()
+        {
+            _owner.Restore(this);
+            foreach (var envelope in _owner._scriptBaselines.Keys)
+                _owner._scriptDrafts[envelope] = Script(envelope).Draft;
+        }
     }
 
     /// <summary>
@@ -205,9 +249,11 @@ public sealed class FmSynthCompoundHistory
         var filters = _filters.Keys.Where(f => current.Includes(f) && desired.Includes(f)
             && !desired.Filter(f).SameContent(current.Filter(f))).ToArray();
 
+        var scripts = _scriptBaselines.Keys.Where(e => !desired.Script(e).SameContent(current.Script(e))).ToArray();
+
         if (membership.Length != 0)
         {
-            if (membership.Length != 1 || envelopes.Length + filters.Length != 0
+            if (membership.Length != 1 || envelopes.Length + filters.Length + scripts.Length != 0
                 || !desired.Graph.SamePositionAndBatchPreferences(current.Graph))
                 throw new InvalidOperationException("A creation step cannot also change other authored objects or layout.");
             var obj = membership[0];
@@ -239,12 +285,12 @@ public sealed class FmSynthCompoundHistory
         if (desired.NextId != current.NextId)
             throw new InvalidOperationException("The allocator changed outside this history.");
 
-        if (envelopes.Length + filters.Length == 0)
+        if (envelopes.Length + filters.Length + scripts.Length == 0)
         {
             desired.Graph.Restore(_workspace, _synth);
             return;
         }
-        if (envelopes.Length + filters.Length != 1
+        if (envelopes.Length + filters.Length + scripts.Length != 1
             || !desired.Graph.SameGraphAndLayout(current.Graph))
             throw new InvalidOperationException(
                 "A shared-object history step must edit one existing object without changing the Synth graph.");
@@ -252,7 +298,15 @@ public sealed class FmSynthCompoundHistory
         // Validate all graph dependency identities and non-owned content
         // before touching the shared object. Both snapshots were captured
         // from valid historical states in the same revision-guarded session.
-        if (envelopes.Length == 1)
+        if (scripts.Length == 1)
+        {
+            desired.Graph.VerifyDependencies();
+            var envelope = scripts[0];
+            var state = desired.Script(envelope);
+            if (envelope.Source != state.Applied || envelope.ReleaseDuration != state.Release)
+                EnvelopeDocumentEditor.UpdateScriptEnvelope(_workspace, envelope, state.Applied, state.Release);
+        }
+        else if (envelopes.Length == 1)
         {
             desired.Graph.VerifyDependencies();
             var envelope = envelopes[0];
