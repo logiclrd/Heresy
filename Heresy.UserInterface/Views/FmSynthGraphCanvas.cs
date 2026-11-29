@@ -60,6 +60,19 @@ public sealed class FmSynthGraphCanvas : UserControl
 	private Point _dragPortPointer;
 	private bool _rootPortDrag;
 	private WaypointDrag? _waypointDrag;
+	private IPointer? _gesturePointer;
+	private IInputElement? _gestureCaptureOwner;
+
+	// The graph owns only an uncommitted preview until release. Panning
+	// is camera state, not an authored edit or a history cancellation step.
+	internal bool HasPendingAuthoredGesture => _dragNodeId.HasValue
+		|| _dragPort is not null || _waypointDrag is not null;
+	internal event EventHandler? PointerGestureStateChanged;
+	// A modal selection preflight can defer the requested selection.
+	// Do not start a drag or mutate a waypoint behind that dialog.
+	internal Func<bool>? SelectionDeferred { get; set; }
+
+	private void NotifyPointerGestureState() => PointerGestureStateChanged?.Invoke(this, EventArgs.Empty);
 
 	private sealed class WaypointDrag
 	{
@@ -129,11 +142,13 @@ public sealed class FmSynthGraphCanvas : UserControl
 		_graphRoot.PointerReleased += OnWirePointerReleased;
 		_graphRoot.PointerCaptureLost += OnWirePointerCaptureLost;
 		Content = _graphRoot;
+		DetachedFromVisualTree += (_, _) => CancelPointerGesture();
 		Refresh();
 	}
 
 	public void Refresh()
 	{
+		CancelPointerGesture();
 		_hoverNodeId = null;
 		_dragPort = null;
 		_rootPortDrag = false;
@@ -502,6 +517,62 @@ public sealed class FmSynthGraphCanvas : UserControl
 	private double RenderScaling
 		=> TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
 
+	// Authored pointer drags preview until release. Forget and release
+	// the preview before replay/reconstruction so late release is inert.
+	private void CaptureGesture(IPointer pointer, IInputElement owner)
+	{
+		_gesturePointer = pointer;
+		_gestureCaptureOwner = owner;
+		pointer.Capture(owner);
+		NotifyPointerGestureState();
+	}
+
+	private void ReleaseGesture(IPointer pointer)
+	{
+		if (ReferenceEquals(_gesturePointer, pointer))
+		{
+			_gesturePointer = null;
+			_gestureCaptureOwner = null;
+		}
+		pointer.Capture(null);
+		NotifyPointerGestureState();
+	}
+
+	private void ForgetLostGesture()
+	{
+		_gesturePointer = null;
+		_gestureCaptureOwner = null;
+	}
+
+	internal void CancelPointerGesture()
+	{
+		IPointer? pointer = _gesturePointer;
+		IInputElement? owner = _gestureCaptureOwner;
+		ForgetLostGesture();
+		bool changedExtent = HasPendingAuthoredGesture;
+		if (_dragNodeId is int nodeId
+			&& _nodeControls.TryGetValue(nodeId, out Border? border))
+		{
+			_positions[nodeId] = _dragOriginal;
+			Canvas.SetLeft(border, _dragOriginal.X);
+			Canvas.SetTop(border, _dragOriginal.Y);
+		}
+		_dragNodeId = null;
+		_dragPort = null;
+		_rootPortDrag = false;
+		_waypointDrag = null;
+		_isBackgroundPanning = false;
+		_hoverNodeId = null;
+		// Capture(null) can synchronously invoke PointerCaptureLost.
+		if (pointer is not null && ReferenceEquals(pointer.Captured, owner))
+			pointer.Capture(null);
+		if (changedExtent)
+			UpdateContentExtent();
+		_connectionLayer.InvalidateVisual();
+		_portLayer.InvalidateVisual();
+		if (changedExtent) NotifyPointerGestureState();
+	}
+
 	private void OnWirePointerPressed(
 		object? sender,
 		PointerPressedEventArgs e)
@@ -518,12 +589,17 @@ public sealed class FmSynthGraphCanvas : UserControl
 			Focus();
 			SetSelectedNode(borderPort.NodeId);
 			_selected(borderPort.NodeId);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			_dragPort = borderPort;
 			_dragPortPointer = pointer;
 			_hoverNodeId = borderPort.NodeId;
 			_rootPortDrag = true;
 			_portLayer.InvalidateVisual();
-			e.Pointer.Capture((IInputElement)sender!);
+			CaptureGesture(e.Pointer, (IInputElement)sender!);
 			e.Handled = true;
 			return;
 		}
@@ -543,6 +619,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (e.ClickCount == 2 && waypoint is FmSynthWaypointHit hit)
 		{
 			SelectConnection(hit.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection connection =
 				connections.First(item => item.Connection == hit.Connection);
 			FmSynthRoutePoint[] remaining = FmSynthWaypointGeometry.Remove(
@@ -560,6 +641,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (waypoint is FmSynthWaypointHit old)
 		{
 			SelectConnection(old.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection wire =
 				connections.First(item => item.Connection == old.Connection);
 			_waypointDrag = new WaypointDrag
@@ -577,6 +663,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 			is FmSynthConnectionLineHit line)
 		{
 			SelectConnection(line.Connection);
+			if (SelectionDeferred?.Invoke() == true)
+			{
+				e.Handled = true;
+				return;
+			}
 			FmSynthRenderedConnection wire =
 				connections.First(item => item.Connection == line.Connection);
 			FmSynthRoutePoint[] inserted = FmSynthWaypointGeometry.Insert(
@@ -598,12 +689,12 @@ public sealed class FmSynthGraphCanvas : UserControl
 			_isBackgroundPanning = true;
 			_panPointerStart = PointerInWindow(e);
 			_panCameraStart = _camera;
-			e.Pointer.Capture((IInputElement)sender!);
+			CaptureGesture(e.Pointer, (IInputElement)sender!);
 			e.Handled = true;
 			return;
 		}
 
-		e.Pointer.Capture((IInputElement)sender!);
+		CaptureGesture(e.Pointer, (IInputElement)sender!);
 		e.Handled = true;
 	}
 
@@ -665,7 +756,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (_isBackgroundPanning)
 		{
 			_isBackgroundPanning = false;
-			e.Pointer.Capture(null);
+			ReleaseGesture(e.Pointer);
 			e.Handled = true;
 			return;
 		}
@@ -675,13 +766,13 @@ public sealed class FmSynthGraphCanvas : UserControl
 			if (_dragPort is FmSynthConnectionPort start)
 				FinishPortDrag(start, e);
 			else
-				e.Pointer.Capture(null);
+				ReleaseGesture(e.Pointer);
 			return;
 		}
 		if (_waypointDrag is not WaypointDrag drag)
 			return;
 		_waypointDrag = null;
-		e.Pointer.Capture(null);
+		ReleaseGesture(e.Pointer);
 		if (drag.Moved && drag.CurrentPoint != drag.InitialPoint)
 		{
 			FmSynthRoutePoint[] points = FmSynthWaypointGeometry.Replace(
@@ -702,6 +793,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 	{
 		_ = sender;
 		_ = e;
+		ForgetLostGesture();
 		// Only wire/waypoint previews can have changed the extent. A plain
 		// background pan changed the camera alone: rebuilding its range here
 		// would leave a pending-layout guard that can swallow the user's next
@@ -719,6 +811,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		if (previewChangedExtent)
 			UpdateContentExtent();
 		_connectionLayer.InvalidateVisual();
+		NotifyPointerGestureState();
 	}
 
 	private void DrawConnectionPorts(
@@ -1093,6 +1186,11 @@ public sealed class FmSynthGraphCanvas : UserControl
 		Focus();
 		SetSelectedNode(nodeId);
 		_selected(nodeId);
+		if (SelectionDeferred?.Invoke() == true)
+		{
+			e.Handled = true;
+			return;
+		}
 
 		Point pointer = e.GetPosition(_canvas);
 		if (FindPortAt(pointer, nodeId)
@@ -1102,7 +1200,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			_dragPortPointer = pointer;
 			_hoverNodeId = nodeId;
 			_portLayer.InvalidateVisual();
-			e.Pointer.Capture(border);
+			CaptureGesture(e.Pointer, border);
 			e.Handled = true;
 			return;
 		}
@@ -1110,7 +1208,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		_dragNodeId = nodeId;
 		_dragPointerStart = PointerInWindow(e);
 		_dragOriginal = position;
-		e.Pointer.Capture(border);
+		CaptureGesture(e.Pointer, border);
 		e.Handled = true;
 	}
 
@@ -1172,7 +1270,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			return;
 
 		_dragNodeId = null;
-		e.Pointer.Capture(null);
+		ReleaseGesture(e.Pointer);
 		if (_positions.TryGetValue(
 			nodeId,
 			out FmSynthNodePosition position)
@@ -1193,7 +1291,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		_dragPort = null;
 		_hoverNodeId = null;
 		UpdateContentExtent();
-		e.Pointer.Capture(null);
+		ReleaseGesture(e.Pointer);
 		_portLayer.InvalidateVisual();
 		if (end is FmSynthConnectionPort target
 			&& FmSynthConnectionPorts.TryResolve(
@@ -1213,6 +1311,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		PointerCaptureLostEventArgs e)
 	{
 		_ = e;
+		ForgetLostGesture();
 		if (_dragPort is FmSynthConnectionPort start
 			&& start.NodeId == nodeId)
 		{
@@ -1220,6 +1319,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 			_hoverNodeId = null;
 			UpdateContentExtent();
 			_portLayer.InvalidateVisual();
+			NotifyPointerGestureState();
 			return;
 		}
 		if (_dragNodeId != nodeId)
@@ -1236,6 +1336,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 		UpdateContentExtent();
 		_connectionLayer.InvalidateVisual();
 		_portLayer.InvalidateVisual();
+		NotifyPointerGestureState();
 	}
 
 	private void ApplySelectionVisuals()

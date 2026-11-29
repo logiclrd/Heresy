@@ -7,6 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 
@@ -23,7 +25,7 @@ namespace Heresy.UserInterface.Views;
 /// Main-workspace editor for a data-driven sequence. Sequence entries remain
 /// stable ObjectId references; this view only projects names and editing controls.
 /// </summary>
-public sealed class SequenceEditorControl : UserControl
+public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly DataSequenceDefinition _sequence;
@@ -58,6 +60,20 @@ public sealed class SequenceEditorControl : UserControl
 		};
 
 	private SequencePatternOption[] _patterns;
+	private readonly SongDocument _sessionDocument;
+	private EditorHistorySession<SequenceHistoryState>? _history;
+	private bool _historyEnded;
+	private int _historyOrder = -1;
+	private readonly Button _setRoot = new() { Content = "Set as Song Root" };
+
+	private sealed record SequenceHistoryState(ObjectId Root, SequenceEntry[] Entries, int Order);
+	private sealed class SequenceHistoryComparer : IEqualityComparer<SequenceHistoryState>
+	{
+		public bool Equals(SequenceHistoryState? a, SequenceHistoryState? b)
+			=> ReferenceEquals(a, b) || (a is not null && b is not null
+				&& a.Root == b.Root && a.Entries.SequenceEqual(b.Entries));
+		public int GetHashCode(SequenceHistoryState state) => state.Root.GetHashCode();
+	}
 
 	public SequenceEditorControl(
 		DocumentWorkspace workspace,
@@ -69,6 +85,7 @@ public sealed class SequenceEditorControl : UserControl
 	{
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
+		_sessionDocument = _workspace.Document;
 		_sequence = sequence
 			?? throw new ArgumentNullException(nameof(sequence));
 		_close = close
@@ -93,6 +110,142 @@ public sealed class SequenceEditorControl : UserControl
 		_applyAll.Click += (_, _) => ApplyAll();
 		Content = BuildContent();
 		RefreshRows();
+		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
+	}
+
+	// Initialize when first used, after any preceding editor's leave/commit
+	// guard has run. A newly opened control always has an independent cursor.
+	private EditorHistorySession<SequenceHistoryState> History
+	{
+		get
+		{
+			if (_historyEnded) throw new InvalidOperationException("This Sequence editor session has ended.");
+			VerifyTarget();
+			return _history ??= new(CaptureHistory, RestoreHistory,
+				DispatcherEditorHistoryScheduler.Schedule, error => _message.Text = error.Message,
+				new SequenceHistoryComparer(),
+				new EditorHistoryRevisionGuard<(SongDocument Document, uint Revision)>(
+					() => (_workspace.Document, _workspace.Document.DocumentRevision)));
+		}
+	}
+
+	private void VerifyTarget()
+	{
+		if (!ReferenceEquals(_workspace.Document, _sessionDocument)
+			|| !_sessionDocument.TryGet(_sequence.Id, out SongObject? current)
+			|| !ReferenceEquals(current, _sequence))
+			throw new InvalidOperationException("The Sequence editor's target is no longer current.");
+	}
+
+	private SequenceHistoryState CaptureHistory()
+	{
+		VerifyTarget();
+		return new(_sessionDocument.RootSequenceId, _sequence.Entries.ToArray(), _historyOrder);
+	}
+
+	private void RestoreHistory(SequenceHistoryState state)
+	{
+		VerifyTarget();
+		// Historical entries may refer to missing Patterns: preserve them
+		// verbatim rather than re-running the insert/replace validator.
+		_sequence.Entries.EnsureCapacity(state.Entries.Length);
+		_sequence.Entries.Clear();
+		_sequence.Entries.AddRange(state.Entries);
+		_sessionDocument.RootSequenceId = state.Root;
+		_historyOrder = state.Order;
+		_sessionDocument.MarkChanged(affectsAudio: true);
+	}
+
+	private bool EditHistory(int beforeOrder, int afterOrder, Action edit)
+	{
+		try
+		{
+			_historyOrder = beforeOrder;
+			return History.Edit(EditorEditBoundary.Discrete, () =>
+			{
+				uint before = _sessionDocument.DocumentRevision;
+				edit();
+				_historyOrder = afterOrder;
+				return _sessionDocument.DocumentRevision != before;
+			});
+		}
+		catch (Exception error) { _message.Text = error.Message; return false; }
+	}
+
+	public event EventHandler? HistoryStateChanged;
+	public bool CanUndo => !_historyEnded && !_applyAll.IsEnabled && _history?.CanUndo == true;
+	public bool CanRedo => !_historyEnded && !_applyAll.IsEnabled && _history?.CanRedo == true;
+
+	private void NotifyHistoryStateChanged() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+
+	// Rebuilding a row removes the focused control. Give keyboard input a
+	// surviving target rather than leaving it on a detached row or menu.
+	internal void FocusHistoryTarget() => FocusHistoryTarget(null);
+
+	private void FocusHistoryTarget(IReadOnlyDictionary<int, string?>? previousText)
+	{
+		if (_historyOrder >= 0 && _entryFields.Count != 0)
+		{
+			int order = Math.Min(_historyOrder, _entryFields.Count - 1);
+			TextBox field = _entryFields[order].StartRow;
+			field.Focus();
+			_entryRows[order].BringIntoView();
+			if (previousText is not null)
+			{
+				previousText.TryGetValue(order, out string? oldText);
+				HistoryTextBoxCaret.MoveToEndIfChanged(field, oldText);
+			}
+		}
+		else if (_historyOrder == -1 && _setRoot.IsEnabled)
+			_setRoot.Focus();
+		else
+			_addPattern.Focus();
+	}
+
+	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Handled) return;
+		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
+		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
+			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		if (!undo && !redo) return;
+		// Consume even at the local history boundary: no TextBox or song-level fallback.
+		e.Handled = true;
+		ReplayHistory(redo);
+	}
+
+	public void ReplayHistory(bool redo)
+	{
+		try
+		{
+			if (_historyEnded || _history is null) return;
+			// Do not silently destroy staged row inputs when rebuilding the rows.
+			if (_entryFields.Any(pair => IsDirty(pair.Key, pair.Value)))
+			{
+				_message.Text = "Apply or revert pending row inputs before using Sequence Undo/Redo.";
+				return;
+			}
+			// Rows are rebuilt on replay; compare text by logical order,
+			// not by the identity of the discarded TextBox instances.
+			var previousText = _entryFields.ToDictionary(pair => pair.Key, pair => pair.Value.StartRow.Text);
+			if (!(redo ? History.TryRedo() : History.TryUndo())) return;
+			_playingOrder = null;
+			RefreshRows();
+			RefreshRootStatus(_setRoot);
+			FocusHistoryTarget(previousText);
+			string message = redo ? "Redid Sequence edit" : "Undid Sequence edit";
+			_message.Text = message;
+			_changed(message);
+		}
+		catch (Exception error) { _message.Text = error.Message; }
+		finally { NotifyHistoryStateChanged(); }
+	}
+
+	internal void EndHistorySession()
+	{
+		_historyEnded = true;
+		_history?.Dispose();
+		_history = null;
 	}
 
 	public ObjectId SequenceId => _sequence.Id;
@@ -178,17 +331,14 @@ public sealed class SequenceEditorControl : UserControl
 				VerticalAlignment = VerticalAlignment.Center,
 			};
 
-		Button setRoot =
-			new()
-			{
-				Content = "Set as Song Root",
-			};
+		Button setRoot = _setRoot;
 		setRoot.Click += (_, _) =>
 		{
-			SequenceDocumentEditor.SetRootSequence(
-				_workspace,
-				_sequence);
+			if (!EditHistory(-1, -1, () => SequenceDocumentEditor.SetRootSequence(_workspace, _sequence)))
+				return;
 			RefreshRootStatus(setRoot);
+			FocusHistoryTarget();
+			NotifyHistoryStateChanged();
 			_changed($"Set {_sequence.Name} as song root sequence");
 		};
 
@@ -402,11 +552,10 @@ public sealed class SequenceEditorControl : UserControl
 		Button remove = new() { Content = "Remove" };
 		remove.Click += (_, _) =>
 		{
-			SequenceDocumentEditor.RemoveEntry(
-				_workspace,
-				_sequence,
-				index);
+			if (!EditHistory(index, index, () => SequenceDocumentEditor.RemoveEntry(_workspace, _sequence, index)))
+				return;
 			RefreshRows();
+			FocusHistoryTarget();
 			_changed($"Removed sequence order {index}");
 		};
 
@@ -457,13 +606,11 @@ public sealed class SequenceEditorControl : UserControl
 		if (!TryParseStartRow(_addStartRow, out int startRow))
 			return;
 
-		SequenceDocumentEditor.InsertEntry(
-			_workspace,
-			_sequence,
-			_sequence.Entries.Count,
-			pattern.Id,
-			startRow);
+		int index = _sequence.Entries.Count;
+		if (!EditHistory(-2, index, () => SequenceDocumentEditor.InsertEntry(
+			_workspace, _sequence, index, pattern.Id, startRow))) return;
 		RefreshRows();
+		FocusHistoryTarget();
 		_changed($"Added {pattern.Name} to {_sequence.Name}");
 	}
 
@@ -487,7 +634,10 @@ public sealed class SequenceEditorControl : UserControl
 	}
 
 	private void RefreshApplyAll()
-		=> _applyAll.IsEnabled = _entryFields.Values.Any(row => row.Apply.IsEnabled);
+	{
+		_applyAll.IsEnabled = _entryFields.Values.Any(row => row.Apply.IsEnabled);
+		NotifyHistoryStateChanged();
+	}
 
 	private void ApplyAll()
 		=> ApplyEntries(_entryFields.Where(pair => pair.Value.Apply.IsEnabled)
@@ -512,7 +662,11 @@ public sealed class SequenceEditorControl : UserControl
 
 		try
 		{
-			SequenceDocumentEditor.UpdateEntries(_workspace, _sequence, requested);
+			// Apply All is one atomic local step. A formatting-only normalization
+			// is allowed to refresh inputs but creates no history entry.
+			if (!EditHistory(requested[0].Index, requested[0].Index,
+				() => SequenceDocumentEditor.UpdateEntries(_workspace, _sequence, requested))
+				&& requested.Any(item => _sequence.Entries[item.Index] != item.Entry)) return;
 			foreach (var (index, _) in requested)
 			{
 				EntryFields fields = _entryFields[index];
@@ -542,12 +696,10 @@ public sealed class SequenceEditorControl : UserControl
 
 	private void MoveEntry(int fromIndex, int toIndex)
 	{
-		SequenceDocumentEditor.MoveEntry(
-			_workspace,
-			_sequence,
-			fromIndex,
-			toIndex);
+		if (!EditHistory(fromIndex, toIndex, () => SequenceDocumentEditor.MoveEntry(
+			_workspace, _sequence, fromIndex, toIndex))) return;
 		RefreshRows();
+		FocusHistoryTarget();
 		_changed($"Moved sequence order {fromIndex} to {toIndex}");
 	}
 

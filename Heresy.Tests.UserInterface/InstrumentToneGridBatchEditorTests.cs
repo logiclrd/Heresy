@@ -12,10 +12,14 @@ using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Heresy.UserInterface;
 
 using AwesomeAssertions;
 
 using Heresy.Core.Envelopes;
+using Heresy.Core.Filters;
+using Heresy.UserInterface.Dialogs;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -355,6 +359,478 @@ public sealed class InstrumentToneGridBatchEditorTests
 			instrument.ToneSpecifications[instrument.ToneTable[1]].FilterConfiguration);
 	}
  
+	[AvaloniaTest]
+	public void LocalHistoryRestoresMultiRowBatchIncludingSourceLessDrafts()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "History");
+		ObjectId sourceId = AddSource(workspace);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		model.SetRow(1, new(PitchMultiplier: 1.25));
+		model.SetRow(2, new(PitchMultiplier: 1.5));
+		Refresh(editor);
+		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+		selection.BeginAt(new(2, 2), rows);
+		selection.Extend(new(1, 2), rows);
+		var box = RowCell<ComboBox>(editor, 2, 2);
+		uint revision = workspace.Document.AudioRevision;
+		box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+			(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == sourceId);
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+		Assert.That(editor.CanUndo, Is.True);
+		editor.ReplayHistory(false);
+		Assert.That(instrument.ToneSpecifications, Is.Empty);
+		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.PitchMultiplier, Is.EqualTo(1.25));
+		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.SourceId, Is.Null);
+		Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(2)));
+		Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(1)));
+		Assert.That(editor.CanUndo, Is.False);
+		Assert.That(editor.CanRedo, Is.True);
+		editor.ReplayHistory(true);
+		Assert.That(instrument.ToneSpecifications, Has.Count.EqualTo(2));
+		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.SourceId, Is.EqualTo(sourceId));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+
+		// A source-less field edit is locally undoable without publishing
+		// a saved Instrument or advancing the audio revision.
+		rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+		selection.BeginAt(new(3, 3), rows);
+		var pitch = RowCell<TextBox>(editor, 3, 3);
+		pitch.Text = "12";
+		pitch.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+		editor.ReplayHistory(false);
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(1));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+		editor.ReplayHistory(true);
+		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+	}
+
+	[AvaloniaTest]
+	public void LookupAndBlanketNnaReplayPreserveExactToneMappingButClearEntryTemplate()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Lookup");
+		ObjectId sourceId = AddSource(workspace);
+		var filter = FilterDocumentEditor.CreateFilter(workspace, "Shared");
+		var use = new Heresy.Core.Filters.FilterInstance(filter);
+		use.SetStageParameter(1, "CutoffHz", Heresy.Core.Filters.FilterParameterValue.FromNumber(1234));
+		filter.ChangeStageKind(1, Heresy.Core.Filters.FilterKind.BiquadHighShelf);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		model.SetRow(5, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		model.SetRow(6, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		model.SetRow(90, new(PitchMultiplier: 1.75));
+		model.SetEntryDraft(120, new(PitchMultiplier: 1.5));
+		Refresh(editor);
+		var table = instrument.ToneTable.ToArray();
+		uint audio = workspace.Document.AudioRevision;
+		Field<TextBox>(editor, "_divisions").Text = "48";
+		Field<TextBox>(editor, "_offset").Text = "2";
+		typeof(InstrumentEditorControl).GetMethod("ApplyLookup", BindingFlags.Instance | BindingFlags.NonPublic)!
+			.Invoke(editor, []);
+		Assert.That(instrument.Divisions, Is.EqualTo(48));
+		Assert.That(instrument.Offset, Is.EqualTo(2));
+		Assert.That(model.EntryIndex, Is.Null);
+		Field<ComboBox>(editor, "_nnaOverride").SelectedItem = InstrumentNnaOverride.Continue;
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
+		editor.ReplayHistory(false);
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
+		editor.ReplayHistory(false);
+		Assert.That(instrument.Divisions, Is.EqualTo(12));
+		Assert.That(instrument.Offset, Is.Zero);
+		Assert.That(instrument.ToneTable, Is.EqualTo(table));
+		Assert.That(model.EntryIndex, Is.Null);
+		Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
+		Assert.That(model.Rows.Single(r => r.Index == 90).Cells.PitchMultiplier, Is.EqualTo(1.75));
+		var restored = instrument.ToneSpecifications[instrument.ToneTable[5]].FilterConfiguration!;
+		Assert.That(restored.Definition, Is.SameAs(filter));
+		Assert.That(restored.HasSameHistoryOverrides(use), Is.True);
+		Assert.That(editor.CanUndo, Is.False);
+		editor.ReplayHistory(true);
+		editor.ReplayHistory(true);
+		Assert.That(instrument.Divisions, Is.EqualTo(48));
+		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
+		Assert.That(instrument.ToneTable, Is.EqualTo(table));
+		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 6));
+	}
+
+	[AvaloniaTest]
+	public void MainWindowLookupHistoryAndFocusedDraftUseActiveLocalCommands()
+	{
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		MainWindow window = new();
+		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		window.Show();
+		try
+		{
+			var instrument = InstrumentDocumentEditor.CreateInstrument(work, "History");
+			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
+			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowInstrumentEditor"
+				&& method.GetParameters().Length == 2
+				&& method.GetParameters()[0].ParameterType == typeof(InstrumentDefinition))
+				.Invoke(window, [instrument, null]);
+			window.UpdateLayout();
+			var editor = (InstrumentEditorControl)((ContentControl)typeof(MainWindow)
+				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
+			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
+			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var divisions = Field<TextBox>(editor, "_divisions");
+			Assert.That(undo.IsEnabled, Is.False);
+			Assert.That(divisions.Focus(), Is.True);
+			divisions.Text = "48";
+			typeof(InstrumentEditorControl).GetMethod("ApplyLookup", flags)!.Invoke(editor, []);
+			Assert.That(instrument.Divisions, Is.EqualTo(48));
+			Assert.That(undo.IsEnabled, Is.True);
+			divisions.Text = "12345";
+			divisions.CaretIndex = 2;
+			uint audio = work.Document.AudioRevision;
+			window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			Assert.That(divisions.Text, Is.EqualTo("48"));
+			Assert.That(divisions.IsFocused, Is.True);
+			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(instrument.Divisions, Is.EqualTo(12));
+			Assert.That(divisions.Text, Is.EqualTo("12"));
+			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
+			Assert.That(undo.IsEnabled, Is.False);
+			Assert.That(redo.IsEnabled, Is.True);
+			window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			Assert.That(instrument.Divisions, Is.EqualTo(48));
+			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			Assert.That(editor.CanUndo, Is.False);
+			Assert.That(undo.IsEnabled, Is.True);
+			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(((InstrumentDefinition)work.Document.Objects[instrument.Id]).Divisions, Is.EqualTo(12));
+		}
+		finally { work.New(); window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task UndoInsertionClearsTemplateAndFocusLossDoesNotReinsert()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion");
+		ObjectId source = AddSource(workspace);
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		Window window = new() { Width = 1700, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			T Entry<T>(int column) where T : Control
+				=> (T)(visible[new(null, column)].TryGetTarget(out Border? cell)
+					? cell!.Child! : throw new InvalidOperationException("Entry row not realized."));
+			await Drain();
+			var index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			index.Text = "5";
+			var box = Entry<ComboBox>(2);
+			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+			var header = Field<TextBox>(editor, "_divisions");
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.EntryIndex, Is.Null);
+			editor.ReplayHistory(false);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
+			Assert.That(Entry<TextBox>(0).Text, Is.Null.Or.Empty);
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			uint revision = workspace.Document.AudioRevision;
+			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.EntryIndex, Is.Null);
+			editor.ReplayHistory(false);
+			await Drain();
+			index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			Assert.That(index.Text, Is.Null.Or.Empty);
+			index.Text = "6";
+			box = Entry<ComboBox>(2);
+			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+			Assert.That(header.Focus(), Is.True);
+			await Drain();
+			Assert.That(model.Rows.Single(r => r.Index == 6).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(editor.CanRedo, Is.False);
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task NestedFilterDialogOwnsHistoryAndAcceptsOneParentBatch()
+	{
+		DocumentWorkspace work = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Nested");
+		ObjectId source = AddSource(work);
+		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
+		FilterDocumentEditor.AddStage(work, filter);
+		var useA = new FilterInstance(filter);
+		useA.SetStageParameter(1, "CutoffHz", FilterParameterValue.FromNumber(1200));
+		var useB = new FilterInstance(filter);
+		useB.SetStageParameter(1, "CutoffHz", FilterParameterValue.FromNumber(1500));
+		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		model.SetRow(84, new(SourceId: source, FilterConfiguration: useA));
+		model.SetRow(83, new(SourceId: source, FilterConfiguration: useB));
+		Refresh(editor);
+		Window owner = new() { Width = 1800, Height = 850, Content = editor };
+		owner.Show();
+		const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+		InstrumentFilterDialog? dialog = null;
+		try
+		{
+			async Task Drain()
+			{
+				owner.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				owner.UpdateLayout();
+				dialog?.UpdateLayout();
+			}
+			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			var list = Field<ListBox>(editor, "_rows");
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			T DialogField<T>(string name) => (T)typeof(InstrumentFilterDialog).GetField(name, flags)!.GetValue(dialog)!;
+			T ControlField<T>(FilterInstanceEditorControl child, string name)
+				=> (T)typeof(FilterInstanceEditorControl).GetField(name, flags)!.GetValue(child)!;
+			FilterInstance Use(int tone) => model.Rows.Single(r => r.Index == tone).Cells.FilterConfiguration!;
+			double Cutoff(int tone) => Use(tone).GetStageParameters(1).GetParameter("CutoffHz").NumericValue;
+			async Task<FilterInstanceEditorControl> Open()
+			{
+				list.ScrollIntoView(1);
+				await Drain();
+				var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
+				selection.BeginAt(new(84, 10), rows);
+				selection.Extend(new(83, 10), rows);
+				Assert.That(visible[new(84, 10)].TryGetTarget(out Border? cell), Is.True);
+				var button = ((StackPanel)cell!.Child!).Children.OfType<Button>().Single();
+				button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
+				Assert.That(dialog, Is.Not.Null);
+				await Drain();
+				return DialogField<FilterInstanceEditorControl>("_editor");
+			}
+			TextBox Value(FilterInstanceEditorControl child)
+				=> (TextBox)ControlField<Dictionary<string, Control>>(child, "_editors")["CutoffHz"];
+			void Set(FilterInstanceEditorControl child, string value)
+			{
+				ControlField<Dictionary<string, CheckBox>>(child, "_overrideToggles")["CutoffHz"].IsChecked = true;
+				Value(child).Text = value;
+				ControlField<Button>(child, "_apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			}
+			void Undo()
+			{
+				InstrumentFilterDialog active = dialog
+					?? throw new InvalidOperationException("Expected an open nested Filter dialog.");
+				active.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				active.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			}
+			void ParentUnchanged(uint revision)
+			{
+				Assert.That(Cutoff(84), Is.EqualTo(1200));
+				Assert.That(Cutoff(83), Is.EqualTo(1500));
+				Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+				Assert.That(editor.CanUndo, Is.False);
+			}
+			uint revision = work.Document.AudioRevision;
+			var child = await Open();
+			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.False);
+			Set(child, "2400");
+			Set(child, "3600");
+			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.True);
+			ParentUnchanged(revision);
+			Assert.That(Value(child).Focus(), Is.True);
+			Value(child).Text = "bad";
+			Value(child).CaretIndex = 1;
+			Undo();
+			Assert.That(Value(child).Text, Is.EqualTo("3600"));
+			Assert.That(Value(child).CaretIndex, Is.EqualTo(4));
+			Undo();
+			Assert.That(Value(child).Text, Is.EqualTo("2400"));
+			DialogField<MenuItem>("_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(Value(child).Text, Is.EqualTo("3600"));
+			Undo();
+			Undo();
+			Assert.That(Value(child).Text, Is.EqualTo("1200"));
+			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.False);
+			Undo(); // no fallthrough to the parent
+			ParentUnchanged(revision);
+			dialog!.Close(); // net no-op: don't homogenize the other selected row
+			await Drain();
+			ParentUnchanged(revision);
+
+			child = await Open();
+			Set(child, "2200");
+			InstrumentFilterDialog cancelled = dialog
+				?? throw new InvalidOperationException("Expected an open nested Filter dialog.");
+			bool closed = false;
+			cancelled.Closed += (_, _) => closed = true;
+			cancelled.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			Assert.That(closed, Is.True, "Escape closes the nested dialog");
+			// Escape closes the native TopLevel during KeyPress. Do not send input
+			// or run layout on that disposed window; release on the surviving owner.
+			dialog = null;
+			await Drain();
+			owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+			Assert.That(Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog"), Is.Null);
+			ParentUnchanged(revision);
+
+			child = await Open();
+			Set(child, "2500");
+			var stages = ControlField<ListBox>(child, "_stages");
+			stages.SelectedIndex = 1;
+			Set(child, "3200");
+			Assert.That(Value(child).Focus(), Is.True);
+			Undo();
+			Assert.That(ControlField<ListBox>(child, "_stages").SelectedIndex, Is.EqualTo(1));
+			Assert.That(Value(child).Text, Is.EqualTo("1000"));
+			DialogField<MenuItem>("_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(Value(child).Text, Is.EqualTo("3200"));
+			Value(child).Text = "bad";
+			dialog!.Close();
+			Assert.That(dialog.IsVisible, Is.True, "invalid acceptance stays open");
+			ParentUnchanged(revision);
+			Value(child).Text = "3500"; // OK also commits this pending draft
+			dialog.Close();
+			await Drain();
+			Assert.That(Cutoff(84), Is.EqualTo(2500));
+			Assert.That(Cutoff(83), Is.EqualTo(2500));
+			Assert.That(Use(83).GetStageParameters(2).GetParameter("CutoffHz").NumericValue, Is.EqualTo(3500));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+			Assert.That(editor.CanUndo, Is.True);
+			editor.ReplayHistory(false);
+			await Drain();
+			ParentUnchanged(revision + 2);
+			Assert.That(editor.CanRedo, Is.True);
+			// An unchanged dialog must not cut the parent's redo branch.
+			child = await Open();
+			dialog!.Close();
+			await Drain();
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			await Drain();
+			Assert.That(Cutoff(84), Is.EqualTo(2500));
+			Assert.That(Cutoff(83), Is.EqualTo(2500));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 3));
+		}
+		finally
+		{
+			if (dialog?.IsVisible == true)
+				typeof(InstrumentFilterDialog).GetMethod("Cancel", flags)!.Invoke(dialog, []);
+			owner.Close();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task NestedFilterOnEntryTemplateDoesNotCommitUntilLeavingEntryRow()
+	{
+		DocumentWorkspace work = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Entry Filter");
+		ObjectId source = AddSource(work);
+		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
+		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });
+		var model = Field<InstrumentToneGridModel>(editor, "_model");
+		Window owner = new() { Width = 1800, Height = 850, Content = editor };
+		owner.Show();
+		const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+		InstrumentFilterDialog? dialog = null;
+		try
+		{
+			async Task Drain()
+			{
+				owner.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				owner.UpdateLayout();
+			}
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			T Entry<T>(int column) where T : Control
+				=> (T)(visible[new(null, column)].TryGetTarget(out Border? cell)
+					? cell!.Child! : throw new InvalidOperationException("Entry row not realized."));
+			await Drain();
+			var index = Entry<TextBox>(0);
+			Assert.That(index.Focus(), Is.True);
+			index.Text = "7";
+			var sourceBox = Entry<ComboBox>(2);
+			sourceBox.SelectedItem = sourceBox.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+			var filterCell = Entry<StackPanel>(10);
+			var choice = filterCell.Children.OfType<ComboBox>().Single();
+			choice.SelectedItem = choice.ItemsSource!.Cast<object>().Single(x =>
+				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == filter.Id);
+			var button = filterCell.Children.OfType<Button>().Single();
+			Assert.That(button.Focus(), Is.True);
+			uint revision = work.Document.AudioRevision;
+			button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
+			Assert.That(dialog, Is.Not.Null);
+			await Drain();
+			var child = (FilterInstanceEditorControl)typeof(InstrumentFilterDialog).GetField("_editor", flags)!.GetValue(dialog)!;
+			var toggles = (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl).GetField("_overrideToggles", flags)!.GetValue(child)!;
+			var fields = (Dictionary<string, Control>)typeof(FilterInstanceEditorControl).GetField("_editors", flags)!.GetValue(child)!;
+			toggles["CutoffHz"].IsChecked = true;
+			((TextBox)fields["CutoffHz"]).Text = "4567";
+			Assert.That(model.EntryIndex, Is.EqualTo(7));
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			dialog!.Close();
+			await Drain();
+			Assert.That(model.EntryIndex, Is.EqualTo(7));
+			Assert.That(model.EntryCells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(4567));
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(editor.CanUndo, Is.False);
+			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
+			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+				Is.EqualTo(4567));
+			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+			editor.ReplayHistory(false);
+			await Drain();
+			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(instrument.ToneSpecifications, Is.Empty);
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			await Drain();
+			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+				Is.EqualTo(4567));
+		}
+		finally
+		{
+			if (dialog?.IsVisible == true)
+				typeof(InstrumentFilterDialog).GetMethod("Cancel", flags)!.Invoke(dialog, []);
+			owner.Close();
+		}
+	}
+
 	private static T RowCell<T>(InstrumentEditorControl editor,
 		int toneIndex, int column) where T : Control
 	{

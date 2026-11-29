@@ -84,21 +84,6 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
-## Undo/Redo — tiered redesign
-
-- [ ] **Implement two-tier Undo/Redo** as specified in
-  [tiered Undo/Redo design](tiered-undo-redo-design.md): song-level view
-  boundary checkpoints plus editor-session-local domain snapshots with
-  five-second idle batching, forced grid/source flush boundaries,
-  complete state restoration, focus metadata and dirty-state
-  saved-content identity. A Pattern-grid interaction outside the grid
-  closes the note batch even if it changes only Octave/Skip; those settings
-  themselves remain outside Pattern Undo state. A script text timer
-  checkpoints its *buffer* only and never auto-applies to the song.
-  Replace the old one-level Synth import history rather than extending it,
-  and integrate tree-level Duplicate/import as ordinary song checkpoints.
-  **Separate future project, not part of PR #38.**
-
 ## Sample storage and song tree UX
 
 - [ ] **Move Sample Relink and file acceptance into the storage section.**

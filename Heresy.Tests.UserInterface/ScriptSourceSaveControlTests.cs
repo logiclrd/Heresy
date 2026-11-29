@@ -109,7 +109,7 @@ public sealed class ScriptSourceSaveControlTests
     }
 
     [AvaloniaTest]
-    public void EnvelopeSourceSaveDoesNotImplicitlyApplyReleaseLimit()
+    public void EnvelopeHasOneSaveAndAppliesExpressionAndReleaseTogether()
     {
         DocumentWorkspace workspace = new();
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(workspace, "Test");
@@ -117,28 +117,44 @@ public sealed class ScriptSourceSaveControlTests
             new(workspace, envelope, () => { }, _ => { });
         TextBox source = Field<TextBox>(editor, "_source");
         TextBox release = Field<TextBox>(editor, "_release");
-        Button save = Field<Button>(editor, "_saveSource");
-        release.Text = "8.5";
+        Button save = Field<Button>(editor, "_save");
+        TextBlock message = Field<TextBlock>(editor, "_message");
+        var fields = (StackPanel)((ScrollViewer)editor.Content!).Content!;
+        Assert.That(fields.Children.OfType<Button>().Count(), Is.EqualTo(2), "Back and one Save");
+        Assert.That(fields.Children[3], Is.TypeOf<TextBlock>());
+        Assert.That(fields.Children[4], Is.SameAs(release));
+        TextBlock expressionLabel = Field<TextBlock>(editor, "_expressionLabel");
+        Assert.That(fields.Children[5], Is.SameAs(expressionLabel));
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression"));
+        Assert.That(fields.Children[6], Is.SameAs(source));
+        Assert.That(fields.Children[7], Is.SameAs(message));
+        Assert.That(fields.Children[8], Is.SameAs(save));
+        Assert.That(((TextBlock)fields.Children[9]).Text, Is.EqualTo("Script Envelope reference"));
+        Assert.That(save.Content, Is.EqualTo("Save"));
         Assert.That(save.IsEnabled, Is.False);
-        source.Text = "0.25";
-        Assert.That(save.IsEnabled, Is.True);
-        Assert.That(editor.TrySaveScriptSource(), Is.True);
-        Assert.That(envelope.Source, Is.EqualTo("0.25"));
-        Assert.That(envelope.ReleaseDuration, Is.Null);
-        Assert.That(save.IsEnabled, Is.False);
-        typeof(ScriptEnvelopeEditorControl)
-            .GetMethod("Apply",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, null);
-        Assert.That(envelope.ReleaseDuration,
-            Is.EqualTo(TimeSpan.FromSeconds(8.5)));
 
+        release.Text = "8.5";
+        Assert.That(save.IsEnabled, Is.True);
+        Assert.That(editor.HasUnsavedScriptSource, Is.True);
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression"), "Release-only changes are not expression edits");
+        source.Text = "0.25";
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression*"));
+        Assert.That(editor.TrySaveScriptSource(), Is.True);
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression"));
+        Assert.That(envelope.Source, Is.EqualTo("0.25"));
+        Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(8.5)));
+        Assert.That(save.IsEnabled, Is.False);
         source.Text = "System.Environment.TickCount";
+        release.Text = "2";
         Assert.That(editor.TrySaveScriptSource(), Is.False);
         Assert.That(envelope.Source, Is.EqualTo("0.25"));
+        Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(8.5)));
         Assert.That(editor.HasUnsavedScriptSource, Is.True);
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression*"));
         editor.DiscardUnsavedScriptSource();
+        Assert.That(expressionLabel.Text, Is.EqualTo("Expression"));
         Assert.That(source.Text, Is.EqualTo("0.25"));
+        Assert.That(release.Text, Is.EqualTo("8.5"));
         Assert.That(save.IsEnabled, Is.False);
     }
 

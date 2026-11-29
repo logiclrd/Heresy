@@ -31,10 +31,13 @@ public sealed class DocumentWorkspaceTests
 	}
 
 	[Test]
-	public void DocumentRevisionMakesWorkspaceModifiedUntilSave()
+	public void AuthoredContentRatherThanRevisionMakesWorkspaceModifiedUntilSave()
 	{
 		DocumentWorkspace workspace = new();
 		workspace.Document.MarkChanged(affectsAudio: false);
+		workspace.IsModified.Should().BeFalse();
+		workspace.Document.Add(new DataPatternDefinition(
+			workspace.Document.AllocateObjectId(), "Changed"));
 
 		workspace.IsModified.Should().BeTrue();
 
@@ -273,7 +276,8 @@ public sealed class DocumentWorkspaceTests
 			File.Move(original, replacement);
 
 			DocumentWorkspace workspace = new();
-			workspace.Document.MarkChanged(affectsAudio: false);
+			workspace.Document.Add(new DataPatternDefinition(
+				workspace.Document.AllocateObjectId(), "Unsaved"));
 			SongDocument before = workspace.Document;
 			Assert.ThrowsAsync<OperationCanceledException>(async () =>
 				await workspace.OpenWithRecoveryAsync(song,

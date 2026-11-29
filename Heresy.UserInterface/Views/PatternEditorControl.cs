@@ -15,6 +15,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -29,7 +30,7 @@ using Heresy.UserInterface.ViewModels;
 
 namespace Heresy.UserInterface.Views;
 
-public sealed class PatternEditorControl : UserControl
+public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands
 {
 	// 10% wider than the original 280-DIP cell. All 28 extra DIPs are
 	// allocated to Source, not the Note/Octave or Volume/Effect stops.
@@ -371,6 +372,7 @@ public sealed class PatternEditorControl : UserControl
 				&& value >= 0 && value <= int.MaxValue
 				&& value == decimal.Truncate(value))
 			{
+				if (_noteInputState.SkipRows != (int)value) InterruptPatternHistory();
 				_noteInputState.SkipRows = (int)value;
 			}
 			else if (candidate.HasValue)
@@ -395,6 +397,7 @@ public sealed class PatternEditorControl : UserControl
 			};
 		_noteSource.SelectionChanged += (_, _) =>
 		{
+			InterruptPatternHistory();
 			_noteInputState.SourceId =
 				_noteSource.SelectedItem is PatternSourceOption option
 					? option.Id
@@ -412,7 +415,10 @@ public sealed class PatternEditorControl : UserControl
 		_noteOctave.SelectionChanged += (_, _) =>
 		{
 			if (_noteOctave.SelectedItem is int octave)
+			{
+				InterruptPatternHistory();
 				_noteInputState.BaseOctave = octave;
+			}
 			FocusCursorCell();
 		};
 
@@ -477,6 +483,9 @@ public sealed class PatternEditorControl : UserControl
 		};
 		UpdateChordStatus();
 		_owner.Deactivated += OnOwnerDeactivated;
+		_historyDocument = workspace.Document;
+		_cursor.ChannelChanging += OnHistoryChannelChanging;
+		AddHandler(InputElement.KeyDownEvent, OnPatternHistoryKeyDown, RoutingStrategies.Tunnel);
 		RefreshGrid();
 	}
 
@@ -495,6 +504,7 @@ public sealed class PatternEditorControl : UserControl
 
 	private void SetFollowPlayback(bool enabled)
 	{
+		if (_followPlayback != enabled) InterruptPatternHistory();
 		_followPlayback = enabled;
 		if (_followCheckbox.IsChecked != enabled)
 			_followCheckbox.IsChecked = enabled;
@@ -905,6 +915,7 @@ public sealed class PatternEditorControl : UserControl
 	{
 		if (_editingTitlePattern is not null)
 			return;
+		InterruptPatternHistory();
 		_editingTitlePattern = GetCurrentPattern();
 		_titleEditor.Text = _editingTitlePattern.Name;
 		_titleEditor.Width = Math.Max(160, _title.Bounds.Width + 24);
@@ -954,7 +965,7 @@ public sealed class PatternEditorControl : UserControl
 				try
 				{
 					// Rename every tree placement without changing audio state.
-					SongTreeEditor.RenameObject(_workspace.Document, pattern.Id, proposed);
+					EditPatternAction(() => SongTreeEditor.RenameObject(_workspace.Document, pattern.Id, proposed), EditorEditBoundary.Discrete);
 					renamed = true;
 				}
 				catch (Exception ex)
@@ -973,6 +984,8 @@ public sealed class PatternEditorControl : UserControl
 	{
 		try
 		{
+			CommitPendingVolumeOnFocusLoss();
+			FlushPatternHistory();
 			DataPatternDefinition pattern = GetCurrentPattern();
 			PatternEditorRow? preferred =
 				_context.Rows.Count == 0
@@ -1000,13 +1013,18 @@ public sealed class PatternEditorControl : UserControl
 					return;
 			}
 
-			PatternDocumentEditor.UpdateLayout(
+			LayoutHistoryField? changedField = rows != pattern.RowCount ? LayoutHistoryField.Rows
+				: channels != pattern.ChannelCount ? LayoutHistoryField.Channels
+				: minor != pattern.MinorHighlightRows ? LayoutHistoryField.Minor
+				: major != pattern.MajorHighlightRows ? LayoutHistoryField.Major : null;
+			EditPatternAction(() => PatternDocumentEditor.UpdateLayout(
 				_workspace,
 				pattern,
 				rows,
 				channels,
 				minor,
-				major);
+				major), EditorEditBoundary.Discrete,
+				CurrentHistoryLocation() with { Layout = changedField });
 
 			int displayRow = _context.Refresh(preferred);
 			if (_context.Rows.Count != 0)
@@ -1070,7 +1088,10 @@ public sealed class PatternEditorControl : UserControl
 		{
 			if (e.Property == InputElement.IsKeyboardFocusWithinProperty
 				&& ReferenceEquals(_patternGrid, grid))
+			{
+				if (!grid.IsKeyboardFocusWithin) InterruptPatternHistory();
 				RefreshCursorVisuals();
+			}
 		};
 		int channelCount = _context.MaxChannelCount;
 		grid.ColumnDefinitions.Add(
@@ -1145,7 +1166,7 @@ public sealed class PatternEditorControl : UserControl
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();
 		FocusCursorCell();
-		RequestPlaybackFollow();
+		if (!_historyReplaying) RequestPlaybackFollow();
 	}
 
 	/// <summary>
@@ -1159,8 +1180,8 @@ public sealed class PatternEditorControl : UserControl
 		long started = Stopwatch.GetTimestamp();
 		PatternEditorRow current = _context.GetRow(_cursor.Row);
 		int? affectedChannel = allChannels ? null : _cursor.Channel;
-		bool changed = PatternEditorRowMutation.Apply(
-			_workspace, _context, _cursor, kind, allChannels);
+		bool changed = EditPattern(() => PatternEditorRowMutation.Apply(
+			_workspace, _context, _cursor, kind, allChannels));
 		long mutated = Stopwatch.GetTimestamp();
 		_volumeInput.Reset();
 		_volumePreviewAddress = null;
@@ -1638,6 +1659,7 @@ public sealed class PatternEditorControl : UserControl
 		{
 			_volumeInput.Reset();
 			RefreshVolumePreview();
+			NotifyPatternHistory();
 			e.Handled = true;
 			return;
 		}
@@ -1647,6 +1669,7 @@ public sealed class PatternEditorControl : UserControl
 		if (PatternSkipKeyboard.TryGetValue(
 			e.PhysicalKey, e.KeyModifiers, out int skipRows))
 		{
+			InterruptPatternHistory();
 			_noteInputState.SkipRows = skipRows;
 			UpdateSkipValueDisplay();
 			_message.Text = $"Tracker note skip set to {skipRows}.";
@@ -1671,7 +1694,7 @@ public sealed class PatternEditorControl : UserControl
 				int editedRow = _cursor.Row;
 				int editedChannel = _cursor.Channel;
 				PatternEditorRow edited = _context.GetRow(editedRow);
-				bool changed = PatternEditorContextCursor.EditCurrent(
+				bool changed = EditCurrentPattern(
 					_context, _cursor, mapped =>
 						PatternOctaveKeyboardEditor.Type(
 							_workspace, mapped.Pattern, _cursor,
@@ -1739,6 +1762,7 @@ public sealed class PatternEditorControl : UserControl
 			switch (punctuation)
 			{
 				case PatternPunctuationCommand.ToggleEditMask:
+					InterruptPatternHistory();
 					_noteInputState.EditMask =
 						PatternEditMaskEditor.Toggle(
 							_noteInputState.EditMask, _cursor.Field);
@@ -1754,9 +1778,9 @@ public sealed class PatternEditorControl : UserControl
 						// and Volume clear only when their edit-mask bits are
 						// enabled. Unlike clipboard-region Clear, disabled
 						// columns retain their exact existing values.
-						bool changed = PatternDocumentEditor.ClearNoteSubfield(
+						bool changed = EditPattern(() => PatternDocumentEditor.ClearNoteSubfield(
 							_workspace, editorRow.Pattern, editorRow.PatternRow,
-							channel, _noteInputState.EditMask);
+							channel, _noteInputState.EditMask));
 						if (changed)
 						{
 							RefreshUnderlyingCell(
@@ -1780,7 +1804,7 @@ public sealed class PatternEditorControl : UserControl
 						// Retain the Volume keyboard's established clear/advance
 						// semantics and only reset this field, not the Note/FX.
 						PatternVolumeInputResult result =
-							PatternEditorContextCursor.EditCurrent(
+							EditCurrentPattern(
 								_context, _cursor,
 								mapped => PatternVolumeKeyboardEditor.Type(
 									_workspace, mapped.Pattern, _cursor,
@@ -1821,6 +1845,7 @@ public sealed class PatternEditorControl : UserControl
 			e.KeyModifiers,
 			out PatternChordCommand chordCommand))
 		{
+			InterruptPatternHistory();
 			HandleChordCommand(chordCommand);
 			UpdateChordStatus();
 			e.Handled = true;
@@ -1834,6 +1859,7 @@ public sealed class PatternEditorControl : UserControl
 			_noteInputState.BaseOctave,
 			out int octave))
 		{
+			InterruptPatternHistory();
 			_noteInputState.BaseOctave = octave;
 			_noteOctave.SelectedItem = octave;
 			_message.Text = $"Tracker octave set to {octave}.";
@@ -2120,7 +2146,7 @@ public sealed class PatternEditorControl : UserControl
 			if (_chordInputState.IsActive)
 			{
 				PatternChordInputResult chordResult =
-					PatternEditorContextCursor.EditCurrent(
+					EditCurrentPattern(
 						_context,
 						_cursor,
 						mapped =>
@@ -2173,7 +2199,7 @@ public sealed class PatternEditorControl : UserControl
 			}
 
 			PatternNoteInputResult noteResult =
-				PatternEditorContextCursor.EditCurrent(
+				EditCurrentPattern(
 					_context,
 					_cursor,
 					mapped =>
@@ -2528,9 +2554,10 @@ public sealed class PatternEditorControl : UserControl
 	protected override void OnDetachedFromVisualTree(
 		Avalonia.VisualTreeAttachmentEventArgs e)
 	{
-		if (_volumePreviewAddress is (int row, int channel))
-			CommitPendingVolumeOnFocusLoss(row, channel);
+		CommitPendingVolumeOnLeavingEditor();
+		EndHistorySession();
 		_owner.Deactivated -= OnOwnerDeactivated;
+		_cursor.ChannelChanging -= OnHistoryChannelChanging;
 		_followRepeatKeys.Clear();
 		_previewRepeatKeys.Clear();
 		_ = ReleaseAllHeldPreviewsAsync();
@@ -2728,7 +2755,7 @@ public sealed class PatternEditorControl : UserControl
 				RefreshVolumePreview();
 			}
 			PatternVolumeInputResult volumeResult =
-				PatternEditorContextCursor.EditCurrent(
+				EditCurrentPattern(
 					_context,
 					_cursor,
 					mapped =>
@@ -2746,6 +2773,7 @@ public sealed class PatternEditorControl : UserControl
 			if (!volumeResult.Completed && !volumeResult.Rejected
 				&& _volumeInput.PendingTensDigit.HasValue)
 				_volumePreviewAddress = (editedRow, editedChannel);
+			NotifyPatternHistory();
 
 			if (volumeResult.Rejected)
 			{
@@ -2779,7 +2807,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		PatternEffectInputResult result =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -3146,7 +3174,7 @@ public sealed class PatternEditorControl : UserControl
 				if (_cursor.IsExpanded)
 				{
 					bool changed =
-						PatternEditorContextCursor.EditCurrent(
+						EditCurrentPattern(
 							_context,
 							_cursor,
 							mapped =>
@@ -3167,7 +3195,7 @@ public sealed class PatternEditorControl : UserControl
 				if (_cursor.IsExpanded)
 				{
 					bool changed =
-						PatternEditorContextCursor.EditCurrent(
+						EditCurrentPattern(
 							_context,
 							_cursor,
 							mapped =>
@@ -3192,7 +3220,7 @@ public sealed class PatternEditorControl : UserControl
 					return false;
 				}
 				bool deleted =
-					PatternEditorContextCursor.EditCurrent(
+					EditCurrentPattern(
 						_context,
 						_cursor,
 						mapped =>
@@ -3215,7 +3243,7 @@ public sealed class PatternEditorControl : UserControl
 					return false;
 				}
 				bool inserted =
-					PatternEditorContextCursor.EditCurrent(
+					EditCurrentPattern(
 						_context,
 						_cursor,
 						mapped =>
@@ -3353,10 +3381,10 @@ public sealed class PatternEditorControl : UserControl
 			if (cut)
 			{
 				changed =
-					PatternRegionClipboardEditor.Clear(
+					EditPattern(() => PatternRegionClipboardEditor.Clear(
 						_workspace,
 						_context,
-						region);
+						region));
 				if (changed)
 				{
 					_changed(
@@ -3420,12 +3448,12 @@ public sealed class PatternEditorControl : UserControl
 			}
 
 			bool changed =
-				PatternRegionClipboardEditor.Paste(
+				EditPattern(() => PatternRegionClipboardEditor.Paste(
 					_workspace,
 					_context,
 					_cursor,
 					data!,
-					mode);
+					mode));
 			if (changed)
 			{
 				_changed(
@@ -3470,10 +3498,10 @@ public sealed class PatternEditorControl : UserControl
 		try
 		{
 			bool changed =
-				PatternRegionClipboardEditor.Clear(
+				EditPattern(() => PatternRegionClipboardEditor.Clear(
 					_workspace,
 					_context,
-					region);
+					region));
 			if (changed)
 			{
 				_changed(
@@ -3556,7 +3584,7 @@ public sealed class PatternEditorControl : UserControl
 				PatternCellField.EffectCommand);
 			PatternEditorRow editorRow = _context.GetRow(row);
 			bool changed =
-				PatternEditorContextCursor.EditCurrent(
+				EditCurrentPattern(
 					_context,
 					_cursor,
 					mapped =>
@@ -3634,7 +3662,7 @@ public sealed class PatternEditorControl : UserControl
 
 		PatternEditorRow editorRow = _context.GetRow(row);
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -3705,7 +3733,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -3742,7 +3770,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -3772,7 +3800,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -3820,7 +3848,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context, _cursor,
 				mapped => effectIndex.HasValue && after
 					? PatternEffectStackEditor.InsertAfter(
@@ -3846,7 +3874,7 @@ public sealed class PatternEditorControl : UserControl
 		}
 
 		bool changed =
-			PatternEditorContextCursor.EditCurrent(
+			EditCurrentPattern(
 				_context,
 				_cursor,
 				mapped =>
@@ -4016,6 +4044,10 @@ public sealed class PatternEditorControl : UserControl
 		object? sender,
 		PointerPressedEventArgs e)
 	{
+		if (_patternGrid is not Grid grid || e.Source is not Visual source
+			|| (!ReferenceEquals(source, grid)
+				&& !source.GetVisualAncestors().Any(ancestor => ReferenceEquals(ancestor, grid))))
+			InterruptPatternHistory();
 		if (_expandedCell is not (int row, int channel)
 			|| !_effectStrips.TryGetValue(
 				(row, channel),
@@ -4098,12 +4130,12 @@ public sealed class PatternEditorControl : UserControl
 		if (result is null)
 			return;
 
-		PatternDocumentEditor.SetNote(
+		EditPatternAction(() => PatternDocumentEditor.SetNote(
 			_workspace,
 			editorRow.Pattern,
 			editorRow.PatternRow,
 			channel,
-			result.Note);
+			result.Note), location: HistoryLocationAt(row, channel, PatternCellField.Note));
 		RefreshUnderlyingCell(
 			editorRow.Pattern,
 			editorRow.PatternRow,
@@ -4128,12 +4160,12 @@ public sealed class PatternEditorControl : UserControl
 			return;
 		}
 
-		PatternDocumentEditor.SetSource(
+		EditPatternAction(() => PatternDocumentEditor.SetSource(
 			_workspace,
 			editorRow.Pattern,
 			editorRow.PatternRow,
 			channel,
-			sourceId);
+			sourceId), location: HistoryLocationAt(row, channel, PatternCellField.Source));
 		RefreshUnderlyingCell(
 			editorRow.Pattern,
 			editorRow.PatternRow,
@@ -4450,14 +4482,25 @@ public sealed class PatternEditorControl : UserControl
 	/// <summary>Reapply the session preference without rebuilding cells.</summary>
 	public void RefreshSeekHints() => RefreshFlattenedIndications();
 
-	private void RefreshFlattenedIndications()
+	private void RefreshFlattenedIndications(HashSet<(int Row, int Channel)>? changedCells = null)
 	{
+		var previousIndications = _flattenedIndications;
+		var previousSeek = _seekIndications;
 		_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
 			_workspace.Document, _context);
 		_seekIndications = ReplayRequiredSeekWarnings.Analyze(
 			_workspace.Document, _context);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
+			if (changedCells is not null && !changedCells.Contains((row, channel)))
+			{
+				previousIndications.TryGetValue((row, channel), out var oldIndication);
+				_flattenedIndications.TryGetValue((row, channel), out var newIndication);
+				previousSeek.TryGetValue((row, channel), out var oldSeek);
+				_seekIndications.TryGetValue((row, channel), out var newSeek);
+				if (Equals(oldIndication, newIndication) && Equals(oldSeek, newSeek))
+					continue;
+			}
 			if (!_noteFields.TryGetValue((row, channel), out Border? noteField)
 				|| !_volumeFields.TryGetValue((row, channel), out Border? volumeField)
 				|| !_effectStrips.TryGetValue((row, channel),
@@ -4698,7 +4741,12 @@ public sealed class PatternEditorControl : UserControl
 	/// closing the application: a still-focused first digit must become a
 	/// real document edit before the unsaved-changes guard is evaluated.</summary>
 	public void CommitPendingVolumeOnLeavingEditor()
-		=> CommitPendingVolumeOnFocusLoss();
+	{
+		if (_historyEnded || !ReferenceEquals(_workspace.Document, _historyDocument)) return;
+		CommitPendingVolumeOnFocusLoss();
+		if (_editingTitlePattern is not null) CloseTitleEdit(commit: true);
+		FlushPatternHistory();
+	}
 
 	private void CommitPendingVolumeOnFocusLoss()
 	{
@@ -4737,8 +4785,8 @@ public sealed class PatternEditorControl : UserControl
 		try
 		{
 			if (changed)
-				PatternDocumentEditor.SetVolume(
-					_workspace, mapped.Pattern, mapped.PatternRow, channel, next);
+				EditPatternAction(() => PatternDocumentEditor.SetVolume(
+					_workspace, mapped.Pattern, mapped.PatternRow, channel, next), location: HistoryLocationAt(displayRow, channel, PatternCellField.Volume));
 			_noteInputState.CurrentVolume = next;
 			UpdateEditStateDisplay();
 			RefreshVolumePreview();

@@ -4,7 +4,6 @@ using System.Linq;
 
 using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
-using Heresy.Core.Persistence;
 using Heresy.Core.Objects;
 using Heresy.Scripting.Analysis;
 using Heresy.Scripting.Compilation;
@@ -158,11 +157,7 @@ public static class ScriptInstrumentDocumentEditor
             && old.PanningEnvelopeId == replacement.PanningEnvelopeId
             && old.FilterEnvelopeId == replacement.FilterEnvelopeId
             && old.Nna == replacement.Nna
-            && (old.FilterConfiguration is null
-                ? replacement.FilterConfiguration is null
-                : replacement.FilterConfiguration is not null
-                    && SongDocumentJson.SerializeFilterInstance(old.FilterConfiguration)
-                        == SongDocumentJson.SerializeFilterInstance(replacement.FilterConfiguration)))
+            && SameFilterUse(old.FilterConfiguration, replacement.FilterConfiguration))
             return;
         definition.ToneSpecifications[index] = replacement;
         workspace.Document.MarkChanged(affectsAudio: true);
@@ -179,10 +174,7 @@ public static class ScriptInstrumentDocumentEditor
         ToneSpecification old = definition.ToneSpecifications[index];
         FilterInstance? copied = InstrumentDocumentEditor.ValidateFilterConfiguration(
             workspace.Document, configuration);
-        if (old.FilterConfiguration is null ? copied is null
-            : copied is not null
-                && SongDocumentJson.SerializeFilterInstance(old.FilterConfiguration)
-                    == SongDocumentJson.SerializeFilterInstance(copied))
+        if (SameFilterUse(old.FilterConfiguration, copied))
             return;
         definition.ToneSpecifications[index] = new ToneSpecification
         {
@@ -206,6 +198,11 @@ public static class ScriptInstrumentDocumentEditor
         definition.ToneSpecifications.RemoveAt(index);
         workspace.Document.MarkChanged(affectsAudio: true);
     }
+
+    private static bool SameFilterUse(FilterInstance? first, FilterInstance? second)
+        => first is null ? second is null : second is not null
+            && ReferenceEquals(first.Definition, second.Definition)
+            && first.HasSameHistoryOverrides(second);
 
     private static void ValidateOwner(
         DocumentWorkspace workspace, ScriptInstrumentDefinition definition)

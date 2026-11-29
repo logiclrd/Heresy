@@ -43,7 +43,20 @@ public sealed class PatternEffectCursor
 	}
 
 	public int Row { get; private set; }
-	public int Channel { get; private set; }
+	private int _channel;
+	// All navigation routes share this setter, including each intermediate
+	// Sequence clamp. Notify before moving to a different channel.
+	internal event Action? ChannelChanging;
+	public int Channel
+	{
+		get => _channel;
+		private set
+		{
+			if (_channel == value) return;
+			ChannelChanging?.Invoke();
+			_channel = value;
+		}
+	}
 	public PatternCellField Field { get; private set; }
 	public bool IsExpanded { get; private set; }
 	public int ExpandedEffectIndex { get; private set; } = -1;

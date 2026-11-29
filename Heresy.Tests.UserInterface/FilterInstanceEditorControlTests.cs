@@ -102,9 +102,9 @@ public sealed class FilterInstanceEditorControlTests
 		var values = Field<Dictionary<string, Control>>(editor, "_editors");
 		TextBox cutoff = (TextBox)values["CutoffHz"];
 		toggles["CutoffHz"].IsChecked = true;
-		Invoke(editor, "ApplyOnFocusLoss");
 		Assert.That(publishes, Is.EqualTo(1),
-			"leaving Override commits an explicit use even at the shared default");
+			"checking Override immediately commits an explicit use even at the shared default");
+		Assert.That(current.GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(1000));
 		Assert.That(values["CutoffHz"], Is.SameAs(cutoff),
 			"auto-apply must preserve the next focused input");
 		cutoff.Text = "3900";
@@ -131,8 +131,7 @@ public sealed class FilterInstanceEditorControlTests
 			editor, "_editors")["CutoffHz"];
 		toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
 		toggles["CutoffHz"].IsChecked = false;
-		Invoke(editor, "ApplyOnFocusLoss");
-		Assert.That(publishes, Is.EqualTo(4));
+		Assert.That(publishes, Is.EqualTo(4), "unchecking publishes before focus loss");
 		Assert.That(current.GetOverrides(1), Is.Empty);
 		Assert.That(Field<Dictionary<string, Control>>(editor, "_editors")
 			["CutoffHz"], Is.SameAs(cutoff));
@@ -159,6 +158,9 @@ public sealed class FilterInstanceEditorControlTests
 			batchChangesChanged: state => lastPreference = state);
 		CheckBox batch = Field<CheckBox>(editor, "_batchChanges");
 		Assert.That(batch.IsChecked, Is.True);
+		var apply = Field<Button>(editor, "_apply");
+		var reload = Field<Button>(editor, "_reload");
+		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
 		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
 		var values = Field<Dictionary<string, Control>>(editor, "_editors");
 		foreach (string name in new[] { "LowCutoffHz", "HighCutoffHz", "PhaseResponse" })
@@ -176,9 +178,11 @@ public sealed class FilterInstanceEditorControlTests
 			.GetParameter("LowCutoffHz").NumericValue, Is.EqualTo(2000));
 		batch.IsChecked = false;
 		Assert.That(lastPreference, Is.False);
+		Assert.That(apply.IsVisible || reload.IsVisible, Is.False);
 		Assert.That(publishes, Is.EqualTo(1),
 			"changing batch preference alone cannot mutate the song");
 		batch.IsChecked = true;
+		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
 		var refreshed = Field<Dictionary<string, Control>>(editor, "_editors");
 		((TextBox)refreshed["LowCutoffHz"]).Text = "2500";
 		batch.IsChecked = false;

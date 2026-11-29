@@ -210,6 +210,16 @@ public sealed class FilterInstance
 			&& left.All(item => right.TryGetValue(item.Key,
 				out FilterParameterValue? value) && value == item.Value);
 
+	// Compare authored override state, including dormant blocks. The
+	// revision is a stale-draft guard, not an authored history change.
+	public bool HasSameHistoryOverrides(FilterInstance other)
+		=> _overrides.Count == other._overrides.Count
+			&& _overrides.All(item =>
+				other._overrides.TryGetValue(item.Key, out StageOverrides? block)
+				&& block.Kind == item.Value.Kind
+				&& block.Generation == item.Value.Generation
+				&& SameValues(item.Value.Values, block.Values));
+
 	public FilterInstance Clone() => new(this, _definition);
 
 	/// <summary>

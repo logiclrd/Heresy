@@ -269,7 +269,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 "the actual modeless Volume action must open the shared editor");
             Assert.That(volumeWindow, Is.Not.Null);
             NodeEnvelopeEditorControl volumeEditor =
-                (NodeEnvelopeEditorControl)((ScrollViewer)volumeWindow!.Content!).Content!;
+                (NodeEnvelopeEditorControl)((DockPanel)volumeWindow!.Content!).Children.OfType<ScrollViewer>().Single().Content!;
             TextBox nodes = Private<TextBox>(volumeEditor, "_nodesInput");
             TextBox nodeCommit = Private<TextBox>(volumeEditor, "_nodesInput");
 
@@ -453,7 +453,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                     editor, "_sharedVolumeEditors");
                 popup = opened[volume.Id];
                 NodeEnvelopeEditorControl volumeEditor = (NodeEnvelopeEditorControl)
-                    ((ScrollViewer)popup.Content!).Content!;
+                    ((DockPanel)popup.Content!).Children.OfType<ScrollViewer>().Single().Content!;
                 Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.25";
                 CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
                 await Task.WhenAll(pending.ToArray())
@@ -874,7 +874,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBlock feedback = Private<TextBlock>(editor, "_message");
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Apply expression"));
+            .Single(button => Equals(button.Content, "Save"));
         async Task ApplyAndCheck(string sourceText, string limit,
             string expectedSource, double expectedSeconds, int ordinal)
         {
@@ -917,7 +917,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         Click(apply);
         Assert.Multiple(() =>
         {
-            Assert.That(feedback.Text, Does.Contain("Cannot apply"));
+            Assert.That(feedback.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
             Assert.That(callbacks, Is.Zero);
             Assert.That(notifications, Is.Empty);
@@ -1291,7 +1291,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         TextBlock feedback = Private<TextBlock>(editor, "_message");
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Apply expression"));
+            .Single(button => Equals(button.Content, "Save"));
 
         // A malformed variable name must not disturb the running state or
         // advance either semantic revision.
@@ -1299,7 +1299,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         Click(apply);
         Assert.Multiple(() =>
         {
-            Assert.That(feedback.Text, Does.Contain("Cannot apply"));
+            Assert.That(feedback.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
             Assert.That(notifications, Is.Empty);
             Assert.That(callbacks, Is.Zero);
@@ -1510,7 +1510,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             Button apply = ((StackPanel)
                 ((ScrollViewer)editor.Content!).Content!)
                 .Children.OfType<Button>()
-                .Single(button => Equals(button.Content, "Apply expression"));
+                .Single(button => Equals(button.Content, "Save"));
 
             // First edit uses ONLY the real release field: no fake
             // source replacement or programmatic document mutation.

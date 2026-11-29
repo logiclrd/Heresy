@@ -11,6 +11,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
@@ -32,7 +33,7 @@ namespace Heresy.UserInterface.Views;
 /// graph mutations flow through FmSynthDocumentEditor; the canvas owns only
 /// transient drag state.
 /// </summary>
-public sealed class FmSynthEditorControl : UserControl
+public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly FmSynthDefinition _synth;
@@ -86,11 +87,17 @@ public sealed class FmSynthEditorControl : UserControl
 			close
 				?? throw new ArgumentNullException(nameof(close));
 		ArgumentNullException.ThrowIfNull(changed);
+		_historyDocument = workspace.Document;
 		_publishSynthEditAsync = publishSynthEditAsync;
 		_lastNotifiedAudioRevision = workspace.Document.AudioRevision;
 		_changed = message =>
 		{
 			changed(message);
+			if (_historyRestartNotice)
+			{
+				_historyRestartNotice = false;
+				_message.Text = "Earlier Synth history was invalidated by an external song edit. A new history starts with this edit.";
+			}
 			uint revision = _workspace.Document.AudioRevision;
 			if (revision == _lastNotifiedAudioRevision)
 				return; // presentation-only changes must not publish
@@ -115,23 +122,34 @@ public sealed class FmSynthEditorControl : UserControl
 				EditConnectionWaypoints,
 				SelectConnection,
 				document: _workspace.Document);
+		_canvas.SelectionDeferred = () => _embeddedScriptPromptInProgress;
 		_selectedNodeId =
 			synth.Graph.OutputNodeId;
 		ApplyGraphSelection();
 		// Only graph focus should delete graph nodes. Inspector TextBoxes
 		// retain their normal Delete-key text editing behavior.
 		_canvas.KeyDown += OnGraphKeyDown;
+		_canvas.PointerGestureStateChanged += (_, _) => NotifyHistory();
 		// A modeless shared-envelope editor must not outlive the Synth
 		// preview's view; leaving this view still stops its voices.
 		DetachedFromVisualTree += (_, _) =>
 		{
 			// Parent navigation normally preflights this; retain a final
 			// best-effort commit if another host detaches us unexpectedly.
-			TryCommitPendingFilterChanges();
+			if (!_historyEnded)
+			{
+				TryCommitPendingFilterChanges();
+				TryCommitPendingEnvelopeFields();
+				EndHistorySession();
+			}
 			foreach (Window editor in _sharedVolumeEditors.Values.ToArray())
 				editor.Close();
 			_sharedVolumeEditors.Clear();
+			foreach (var host in _sharedFilterEditors.Values.ToArray())
+				host.Window.Close();
+			_sharedFilterEditors.Clear();
 		};
+		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		Content = BuildContent();
 		RebuildInspector();
 	}
@@ -297,12 +315,12 @@ public sealed class FmSynthEditorControl : UserControl
 			(double X, double Y) =
 				NextSpawnPosition();
 			int id =
-				FmSynthDocumentEditor.AddConstantNode(
+				EditGraphResult(() => FmSynthDocumentEditor.AddConstantNode(
 					_workspace,
 					_synth,
 					value: 0.0,
 					X,
-					Y);
+					Y), _selectedNodeId, added => added);
 			AfterAddedNode(
 				id,
 				$"Added FM constant node #{id}");
@@ -322,13 +340,13 @@ public sealed class FmSynthEditorControl : UserControl
 			(double X, double Y) =
 				NextSpawnPosition();
 			int id =
-				FmSynthDocumentEditor.AddOscillatorNode(
+				EditGraphResult(() => FmSynthDocumentEditor.AddOscillatorNode(
 					_workspace,
 					_synth,
 					FmOscillatorWaveform.Sine,
 					frequencyHz: 440.0,
 					x: X,
-					y: Y);
+					y: Y), _selectedNodeId, added => added);
 			AfterAddedNode(
 				id,
 				$"Added FM oscillator node #{id}");
@@ -346,7 +364,7 @@ public sealed class FmSynthEditorControl : UserControl
 		try
 		{
 			(double x, double y) = NextSpawnPosition();
-			int id = FmSynthDocumentEditor.AddNoiseNode(_workspace, _synth, x, y);
+			int id = EditGraphResult(() => FmSynthDocumentEditor.AddNoiseNode(_workspace, _synth, x, y), _selectedNodeId, added => added);
 			AfterAddedNode(id, $"Added FM white-noise node #{id}");
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
@@ -359,8 +377,8 @@ public sealed class FmSynthEditorControl : UserControl
 		try
 		{
 			(double x, double y) = NextSpawnPosition();
-			int id = FmSynthDocumentEditor.AddSoundSourceNode(
-				_workspace, _synth, x, y);
+			int id = EditGraphResult(() => FmSynthDocumentEditor.AddSoundSourceNode(
+				_workspace, _synth, x, y), _selectedNodeId, added => added);
 			AfterAddedNode(id, $"Added unassigned FM source node #{id}");
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
@@ -375,8 +393,8 @@ public sealed class FmSynthEditorControl : UserControl
 			// New envelope nodes intentionally begin unassigned, even if
 			// this song already contains reusable envelope definitions.
 			(double X, double Y) = NextSpawnPosition();
-			int id = FmSynthDocumentEditor.AddEnvelopeNode(
-				_workspace, _synth, ObjectId.None, X, Y);
+			int id = EditGraphResult(() => FmSynthDocumentEditor.AddEnvelopeNode(
+				_workspace, _synth, ObjectId.None, X, Y), _selectedNodeId, added => added);
 			AfterAddedNode(id,
 				$"Added unassigned FM envelope node #{id}");
 		}
@@ -393,8 +411,8 @@ public sealed class FmSynthEditorControl : UserControl
 		try
 		{
 			(double x, double y) = NextSpawnPosition();
-			int id = FmSynthDocumentEditor.AddMultiNode(
-				_workspace, _synth, x, y);
+			int id = EditGraphResult(() => FmSynthDocumentEditor.AddMultiNode(
+				_workspace, _synth, x, y), _selectedNodeId, added => added);
 			AfterAddedNode(id, $"Added FM Multi node #{id}");
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
@@ -407,8 +425,8 @@ public sealed class FmSynthEditorControl : UserControl
 		try
 		{
 			(double x, double y) = NextSpawnPosition();
-			int id = FmSynthDocumentEditor.AddFilterNode(
-				_workspace, _synth, x, y);
+			int id = EditGraphResult(() => FmSynthDocumentEditor.AddFilterNode(
+				_workspace, _synth, x, y), _selectedNodeId, added => added);
 			AfterAddedNode(id, $"Added unassigned FM Filter node #{id}");
 		}
 		catch (Exception ex)
@@ -429,13 +447,13 @@ public sealed class FmSynthEditorControl : UserControl
 			(double X, double Y) =
 				NextSpawnPosition();
 			int id =
-				FmSynthDocumentEditor.AddOperatorNode(
+				EditGraphResult(() => FmSynthDocumentEditor.AddOperatorNode(
 					_workspace,
 					_synth,
 					FmOperatorKind.Add,
 					[input],
 					X,
-					Y);
+					Y), _selectedNodeId, added => added);
 			AfterAddedNode(
 				id,
 				$"Added FM operator node #{id}");
@@ -448,11 +466,14 @@ public sealed class FmSynthEditorControl : UserControl
 
 	/// <summary>Validate and publish the outgoing Filter's pending overrides
 	/// before switching editors, nodes, or closing the owning window.</summary>
-	public bool TryCommitPendingFilterChanges()
+	public bool TryCommitPendingFilterChanges() => TryCommitPendingFilterChangesCore(allowScriptDraft: false);
+
+	private bool TryCommitPendingFilterChangesCore(bool allowScriptDraft)
 	{
-		if (!TryCommitInspectorEnvelopeFields())
+		if (_embeddedHistoryScript is { } script && !script.FlushEnvelopeHistory()) return false;
+		if (!TryCommitHistoryFields() || !TryCommitInspectorEnvelopeFields())
 			return false;
-		if (ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
+		if (!allowScriptDraft && ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
 		{
 			_message.Text = "The embedded Script Envelope has unsaved source. "
 				+ "Save it or use its Back button to discard before changing the graph.";
@@ -479,27 +500,40 @@ public sealed class FmSynthEditorControl : UserControl
 			_message.Text = "Save this Script Envelope before changing nodes.";
 			return true;
 		}
-		_ = ConfirmEmbeddedSourceThenContinueAsync(editor, owner, continueNavigation);
+		// Mark the selection deferred before returning to the graph's
+		// PointerPressed handler. It must not acquire a new drag capture.
+		_embeddedScriptPromptInProgress = true;
+		Dispatcher.UIThread.Post(() =>
+			_ = ConfirmEmbeddedSourceThenContinueAsync(editor, owner, continueNavigation));
 		return true;
 	}
 
 	private async Task ConfirmEmbeddedSourceThenContinueAsync(
 		IScriptSourceEditor editor, Window owner, Action continueNavigation)
 	{
-		_embeddedScriptPromptInProgress = true;
 		try
 		{
+			if (_historyEnded || !ReferenceEquals(ActiveScriptSourceEditor, editor)
+				|| !ReferenceEquals(TopLevel.GetTopLevel(this), owner))
+				return;
+			// The original pointer event has unwound. Cancel any prior
+			// gesture and restore the authoritative selection before modal show.
+			_canvas.CancelPointerGesture();
+			ApplyGraphSelection();
 			bool canLeave = await ScriptSourceLeaveGuard.CanProceedAsync(
 				editor,
 				async () =>
 				{
 					UnsavedScriptSourceDialog dialog =
-						new(editor.ScriptSourceDisplayName);
+						new(editor.ScriptSourceDisplayName, includesReleaseLimit: true);
 					return await dialog.ShowDialog<UnsavedChangesChoice?>(owner)
 						?? UnsavedChangesChoice.Cancel;
 				});
 			if (canLeave && ReferenceEquals(ActiveScriptSourceEditor, editor))
+			{
+				_embeddedScriptPromptInProgress = false;
 				continueNavigation();
+			}
 		}
 		finally
 		{
@@ -567,12 +601,7 @@ public sealed class FmSynthEditorControl : UserControl
 	{
 		try
 		{
-			FmSynthDocumentEditor.MoveNode(
-				_workspace,
-					_synth,
-					nodeId,
-					x,
-					y);
+			EditGraph(() => FmSynthDocumentEditor.MoveNode(_workspace, _synth, nodeId, x, y), nodeId);
 			_changed(
 				$"Moved FM node #{nodeId}");
 			_canvas.Refresh();
@@ -596,12 +625,7 @@ public sealed class FmSynthEditorControl : UserControl
 		try
 		{
 			uint previousRevision = _workspace.Document.AudioRevision;
-			FmSynthDocumentEditor.ConnectNodes(
-				_workspace,
-				_synth,
-				sourceNodeId,
-				targetNodeId,
-				targetInputIndex);
+			EditGraph(() => FmSynthDocumentEditor.ConnectNodes(_workspace, _synth, sourceNodeId, targetNodeId, targetInputIndex), targetNodeId);
 			if (_workspace.Document.AudioRevision != previousRevision)
 			{
 				AfterGraphChange(
@@ -627,14 +651,11 @@ public sealed class FmSynthEditorControl : UserControl
 		{
 			if (waypoints.Count == 0)
 			{
-				FmSynthDocumentEditor.ClearRoutingHint(
-					_workspace, _synth, targetNodeId, targetInputIndex);
+				EditGraph(() => FmSynthDocumentEditor.ClearRoutingHint(_workspace, _synth, targetNodeId, targetInputIndex), targetNodeId);
 			}
 			else
 			{
-				FmSynthDocumentEditor.SetRoutingHint(
-					_workspace, _synth, sourceNodeId,
-					targetNodeId, targetInputIndex, waypoints);
+				EditGraph(() => FmSynthDocumentEditor.SetRoutingHint(_workspace, _synth, sourceNodeId, targetNodeId, targetInputIndex, waypoints), targetNodeId);
 			}
 
 			_canvas.Refresh();
@@ -653,14 +674,20 @@ public sealed class FmSynthEditorControl : UserControl
 	{
 		// Other graph updates may rebuild this panel without a selection
 		// transition. Preserve an unfinished shared Script Envelope buffer.
-		if (ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
+		if (!_historyReplaying && ActiveScriptSourceEditor is { HasUnsavedScriptSource: true })
 		{
 			_message.Text = "Save or discard the embedded Script Envelope "
 				+ "source before rebuilding its inspector.";
 			return;
 		}
-		if (!TryCommitInspectorEnvelopeFields())
+		if (!_historyReplaying && !TryCommitInspectorEnvelopeFields())
 			return;
+		_historyControls.Clear();
+		_historyTexts.Clear();
+		_embeddedHistoryEnvelope = null;
+		_embeddedHistoryScript?.EndHistorySession();
+		_embeddedHistoryScript = null;
+		_embeddedScriptDefinition = null;
 		_activeFilterInspectorNodeId = null;
 		_activeFilterInstanceEditor = null;
 		_activeFilterStageSummary = null;
@@ -712,10 +739,7 @@ public sealed class FmSynthEditorControl : UserControl
 							return;
 						try
 						{
-							FmSynthDocumentEditor.SetOutputNode(
-								_workspace,
-								_synth,
-								node.Id);
+							EditGraph(() => FmSynthDocumentEditor.SetOutputNode(_workspace, _synth, node.Id), node.Id);
 							AfterGraphChange(
 								node.Id,
 								$"Set FM output to node #{node.Id}");
@@ -806,9 +830,7 @@ public sealed class FmSynthEditorControl : UserControl
 			return;
 		try
 		{
-			FmSynthDocumentEditor.DisconnectConnection(
-				_workspace, _synth, connection.SourceNodeId,
-				connection.TargetNodeId, connection.TargetInputIndex);
+			EditGraph(() => FmSynthDocumentEditor.DisconnectConnection(_workspace, _synth, connection.SourceNodeId, connection.TargetNodeId, connection.TargetInputIndex), connection.TargetNodeId);
 			AfterGraphChange(null,
 				$"Disconnected FM connection #{connection.SourceNodeId} to "
 				+ $"#{connection.TargetNodeId}, input {connection.TargetInputIndex + 1}");
@@ -828,8 +850,7 @@ public sealed class FmSynthEditorControl : UserControl
 			return;
 		try
 		{
-			FmSynthDocumentEditor.RemoveNode(
-				_workspace, _synth, nodeId);
+			EditGraph(() => FmSynthDocumentEditor.RemoveNode(_workspace, _synth, nodeId), nodeId, () => _synth.Graph.OutputNodeId);
 			AfterGraphChange(
 				_synth.Graph.OutputNodeId,
 				$"Removed FM node #{nodeId}");
@@ -937,17 +958,18 @@ public sealed class FmSynthEditorControl : UserControl
 			}
 		});
 
+		RegisterHistoryControl(link);
 		bool reverting = false;
 		link.PropertyChanged += (_, e) =>
 		{
-			if (reverting || e.Property != ToggleButton.IsCheckedProperty
-				|| link.IsChecked != true)
+			if (reverting || !IsCurrentHistoryControl(link)
+				|| e.Property != ToggleButton.IsCheckedProperty || link.IsChecked != true)
 				return;
 			try
 			{
 				var (min, max) = current();
 				var centered = ValueRangeSymmetry.Center(min, max);
-				update(centered.Minimum, centered.Maximum);
+				RunHistoryField(link, () => update(centered.Minimum, centered.Maximum));
 				SyncBoth();
 			}
 			catch (Exception ex)
@@ -1277,28 +1299,71 @@ public sealed class FmSynthEditorControl : UserControl
 		Window editor = new()
 		{
 			Title = $"Instrument Volume envelope — {envelope.Name}",
-			Width = 960,
+			// The 1000-DIP form should fit on first open, even when
+			// a vertical scrollbar consumes part of the client width.
+			Width = 1040,
 			Height = 760,
-			Content = new ScrollViewer
+		};
+		NodeEnvelopeEditorControl nodes = new(_workspace, envelope, message =>
+		{
+			_message.Text = message;
+			_changed(message);
+		});
+		MenuItem close = new() { Header = "_Close" };
+		MenuItem undo = new() { Header = "_Undo" };
+		MenuItem redo = new() { Header = "_Redo" };
+		close.Click += (_, _) => editor.Close();
+		undo.Click += (_, _) => ReplayHistoryCore(false, editor);
+		redo.Click += (_, _) => ReplayHistoryCore(true, editor);
+		Menu menu = new()
+		{
+			ItemsSource = new[]
 			{
-				Content = new NodeEnvelopeEditorControl(_workspace, envelope,
-					message =>
-					{
-						_message.Text = message;
-						_changed(message);
-					}),
-				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-				HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+				new MenuItem { Header = "_File", ItemsSource = new[] { close } },
+				new MenuItem { Header = "_Edit", ItemsSource = new[] { undo, redo } },
 			},
 		};
+		DockPanel root = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		root.Children.Add(menu);
+		ScrollViewer scroll = new()
+		{
+			Content = nodes,
+			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+			HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+		};
+		// Leave sizing to layout: the scroller arranges the content to
+		// its viewport or the minimum desired width, whichever is larger.
+		nodes.MinWidth = 1000;
+		nodes.HorizontalAlignment = HorizontalAlignment.Stretch;
+		nodes.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+		scroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+		root.Children.Add(scroll);
+		editor.Content = root;
 		_sharedVolumeEditors.Add(envelope.Id, editor);
+		BindHostedEnvelopeHistory(nodes, envelope, _selectedNodeId, modeless: true,
+			() => _sharedVolumeEditors.TryGetValue(envelope.Id, out Window? current)
+				&& ReferenceEquals(current, editor));
+		void UpdateActions(object? sender, EventArgs args)
+		{
+			undo.IsEnabled = CanUndo;
+			redo.IsEnabled = CanRedo;
+		}
+		HistoryStateChanged += UpdateActions;
+		editor.AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown,
+			Avalonia.Interactivity.RoutingStrategies.Tunnel);
 		editor.Closing += (_, e) =>
 		{
-			if (editor.Content is ScrollViewer { Content: NodeEnvelopeEditorControl nodes }
-				&& !nodes.TryCommitPendingFields())
+			if (!_historyEnded && !_historyReplaying && !nodes.TryCommitPendingFields())
 				e.Cancel = true;
 		};
-		editor.Closed += (_, _) => _sharedVolumeEditors.Remove(envelope.Id);
+		editor.Closed += (_, _) =>
+		{
+			HistoryStateChanged -= UpdateActions;
+			_sharedVolumeEditors.Remove(envelope.Id);
+			NotifyHistory();
+		};
+		UpdateActions(null, EventArgs.Empty);
 		editor.Show(owner);
 	}
 
@@ -1316,20 +1381,20 @@ public sealed class FmSynthEditorControl : UserControl
 		return true;
 	}
 
-	/// <summary>Both the embedded inspector and owned modeless Envelope
-	/// editors participate in document Save/leave validation.</summary>
+	/// <summary>Embedded and owned modeless editors participate in
+	/// document Save/leave validation.</summary>
 	public bool TryCommitPendingEnvelopeFields()
 	{
 		if (!TryCommitInspectorEnvelopeFields()) return false;
 		foreach (Window window in _sharedVolumeEditors.Values.ToArray())
-			if (window.Content is ScrollViewer { Content: NodeEnvelopeEditorControl editor }
+			if (VolumeHistoryEditor(window) is { } editor
 				&& !editor.TryCommitPendingFields())
 			{
 				window.Activate();
 				_message.Text = "Correct invalid Envelope data in the shared Volume editor.";
 				return false;
 			}
-		return true;
+		return TryLeaveHostedFilters();
 	}
 
 	private void AddEnvelopeInspector(FmEnvelopeNode node)
@@ -1371,11 +1436,12 @@ public sealed class FmSynthEditorControl : UserControl
 					choice.Id == node.EnvelopeId),
 		};
 		AddField("Envelope", envelopeBox);
+		RegisterHistoryControl(envelopeBox);
 
 		bool choosing = false;
 		envelopeBox.SelectionChanged += async (_, _) =>
 		{
-			if (choosing || envelopeBox.SelectedItem is not object selection)
+			if (choosing || !IsCurrentHistoryControl(envelopeBox) || envelopeBox.SelectedItem is not object selection)
 				return;
 			choosing = true;
 			try
@@ -1392,16 +1458,14 @@ public sealed class FmSynthEditorControl : UserControl
 					TextPromptDialog prompt = new(
 						"New envelope", "Envelope name:", "New Envelope");
 					string? name = await prompt.ShowDialog<string?>(owner);
-					if (name is not null)
+					if (name is not null && IsCurrentHistoryControl(envelopeBox))
 					{
-						// New is created in the document's shared Envelopes
-						// section, then assigned by its stable ObjectId.
-						NodeEnvelopeDefinition created =
-							EnvelopeDocumentEditor.CreateNodeEnvelope(
-								_workspace, name);
-						AssignEnvelope(node.Id, created.Id);
-						AfterGraphChange(node.Id,
-							$"Created and assigned envelope {created.Name}");
+						RunHistoryField(envelopeBox, () =>
+						{
+							SongObject created = CreateAndAssignSharedObject(node.Id, name, filter: false);
+							// Project only after the single owned transaction completed.
+							AfterGraphChange(node.Id, $"Created and assigned envelope {created.Name}");
+						});
 						return;
 					}
 				}
@@ -1411,7 +1475,7 @@ public sealed class FmSynthEditorControl : UserControl
 						ReferenceEquals(selection, clearEnvelopeItem)
 							? ObjectId.None
 							: ((EnvelopeChoice)selection).Id;
-					AssignEnvelope(node.Id, selectedId);
+					RunHistoryField(envelopeBox, () => AssignEnvelope(node.Id, selectedId));
 					AfterGraphChange(node.Id,
 						selectedId.IsNone
 							? $"Cleared FM envelope node #{node.Id}"
@@ -1467,14 +1531,16 @@ public sealed class FmSynthEditorControl : UserControl
 				Text = "Script Envelope (shared object)",
 				FontWeight = FontWeight.SemiBold,
 			});
-			_inspector.Children.Add(new ScriptEnvelopeEditorControl(
+			ScriptEnvelopeEditorControl scriptEditor = new(
 				_workspace, scripted,
 				() => SelectNode(node.Id),
 				message =>
 				{
 					_message.Text = message;
 					_changed(message);
-				}));
+				}, enableLocalHistory: false);
+			BindEmbeddedScriptHistory(scriptEditor, scripted, node.Id);
+			_inspector.Children.Add(scriptEditor);
 			return;
 		}
 
@@ -1495,12 +1561,14 @@ public sealed class FmSynthEditorControl : UserControl
 			Text = "Node envelope (shared object)",
 			FontWeight = FontWeight.SemiBold,
 		});
-		_inspector.Children.Add(new NodeEnvelopeEditorControl(
+		NodeEnvelopeEditorControl editor = new(
 			_workspace, nodes, message =>
 			{
 				_message.Text = message;
 				_changed(message);
-			}));
+			});
+		BindEmbeddedEnvelopeHistory(editor, nodes, node.Id);
+		_inspector.Children.Add(editor);
 	}
 
 	private void AssignEnvelope(int nodeId, ObjectId envelopeId)
@@ -1604,11 +1672,12 @@ public sealed class FmSynthEditorControl : UserControl
 			finally { syncing = false; }
 		}
 
-		void Apply(Func<FmMultiNode, FmMultiNode> change, bool cycle = false)
+		bool Apply(Control field, Func<FmMultiNode, FmMultiNode> change, bool cycle = false)
 		{
+			if (!IsCurrentHistoryControl(field)) return true;
 			try
 			{
-				UpdateParameter(node.Id, current =>
+				RunHistoryField(field, () => UpdateParameter(node.Id, current =>
 				{
 					FmMultiNode previous = (FmMultiNode)current;
 					FmMultiNode proposed = change(previous);
@@ -1625,24 +1694,29 @@ public sealed class FmSynthEditorControl : UserControl
 						&& previous.GainCompensation == proposed.GainCompensation
 						&& previous.CycleLength == proposed.CycleLength
 						? null : proposed;
-				});
+				}));
 				RefreshFields(cycle);
+				NotifyHistory();
+				return true;
 			}
 			catch (Exception ex)
 			{
 				_message.Text = ex.Message;
 				RefreshFields(updateCycleDraft: cycle);
+				NotifyHistory();
+				return false;
 			}
 		}
 
-		void BindText(TextBox box, Func<FmMultiNode, string, FmMultiNode> change)
+		void BindText(TextBox box, Func<string> baseline, Func<FmMultiNode, string, FmMultiNode> change)
 		{
-			void Commit()
+			bool Commit()
 			{
-				if (syncing || box.Text is null)
-					return;
-				Apply(current => change(current, box.Text));
+				if (syncing || !IsCurrentHistoryControl(box) || box.Text is not string text)
+					return true;
+				return Apply(box, current => change(current, text));
 			}
+			RegisterHistoryText(box, baseline, Commit);
 			box.KeyDown += (_, e) =>
 			{
 				if (e.Key == Key.Enter) { Commit(); e.Handled = true; }
@@ -1655,27 +1729,35 @@ public sealed class FmSynthEditorControl : UserControl
 			box.LostFocus += (_, _) => Commit();
 		}
 
-		BindText(detune, (m, value) => m.With(m.InputNodeId, m.Distribution,
+		BindText(detune, () => Current().Detune.ToString("R", CultureInfo.InvariantCulture), (m, value) => m.With(m.InputNodeId, m.Distribution,
 			ParseDouble(value, "Detune"), m.VoiceCount,
 			m.HarmonicComponents, m.ChordComponents, m.RandomizePhase,
 			m.GainCompensation, m.CycleLength));
-		BindText(voiceCount, (m, value) => m.With(m.InputNodeId, m.Distribution,
+		BindText(voiceCount, () => Current().VoiceCount.ToString(CultureInfo.InvariantCulture), (m, value) => m.With(m.InputNodeId, m.Distribution,
 			m.Detune, int.Parse(value, NumberStyles.Integer, CultureInfo.InvariantCulture),
 			m.HarmonicComponents, m.ChordComponents, m.RandomizePhase,
 			m.GainCompensation, m.CycleLength));
-		BindText(components, (m, value) => m.With(m.InputNodeId, m.Distribution,
+		BindText(components, () => Current().Components, (m, value) => m.With(m.InputNodeId, m.Distribution,
 			m.Detune, m.VoiceCount,
 			m.Distribution == FmMultiDistribution.Harmonic ? value : m.HarmonicComponents,
 			m.Distribution == FmMultiDistribution.Chord ? value : m.ChordComponents,
 			m.RandomizePhase, m.GainCompensation, m.CycleLength));
-		void CommitCycle()
+		bool CommitCycle()
 		{
-			if (syncing || !Current().CycleLength.HasValue) return;
-			Apply(m => m.With(m.InputNodeId, m.Distribution, m.Detune,
+			if (syncing || !IsCurrentHistoryControl(cycleLength) || !Current().CycleLength.HasValue) return true;
+			return Apply(cycleLength, m => m.With(m.InputNodeId, m.Distribution, m.Detune,
 				m.VoiceCount, m.HarmonicComponents, m.ChordComponents,
 				m.RandomizePhase, m.GainCompensation,
 				ParseDouble(cycleLength.Text, "Cycle Length")), cycle: true);
 		}
+		RegisterHistoryText(cycleLength, () => (Current().CycleLength
+			?? FmMultiNode.ReferenceSampleRate / FmMultiNode.NeutralFrequencyHz)
+			.ToString("R", CultureInfo.InvariantCulture), CommitCycle);
+		RegisterHistoryControl(distribution);
+		RegisterHistoryControl(presets);
+		RegisterHistoryControl(randomize);
+		RegisterHistoryControl(gain);
+		RegisterHistoryControl(overrideCycle);
 		cycleLength.KeyDown += (_, e) =>
 		{
 			if (e.Key == Key.Enter) { CommitCycle(); e.Handled = true; }
@@ -1690,14 +1772,14 @@ public sealed class FmSynthEditorControl : UserControl
 		{
 			if (syncing || distribution.SelectedItem is not FmMultiDistribution choice)
 				return;
-			Apply(m => m.WithDistribution(choice));
+			Apply(distribution, m => m.WithDistribution(choice));
 		};
 		presets.SelectionChanged += (_, _) =>
 		{
 			if (syncing || presets.SelectedIndex <= 0
 				|| presets.SelectedItem is not string name)
 				return;
-			Apply(m => m.WithPreset(name));
+			Apply(presets, m => m.WithPreset(name));
 			syncing = true;
 			try { presets.SelectedIndex = 0; }
 			finally { syncing = false; }
@@ -1706,7 +1788,7 @@ public sealed class FmSynthEditorControl : UserControl
 		{
 			if (syncing || args.Property != ToggleButton.IsCheckedProperty)
 				return;
-			Apply(m => m.With(m.InputNodeId, m.Distribution, m.Detune,
+			Apply(randomize, m => m.With(m.InputNodeId, m.Distribution, m.Detune,
 				m.VoiceCount, m.HarmonicComponents, m.ChordComponents,
 				randomize.IsChecked == true, m.GainCompensation, m.CycleLength));
 		};
@@ -1714,7 +1796,7 @@ public sealed class FmSynthEditorControl : UserControl
 		{
 			if (syncing || args.Property != ToggleButton.IsCheckedProperty)
 				return;
-			Apply(m => m.With(m.InputNodeId, m.Distribution, m.Detune,
+			Apply(gain, m => m.With(m.InputNodeId, m.Distribution, m.Detune,
 				m.VoiceCount, m.HarmonicComponents, m.ChordComponents,
 				m.RandomizePhase, gain.IsChecked == true, m.CycleLength));
 		};
@@ -1723,7 +1805,7 @@ public sealed class FmSynthEditorControl : UserControl
 			if (syncing || args.Property != ToggleButton.IsCheckedProperty)
 				return;
 			bool enabled = overrideCycle.IsChecked == true;
-			Apply(m => m.With(m.InputNodeId, m.Distribution, m.Detune,
+			Apply(overrideCycle, m => m.With(m.InputNodeId, m.Distribution, m.Detune,
 				m.VoiceCount, m.HarmonicComponents, m.ChordComponents,
 				m.RandomizePhase, m.GainCompensation,
 				enabled ? ParseDouble(cycleLength.Text, "Cycle Length") : null),
@@ -1734,6 +1816,8 @@ public sealed class FmSynthEditorControl : UserControl
 
 	private void AddFilterInspector(FmFilterNode node)
 	{
+		if (node.Configuration is { } seen)
+			_lastSeenFilterNodes[seen.DefinitionId] = node.Id;
 		ComboBoxItem newItem = new()
 		{
 			Content = new TextBlock
@@ -1767,30 +1851,7 @@ public sealed class FmSynthEditorControl : UserControl
 				FmFilterNode active = (FmFilterNode)CurrentNode(node.Id);
 				if (active.Configuration is not FilterInstance configuration)
 					return;
-				Window? owner = TopLevel.GetTopLevel(this) as Window;
-				if (owner is null)
-					throw new InvalidOperationException(
-						"Open the FM editor in a window to edit a definition.");
-				Window popup = new()
-				{
-					Title = $"Edit Filter — {configuration.Definition.Name}",
-					Width = 950,
-					Height = 690,
-				};
-				popup.Content = new FilterEditorControl(
-					_workspace, configuration.Definition,
-					() => popup.Close(), message =>
-					{
-						_message.Text = message;
-						_changed(message);
-						OnSharedFilterDefinitionCommitted(node.Id);
-					});
-				// Reconcile once more when the modal-less shared editor closes.
-				// A clean instance editor reloads immediately, while a pending
-				// per-use override draft is retained and marked stale.
-				popup.Closed += (_, _) =>
-					OnSharedFilterDefinitionCommitted(node.Id);
-				popup.Show(owner);
+				OpenSharedFilterEditor(configuration.Definition, node.Id);
 			}
 			catch (Exception ex)
 			{
@@ -1807,10 +1868,11 @@ public sealed class FmSynthEditorControl : UserControl
 		selector.Children.Add(selected);
 		selector.Children.Add(editDefinition);
 		AddField("Shared Filter definition", selector);
+		RegisterHistoryControl(selected);
 		bool choosing = false;
 		selected.SelectionChanged += async (_, _) =>
 		{
-			if (choosing || selected.SelectedItem is not object selection)
+			if (choosing || !IsCurrentHistoryControl(selected) || selected.SelectedItem is not object selection)
 				return;
 			// A changed Filter definition selection replaces the configured use.
 			// Commit the old node's draft first, or restore the old selector
@@ -1841,14 +1903,13 @@ public sealed class FmSynthEditorControl : UserControl
 					TextPromptDialog prompt = new(
 						"New Filter", "Filter name:", "New Filter");
 					string? name = await prompt.ShowDialog<string?>(owner);
-					if (name is not null)
+					if (name is not null && IsCurrentHistoryControl(selected))
 					{
-						FilterDefinition created = FilterDocumentEditor.CreateFilter(
-							_workspace, name);
-						FmSynthDocumentEditor.SetFilterConfiguration(
-							_workspace, _synth, node.Id, new FilterInstance(created));
-						AfterGraphChange(node.Id,
-							$"Created and assigned Filter {created.Name}");
+						RunHistoryField(selected, () =>
+						{
+							SongObject created = CreateAndAssignSharedObject(node.Id, name, filter: true);
+							AfterGraphChange(node.Id, $"Created and assigned Filter {created.Name}");
+						});
 						return;
 					}
 				}
@@ -1859,8 +1920,7 @@ public sealed class FmSynthEditorControl : UserControl
 						: new FilterInstance(
 							(FilterDefinition)_workspace.Document.Objects[
 								((FilterChoice)selection).Id]);
-					FmSynthDocumentEditor.SetFilterConfiguration(
-						_workspace, _synth, node.Id, proposed);
+					RunHistoryField(selected, () => EditGraph(() => FmSynthDocumentEditor.SetFilterConfiguration(_workspace, _synth, node.Id, proposed), node.Id));
 					AfterGraphChange(node.Id, "Updated FM Filter selection");
 					return;
 				}
@@ -1937,8 +1997,20 @@ public sealed class FmSynthEditorControl : UserControl
 					"FM Filter configuration has been cleared."),
 			proposed =>
 			{
-				UpdateParameter(node.Id, current =>
-					((FmFilterNode)current).WithConfiguration(proposed));
+				if (!IsCurrentConfiguredUse(node.Id, configured.DefinitionId))
+					throw new InvalidOperationException("The configured Filter editor is no longer current.");
+				var focus = ConfiguredUseFocus(node.Id, configured.DefinitionId,
+					_activeFilterInstanceEditor!.PublishingHistoryField);
+				EditOwned(() =>
+				{
+					FmSynthDocumentEditor.UpdateNode(_workspace, _synth,
+						((FmFilterNode)CurrentNode(node.Id)).WithConfiguration(proposed));
+					return true;
+				}, focus, _ => focus);
+				_canvas.Refresh();
+				ApplyGraphSelection();
+				_message.Text = string.Empty;
+				_changed($"Updated FM node #{node.Id}");
 			});
 		FilterInstanceEditorControl instanceEditor = new(
 			session, message =>
@@ -1953,8 +2025,11 @@ public sealed class FmSynthEditorControl : UserControl
 			{
 				try
 				{
-					if (FmSynthDocumentEditor.SetFilterBatchChanges(
-						_workspace, _synth, node.Id, value))
+					if (!IsCurrentConfiguredUse(node.Id, configured.DefinitionId))
+						return;
+					var focus = ConfiguredUseFocus(node.Id, configured.DefinitionId, "batch");
+					if (EditOwned(() => FmSynthDocumentEditor.SetFilterBatchChanges(
+						_workspace, _synth, node.Id, value), focus, _ => focus))
 						_changed($"Updated Filter node #{node.Id} Batch changes");
 				}
 				catch (Exception error)
@@ -1965,6 +2040,7 @@ public sealed class FmSynthEditorControl : UserControl
 		_inspector.Children.Add(instanceEditor);
 		_activeFilterInspectorNodeId = node.Id;
 		_activeFilterInstanceEditor = instanceEditor;
+		instanceEditor.HistoryStateChanged += (_, _) => { if (ReferenceEquals(_activeFilterInstanceEditor, instanceEditor)) NotifyHistory(); };
 		_activeFilterStageSummary = stageSummary;
 	}
 
@@ -1992,6 +2068,87 @@ public sealed class FmSynthEditorControl : UserControl
 	/// rebuild the inspector here: an unapplied override draft must survive.
 	/// If the popup outlives this selection, do not touch another node's UI.
 	/// </summary>
+	private void OpenSharedFilterEditor(FilterDefinition definition, int nodeId)
+	{
+		if (_sharedFilterEditors.TryGetValue(definition.Id, out var existing))
+		{
+			existing.Window.Activate();
+			return;
+		}
+		if (TopLevel.GetTopLevel(this) is not Window owner)
+			throw new InvalidOperationException("Open the FM editor in a window to edit a definition.");
+		Window popup = new()
+		{
+			Title = $"Edit Filter — {definition.Name}", Width = 950, Height = 690,
+		};
+		FilterEditorControl editor = new(_workspace, definition, () => popup.Close(), message =>
+		{
+			_message.Text = message;
+			_changed(message);
+			RefreshSharedFilterDefinition(definition.Id);
+		});
+		HostedFilter host = new(popup, editor);
+		_sharedFilterEditors.Add(definition.Id, host);
+		BindSharedFilterHistory(host, definition, nodeId);
+		MenuItem close = new() { Header = "_Close" };
+		MenuItem undo = new() { Header = "_Undo" };
+		MenuItem redo = new() { Header = "_Redo" };
+		close.Click += (_, _) => popup.Close();
+		undo.Click += (_, _) => ReplayHistoryCore(false, popup);
+		redo.Click += (_, _) => ReplayHistoryCore(true, popup);
+		Menu menu = new()
+		{
+			ItemsSource = new[]
+			{
+				new MenuItem { Header = "_File", ItemsSource = new[] { close } },
+				new MenuItem { Header = "_Edit", ItemsSource = new[] { undo, redo } },
+			},
+		};
+		DockPanel root = new();
+		DockPanel.SetDock(menu, Dock.Top);
+		root.Children.Add(menu);
+		root.Children.Add(editor);
+		popup.Content = root;
+		void UpdateActions(object? sender, EventArgs args)
+		{
+			undo.IsEnabled = CanUndo;
+			redo.IsEnabled = CanRedo;
+		}
+		HistoryStateChanged += UpdateActions;
+		popup.AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown,
+			Avalonia.Interactivity.RoutingStrategies.Tunnel);
+		popup.Closing += (_, args) =>
+		{
+			if (!_historyEnded && !_historyReplaying && !editor.CanLeaveWithCommittedStage())
+				args.Cancel = true;
+		};
+		popup.Closed += (_, _) =>
+		{
+			HistoryStateChanged -= UpdateActions;
+			_sharedFilterEditors.Remove(definition.Id);
+			editor.EndHistorySession();
+			if (!_historyEnded && !_historyReplaying) RefreshSharedFilterDefinition(definition.Id);
+			NotifyHistory();
+		};
+		UpdateActions(null, EventArgs.Empty);
+		popup.Show(owner);
+	}
+
+	private void RefreshSharedFilterDefinition(ObjectId definitionId)
+	{
+		// A different node can use the same definition. Refresh the
+		// currently visible use without replacing a pending override draft.
+		if (_selectedNodeId is int selected
+			&& _synth.Graph.Nodes.FirstOrDefault(n => n.Id == selected) is FmFilterNode current
+			&& current.Configuration?.DefinitionId == definitionId)
+			OnSharedFilterDefinitionCommitted(selected);
+		else
+		{
+			_canvas.Refresh();
+			ApplyGraphSelection();
+		}
+	}
+
 	private void OnSharedFilterDefinitionCommitted(int filterNodeId)
 	{
 		_canvas.Refresh();
@@ -2069,19 +2226,23 @@ public sealed class FmSynthEditorControl : UserControl
 	{
 		FmSynthParameterTextField field = new(box.Text ?? string.Empty);
 
-		void Commit(bool focusLost)
+		bool Commit(bool focusLost)
 		{
+			if (!IsCurrentHistoryControl(box)) return true;
 			try
 			{
-				field.Commit(box.Text, apply);
+				RunHistoryField(box, () => field.Commit(box.Text, apply));
+				return true;
 			}
 			catch (Exception ex)
 			{
 				_message.Text = ex.Message;
 				if (focusLost)
 					box.Text = field.Revert();
+				return false;
 			}
 		}
+		RegisterHistoryText(box, () => field.CommittedText, () => Commit(focusLost: true));
 
 		box.KeyDown += (_, e) =>
 		{
@@ -2105,15 +2266,16 @@ public sealed class FmSynthEditorControl : UserControl
 		Func<object?> committedSelection,
 		Action<object> apply)
 	{
+		RegisterHistoryControl(box);
 		bool reverting = false;
 		box.SelectionChanged += (_, _) =>
 		{
-			if (reverting || box.SelectedItem is not object item)
+			if (reverting || !IsCurrentHistoryControl(box) || box.SelectedItem is not object item)
 				return;
 
 			try
 			{
-				apply(item);
+				RunHistoryField(box, () => apply(item));
 			}
 			catch (Exception ex)
 			{
@@ -2136,14 +2298,15 @@ public sealed class FmSynthEditorControl : UserControl
 		Func<bool> committedValue,
 		Action<bool> apply)
 	{
+		RegisterHistoryControl(box);
 		bool reverting = false;
 		void Changed()
 		{
-			if (reverting)
+			if (reverting || !IsCurrentHistoryControl(box))
 				return;
 			try
 			{
-				apply(box.IsChecked == true);
+				RunHistoryField(box, () => apply(box.IsChecked == true));
 			}
 			catch (Exception ex)
 			{
@@ -2280,10 +2443,7 @@ public sealed class FmSynthEditorControl : UserControl
 		if (replacement is null)
 			return;
 
-		FmSynthDocumentEditor.UpdateNode(
-			_workspace,
-			_synth,
-			replacement);
+		EditGraph(() => FmSynthDocumentEditor.UpdateNode(_workspace, _synth, replacement), nodeId);
 		_canvas.Refresh();
 		ApplyGraphSelection();
 		_message.Text = string.Empty;

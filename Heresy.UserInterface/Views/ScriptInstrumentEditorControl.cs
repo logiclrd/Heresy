@@ -12,9 +12,12 @@ using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
+
+using HistoryField = Heresy.UserInterface.Documents.ScriptInstrumentHistoryState.EditorField;
 
 namespace Heresy.UserInterface.Views;
 
@@ -23,7 +26,7 @@ namespace Heresy.UserInterface.Views;
 /// of source/pitch/Envelope tone definitions. Referenced song objects remain
 /// discoverable even when the expression does not select them.
 /// </summary>
-public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget
+public sealed partial class ScriptInstrumentEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
     private sealed record Choice(ObjectId? Id, string Text)
     {
@@ -58,6 +61,7 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
     private readonly Button _editFilter;
     private FilterInstance? _toneFilter;
     private bool _loadingFilter;
+    private bool _refreshingFilterRows;
     private readonly ListBox _tones;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
@@ -136,10 +140,22 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
         };
         _editFilter.Click += (_, _) => EditToneFilter();
         _tones = new ListBox { MinWidth = 420, MinHeight = 145 };
-        _tones.SelectionChanged += (_, _) => PopulateSelection();
+        _tones.SelectionChanged += (_, _) =>
+        {
+            if (_refreshingFilterRows) return;
+            if (_historyReady && !_historyProjecting && !_historyMutating)
+                FlushInstrumentHistory();
+            PopulateSelection();
+            if (_historyReady)
+            {
+                RememberToneBaseline();
+                NotifyInstrumentHistory();
+            }
+        };
         Content = BuildContent();
         RefreshChoices();
         RefreshRows();
+        InitializeInstrumentHistory();
     }
 
     public string ScriptSourceDisplayName => _definition.Name;
@@ -205,14 +221,12 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
 
     public void DiscardUnsavedScriptSource()
     {
-        _expression.Text = _appliedExpression;
-        _pitchExpression.Text = _appliedPitchExpression;
-        _nnaExpression.Text = _loadedNnaExpression;
-        UpdateSaveButtons();
+        DiscardExpressionDrafts();
     }
 
     public bool TrySaveScriptSource()
     {
+        if (!PrepareInstrumentHistoryEdit()) return false;
         if (!HasUnsavedScriptSource)
             return true;
         try
@@ -225,16 +239,19 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
             string expression = _expression.Text ?? string.Empty;
             string pitch = _pitchExpression.Text ?? string.Empty;
             string nna = _nnaExpression.Text ?? string.Empty;
-            TimeSpan fade = NnaExpressionDirty
+            bool applyFade = NnaExpressionDirty;
+            TimeSpan fade = applyFade
                 ? InstrumentNnaEditorValues.ParseFadeMilliseconds(
                     _nnaFadeMilliseconds.Text)
                 : _definition.NnaFadeDuration;
-            ScriptInstrumentDocumentEditor.SetAllExpressions(
-                _workspace, _definition, expression, pitch, nna, fade);
-            _appliedExpression = _definition.Source;
-            _appliedPitchExpression = _definition.PitchExpression;
-            _loadedNnaExpression = _definition.NnaExpression;
-            _loadedNnaFade = _definition.NnaFadeDuration;
+            EditInstrumentAuthored(HistoryExpressionField(), () =>
+            {
+                ScriptInstrumentDocumentEditor.SetAllExpressions(
+                    _workspace, _definition, expression, pitch, nna, fade);
+                SyncAppliedExpressions();
+                if (applyFade)
+                    _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
+            });
             UpdateSaveButtons();
             _message.Text = "Script Instrument expressions saved to the song.";
             _changed("Updated script Instrument " + _definition.Name);
@@ -249,16 +266,19 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
 
     private bool TrySaveExpressions()
     {
+        if (!PrepareInstrumentHistoryEdit()) return false;
         if (!ExpressionsDirty)
             return true;
         try
         {
             string expression = _expression.Text ?? string.Empty;
             string pitch = _pitchExpression.Text ?? string.Empty;
-            ScriptInstrumentDocumentEditor.SetExpressions(
-                _workspace, _definition, expression, pitch);
-            _appliedExpression = expression;
-            _appliedPitchExpression = pitch;
+            EditInstrumentAuthored(HistoryExpressionField(nna: false), () =>
+            {
+                ScriptInstrumentDocumentEditor.SetExpressions(
+                    _workspace, _definition, expression, pitch);
+                SyncAppliedExpressions();
+            });
             UpdateSaveButtons();
             _message.Text = "Script Instrument expressions saved to the song.";
             _changed("Updated script Instrument " + _definition.Name);
@@ -356,25 +376,27 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
         StackPanel actions = new()
         { Orientation = Orientation.Horizontal, Spacing = 10 };
         Button add = new() { Content = "Add tone" };
-        add.Click += (_, _) => Execute(() =>
+        add.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
             AddTone();
-            RefreshRows();
-        });
+            return _definition.ToneSpecifications.Count - 1;
+        }));
         Button update = new() { Content = "Update selected" };
-        update.Click += (_, _) => Execute(() =>
+        update.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
+            int index = SelectedIndex();
             UpdateTone();
-            RefreshRows();
-        });
+            return index;
+        }, update: true));
         Button remove = new() { Content = "Remove selected" };
-        remove.Click += (_, _) => Execute(() =>
+        remove.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
             int index = SelectedIndex();
             ScriptInstrumentDocumentEditor.RemoveTone(
                 _workspace, _definition, index);
-            RefreshRows();
-        });
+            return _definition.ToneSpecifications.Count == 0 ? null
+                : Math.Min(index, _definition.ToneSpecifications.Count - 1);
+        }));
         actions.Children.Add(add);
         actions.Children.Add(update);
         actions.Children.Add(remove);
@@ -509,48 +531,100 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
             _toneFilter, SelectedToneNna());
     }
 
-    private void EditToneFilter()
+    private InstrumentFilterDialog? _activeFilterDialog;
+
+    private async void EditToneFilter()
     {
         try
         {
-            if (_toneFilter is null)
+            if (_activeFilterDialog is not null || _toneFilter is not FilterInstance original)
                 return;
             Window? owner = TopLevel.GetTopLevel(this) as Window;
             if (owner is null)
                 throw new InvalidOperationException(
                     "Open the Script Instrument editor in a window to edit a tone Filter.");
-            int? selectedIndex = (_tones.SelectedItem as ToneRow)?.Index;
-            FilterInstanceEditSession session = new(
-                () => _toneFilter ?? throw new InvalidOperationException(
-                    "This tone no longer has a Filter."),
-                proposed =>
+            if (!PrepareInstrumentHistoryEdit()) return;
+            _clipboardGeneration++;
+            int? index = SelectedToneIndex;
+            ToneSpecification? target = index is int row && (uint)row < (uint)_definition.ToneSpecifications.Count
+                ? _definition.ToneSpecifications[row] : null;
+            if (index.HasValue && target is null)
+                throw new InvalidOperationException("The selected tone no longer exists.");
+            // Accepting actual override changes edits the selected authored
+            // tone, including a newly chosen/replacement Filter definition.
+            // Only the insertion form has no authored target to edit.
+            var parent = CaptureInstrument().State;
+            var form = CaptureToneForm(clone: true);
+            string? fadeDraft = _nnaFadeMilliseconds.Text;
+            uint revision = _historyDocument.DocumentRevision;
+            var filterState = FilterDefinitionHistoryState.Capture(original.Definition);
+            void Verify()
+            {
+                VerifyInstrument();
+                if (!ReferenceEquals(TopLevel.GetTopLevel(this), owner)
+                    || _historyDocument.DocumentRevision != revision
+                    || SelectedToneIndex != index
+                    || (index is int i && ((uint)i >= (uint)_definition.ToneSpecifications.Count
+                        || !ReferenceEquals(target, _definition.ToneSpecifications[i])))
+                    || !parent.SameContent(CaptureInstrument().State)
+                    || !SameToneForm(form, CaptureToneForm())
+                    || fadeDraft != _nnaFadeMilliseconds.Text
+                    || !_historyDocument.TryGet(original.DefinitionId, out SongObject? live)
+                    || !ReferenceEquals(live, original.Definition)
+                    || !filterState.SameContent(FilterDefinitionHistoryState.Capture(original.Definition)))
+                    throw new InvalidOperationException(
+                        "The tone or shared Filter changed while the dialog was open. Cancel and reopen.");
+            }
+
+            var dialog = new InstrumentFilterDialog("Tone Filter — " + _definition.Name,
+                original, Verify, next =>
                 {
-                    _toneFilter = proposed;
-                    if (selectedIndex is int index
-                        && (uint)index < (uint)_definition.ToneSpecifications.Count
-                        && _definition.ToneSpecifications[index]
-                            .FilterConfiguration?.DefinitionId == proposed.DefinitionId)
+                    Verify();
+                    if (index is not int selectedRow)
+                    {
+                        _toneFilter = next.Clone();
+                        _message.Text = "Filter configuration staged. Add tone to commit it.";
+                        return;
+                    }
+                    EditInstrumentAuthored(HistoryField.ToneFilter, () =>
                     {
                         ScriptInstrumentDocumentEditor.SetToneFilterConfiguration(
-                            _workspace, _definition, index, proposed);
-                        _changed($"Updated tone Filter in {_definition.Name}");
-                    }
+                            _workspace, _definition, selectedRow, next);
+                        _toneFilter = next.Clone();
+                        // Preserve unrelated staged row inputs. Only the Filter
+                        // baseline changed in this authored operation.
+                        if (_toneBaseline is { } baseline)
+                            _toneBaseline = baseline with { Filter = _toneFilter.Clone() };
+                        // Refresh the authored row caption without reloading
+                        // other staged fields from the committed tone.
+                        _refreshingFilterRows = true;
+                        try
+                        {
+                            RefreshRows();
+                            _tones.SelectedIndex = selectedRow;
+                        }
+                        finally { _refreshingFilterRows = false; }
+                    });
+                    _message.Text = "Tone Filter updated.";
+                    _changed($"Updated tone Filter in {_definition.Name}");
                 });
-            Window window = new()
+            _activeFilterDialog = dialog;
+            NotifyInstrumentHistory();
+            try { await dialog.ShowDialog(owner); }
+            finally
             {
-                Title = "Tone Filter — " + _definition.Name,
-                Width = 910,
-                Height = 600,
-                Content = new FilterInstanceEditorControl(session,
-                    message => _message.Text = message),
-            };
-            window.Show(owner);
+                _activeFilterDialog = null;
+                NotifyInstrumentHistory();
+            }
+            if (!_historyEnded && ReferenceEquals(_workspace.Document, _historyDocument))
+                _editFilter.Focus();
         }
         catch (Exception error) { _message.Text = error.Message; }
     }
 
     private bool TrySaveNnaExpression()
     {
+        if (!PrepareInstrumentHistoryEdit()) return false;
         return !NnaExpressionDirty
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
     }
@@ -565,10 +639,13 @@ public sealed class ScriptInstrumentEditorControl : UserControl, IScriptSourceEd
                     "Script Instrument NNA changed elsewhere. Reopen this editor to reload.");
             TimeSpan fade = InstrumentNnaEditorValues.ParseFadeMilliseconds(
                 _nnaFadeMilliseconds.Text);
-            ScriptInstrumentDocumentEditor.SetNnaExpression(
-                _workspace, _definition, source, fade);
-            _loadedNnaExpression = _definition.NnaExpression;
-            _loadedNnaFade = _definition.NnaFadeDuration;
+            EditInstrumentAuthored(saveSource ? HistoryField.Nna : HistoryField.NnaFade, () =>
+            {
+                ScriptInstrumentDocumentEditor.SetNnaExpression(
+                    _workspace, _definition, source, fade);
+                SyncAppliedExpressions();
+                _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
+            });
             if (saveSource)
                 UpdateSaveButtons();
             _message.Text = "Script Instrument NNA updated.";

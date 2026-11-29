@@ -17,15 +17,20 @@ namespace Heresy.UserInterface.Views;
 /// before a workspace edit; failures preserve both the old revision and the
 /// active renderer snapshot. Blank release means genuinely unbounded.
 /// </summary>
-public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget
+public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly ScriptEnvelopeDefinition _envelope;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly TextBox _source;
+	private readonly TextBlock _expressionLabel = new()
+	{
+		Text = "Expression",
+		FontWeight = FontWeight.SemiBold,
+	};
 	private string _appliedSource = string.Empty;
-	private readonly Button _saveSource = new() { Content = "Save", IsEnabled = false };
+	private readonly Button _save = new() { Content = "Save", IsEnabled = false };
 	private readonly TextBox _release;
 	private readonly TextBlock _message = new()
 	{
@@ -34,7 +39,7 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 
 	public ScriptEnvelopeEditorControl(
 		DocumentWorkspace workspace, ScriptEnvelopeDefinition envelope,
-		Action close, Action<string> changed)
+		Action close, Action<string> changed, bool enableLocalHistory = true)
 	{
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
 		_envelope = envelope ?? throw new ArgumentNullException(nameof(envelope));
@@ -51,12 +56,6 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 		};
 		ScriptEditorFonts.ApplyTo(_source);
 		ScriptCuaClipboardShortcuts.Attach(_source);
-		_source.PropertyChanged += (_, change) =>
-		{
-			if (change.Property == TextBox.TextProperty)
-				_saveSource.IsEnabled = HasUnsavedScriptSource;
-		};
-		_saveSource.Click += (_, _) => TrySaveScriptSource();
 		_release = new TextBox
 		{
 			Text = envelope.ReleaseDuration?.TotalSeconds.ToString(
@@ -65,7 +64,19 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 			MinWidth = 160,
 		};
 		ScriptCuaClipboardShortcuts.Attach(_release);
+		_source.PropertyChanged += (_, change) =>
+		{
+			if (change.Property == TextBox.TextProperty) UpdateSaveAvailability();
+		};
+		_release.PropertyChanged += (_, change) =>
+		{
+			if (change.Property == TextBox.TextProperty) UpdateSaveAvailability();
+		};
+		_save.Click += (_, _) => Apply();
 		Content = Build();
+		UpdateSaveAvailability();
+		if (enableLocalHistory)
+			InitializeEnvelopeHistory();
 	}
 
 	public string ScriptSourceDisplayName => _envelope.Name;
@@ -73,7 +84,8 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 	public ScriptSourceSaveShortcutRoute TryHandleSourceSaveShortcut(Visual? keySource)
 	{
 		if (!ScriptSourceShortcutRouting.IsWithin(keySource, _source)
-			&& !ScriptSourceShortcutRouting.IsWithin(keySource, _saveSource))
+			&& !ScriptSourceShortcutRouting.IsWithin(keySource, _release)
+			&& !ScriptSourceShortcutRouting.IsWithin(keySource, _save))
 			return ScriptSourceSaveShortcutRoute.NotApplicable;
 
 		if (!HasUnsavedScriptSource)
@@ -83,48 +95,35 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 		return ScriptSourceSaveShortcutRoute.SaveLocally;
 	}
 
-	public bool HasUnsavedScriptSource =>
+	// The explicit Save/leave group is the expression and its release limit.
+	private bool HasUncommittedExpression =>
 		!string.Equals(_source.Text ?? string.Empty,
 			_appliedSource, StringComparison.Ordinal);
 
-	public void DiscardUnsavedScriptSource()
+	public bool HasUnsavedScriptSource => HasUncommittedExpression || HasReleaseDraft;
+
+	private void UpdateSaveAvailability()
 	{
-		_source.Text = _appliedSource;
-		_saveSource.IsEnabled = false;
+		_expressionLabel.Text = HasUncommittedExpression ? "Expression*" : "Expression";
+		_save.IsEnabled = HasUnsavedScriptSource;
 	}
 
-	public bool TrySaveScriptSource()
+	public void DiscardUnsavedScriptSource()
 	{
-		if (!HasUnsavedScriptSource)
-			return true;
-		try
-		{
-			string source = _source.Text ?? string.Empty;
-			EnvelopeDocumentEditor.UpdateScriptEnvelope(
-				_workspace, _envelope, source, _envelope.ReleaseDuration);
-			_appliedSource = source;
-			_saveSource.IsEnabled = false;
-			_message.Text = "Script Envelope source saved to the song.";
-			_changed("Updated script Envelope " + _envelope.Name);
-			return true;
-		}
-		catch (Exception error)
-		{
-			_message.Text = "Cannot save Envelope source: " + error.Message;
-			return false;
-		}
+		FlushEnvelopeHistory();
+		_release.Text = FormatRelease(_envelope.ReleaseDuration);
+		_source.Text = _appliedSource;
+		FlushEnvelopeHistory();
+		UpdateSaveAvailability();
 	}
+
+	public bool TrySaveScriptSource() => Apply();
 
 	private Control Build()
 	{
 		Button back = new() { Content = "← Document" };
 		EditorBackNavigation.Bind(this, back, _close);
-		// Applying an expression together with its release limit remains an
-		// atomic, existing authoring action. The new source-only Save above
-		// is independent of the release metadata.
-		Button apply = new() { Content = "Apply expression" };
-		apply.Click += (_, _) => Apply();
-		FocusScopedDefaultButton.Bind(apply, _release);
+		FocusScopedDefaultButton.Bind(_save, _release);
 		StackPanel fields = new()
 		{
 			Margin = new Thickness(18, 14),
@@ -144,8 +143,6 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 			Text = ScriptEditorHelp.EnvelopeIntroduction,
 			TextWrapping = TextWrapping.Wrap,
 		});
-		fields.Children.Add(_source);
-		fields.Children.Add(_saveSource);
 		fields.Children.Add(new TextBlock
 		{
 			Text = "Release limit (seconds). A finite limit forces silence " +
@@ -153,6 +150,10 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 			TextWrapping = TextWrapping.Wrap,
 		});
 		fields.Children.Add(_release);
+		fields.Children.Add(_expressionLabel);
+		fields.Children.Add(_source);
+		fields.Children.Add(_message);
+		fields.Children.Add(_save);
 		fields.Children.Add(new TextBlock
 		{
 			Text = "Script Envelope reference",
@@ -160,13 +161,13 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 		});
 		fields.Children.Add(ScriptEditorHelp.CreateReferenceViewer(
 			ScriptEditorHelp.EnvelopeReference));
-		fields.Children.Add(apply);
-		fields.Children.Add(_message);
 		return new ScrollViewer { Content = fields };
 	}
 
-	private void Apply()
+	private bool Apply()
 	{
+		if (!FlushEnvelopeHistory()) return false;
+		if (!HasUnsavedScriptSource) return true;
 		try
 		{
 			string text = _release.Text?.Trim() ?? string.Empty;
@@ -174,16 +175,18 @@ public sealed class ScriptEnvelopeEditorControl : UserControl, IScriptSourceEdit
 				? null : TimeSpan.FromSeconds(
 					double.Parse(text, CultureInfo.InvariantCulture));
 			string source = _source.Text ?? string.Empty;
-			EnvelopeDocumentEditor.UpdateScriptEnvelope(
-				_workspace, _envelope, source, release);
-			_appliedSource = source;
-			_saveSource.IsEnabled = false;
-			_message.Text = "Expression updated.";
+			EditEnvelopeAuthored(source, release);
+			_release.Text = FormatRelease(_envelope.ReleaseDuration);
+			UpdateSaveAvailability();
+			NotifyEnvelopeHistory();
+			_message.Text = "Script Envelope saved to the song.";
 			_changed("Updated script Envelope " + _envelope.Name);
+			return true;
 		}
 		catch (Exception ex)
 		{
-			_message.Text = "Cannot apply Envelope: " + ex.Message;
+			_message.Text = "Cannot save Envelope: " + ex.Message;
+			return false;
 		}
 	}
 }

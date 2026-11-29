@@ -28,7 +28,7 @@ namespace Heresy.UserInterface.Views;
 /// The TextDocument always contains canonical restricted-C# source; semantic
 /// object references are replaced only in the visual-line layer.
 /// </summary>
-public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget
+public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly ScriptPatternDefinition? _pattern;
@@ -234,10 +234,12 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		_sourceView = BuildContent();
 		_editorViews.Children.Add(_sourceView);
 		Content = _editorViews;
+		InitializeScriptHistory();
 		DetachedFromVisualTree += (_, _) =>
 		{
 			_generationTraceFocusVersion++;
 			ReturnFromGenerationTrace(focusSource: false);
+			EndHistorySession();
 		};
 		RefreshAnalysis();
 	}
@@ -364,7 +366,9 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 
 	public void DiscardUnsavedScriptSource()
 	{
+		FlushScriptHistory();
 		_source.Text = _appliedSource;
+		FlushScriptHistory();
 		_saveSource.IsEnabled = false;
 	}
 
@@ -491,6 +495,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 	internal async Task StartGenerationTraceAsync()
 	{
 		if (_pattern is null) return;
+		FlushScriptHistory();
 		_generationTraceFocusVersion++;
 		// Copy only the applied layout and the current canonical draft, not
 		// the live song or editable TextDocument. No save/transport call.
@@ -610,13 +615,13 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				MinWidth = 150,
 				HorizontalAlignment = HorizontalAlignment.Left,
 			};
+		_historyRootButton = root;
 		root.Click += (_, _) =>
 		{
 			try
 			{
-				ScriptDocumentEditor.SetRootSequence(
-					_workspace,
-					_sequence!);
+				EditScriptAuthored(() => ScriptDocumentEditor.SetRootSequence(
+					_workspace, _sequence!));
 				_message.Text =
 					_workspace.Document.RootSequenceId == _sequence!.Id
 						? "This script sequence is the song root."
@@ -672,6 +677,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 			return;
 		}
 
+		FlushScriptHistory();
 		int start = _source.SelectionStart;
 		int length = _source.SelectionLength;
 		_source.Document.Replace(
@@ -681,6 +687,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 		int caret =
 			start + option.ReferenceText.Length;
 		_source.Select(caret, 0);
+		FlushScriptHistory();
 		_source.TextArea.Focus();
 		_message.Text =
 			$"Inserted {option.DisplayName} as {option.ReferenceText}.";
@@ -950,29 +957,23 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 
 	public bool TrySaveScriptSource()
 	{
-		if (!HasUnsavedScriptSource)
-			return true;
 		try
 		{
+			if (!FlushScriptHistory() && HasUnsavedScriptSource)
+				return false;
+			if (!HasUnsavedScriptSource)
+				return true;
 			string source =
 				_source.Text
 					?? string.Empty;
-			if (_pattern is not null)
+			EditScriptAuthored(() =>
 			{
-				ScriptDocumentEditor.UpdateSource(
-					_workspace,
-					_pattern,
-					source);
-			}
-			else
-			{
-				ScriptDocumentEditor.UpdateSource(
-					_workspace,
-					_sequence!,
-					source);
-			}
-
-			_appliedSource = source;
+				if (_pattern is not null)
+					ScriptDocumentEditor.UpdateSource(_workspace, _pattern, source);
+				else
+					ScriptDocumentEditor.UpdateSource(_workspace, _sequence!, source);
+				_appliedSource = source;
+			});
 			_saveSource.IsEnabled = false;
 			_message.Text = "Script source saved to the song.";
 			_changed(
@@ -995,13 +996,8 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 			int minor = _pattern!.MinorHighlightRows;
 			int major = _pattern.MajorHighlightRows;
 
-			ScriptDocumentEditor.UpdatePatternLayout(
-				_workspace,
-				_pattern!,
-				rows,
-				channels,
-				minor,
-				major);
+			EditScriptAuthored(() => ScriptDocumentEditor.UpdatePatternLayout(
+				_workspace, _pattern!, rows, channels, minor, major));
 
 			_rowCount!.Text =
 				_pattern!.RowCount.ToString(
@@ -1010,6 +1006,7 @@ public sealed class ScriptEditorControl : UserControl, IScriptSourceEditor, IScr
 				_pattern.ChannelCount.ToString(
 					CultureInfo.CurrentCulture);
 
+			NotifyScriptHistory();
 			_message.Text = "Script-pattern layout updated.";
 			_changed(
 				$"Updated script-pattern layout for {_pattern.Name}");

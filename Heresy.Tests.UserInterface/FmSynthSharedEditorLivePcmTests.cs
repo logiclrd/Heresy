@@ -97,7 +97,7 @@ public sealed class FmSynthSharedEditorLivePcmTests
         ScrollViewer scroll = (ScrollViewer)editor.Content!;
         StackPanel fields = (StackPanel)scroll.Content!;
         Button apply = fields.Children.OfType<Button>()
-            .Single(button => Equals(button.Content, "Apply expression"));
+            .Single(button => Equals(button.Content, "Save"));
         void Click() => apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         uint originalRevision = workspace.Document.AudioRevision;
 
@@ -105,7 +105,7 @@ public sealed class FmSynthSharedEditorLivePcmTests
         Click();
         Assert.Multiple(() =>
         {
-            Assert.That(message.Text, Does.Contain("Cannot apply Envelope"));
+            Assert.That(message.Text, Does.Contain("Cannot save Envelope"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(originalRevision));
             Assert.That(notifications, Is.Empty);
             Assert.That(transport.Factory.PreparedIds, Is.Empty);

@@ -1,0 +1,186 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+
+using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
+using Heresy.Core.Persistence;
+using Heresy.Core.Sequences;
+using Heresy.UserInterface.Documents;
+
+using NUnit.Framework;
+
+namespace Heresy.Tests.UserInterface;
+
+[TestFixture]
+public sealed class DocumentWorkspaceHistoryTests
+{
+    [Test]
+    public void CompletedSessionsCoalesceAndUndoRedoReplaceDocumentsWithoutChangingPath()
+    {
+        using TempDir temp = new();
+        DocumentWorkspace workspace = new();
+        ObjectId id = workspace.Document.AllocateObjectId();
+        DataPatternDefinition pattern = new(id, "Verse");
+        workspace.Document.Add(pattern);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+        string path = Path.Combine(temp.Path, "song.hm");
+        workspace.SaveAs(path);
+        Assert.That(workspace.IsModified, Is.False);
+
+        pattern.Name = "Chorus";
+        workspace.Document.MarkChanged(false);
+        pattern.RowCount = 32;
+        workspace.Document.MarkChanged(true);
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.False);
+        SongDocument previous = workspace.Document;
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.Document, Is.Not.SameAs(previous));
+        Assert.That(workspace.Document.Objects[id].Name, Is.EqualTo("Verse"));
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.FilePath, Is.EqualTo(path));
+        Assert.That(workspace.CanRedoSong, Is.True);
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.Document.Objects[id].Name, Is.EqualTo("Chorus"));
+        Assert.That(((DataPatternDefinition)workspace.Document.Objects[id]).RowCount, Is.EqualTo(32));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.Document.Objects, Is.Empty);
+        Assert.That(workspace.TryUndoSong(), Is.False);
+    }
+
+    [Test]
+    public void SaveAtUndonePositionPreservesRedoAndNoOpDoesNotBranch()
+    {
+        using TempDir temp = new();
+        DocumentWorkspace workspace = new();
+        ObjectId id = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(new DataPatternDefinition(id, "A"));
+        workspace.RecordSongCheckpoint();
+        Rename("B");
+        workspace.RecordSongCheckpoint();
+        workspace.TryUndoSong();
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(path);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        workspace.Document.MarkChanged(false);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        workspace.TryRedoSong();
+        Assert.That(workspace.IsModified, Is.True);
+        workspace.TryUndoSong();
+        Assert.That(workspace.IsModified, Is.False);
+        Rename("C");
+        workspace.RecordSongCheckpoint();
+        Assert.That(workspace.CanRedoSong, Is.False);
+        Rename("A");
+        Assert.That(workspace.IsModified, Is.False);
+
+        void Rename(string name)
+        {
+            workspace.Document.Objects[id].Name = name;
+            workspace.Document.MarkChanged(false);
+        }
+    }
+
+    [Test]
+    public void FailedOpenAndSavePreserveHistoryAndBaselineSuccessfulOpenAndNewReset()
+    {
+        using TempDir temp = new();
+        DocumentWorkspace workspace = new();
+        ObjectId id = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(new DataPatternDefinition(id, "A"));
+        workspace.RecordSongCheckpoint();
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(path);
+        workspace.Document.Objects[id].Name = "B";
+        workspace.Document.MarkChanged(false);
+        workspace.RecordSongCheckpoint();
+        SongDocument original = workspace.Document;
+        Assert.That(() => workspace.Open(Path.Combine(temp.Path, "missing.hm")),
+            Throws.InstanceOf<IOException>());
+        Assert.That(() => workspace.SaveAs(Path.Combine(temp.Path, "invalid.ext")),
+            Throws.TypeOf<NotSupportedException>());
+        Assert.That(workspace.Document, Is.SameAs(original));
+        Assert.That(workspace.FilePath, Is.EqualTo(path));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.CanUndoSong, Is.True);
+        workspace.TryUndoSong();
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        workspace.Open(path);
+        Assert.That(workspace.CanUndoSong, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.False);
+        Assert.That(workspace.IsModified, Is.False);
+        workspace.Document.Add(new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Order"));
+        workspace.RecordSongCheckpoint();
+        workspace.New();
+        Assert.That(workspace.FilePath, Is.Null);
+        Assert.That(workspace.CanUndoSong, Is.False);
+        Assert.That(workspace.IsModified, Is.False);
+    }
+
+    [Test]
+    public async Task RecoveredOpenRemainsDirtyAcrossHistoryUntilSave()
+    {
+        using TempDir temp = new();
+        SongDocument song = new();
+        ObjectId id = song.AllocateObjectId();
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(id, "Sample", "tone.wav", Wave());
+        song.Add(sample);
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        SongDocumentStorage.Save(path, song);
+        string replacement = Path.Combine(temp.Path, "replacement.wav");
+        File.Move(sample.Asset!.FullPath, replacement);
+        DocumentWorkspace workspace = new();
+        await workspace.OpenWithRecoveryAsync(path, _ => Task.FromResult<string?>(replacement));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.CanUndoSong, Is.False);
+        workspace.Document.Objects[id].Name = "Edited";
+        workspace.Document.MarkChanged(false);
+        workspace.RecordSongCheckpoint();
+        workspace.TryUndoSong();
+        Assert.That(workspace.IsModified, Is.True);
+        workspace.Save();
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        workspace.TryRedoSong();
+        Assert.That(workspace.IsModified, Is.True);
+        workspace.TryUndoSong();
+        Assert.That(workspace.IsModified, Is.False);
+    }
+
+    private static byte[] Wave()
+    {
+        using MemoryStream stream = new();
+        using (BinaryWriter writer = new(stream, System.Text.Encoding.ASCII, leaveOpen: true))
+        {
+            writer.Write("RIFF"u8);
+            writer.Write(38);
+            writer.Write("WAVEfmt "u8);
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)1);
+            writer.Write(8000);
+            writer.Write(16000);
+            writer.Write((short)2);
+            writer.Write((short)16);
+            writer.Write("data"u8);
+            writer.Write(2);
+            writer.Write((short)0);
+        }
+        return stream.ToArray();
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "heresy-workspace-history-" + Guid.NewGuid().ToString("N"));
+        public TempDir() => Directory.CreateDirectory(Path);
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+}

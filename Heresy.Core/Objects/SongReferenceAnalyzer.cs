@@ -26,6 +26,7 @@ public enum SongReferenceKind
 	FmSynthEnvelope,
 	FmSynthSoundSource,
 	ScriptObject,
+	FmSynthFilter,
 }
 
 public sealed record SongReference(
@@ -156,6 +157,9 @@ public static class SongReferenceAnalyzer
 							fmSynth.Id,
 							SongReferenceKind.FmSynthEnvelope);
 					}
+					foreach (FmFilterNode filterNode in fmSynth.Graph.Nodes.OfType<FmFilterNode>())
+						AddReference(references, filterNode.Configuration?.DefinitionId,
+							fmSynth.Id, SongReferenceKind.FmSynthFilter);
 					break;
 
 				case DataPatternDefinition pattern:

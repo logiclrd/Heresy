@@ -18,6 +18,7 @@ using Heresy.Core.Envelopes;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.EnvelopeEditing;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.Views;
 
@@ -71,6 +72,86 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	};
 	private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
+	// Hosting view owns the cursor. In particular a Synth inspector must
+	// never acquire a private stack when it mounts/replaces this control.
+	// The callback wraps the actual synchronous domain mutation, not Changed.
+	internal Action<Control, int, EditorEditBoundary, Action>? HistoryEdit { get; set; }
+	internal Action? HistoryFlush { get; set; }
+	internal event EventHandler? HistoryStateChanged;
+	internal bool HasPendingHistoryInput => HasPendingChanges();
+	internal int HistorySelectedNode => _graph.SelectedNodeIndex;
+	internal ObjectId HistoryObjectId => _envelope.Id;
+	internal bool HasPendingHistoryDrag => _graph.HasPendingHistoryDrag;
+	internal void CancelHistoryDrag() => _graph.CancelHistoryDrag();
+
+	internal enum HistoryField { Graph, Nodes, SustainStart, SustainEnd, LoopMode, Vmin, Vmax, RangeLink }
+
+	private Control ResolveHistoryField(HistoryField field) => field switch
+	{
+		HistoryField.Graph => _graph, HistoryField.Nodes => _nodesInput,
+		HistoryField.SustainStart => _sustainStart, HistoryField.SustainEnd => _sustainEnd,
+		HistoryField.LoopMode => _loopMode, HistoryField.Vmin => _vmin,
+		HistoryField.Vmax => _vmax, HistoryField.RangeLink => _rangeLink,
+		_ => throw new ArgumentOutOfRangeException(nameof(field)),
+	};
+
+	internal HistoryField GetHistoryField(Control target)
+		=> Enum.GetValues<HistoryField>().Single(field => ReferenceEquals(ResolveHistoryField(field), target));
+
+	internal (HistoryField Field, string? Text)? FocusedHistoryText()
+	{
+		foreach (HistoryField field in Enum.GetValues<HistoryField>())
+			if (ResolveHistoryField(field) is TextBox box && box.IsFocused)
+				return (field, box.Text);
+		return null;
+	}
+
+	internal void FocusHistoryField(HistoryField field, int node, string? previousText)
+	{
+		_graph.SelectNode(node);
+		Control target = ResolveHistoryField(field);
+		if (ReferenceEquals(target, _graph)) _graph.FocusNode(node);
+		else target.Focus();
+		if (target is TextBox box) HistoryTextBoxCaret.MoveToEndIfChanged(box, previousText);
+	}
+
+	// The parent cursor may replay a different Synth node. Finalize a valid
+	// draft before replay, or discard only the unresolved draft and stop.
+	internal bool PrepareHistoryReplay()
+	{
+		_graph.FinishKeyboardGesture();
+		if (!HasPendingChanges()) return true;
+		var previous = FocusedHistoryText();
+		if (CommitPendingFields(showError: false)) return true;
+		RefreshFromEnvelope();
+		_message.Text = "Invalid Envelope draft restored to accepted values.";
+		if (previous is { } prior && ResolveHistoryField(prior.Field) is TextBox box)
+		{
+			box.Focus();
+			HistoryTextBoxCaret.MoveToEndIfChanged(box, prior.Text);
+		}
+		return false;
+	}
+
+	private void CommitDomainEdit(Control target, int selectedNode, Action mutation,
+		EditorEditBoundary boundary = EditorEditBoundary.Discrete)
+	{
+		if (HistoryEdit is { } edit) edit(target, selectedNode, boundary, mutation);
+		else mutation();
+	}
+
+	private void FlushKeyboardHistory()
+	{
+		try { HistoryFlush?.Invoke(); }
+		catch (Exception error) { ReportHistoryError(error); }
+		finally { NotifyHistoryStateChanged(); }
+	}
+
+	private void NotifyHistoryStateChanged() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+
+	internal void ReportHistoryError(Exception error) => _message.Text = error.Message;
+
+
 	public NodeEnvelopeEditorControl(
 		DocumentWorkspace workspace,
 		NodeEnvelopeDefinition envelope,
@@ -92,6 +173,8 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_graph.PrepareEdit = PrepareGraphEdit;
 		_graph.CanEditNode = CanEditGraphNode;
 		_graph.CommitEdit = CommitGraphEdit;
+		_graph.KeyboardGestureEnded += FlushKeyboardHistory;
+		_graph.PointerGestureStateChanged += NotifyHistoryStateChanged;
 		_graph.ReplaceInvalidRequested += ReplaceInvalidNodeData;
 		_invalidFlashTimer.Tick += (_, _) => AdvanceInvalidFlash();
 		_nodesInput.Classes.Add("envelope-node-list");
@@ -164,8 +247,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			if (!_lineState.IsDesynchronized && target >= 0 && !_lineState.IsInvalid(target))
 				_graph.FocusNode(target);
 		}, RoutingStrategies.Bubble, handledEventsToo: true);
-		_sustainStart.LostFocus += (_, _) => TryCommitField(_sustainStart);
-		_sustainEnd.LostFocus += (_, _) => TryCommitField(_sustainEnd);
+		foreach (TextBox input in new[] { _nodesInput, _sustainStart, _sustainEnd, _vmin, _vmax })
+			input.TextChanged += (_, _) => NotifyHistoryStateChanged();
+		_loopMode.SelectionChanged += (_, _) => NotifyHistoryStateChanged();
+		_sustainStart.LostFocus += (_, _) => CommitSustainOnFocusLoss(_sustainStart);
+		_sustainEnd.LostFocus += (_, _) => CommitSustainOnFocusLoss(_sustainEnd);
 		_loopMode.LostFocus += (_, _) => TryCommitField(_loopMode);
 		_vmin.LostFocus += (_, _) => TryCommitField(_vmin);
 		_vmax.LostFocus += (_, _) => TryCommitField(_vmax);
@@ -266,6 +352,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		RefreshFromEnvelope();
 	}
 
+	// A horizontally scrollable host measures us with infinite width.
+	// When it specifies a minimum form width, use that width for the
+	// intrinsic measurement instead of letting unwrapped help text (or
+	// a long node-data line) determine the horizontal scroll extent.
+	// The host remains free to arrange us wider; no resize callbacks,
+	// Width assignments or additional layout invalidations are needed.
+	protected override Size MeasureOverride(Size availableSize)
+	{
+		if (double.IsPositiveInfinity(availableSize.Width) && MinWidth > 0
+			&& double.IsFinite(MinWidth))
+			availableSize = new Size(MinWidth, availableSize.Height);
+		return base.MeasureOverride(availableSize);
+	}
+
 	private static void AddField(
 		Grid grid, string label, Control editor, int row, int col)
 	{
@@ -322,7 +422,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	/// <summary>Commit the node batch and focus-loss parameters independently
 	/// before a view transition or song Save. A second pass permits related
 	/// valid bounds or sustain indices to be entered in either order.</summary>
-	public bool TryCommitPendingFields() => CommitPendingFields(showError: true);
+	public bool TryCommitPendingFields()
+	{
+		_graph.FinishKeyboardGesture();
+		return CommitPendingFields(showError: true);
+	}
 
 	private bool CommitPendingFields(bool showError)
 	{
@@ -343,7 +447,65 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			if (showError && TopLevel.GetTopLevel(_nodesInput) is not null)
 				FocusFirstInvalidLine();
 		}
+		else if (!valid && showError && TopLevel.GetTopLevel(this) is not null)
+		{
+			// Save/leave can be requested before LostFocus. Direct focus
+			// restoration is safe here and gives the same correction UX.
+			foreach (var (field, label) in new[]
+			{
+				(_sustainStart, "Sustain start"), (_sustainEnd, "Sustain end"),
+			})
+			{
+				try { ParseSustainIndex(field, label); }
+				catch (ArgumentException error)
+				{
+					FocusRejectedSustain(field, error.Message);
+					break;
+				}
+			}
+		}
 		return valid && !_lineState.HasErrors;
+	}
+
+	private void CommitSustainOnFocusLoss(TextBox field)
+	{
+		if (TryCommitField(field)) return;
+		string? rejected = field.Text;
+		string? diagnostic = _message.Text;
+		TopLevel? host = TopLevel.GetTopLevel(field);
+		if (host is null) return;
+		// LostFocus is raised in the course of a focus transition. Restore
+		// focus after that transition, rather than reentering the focus
+		// manager. A corrected/replayed value or removed view cancels this
+		// queued request.
+		Dispatcher.UIThread.Post(() =>
+		{
+			if (!ReferenceEquals(TopLevel.GetTopLevel(field), host)
+				|| !host.IsVisible || !field.IsEffectivelyEnabled
+				|| field.Text != rejected
+				|| field.Text == (ReferenceEquals(field, _sustainStart)
+					? _loadedStartText : _loadedEndText))
+				return;
+			FocusRejectedSustain(field, diagnostic);
+		}, DispatcherPriority.Input);
+	}
+
+	private void FocusRejectedSustain(TextBox field, string? diagnostic)
+	{
+		field.Focus();
+		field.CaretIndex = field.Text?.Length ?? 0;
+		field.SelectionStart = 0;
+		field.SelectionEnd = field.Text?.Length ?? 0;
+		_message.Text = diagnostic;
+	}
+
+	private int ParseSustainIndex(TextBox field, string label)
+	{
+		int index = ParseIndex(field, label);
+		if ((uint)index >= (uint)_envelope.Nodes.Count)
+			throw new ArgumentException(
+				$"{label} must be a node index from 0 to {_envelope.Nodes.Count - 1}.");
+		return index;
 	}
 
 	/// <summary>Each field commits against the currently accepted shared
@@ -374,11 +536,18 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		try
 		{
 			int start = ReferenceEquals(field, _sustainStart)
-				? ParseIndex(_sustainStart, "Sustain start")
+				? ParseSustainIndex(_sustainStart, "Sustain start")
 				: _envelope.SustainStartIndex;
 			int end = ReferenceEquals(field, _sustainEnd)
-				? ParseIndex(_sustainEnd, "Sustain end")
+				? ParseSustainIndex(_sustainEnd, "Sustain end")
 				: _envelope.SustainEndIndex;
+			// Sustain references are inclusive node indices. Preserve the
+			// explicitly edited index, pushing the opposite boundary only
+			// if necessary. Validate the edited index before either moves.
+			bool pushedStart = ReferenceEquals(field, _sustainEnd) && end < start;
+			bool pushedEnd = ReferenceEquals(field, _sustainStart) && start > end;
+			if (pushedStart) start = end;
+			if (pushedEnd) end = start;
 			EnvelopeSustainLoopMode mode = ReferenceEquals(field, _loopMode)
 				? _loopMode.SelectedItem is EnvelopeSustainLoopMode selected
 					? selected
@@ -400,12 +569,15 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			_publishing = true;
 			try
 			{
-				EnvelopeDocumentEditor.UpdateNodeEnvelope(
-					_workspace, _envelope, _envelope.Nodes, start, end,
-					mode, vmin, vmax);
+				CommitDomainEdit(field, _graph.SelectedNodeIndex, () =>
+					EnvelopeDocumentEditor.UpdateNodeEnvelope(
+						_workspace, _envelope, _envelope.Nodes, start, end,
+						mode, vmin, vmax));
 			}
 			finally { _publishing = false; }
 			SyncFieldFromEnvelope(field);
+			if (pushedStart) SyncFieldFromEnvelope(_sustainStart);
+			if (pushedEnd) SyncFieldFromEnvelope(_sustainEnd);
 			if (linked && ReferenceEquals(field, _vmin))
 				SyncFieldFromEnvelope(_vmax);
 			else if (linked && ReferenceEquals(field, _vmax))
@@ -422,6 +594,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			_message.Text = ex.Message;
 			return false;
 		}
+		finally { NotifyHistoryStateChanged(); }
 	}
 
 	/// <summary>Turning the link on recenters the *accepted* range in one
@@ -437,10 +610,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			_publishing = true;
 			try
 			{
-				EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope,
-					_envelope.Nodes, _envelope.SustainStartIndex,
-					_envelope.SustainEndIndex, _envelope.SustainLoopMode,
-					centered.Minimum, centered.Maximum);
+				CommitDomainEdit(_rangeLink, _graph.SelectedNodeIndex, () =>
+					EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope,
+						_envelope.Nodes, _envelope.SustainStartIndex,
+						_envelope.SustainEndIndex, _envelope.SustainLoopMode,
+						centered.Minimum, centered.Maximum));
 			}
 			finally { _publishing = false; }
 			SyncFieldFromEnvelope(_vmin);
@@ -457,6 +631,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			finally { _loadingFields = false; }
 			_message.Text = ex.Message;
 		}
+		finally { NotifyHistoryStateChanged(); }
 	}
 
 	private void SyncFieldFromEnvelope(Control field)
@@ -509,6 +684,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		}
 		finally { _loadingFields = false; }
 		HighlightSelectedNodeLine();
+		NotifyHistoryStateChanged();
 	}
 
 	// Within a synchronized list, non-inert slots retain ordinal identity
@@ -632,8 +808,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			_publishing = true;
 			try
 			{
-				EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope,
-					result.Nodes, result.SustainStart, result.SustainEnd, _envelope.SustainLoopMode);
+				CommitDomainEdit(_nodesInput, result.Selected, () =>
+					EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope,
+						result.Nodes, result.SustainStart, result.SustainEnd, _envelope.SustainLoopMode));
 			}
 			finally { _publishing = false; }
 			ShowLineState(result.State);
@@ -652,6 +829,49 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		{
 			_message.Text = ex.Message;
 			return false;
+		}
+		finally { NotifyHistoryStateChanged(); }
+	}
+
+	// The host supplies the replay operation and restored focus metadata.
+	// The control only handles its own pending fields and UI projection.
+	internal void ReplayHostedHistory(bool redo, Func<bool> replay,
+		Func<(Control? Target, int Node)> restoredFocus)
+	{
+		TextBox[] fields = [_nodesInput, _sustainStart, _sustainEnd, _vmin, _vmax];
+		var previous = fields.ToDictionary(field => field, field => field.Text);
+		TextBox? focused = fields.FirstOrDefault(field => field.IsFocused);
+		try
+		{
+			_graph.FinishKeyboardGesture();
+			if (HasPendingChanges() && !CommitPendingFields(showError: false))
+			{
+				// Existing node-list semantics may have accepted independent
+				// valid lines. Keep those authored edits in history, discard
+				// only the unresolved draft, and do not move the cursor yet.
+				RefreshFromEnvelope();
+				_message.Text = "Invalid Envelope draft restored to accepted values.";
+				return;
+			}
+			if (!replay()) return;
+			RefreshFromEnvelope();
+			var (target, node) = restoredFocus();
+			_graph.SelectNode(node);
+			if (focused is not null && previous[focused] != focused.Text)
+				focused.Focus();
+			else if (ReferenceEquals(target, _graph))
+				_graph.FocusNode(node);
+			else
+				target?.Focus();
+			_message.Text = redo ? "Redid Envelope edit" : "Undid Envelope edit";
+			_changed(_message.Text);
+		}
+		catch (Exception error) { ReportHistoryError(error); }
+		finally
+		{
+			foreach (TextBox field in fields)
+				HistoryTextBoxCaret.MoveToEndIfChanged(field, previous[field]);
+			NotifyHistoryStateChanged();
 		}
 	}
 
@@ -692,12 +912,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_publishing = true;
 		try
 		{
-			EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope, edit.Nodes,
-				edit.SustainStartIndex, edit.SustainEndIndex, _envelope.SustainLoopMode);
+			CommitDomainEdit(_graph, edit.SelectedNodeIndex, () =>
+				EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope, edit.Nodes,
+					edit.SustainStartIndex, edit.SustainEndIndex, _envelope.SustainLoopMode),
+				_graph.IsKeyboardNudgeCommit ? EditorEditBoundary.Gesture : EditorEditBoundary.Discrete);
+		}
+		catch (Exception error)
+		{
+			ReportHistoryError(error);
+			return false;
 		}
 		finally { _publishing = false; }
 		ShowLineState(state);
 		SyncSustainAfterCurveEdit();
+		NotifyHistoryStateChanged();
 		return true;
 	}
 
@@ -707,6 +935,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_graph.RefreshFromEnvelope();
 		_graph.FocusNode(Math.Max(0, _graph.SelectedNodeIndex));
 		_message.Text = "Node text replaced from the accepted graph.";
+		NotifyHistoryStateChanged();
 	}
 
 	private void FocusFirstInvalidLine()

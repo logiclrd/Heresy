@@ -31,6 +31,13 @@ public sealed class InstrumentToneGridSelection
 	private IReadOnlyList<InstrumentToneGridRow>? _indexedRows;
 	private Dictionary<int, int> _positions = [];
 
+	internal void Restore(Row? anchor, Row? extent, Cell? focused)
+	{
+		Anchor = anchor;
+		Extent = extent;
+		Focused = focused;
+	}
+
 	public void Clear()
 	{
 		Anchor = null;

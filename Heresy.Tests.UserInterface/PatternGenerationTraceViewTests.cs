@@ -43,6 +43,9 @@ public sealed class PatternGenerationTraceViewTests
         {
             var source = Field<TextEditor>(editor, "_source");
             source.Text = "#order relaxed\r\nNote(4, 0, _O(17));\r\nOff(1, 0);";
+            // Make the initial source and the appended draft distinct
+            // batches so the trace round trip can verify the latter Undo.
+            Assert.That(Invoke(editor, "FlushScriptHistory"), Is.EqualTo(true));
             source.Document.Insert(source.Document.TextLength, "\r\n// draft");
             var draft = source.Text;
             var document = source.Document;
@@ -78,7 +81,7 @@ public sealed class PatternGenerationTraceViewTests
             Assert.That(source.SelectionLength, Is.EqualTo("Note(4, 0, _O(17))".Length));
             Assert.That(source.Document, Is.SameAs(document));
             Assert.That(source.Text, Is.EqualTo(draft));
-            source.Document.UndoStack.Undo();
+            editor.ReplayHistory(redo: false);
             Assert.That(source.Text, Does.Not.Contain("// draft"));
             Assert.That(pattern.Source, Is.EqualTo(original));
         }

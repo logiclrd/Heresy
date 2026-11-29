@@ -716,6 +716,82 @@ public sealed class NodeEnvelopeGraphControlTests
 	}
 
 	[AvaloniaTest]
+	public void DoubleClickInsertFollowedImmediatelyByDragDoesNotDeleteNewNode()
+		=> VerifyConsecutiveClickPairs(dragThirdPress: true);
+
+	[AvaloniaTest]
+	public void FourConsecutiveClicksInsertThenDeleteWithTwoNonoverlappingPairs()
+		=> VerifyConsecutiveClickPairs(dragThirdPress: false);
+
+	private static void VerifyConsecutiveClickPairs(bool dragThirdPress)
+	{
+		DocumentWorkspace workspace = new();
+		NodeEnvelopeDefinition envelope =
+			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Click pairs");
+		EnvelopeEditorControl editor = new(workspace, envelope, () => { }, _ => { });
+		BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		var child = (NodeEnvelopeEditorControl)typeof(EnvelopeEditorControl)
+			.GetField("_editor", flags)!.GetValue(editor)!;
+		var graph = (NodeEnvelopeGraphControl)typeof(NodeEnvelopeEditorControl)
+			.GetField("_graph", flags)!.GetValue(child)!;
+		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
+			.GetField("_surface", flags)!.GetValue(graph)!;
+		Window host = new() { Width = 900, Height = 850, Content = editor };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			var geometry = (NodeEnvelopeGraphGeometry)surface.GetType()
+				.GetMethod("Layout", flags)!.Invoke(surface, [])!;
+			var (x0, y0) = geometry.Point(2);
+			var (x1, y1) = geometry.Point(3);
+			double x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+			Point at = surface.TranslatePoint(new Point(x, y), host)!.Value;
+			Point finish = surface.TranslatePoint(new Point(x, y - 20), host)!.Value;
+			EnvelopeNode[] original = envelope.Nodes.ToArray();
+			uint revision = workspace.Document.AudioRevision;
+			void Click()
+			{
+				host.MouseDown(at, MouseButton.Left);
+				host.MouseUp(at, MouseButton.Left);
+			}
+			host.MouseMove(at);
+			Click();
+			Assert.That(envelope.Nodes, Has.Count.EqualTo(4));
+			Click();
+			Assert.That(envelope.Nodes, Has.Count.EqualTo(5));
+			EnvelopeNode[] inserted = envelope.Nodes.ToArray();
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+			host.MouseDown(at, MouseButton.Left);
+			Assert.That(envelope.Nodes, Is.EqualTo(inserted),
+				"the third press belongs to a new click pair");
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+			if (dragThirdPress)
+			{
+				host.MouseMove(finish);
+				Assert.That(envelope.Nodes, Is.EqualTo(inserted), "drag only previews");
+				host.MouseUp(finish, MouseButton.Left);
+				Assert.That(envelope.Nodes, Has.Count.EqualTo(5));
+				Assert.That(envelope.Nodes[3].Value, Is.Not.EqualTo(inserted[3].Value));
+			}
+			else
+			{
+				host.MouseUp(at, MouseButton.Left);
+				Click();
+				Assert.That(envelope.Nodes, Is.EqualTo(original),
+					"the fourth press completes the second double-click");
+			}
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
+			editor.ReplayHistory(false);
+			Assert.That(envelope.Nodes, Is.EqualTo(inserted));
+			editor.ReplayHistory(false);
+			Assert.That(envelope.Nodes, Is.EqualTo(original));
+			Assert.That(editor.CanUndo, Is.False);
+		}
+		finally { host.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void GraphDeletionOfSelectedNodePreservesSustainIndicesAndRevision()
 	{
 		DocumentWorkspace workspace = new();

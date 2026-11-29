@@ -38,6 +38,92 @@ public sealed class InstrumentToneGridModel
 		ValidateOwnership();
 	}
 
+	// Complete editor-local state: preserve the exact persisted mapping,
+	// including unused/shared specifications, plus source-less drafts.
+	// The reserved insertion template is a tool, not historical state.
+	internal sealed class HistoryState
+	{
+		internal readonly double Divisions;
+		internal readonly int Offset;
+		internal readonly InstrumentNnaOverride Nna;
+		internal readonly TimeSpan Fade;
+		internal readonly ToneSpecification[] Tones;
+		internal readonly int[] Table;
+		internal readonly Dictionary<int, InstrumentToneGridCells> Drafts;
+
+		internal HistoryState(InstrumentToneGridModel model)
+		{
+			var instrument = model._instrument;
+			Divisions = instrument.Divisions;
+			Offset = instrument.Offset;
+			Nna = instrument.NnaOverride;
+			Fade = instrument.NnaFadeDuration;
+			Tones = instrument.ToneSpecifications.Select(CloneTone).ToArray();
+			Table = instrument.ToneTable.ToArray();
+			Drafts = model._drafts.ToDictionary(pair => pair.Key, pair => CloneCells(pair.Value));
+		}
+
+		internal bool SameAuthored(HistoryState other)
+			=> Divisions == other.Divisions && Offset == other.Offset
+				&& Nna == other.Nna && Fade == other.Fade
+				&& Table.SequenceEqual(other.Table)
+				&& Tones.Length == other.Tones.Length
+				&& Tones.Zip(other.Tones).All(pair => CellComparer.Equals(
+					InstrumentToneGridCells.FromTone(pair.First), InstrumentToneGridCells.FromTone(pair.Second)));
+
+		internal bool SameContent(HistoryState other)
+			=> SameAuthored(other) && Drafts.Count == other.Drafts.Count
+				&& Drafts.All(pair => other.Drafts.TryGetValue(pair.Key, out var cells)
+					&& CellComparer.Equals(pair.Value, cells));
+	}
+
+	private static InstrumentToneGridCells CloneCells(InstrumentToneGridCells cells)
+		=> cells with { FilterConfiguration = cells.FilterConfiguration?.Clone() };
+
+	private static ToneSpecification CloneTone(ToneSpecification tone)
+		=> new()
+		{
+			SourceId = tone.SourceId,
+			PitchMultiplier = tone.PitchMultiplier,
+			VolumeEnvelopeId = tone.VolumeEnvelopeId,
+			PitchEnvelopeId = tone.PitchEnvelopeId,
+			PanningEnvelopeId = tone.PanningEnvelopeId,
+			FilterEnvelopeId = tone.FilterEnvelopeId,
+			FilterConfiguration = tone.FilterConfiguration?.Clone(),
+			Nna = tone.Nna,
+		};
+
+	internal HistoryState CaptureHistory()
+	{
+		ValidateOwnership();
+		return new(this);
+	}
+
+	internal void RestoreHistory(HistoryState state)
+	{
+		ValidateOwnership();
+		bool authoredChanged = !CaptureHistory().SameAuthored(state);
+		// Prepare independent copies before mutating either live list.
+		var tones = state.Tones.Select(CloneTone).ToArray();
+		var drafts = state.Drafts.ToDictionary(pair => pair.Key, pair => CloneCells(pair.Value));
+		_instrument.ToneSpecifications.EnsureCapacity(tones.Length);
+		_instrument.ToneTable.EnsureCapacity(state.Table.Length);
+		_drafts.EnsureCapacity(drafts.Count);
+		_instrument.Divisions = state.Divisions;
+		_instrument.Offset = state.Offset;
+		_instrument.NnaOverride = state.Nna;
+		_instrument.NnaFadeDuration = state.Fade;
+		_instrument.ToneSpecifications.Clear();
+		_instrument.ToneSpecifications.AddRange(tones);
+		_instrument.ToneTable.Clear();
+		_instrument.ToneTable.AddRange(state.Table);
+		_drafts.Clear();
+		foreach (var pair in drafts) _drafts.Add(pair.Key, pair.Value);
+		EntryIndex = null;
+		EntryCells = new();
+		if (authoredChanged) _workspace.Document.MarkChanged(affectsAudio: true);
+	}
+
 	public int? EntryIndex { get; private set; }
 	public InstrumentToneGridCells EntryCells { get; private set; } = new();
 
@@ -345,8 +431,7 @@ public sealed class InstrumentToneGridModel
 				&& left.PanningEnvelopeId == right.PanningEnvelopeId
 				&& left.FilterEnvelopeId == right.FilterEnvelopeId
                 && left.Nna == right.Nna
-				&& FilterIdentity(left.FilterConfiguration)
-					== FilterIdentity(right.FilterConfiguration);
+				&& SameFilter(left.FilterConfiguration, right.FilterConfiguration);
 
 		public int GetHashCode(InstrumentToneGridCells value)
 			=> HashCode.Combine(value.SourceId, value.PitchMultiplier,
@@ -358,6 +443,11 @@ public sealed class InstrumentToneGridModel
 	// A cloned use is equivalent iff its definition identity and *explicit*
 	// typed override set agree. Reference equality or revision counters
 	// would break interning, no-op edits and song snapshot copy-on-write.
+	private static bool SameFilter(FilterInstance? left, FilterInstance? right)
+		=> left is null ? right is null : right is not null
+			&& ReferenceEquals(left.Definition, right.Definition)
+			&& left.HasSameHistoryOverrides(right);
+
 	private static string? FilterIdentity(FilterInstance? filter)
 		=> filter is null ? null
 			: SongDocumentJson.SerializeFilterInstance(filter);

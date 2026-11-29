@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 
 using AwesomeAssertions;
 
+using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
 
 using NUnit.Framework;
@@ -90,8 +91,8 @@ public sealed class UnsavedChangesGuardTests
 	private static DocumentWorkspace DirtyWorkspace()
 	{
 		DocumentWorkspace workspace = new();
-		workspace.Document.MarkChanged(
-			affectsAudio: false);
+		workspace.Document.Add(new DataPatternDefinition(
+			workspace.Document.AllocateObjectId(), "Unsaved"));
 		return workspace;
 	}
 }

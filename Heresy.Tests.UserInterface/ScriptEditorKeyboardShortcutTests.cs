@@ -263,7 +263,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     }
 
     [AvaloniaTest]
-    public void EnvelopeSourceControlSDoesNotApplyOtherFields()
+    public void EnvelopeControlSAppliesBothFieldsFromEitherFieldOrSave()
     {
         MainWindow window = new();
         DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
@@ -277,13 +277,13 @@ public sealed class ScriptEditorKeyboardShortcutTests
             ShowEditor(window, editor);
             TextBox source = Field<TextBox>(editor, "_source");
             TextBox release = Field<TextBox>(editor, "_release");
-            Button save = Field<Button>(editor, "_saveSource");
+            Button save = Field<Button>(editor, "_save");
 
             release.Text = "3.25";
             source.Text = "0.75";
             Assert.That(Press(source, Key.S, KeyModifiers.Control).Handled, Is.True);
             Assert.That(definition.Source, Is.EqualTo("0.75"));
-            Assert.That(definition.ReleaseDuration, Is.Null);
+            Assert.That(definition.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(3.25)));
             Assert.That(save.IsEnabled, Is.False);
 
             source.Text = "0.25";
@@ -291,8 +291,11 @@ public sealed class ScriptEditorKeyboardShortcutTests
             Assert.That(definition.Source, Is.EqualTo("0.25"));
             Assert.That(editor.TryHandleSourceSaveShortcut(save),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
+            release.Text = "2.5";
+            Assert.That(Press(release, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(definition.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(2.5)));
             Assert.That(editor.TryHandleSourceSaveShortcut(release),
-                Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
+                Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
         }
         finally
         {
