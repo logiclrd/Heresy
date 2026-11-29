@@ -20,7 +20,7 @@ namespace Heresy.Tests.UserInterface;
 public sealed class SongObjectDeepDuplicationD4Tests
 {
     [Test]
-    public void TwoScriptedObjectsAndSampleFormCycleWithRepeatedTargetButSingleClone()
+    public void SoundGenerationRootRetainsScriptedCycleAndRepeatedSampleClosure()
     {
         SongDocument song = new();
         ScriptSequenceDefinition sequence =
@@ -37,18 +37,26 @@ public sealed class SongObjectDeepDuplicationD4Tests
         song.Add(sequence);
         song.Add(pattern);
         song.Add(sample);
+        ScriptEnvelopeDefinition root = new(song.AllocateObjectId(), "Root")
+        {
+            Source = $"_O({sequence.Id.Value});",
+        };
+        song.Add(root);
 
         uint revision = song.DocumentRevision;
         ObjectId next = song.NextUnallocatedObjectId;
         SongObjectDeepDuplicateDraft draft =
-            SongObjectDeepDuplication.Prepare(song, sequence.Id);
+            SongObjectDeepDuplication.Prepare(song, root.Id);
 
         Assert.That(song.DocumentRevision, Is.EqualTo(revision));
         Assert.That(song.NextUnallocatedObjectId, Is.EqualTo(next));
-        Assert.That(draft.Candidates, Has.Count.EqualTo(3));
+        Assert.That(draft.Candidates, Has.Count.EqualTo(4));
         Assert.That(draft.IdMap.Keys, Is.EquivalentTo(
-            new[] { sequence.Id, pattern.Id, sample.Id }));
-        ScriptSequenceDefinition newSequence = (ScriptSequenceDefinition)draft.RootCandidate;
+            new[] { root.Id, sequence.Id, pattern.Id, sample.Id }));
+        ScriptSequenceDefinition newSequence = (ScriptSequenceDefinition)draft.Candidates
+            .Single(item => item.Id == draft.IdMap[sequence.Id]);
+        Assert.That(((ScriptEnvelopeDefinition)draft.RootCandidate).Source,
+            Is.EqualTo($"_O({newSequence.Id.Value});"));
         ScriptPatternDefinition newPattern = (ScriptPatternDefinition)draft.Candidates
             .Single(item => item.Id == draft.IdMap[pattern.Id]);
         Assert.That(newSequence.Source, Does.Contain(
@@ -65,10 +73,10 @@ public sealed class SongObjectDeepDuplicationD4Tests
             Is.EqualTo($"_O({sequence.Id.Value});"));
 
         SongImportBatchEdit receipt = SongObjectDeepDuplication.Commit(draft);
-        Assert.That(receipt.ImportedObjectIds, Has.Count.EqualTo(3));
-        Assert.That(song.Objects.Count, Is.EqualTo(6));
+        Assert.That(receipt.ImportedObjectIds, Has.Count.EqualTo(4));
+        Assert.That(song.Objects.Count, Is.EqualTo(8));
         receipt.Undo();
-        Assert.That(song.Objects.Count, Is.EqualTo(3));
+        Assert.That(song.Objects.Count, Is.EqualTo(4));
         receipt.Redo();
         Assert.That(song.Objects[newSequence.Id], Is.SameAs(newSequence));
     }
@@ -183,9 +191,14 @@ public sealed class SongObjectDeepDuplicationD4Tests
                 + $" _O({filter.Id.Value});",
         };
         song.Add(sequence);
+        ScriptEnvelopeDefinition root = new(song.AllocateObjectId(), "Root")
+        {
+            Source = $"_O({sequence.Id.Value});",
+        };
+        song.Add(root);
 
         SongObjectDeepDuplicateDraft draft =
-            SongObjectDeepDuplication.Prepare(song, sequence.Id);
+            SongObjectDeepDuplication.Prepare(song, root.Id);
         DataPatternDefinition newPattern = (DataPatternDefinition)draft.Candidates
             .Single(item => item.Id == draft.IdMap[pattern.Id]);
         PatternCell newCell = newPattern.Grid[0, 0]!;
@@ -193,14 +206,14 @@ public sealed class SongObjectDeepDuplicationD4Tests
         Assert.That(((StartPatternNote)newCell.Note!).EventFilterDefinitionId,
             Is.EqualTo(draft.IdMap[filter.Id]));
         Assert.That(pattern.Grid[0, 0]!.SourceId, Is.EqualTo(sample.Id));
-        Assert.That(draft.IdMap.Count, Is.EqualTo(4));
+        Assert.That(draft.IdMap.Count, Is.EqualTo(5));
     }
 
     [Test]
     public void ScriptWithNoReferencesStillAllowsDeepDuplication()
     {
         SongDocument song = new();
-        ScriptPatternDefinition pattern = new(song.AllocateObjectId(), "Empty")
+        ScriptSequenceDefinition pattern = new(song.AllocateObjectId(), "Empty")
         {
             Source = "var i = 42;",
         };
@@ -208,7 +221,7 @@ public sealed class SongObjectDeepDuplicationD4Tests
         SongObjectDeepDuplicateDraft draft =
             SongObjectDeepDuplication.Prepare(song, pattern.Id);
         Assert.That(draft.IdMap.Count, Is.EqualTo(1));
-        Assert.That(((ScriptPatternDefinition)draft.RootCandidate).Source,
+        Assert.That(((ScriptSequenceDefinition)draft.RootCandidate).Source,
             Is.EqualTo(pattern.Source));
         Assert.That(draft.RootCandidate.Id, Is.Not.EqualTo(pattern.Id));
     }
@@ -238,7 +251,7 @@ public sealed class SongObjectDeepDuplicationD4Tests
     public void ShadowedFunctionAndCommentsDoNotCauseMissingDependency()
     {
         SongDocument song = new();
-        ScriptPatternDefinition pattern =
+        ScriptSequenceDefinition pattern =
             new(song.AllocateObjectId(), "Shadow")
             {
                 Source = """
@@ -252,7 +265,7 @@ public sealed class SongObjectDeepDuplicationD4Tests
         SongObjectDeepDuplicateDraft draft =
             SongObjectDeepDuplication.Prepare(song, pattern.Id);
         Assert.That(draft.IdMap.Count, Is.EqualTo(1));
-        Assert.That(((ScriptPatternDefinition)draft.RootCandidate).Source,
+        Assert.That(((ScriptSequenceDefinition)draft.RootCandidate).Source,
             Is.EqualTo(pattern.Source));
     }
 

@@ -2,12 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Heresy.Core.FmSynthesis;
-using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
-using Heresy.Core.Patterns;
-using Heresy.Core.Envelopes;
-using Heresy.Core.Sequences;
 
 namespace Heresy.UserInterface.Documents;
 
@@ -21,9 +16,7 @@ namespace Heresy.UserInterface.Documents;
 public static class SongObjectDuplicateTreePlacement
 {
     public static bool HasDeepOption(SongObject source)
-        => source is InstrumentDefinition or ScriptInstrumentDefinition
-            or FmSynthDefinition or ScriptPatternDefinition
-            or ScriptSequenceDefinition or ScriptEnvelopeDefinition;
+        => SongObjectDeepDuplication.SupportsRoot(source);
 
     public static IReadOnlyList<SongImportTreePlacement?> Plan(
         SongDocument document, SongTreeObject selectedOccurrence,

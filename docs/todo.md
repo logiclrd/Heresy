@@ -86,8 +86,8 @@ Do not reintroduce completed-task checklists here.
 
 ## Main window — object management
 
-- [ ] **Refine the arrangement-layer boundaries of Duplicate (deep)**
-  (follow-up to merged PR #38; owner decision 2026-11-21).
+- [ ] **Refine the arrangement-layer boundaries of Duplicate (deep)** ([#80](https://github.com/logiclrd/Heresy/issues/80)).
+  (follow-up to merged PR #38; owner decision 2026-11-21; draft PR #81).
   **Data Sequences and Script Sequences** must both offer
   `Duplicate (deep)`. Cloning a Sequence deeply duplicates the
   *referenced Sequences and Patterns* reachable through supported
@@ -128,7 +128,8 @@ Do not reintroduce completed-task checklists here.
   [Duplicate Object specification](duplicate-object-plan.md) to
   supersede its now-obsolete terminal-Data-Sequence and
   Script-Pattern-deep decisions before implementation. **Separate
-  future PR; not part of merged PR #42.**
+  PR #81; not part of merged PR #42.** A1–A3 implemented and CI passed;
+  A4 persistence regression, final CI and desktop acceptance in progress.
 
 ## Undo/Redo — tiered redesign
 
