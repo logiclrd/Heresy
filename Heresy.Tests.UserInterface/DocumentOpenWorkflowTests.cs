@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 
+using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
 
 using NUnit.Framework;
@@ -196,7 +197,8 @@ public sealed class DocumentOpenWorkflowTests
 	private static DocumentWorkspace DirtyWorkspace()
 	{
 		DocumentWorkspace workspace = new();
-		workspace.Document.MarkChanged(affectsAudio: false);
+		workspace.Document.Add(new DataPatternDefinition(
+			workspace.Document.AllocateObjectId(), "Unsaved pattern"));
 		return workspace;
 	}
 }
