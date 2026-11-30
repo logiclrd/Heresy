@@ -4090,6 +4090,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_lastEffectPointerPosition == pointer)
 			return;
 		_lastEffectPointerPosition = pointer;
+		// A captured stack owns the gesture until release/cancellation.
+		// Hover-distance collapse must not interrupt a drag in progress.
+		if (e.Pointer.Captured is PatternEffectStripControl)
+			return;
 
 		// Hover is driven by a moved pointer on the stable editor route,
 		// not PointerEntered on tabs that SetVisualState recreates. Hit the

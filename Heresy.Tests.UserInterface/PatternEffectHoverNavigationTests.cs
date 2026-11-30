@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -215,13 +216,55 @@ public sealed class PatternEffectHoverNavigationTests
 				}
 			}
 
+			Rectangle? Outline() => Field<Rectangle?>(strip, "_dragOutline");
 			Point start = Tab(0, 10), end = Tab(1, 35);
 			window.MouseMove(start);
 			window.MouseDown(start, MouseButton.Left);
 			await Settle();
+			Assert.That(Outline(), Is.Null, "press is only a potential drag");
+			window.MouseMove(start + new Vector(0, 3));
+			await Settle();
+			Assert.That(Outline(), Is.Null, "subthreshold movement is still a click");
+			window.MouseMove(start + new Vector(0, 4));
+			await Settle();
+			Assert.That(Outline(), Is.Not.Null, "vertical movement alone activates drag");
+			Assert.That(Outline()!.IsHitTestVisible, Is.False);
+			Assert.That(Outline()!.StrokeDashArray, Is.EqualTo(new[] { 1.0, 2.0 }));
+			Assert.That(Canvas.GetLeft(Outline()!), Is.EqualTo(
+				Canvas.GetLeft(Field<Canvas>(strip, "_canvas").Children[0])));
+			window.MouseMove(start);
+			await Settle();
+			Assert.That(Outline(), Is.Not.Null, "drag stays active after returning to origin");
+			window.MouseUp(start, MouseButton.Left);
+			await Settle();
+			Assert.That(Outline(), Is.Null);
+			Assert.That(populated.Effects, Is.EqualTo(original));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc));
+
+			// Losing capture also removes the outline without a mutation.
+			window.MouseMove(start);
+			window.MouseDown(start, MouseButton.Left);
+			window.MouseMove(start + new Vector(3, 3));
+			await Settle();
+			Assert.That(Outline(), Is.Not.Null, "diagonal movement crosses radial threshold");
+			Field<IPointer>(strip, "_dragPointer").Capture(null);
+			await Settle();
+			Assert.That(Outline(), Is.Null);
+			window.MouseUp(start, MouseButton.Left);
+			await Settle();
+			Assert.That(populated.Effects, Is.EqualTo(original));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc));
+
+			window.MouseMove(start);
+			window.MouseDown(start, MouseButton.Left);
+			await Settle();
 			window.MouseMove(end);
+			await Settle();
+			Assert.That(Outline(), Is.Not.Null);
+			Assert.That(populated.Effects, Is.EqualTo(original), "do not reorder before release");
 			window.MouseUp(end, MouseButton.Left);
 			await Settle();
+			Assert.That(Outline(), Is.Null);
 			Assert.That(populated.Effects, Is.EqualTo(new[] { original[1], original[0], original[2] }));
 			Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
 			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc + 1));

@@ -4,6 +4,7 @@ using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -70,6 +71,8 @@ public sealed class PatternEffectStripControl : UserControl
 	private int _dragSourceIndex = -1;
 	private IPointer? _dragPointer;
 	private Point _dragStart;
+	private bool _dragActive;
+	private Rectangle? _dragOutline;
 
 	public PatternEffectStripControl(
 		double viewportWidth,
@@ -127,6 +130,7 @@ public sealed class PatternEffectStripControl : UserControl
 		VerticalAlignment = VerticalAlignment.Center;
 		ClipToBounds = true;
 		Content = _canvas;
+		PointerMoved += OnDragMoved;
 		PointerReleased += OnDragReleased;
 		PointerCaptureLost += (_, e) =>
 		{
@@ -226,6 +230,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private void Rebuild()
 	{
 		_canvas.Children.Clear();
+		_dragOutline = null;
 
 		if (_effects.Count == 0)
 		{
@@ -262,6 +267,8 @@ public sealed class PatternEffectStripControl : UserControl
 			Canvas.SetTop(tab, 1);
 			_canvas.Children.Add(tab);
 		}
+
+		UpdateDragOutline();
 
 		if (_expanded
 			&& EffectStripLayout.GetMaximumExpandedScroll(
@@ -372,6 +379,52 @@ public sealed class PatternEffectStripControl : UserControl
 		return outer;
 	}
 
+	// A drag is latched once the pointer has moved four DIPs radially
+	// from MouseDown. Returning to the starting point does not cancel it.
+	private bool HasDragDisplacement(Point point)
+	{
+		Vector delta = point - _dragStart;
+		return delta.X * delta.X + delta.Y * delta.Y >= DragThreshold * DragThreshold;
+	}
+
+	private void OnDragMoved(object? sender, PointerEventArgs e)
+	{
+		if (_dragActive || !_expanded || !ReferenceEquals(_dragPointer, e.Pointer)
+			|| !HasDragDisplacement(e.GetPosition(this)))
+			return;
+
+		_dragActive = true;
+		UpdateDragOutline();
+	}
+
+	private void UpdateDragOutline()
+	{
+		if (_dragOutline is not null)
+		{
+			_canvas.Children.Remove(_dragOutline);
+			_dragOutline = null;
+		}
+
+		if (!_dragActive || !_expanded || (uint)_dragSourceIndex >= (uint)_effects.Count)
+			return;
+
+		// The first N children are the tabs in effect order. Insert the
+		// noninteractive outline above them but below the scroll edges.
+		Control tab = _canvas.Children[_dragSourceIndex];
+		_dragOutline = new Rectangle
+		{
+			Width = tab.Width,
+			Height = tab.Height,
+			Stroke = Brushes.White,
+			StrokeThickness = 1,
+			StrokeDashArray = new() { 1, 2 },
+			IsHitTestVisible = false,
+		};
+		Canvas.SetLeft(_dragOutline, Canvas.GetLeft(tab));
+		Canvas.SetTop(_dragOutline, Canvas.GetTop(tab));
+		_canvas.Children.Insert(_effects.Count, _dragOutline);
+	}
+
 	private void OnDragReleased(object? sender, PointerReleasedEventArgs e)
 	{
 		if (!ReferenceEquals(_dragPointer, e.Pointer)
@@ -379,7 +432,7 @@ public sealed class PatternEffectStripControl : UserControl
 			return;
 
 		int source = _dragSourceIndex;
-		bool moved = Math.Abs(e.GetPosition(this).X - _dragStart.X) >= DragThreshold;
+		bool moved = _dragActive || HasDragDisplacement(e.GetPosition(this));
 		int target = GetDragTargetIndex(e.GetPosition(_canvas).X);
 		CancelDrag();
 		if (_expanded && moved && source >= 0 && target != source)
@@ -392,6 +445,8 @@ public sealed class PatternEffectStripControl : UserControl
 		IPointer? pointer = _dragPointer;
 		_dragPointer = null;
 		_dragSourceIndex = -1;
+		_dragActive = false;
+		UpdateDragOutline();
 		// Clear state first: releasing capture can synchronously raise
 		// PointerCaptureLost.
 		if (pointer is not null && ReferenceEquals(pointer.Captured, this))
