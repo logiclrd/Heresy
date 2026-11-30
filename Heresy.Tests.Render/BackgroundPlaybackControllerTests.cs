@@ -244,22 +244,43 @@ public sealed class BackgroundPlaybackControllerTests
 		session.Source.Should().BeSameAs(factory.Sources[1]);
 	}
 
+	[TestCase(44100)]
+	[TestCase(48000)]
+	[TestCase(96000)]
+	public void IdleClockUsesRequestedFramesNotChannelsOrWallTime(int rate)
+	{
+		var clock = new AudioOutputIdleClock(rate);
+		clock.ObserveRequest(20 * rate, true).Should().BeFalse();
+		clock.ObserveRequest(10 * rate - 1, false).Should().BeFalse();
+		clock.IsPauseDue.Should().BeFalse();
+		clock.ObserveRequest(1, false).Should().BeTrue();
+		clock.IsPauseDue.Should().BeTrue();
+		clock.ObserveRequest(128, false).Should().BeFalse();
+		clock.ObserveRequest(128, true).Should().BeFalse();
+		clock.IsPauseDue.Should().BeFalse();
+		clock.ObserveRequest(10 * rate, false).Should().BeTrue();
+	}
+
 	[Test]
-	public async Task IdleTimeoutPausesOnlyDetachedSourceAndResumesSameDevice()
+	public async Task ConsumerFrameThresholdPausesOnlyDetachedSourceAndResumesSameDevice()
 	{
 		var factory = new DisposableFactory();
 		var backend = new PersistentBackend();
-		using var controller = new BackgroundPlaybackController(backend, factory,
-			idleTimeout: TimeSpan.FromMilliseconds(100));
+		using var controller = new BackgroundPlaybackController(backend, factory);
 		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
 		await controller.PlayAsync(request);
 		var session = backend.Sessions.Should().ContainSingle().Subject;
 		var id = controller.GetAudioHealth().SessionId;
 		// This source renders only zeroes but remains attached.
-		await Task.Delay(300);
+		session.RequestFrames(20 * session.Format.SampleRate);
 		session.Stops.Should().Be(0);
 		await controller.StopAsync();
 		session.Source.Should().BeNull();
+		session.RequestFrames(10 * session.Format.SampleRate - 1);
+		// No wall-clock deadline. No additional consumer frames, no pause.
+		await Task.Delay(150);
+		session.Stops.Should().Be(0);
+		session.RequestFrames(1);
 		Assert.That(SpinWait.SpinUntil(() => !session.IsRunning,
 			TimeSpan.FromSeconds(5)), Is.True);
 		session.Stops.Should().Be(1);
@@ -271,9 +292,10 @@ public sealed class BackgroundPlaybackControllerTests
 		session.IsRunning.Should().BeTrue();
 		session.Starts.Should().Be(2);
 		controller.GetAudioHealth().SessionId.Should().Be(id);
-		await Task.Delay(300);
+		session.RequestFrames(20 * session.Format.SampleRate);
 		session.Stops.Should().Be(1);
 		await controller.StopAsync();
+		session.RequestFrames(10 * session.Format.SampleRate);
 		Assert.That(SpinWait.SpinUntil(() => session.Stops == 2,
 			TimeSpan.FromSeconds(5)), Is.True);
 	}
@@ -283,8 +305,7 @@ public sealed class BackgroundPlaybackControllerTests
 	{
 		var factory = new DisposableFactory { CanComplete = true };
 		var backend = new PersistentBackend();
-		using var controller = new BackgroundPlaybackController(backend, factory,
-			idleTimeout: TimeSpan.FromMilliseconds(100));
+		using var controller = new BackgroundPlaybackController(backend, factory);
 		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
 		await controller.PlayAsync(request);
 		var session = backend.Sessions.Should().ContainSingle().Subject;
@@ -295,6 +316,7 @@ public sealed class BackgroundPlaybackControllerTests
 		session.Source.Should().BeNull();
 		session.PreservedFinalPcm.Should().BeTrue();
 		source.Disposed.Should().BeTrue();
+		session.RequestFrames(10 * session.Format.SampleRate);
 		Assert.That(SpinWait.SpinUntil(() => !session.IsRunning,
 			TimeSpan.FromSeconds(5)), Is.True);
 		await controller.PlayAsync(request);
@@ -343,8 +365,17 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	private sealed class PersistentSession(AudioOutputFormat format, IAudioOutputSource source)
-		: IReplaceableAudioOutputSession
+		: IIdleAudioOutputSession
 	{
+		private readonly AudioOutputIdleClock _clock = new(format.SampleRate);
+		private Action? _idleThresholdReached;
+		public bool IsIdlePauseDue => _clock.IsPauseDue;
+		public Action? IdleThresholdReached { set => Volatile.Write(ref _idleThresholdReached, value); }
+		public void RequestFrames(int count)
+		{
+			if (_clock.ObserveRequest(count, Source is not null))
+				Volatile.Read(ref _idleThresholdReached)?.Invoke();
+		}
 		public AudioOutputFormat Format => format;
 		public IAudioOutputSource? Source { get; private set; } = source;
 		private int _running, _starts, _stops;

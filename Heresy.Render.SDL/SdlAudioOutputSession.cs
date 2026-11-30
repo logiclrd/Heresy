@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IReplaceableAudioOutputSession, IAudioOutputUnderrunCounter
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -19,6 +19,8 @@ internal sealed class SdlAudioOutputSession
 	private readonly AudioOutputWaveformCapture? _waveformCapture;
 	private readonly AudioOutputWaveformCapture.Session? _captureSession;
 	private readonly AudioDeviceQualificationCsvRecorder? _qualificationRecorder;
+	private readonly AudioOutputIdleClock _idleClock;
+	private Action? _idleThresholdReached;
 	private long _callbackCount;
 	private long _callbackRequestedFrames;
 	private long _callbackPeakRequestedFrames;
@@ -37,6 +39,7 @@ internal sealed class SdlAudioOutputSession
 		AudioOutputWaveformCapture? waveformCapture = null)
 	{
 		Format = format;
+		_idleClock = new AudioOutputIdleClock(format.SampleRate);
 		ArgumentNullException.ThrowIfNull(source);
 		_onDisposed =
 			onDisposed
@@ -108,6 +111,8 @@ internal sealed class SdlAudioOutputSession
 	}
 
 	public long UnderrunCount => _source.UnderrunCount;
+	public bool IsIdlePauseDue => _idleClock.IsPauseDue;
+	public Action? IdleThresholdReached { set => Volatile.Write(ref _idleThresholdReached, value); }
 
 	public Exception? Fault =>
 		Volatile.Read(ref _fault) ?? _source.RenderingFault;
@@ -212,6 +217,8 @@ internal sealed class SdlAudioOutputSession
 						- 1)
 					/ bytesPerFrame);
 			requestedFrames = frameCount;
+			if (_idleClock.ObserveRequest(frameCount, _source.HasAttachedSource))
+				Volatile.Read(ref _idleThresholdReached)?.Invoke();
 			int sampleCount =
 				checked(
 					frameCount

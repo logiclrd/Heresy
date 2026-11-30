@@ -78,6 +78,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	}
 
 	public AudioOutputFormat Format { get; }
+	public bool HasAttachedSource => Volatile.Read(ref _source) is not null;
 	public int CapacityFrames => _capacityFrames;
 	public int RenderBlockFrames => _blockFrames;
 	public long BufferedFrames =>

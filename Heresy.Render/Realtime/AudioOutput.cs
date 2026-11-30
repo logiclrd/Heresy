@@ -122,6 +122,14 @@ public interface INaturalPlaybackCompletion
 	bool IsPlaybackComplete { get; }
 }
 
+/// <summary>Consumer-clock idle signal. Callback publishes readiness and
+/// wakes the serialized worker, which rechecks attachment before pausing.</summary>
+public interface IIdleAudioOutputSession : IReplaceableAudioOutputSession
+{
+	bool IsIdlePauseDue { get; }
+	Action? IdleThresholdReached { set; }
+}
+
 public interface IAudioOutputBackend : IDisposable
 {
 	IAudioOutputSession Open(
