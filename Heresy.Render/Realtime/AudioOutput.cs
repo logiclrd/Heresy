@@ -82,8 +82,10 @@ public interface IAudioOutputUnderrunCounter
 }
 
 /// <summary>
-/// Stable snapshot from an active or stopped output session. SessionId advances
-/// on every replacement/stop, so stale callback reports cannot revive old UI.
+/// Stable snapshot of device health. A persistent device retains its ID
+/// and counters across musical source replacement and silence; reopening
+/// a device advances the ID. Legacy nonpersistent sessions retain their
+/// original stop/replacement behavior.
 /// </summary>
 public readonly record struct PlaybackAudioHealthSnapshot(
 	long SessionId,
@@ -99,6 +101,16 @@ public interface IAudioOutputSession : IDisposable
 
 	void Start();
 	void Stop();
+}
+
+/// <summary>Optional persistent device contract. A serialized control
+/// worker may install or detach a same-format musical source without
+/// stopping the device. Return only after the old source is no longer
+/// accessed by the producer or its preparation worker; the caller owns
+/// source disposal. Null means continuously render silence.</summary>
+public interface IReplaceableAudioOutputSession : IAudioOutputSession
+{
+	void ReplaceSource(IAudioOutputSource? source);
 }
 
 public interface IAudioOutputBackend : IDisposable

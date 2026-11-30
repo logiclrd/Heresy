@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IAudioOutputSession, IAudioOutputUnderrunCounter
+	: IReplaceableAudioOutputSession, IAudioOutputUnderrunCounter
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -111,6 +111,15 @@ internal sealed class SdlAudioOutputSession
 
 	public Exception? Fault =>
 		Volatile.Read(ref _fault) ?? _source.RenderingFault;
+
+	public void ReplaceSource(IAudioOutputSource? source)
+	{
+		lock (_gate)
+		{
+			ThrowIfDisposed();
+			_source.ReplaceSource(source);
+		}
+	}
 
 	public void Start()
 	{

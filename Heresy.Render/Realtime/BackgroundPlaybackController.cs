@@ -235,8 +235,8 @@ public sealed class BackgroundPlaybackController
 						break;
 
 					case ShutdownCommand:
-						StopCurrent();
-						_backend.Dispose();
+						try { CloseDevice(); }
+						finally { _backend.Dispose(); }
 						command.Completion.SetResult();
 						return;
 
@@ -264,6 +264,36 @@ public sealed class BackgroundPlaybackController
 		AuditionLatencyTrace.Mark("worker.prepare.begin");
 		IAudioOutputSource source = _sourceFactory.Create(request);
 		AuditionLatencyTrace.Mark("worker.prepare.end");
+
+		// A healthy persistent stream stays open between musical sources.
+		// Legacy backends still use the original per-session contract.
+		if (_session is IReplaceableAudioOutputSession replaceable
+			&& _session.Format == source.Format && _session.Fault is null
+			&& _session.IsRunning)
+		{
+			try
+			{
+				AuditionLatencyTrace.Mark("worker.source.attach.begin");
+				replaceable.ReplaceSource(source);
+				_source = source;
+				AuditionLatencyTrace.Mark("worker.source.attach.end");
+				return;
+			}
+			catch
+			{
+				// A failed switch cannot leave an unowned source in use.
+				try { CloseDevice(); }
+				finally { (source as IDisposable)?.Dispose(); }
+				throw;
+			}
+		}
+
+		try { CloseDevice(); }
+		catch
+		{
+			(source as IDisposable)?.Dispose();
+			throw;
+		}
 		IAudioOutputSession session;
 		try
 		{
@@ -334,6 +364,27 @@ public sealed class BackgroundPlaybackController
 
 	private void StopCurrent()
 	{
+		if (_session is IReplaceableAudioOutputSession replaceable)
+		{
+			if (_source is not { } old) return;
+			AuditionLatencyTrace.Mark("worker.source.detach.begin");
+			try { replaceable.ReplaceSource(null); }
+			catch
+			{
+				CloseDevice();
+				throw;
+			}
+			_source = null;
+			(old as IDisposable)?.Dispose();
+			AuditionLatencyTrace.Mark("worker.source.detach.end");
+			return;
+		}
+		CloseDevice();
+	}
+
+	private void CloseDevice()
+	{
+		if (_session is null && _source is null) return;
 		// Withdraw the session before disposal so transport observers cannot
 		// confuse a stopped/replaced session with the next one.
 		Volatile.Write(ref _audioSession, new AudioSession(

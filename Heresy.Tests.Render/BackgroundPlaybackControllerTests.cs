@@ -184,6 +184,118 @@ public sealed class BackgroundPlaybackControllerTests
 		second.Fault.Should().BeNull();
 	}
 
+	[Test]
+	public async Task PersistentDeviceSurvivesReplacementStopAndNewSongUntilFormatChangeOrShutdown()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var document = new SongDocument();
+		PlaybackRequest Request(SongDocument song) =>
+			AdHocPlaybackRequest.Create(song, new NoteScheduleBuilder().Freeze());
+
+		await controller.StopAsync();
+		backend.Sessions.Should().BeEmpty();
+		await controller.PlayAsync(Request(document));
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var health = controller.GetAudioHealth();
+		await controller.PlayAsync(Request(document));
+		factory.Sources[0].Disposed.Should().BeTrue();
+		session.Source.Should().BeSameAs(factory.Sources[1]);
+		await controller.StopAsync();
+		await controller.StopAsync();
+		session.Source.Should().BeNull();
+		session.IsRunning.Should().BeTrue();
+		factory.Sources[1].Disposed.Should().BeTrue();
+		controller.GetAudioHealth().SessionId.Should().Be(health.SessionId);
+		await controller.PlayAsync(Request(new SongDocument()));
+		backend.Sessions.Should().ContainSingle();
+		session.Source.Should().BeSameAs(factory.Sources[2]);
+
+		factory.Format = new AudioOutputFormat(44100, 2);
+		await controller.PlayAsync(Request(document));
+		session.Disposed.Should().BeTrue();
+		factory.Sources[2].Disposed.Should().BeTrue();
+		backend.Sessions.Should().HaveCount(2);
+		controller.GetAudioHealth().SessionId.Should().BeGreaterThan(health.SessionId);
+		controller.Dispose();
+		backend.Sessions[1].Disposed.Should().BeTrue();
+		factory.Sources[3].Disposed.Should().BeTrue();
+	}
+
+	[Test]
+	public async Task FailedPreparationLeavesPersistentDeviceRunningWithSilence()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		factory.Fail = true;
+		Func<Task> fail = () => controller.PlayAsync(request);
+		await fail.Should().ThrowAsync<InvalidOperationException>();
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		session.IsRunning.Should().BeTrue();
+		session.Source.Should().BeNull();
+		factory.Sources[0].Disposed.Should().BeTrue();
+		factory.Fail = false;
+		await controller.PlayAsync(request);
+		backend.Sessions.Should().ContainSingle();
+		session.Source.Should().BeSameAs(factory.Sources[1]);
+	}
+
+	private sealed class DisposableFactory : IBackgroundPlaybackSourceFactory
+	{
+		public List<DisposableSource> Sources { get; } = [];
+		public AudioOutputFormat Format { get; set; } = new(48000, 2);
+		public bool Fail { get; set; }
+		public IAudioOutputSource Create(PlaybackRequest request)
+		{
+			if (Fail) throw new InvalidOperationException("Preparation failed");
+			var source = new DisposableSource(Format);
+			Sources.Add(source);
+			return source;
+		}
+	}
+
+	private sealed class DisposableSource(AudioOutputFormat format) : IAudioOutputSource, IDisposable
+	{
+		public AudioOutputFormat Format => format;
+		public bool Disposed { get; private set; }
+		public void Render(int frames, Span<float> destination) => destination.Clear();
+		public void Dispose() => Disposed = true;
+	}
+
+	private sealed class PersistentBackend : IAudioOutputBackend
+	{
+		public List<PersistentSession> Sessions { get; } = [];
+		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
+		{
+			var session = new PersistentSession(format, source);
+			Sessions.Add(session);
+			return session;
+		}
+		public void Dispose() { }
+	}
+
+	private sealed class PersistentSession(AudioOutputFormat format, IAudioOutputSource source)
+		: IReplaceableAudioOutputSession
+	{
+		public AudioOutputFormat Format => format;
+		public IAudioOutputSource? Source { get; private set; } = source;
+		public bool IsRunning { get; private set; }
+		public bool Disposed { get; private set; }
+		public Exception? Fault => null;
+		public void ReplaceSource(IAudioOutputSource? replacement)
+		{
+			if (Source is DisposableSource old) old.Disposed.Should().BeFalse();
+			Source = replacement;
+		}
+		public void Start() => IsRunning = true;
+		public void Stop() => IsRunning = false;
+		public void Dispose() { Disposed = true; Source = null; }
+	}
+
 	private sealed class RecordingFactory
 		: IBackgroundPlaybackSourceFactory
 	{

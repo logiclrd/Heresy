@@ -114,6 +114,90 @@ public sealed class BufferedAudioOutputSourceTests
 		finally { stopped.Set(); }
 	}
 
+	[Test]
+	public void FullRingCanDetachWithoutCallbackAndDiscardOldPcmWithFade()
+	{
+		var first = new ConstantSource(1);
+		var second = new ConstantSource(2);
+		using var ring = new BufferedAudioOutputSource(first, 512, 128);
+		WaitFull(ring, 512);
+		int calls = first.Calls;
+		ring.ReplaceSource(null);
+		float[] pcm = new float[512];
+		ring.Render(512, pcm);
+		Assert.That(pcm[0], Is.GreaterThan(0).And.LessThan(1));
+		Assert.That(pcm[95], Is.Zero);
+		Assert.That(pcm.Skip(96), Is.All.Zero);
+		Assert.That(first.Calls, Is.EqualTo(calls));
+		WaitFull(ring, 512);
+		ring.Render(512, pcm);
+		Assert.That(pcm, Is.All.Zero);
+		WaitFull(ring, 512);
+		ring.ReplaceSource(second);
+		ring.Render(512, pcm); // discard buffered silence; wake producer
+		WaitFull(ring, 512);
+		ring.Render(512, pcm);
+		Assert.That(pcm, Is.All.EqualTo(2));
+		Assert.That(first.Calls, Is.EqualTo(calls));
+		Assert.That(second.ThreadId, Is.EqualTo(first.ThreadId));
+		Assert.That(ring.UnderrunCount, Is.Zero);
+	}
+
+	[Test]
+	public void DetachCancelsInFlightRenderingAndAcknowledgesBeforeRetirement()
+	{
+		using ManualResetEventSlim entered = new(false);
+		using ManualResetEventSlim stopped = new(false);
+		var source = new StoppableSource(entered, stopped);
+		using var ring = new BufferedAudioOutputSource(source, 8, 2);
+		try
+		{
+			Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True);
+			ring.ReplaceSource(null);
+			Assert.That(source.ObservedStop, Is.True);
+			Assert.That(source.StopRequests, Is.EqualTo(1));
+			WaitFull(ring, 8);
+			float[] output = new float[8];
+			ring.Render(8, output);
+			Assert.That(output, Is.All.Zero);
+			Assert.That(ring.RenderingFault, Is.Null);
+		}
+		finally { stopped.Set(); }
+	}
+
+	[Test]
+	public void FaultedProducerCanDetachAndRecoverWithoutRestartingThread()
+	{
+		using var ring = new BufferedAudioOutputSource(new TestSource(1, fail: true), 8, 2);
+		Assert.That(SpinWait.SpinUntil(() => ring.RenderingFault is not null,
+			TimeSpan.FromSeconds(5)), Is.True);
+		ring.ReplaceSource(null);
+		WaitFull(ring, 8);
+		Assert.That(ring.RenderingFault, Is.Null);
+		Assert.Throws<ArgumentException>(() => ring.ReplaceSource(new TestSource(2)));
+		float[] pcm = new float[8];
+		ring.Render(8, pcm);
+		Assert.That(pcm, Is.All.Zero);
+	}
+
+	private static void WaitFull(BufferedAudioOutputSource ring, int frames)
+		=> Assert.That(SpinWait.SpinUntil(() => ring.BufferedFrames >= frames,
+			TimeSpan.FromSeconds(5)), Is.True);
+
+	private sealed class ConstantSource(float value) : IAudioOutputSource
+	{
+		private int _calls, _thread;
+		public int Calls => Volatile.Read(ref _calls);
+		public int ThreadId => Volatile.Read(ref _thread);
+		public AudioOutputFormat Format => new(48000, 1);
+		public void Render(int frameCount, Span<float> destination)
+		{
+			Volatile.Write(ref _thread, Environment.CurrentManagedThreadId);
+			Interlocked.Increment(ref _calls);
+			destination.Fill(value);
+		}
+	}
+
 	private sealed class StoppableSource(ManualResetEventSlim entered,
 		ManualResetEventSlim stopped) : IAudioOutputSource, ICooperativeRenderStop
 	{
