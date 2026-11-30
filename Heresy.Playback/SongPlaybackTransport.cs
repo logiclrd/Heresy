@@ -200,12 +200,14 @@ public sealed class SongPlaybackTransport
 		SongDocument document,
 		ObjectId sequenceId,
 		SequencePlaybackPosition? startPosition = null)
-		=> PlayRequestAsync(
-			SequencePlaybackRequest.Create(
-				document,
-				sequenceId,
-				startPosition),
-			document);
+	{
+		using var trace = AuditionLatencyTrace.Begin("transport.sequence", sequenceId.Value,
+			startPosition?.Order ?? -1, startPosition?.Row ?? -1);
+		AuditionLatencyTrace.Mark("transport.snapshot.begin");
+		var request = SequencePlaybackRequest.Create(document, sequenceId, startPosition);
+		AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
+		return PlayRequestAsync(request, document);
+	}
 
 	public Task PlayEditorSequenceAsync(
 		SongDocument document,
@@ -215,12 +217,14 @@ public sealed class SongPlaybackTransport
 		if (editorCallsiteSession <= 0)
 			throw new ArgumentException("Editor trace ID must be positive.",
 				nameof(editorCallsiteSession));
-		return PlayRequestAsync(
-			SequencePlaybackRequest.Create(document, sequenceId) with
-			{
-				EditorCallsiteSession = editorCallsiteSession,
-			},
-			document);
+		using var trace = AuditionLatencyTrace.Begin("transport.editor.sequence", sequenceId.Value, editorCallsiteSession);
+		AuditionLatencyTrace.Mark("transport.snapshot.begin");
+		var request = SequencePlaybackRequest.Create(document, sequenceId) with
+		{
+			EditorCallsiteSession = editorCallsiteSession,
+		};
+		AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
+		return PlayRequestAsync(request, document);
 	}
 
 	public Task PlayEditorPatternAsync(
@@ -229,12 +233,15 @@ public sealed class SongPlaybackTransport
 		if (editorCallsiteSession <= 0)
 			throw new ArgumentException("Editor trace ID must be positive.",
 				nameof(editorCallsiteSession));
-		return PlayRequestAsync(
-			PatternPlaybackRequest.Create(document, patternId,
-				startRow: 0, repeat: true) with
-			{
-				EditorCallsiteSession = editorCallsiteSession,
-			}, document);
+		using var trace = AuditionLatencyTrace.Begin("transport.editor.pattern", patternId.Value, editorCallsiteSession);
+		AuditionLatencyTrace.Mark("transport.snapshot.begin");
+		var request = PatternPlaybackRequest.Create(document, patternId,
+			startRow: 0, repeat: true) with
+		{
+			EditorCallsiteSession = editorCallsiteSession,
+		};
+		AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
+		return PlayRequestAsync(request, document);
 	}
 
 	public Task PlayPatternAsync(
@@ -242,13 +249,13 @@ public sealed class SongPlaybackTransport
 		ObjectId patternId,
 		int startRow = 0,
 		bool repeat = false)
-		=> PlayRequestAsync(
-			PatternPlaybackRequest.Create(
-				document,
-				patternId,
-				startRow,
-				repeat),
-			document);
+	{
+		using var trace = AuditionLatencyTrace.Begin("transport.pattern", patternId.Value, startRow, repeat ? 1 : 0);
+		AuditionLatencyTrace.Mark("transport.snapshot.begin");
+		var request = PatternPlaybackRequest.Create(document, patternId, startRow, repeat);
+		AuditionLatencyTrace.Mark("transport.snapshot.end", request.Snapshot.AudioRevision);
+		return PlayRequestAsync(request, document);
+	}
 
 	public Task PlayAdHocAsync(
 		SongDocument document,
@@ -319,7 +326,10 @@ public sealed class SongPlaybackTransport
 		ArgumentNullException.ThrowIfNull(document);
 		if (sourceId.IsNone)
 			throw new ArgumentOutOfRangeException(nameof(sourceId));
+		using var trace = AuditionLatencyTrace.Begin("transport.synth.edit", sourceId.Value, document.AudioRevision);
+		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
+		AuditionLatencyTrace.Mark("transport.gate.acquired", document.AudioRevision);
 		try
 		{
 			if (!_liveAuditionActive
@@ -339,7 +349,12 @@ public sealed class SongPlaybackTransport
 					out uint revision)
 					&& revision == document.AudioRevision)
 					continue;
-				snapshot ??= SongDocumentSnapshot.Create(document);
+				if (snapshot is null)
+				{
+					AuditionLatencyTrace.Mark("transport.snapshot.begin");
+					snapshot = SongDocumentSnapshot.Create(document);
+					AuditionLatencyTrace.Mark("transport.snapshot.end", snapshot.AudioRevision);
+				}
 				await _controller.PublishLiveSynthParametersAsync(
 						snapshot, affectedId).ConfigureAwait(false);
 				_preparedSynthRevisions[affectedId] = snapshot.AudioRevision;
@@ -461,7 +476,10 @@ public sealed class SongPlaybackTransport
 
 	public async Task StopAsync()
 	{
+		using var trace = AuditionLatencyTrace.Begin("transport.stop");
+		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
+		AuditionLatencyTrace.Mark("transport.gate.acquired");
 		try
 		{
 			_liveAuditionActive = false;
@@ -471,6 +489,7 @@ public sealed class SongPlaybackTransport
 			await _controller.StopAsync().ConfigureAwait(false);
 			PollAudioHealth();
 			PublishPlaybackSnapshot(null, 0);
+			AuditionLatencyTrace.Mark("transport.stop.end");
 		}
 		finally
 		{

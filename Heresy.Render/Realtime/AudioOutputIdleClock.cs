@@ -20,6 +20,11 @@ public sealed class AudioOutputIdleClock
 
 	public bool IsPauseDue => Volatile.Read(ref _pauseDue) != 0;
 
+	// Diagnostic snapshots for the single callback writer only. These
+	// are deliberately not used for the control worker's pause decision.
+	public long RequestedFrames => _requestedFrames;
+	public long LastSourceFrame => _lastSourceFrame;
+
 	/// <summary>Return true only when crossing the idle threshold. An attached
 	/// source refreshes the last-seen frame even if its output is silent.
 	/// Count requested frames including underrun padding; no allocation/wait.</summary>

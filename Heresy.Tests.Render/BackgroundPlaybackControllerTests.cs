@@ -255,10 +255,14 @@ public sealed class BackgroundPlaybackControllerTests
 		clock.IsPauseDue.Should().BeFalse();
 		clock.ObserveRequest(1, false).Should().BeTrue();
 		clock.IsPauseDue.Should().BeTrue();
+		clock.RequestedFrames.Should().Be(30L * rate);
+		clock.LastSourceFrame.Should().Be(20L * rate);
 		clock.ObserveRequest(128, false).Should().BeFalse();
 		clock.ObserveRequest(128, true).Should().BeFalse();
 		clock.IsPauseDue.Should().BeFalse();
 		clock.ObserveRequest(10 * rate, false).Should().BeTrue();
+		clock.RequestedFrames.Should().Be(40L * rate + 256);
+		clock.LastSourceFrame.Should().Be(30L * rate + 256);
 	}
 
 	[Test]
