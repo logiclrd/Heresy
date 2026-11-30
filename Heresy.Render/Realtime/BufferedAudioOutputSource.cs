@@ -19,7 +19,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 {
 	private IAudioOutputSource? _source;
 	private readonly object _controlGate = new();
-	private sealed record SourceSwitch(IAudioOutputSource? Source, FirPreparationScheduler? Scheduler);
+	private sealed record SourceSwitch(IAudioOutputSource? Source, FirPreparationScheduler? Scheduler,
+		bool PreserveBufferedAudio);
 	private SourceSwitch? _pendingSwitch;
 	private readonly AutoResetEvent _switched = new(false);
 	// Producer publishes the exclusive end of obsolete PCM; only the
@@ -230,8 +231,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	/// <summary>Serialized non-PCM control operation. The old source remains
 	/// owned by the caller. A producer acknowledgement is independent of
 	/// consumer progress, including when the ring is completely full.</summary>
-	public void ReplaceSource(IAudioOutputSource? source)
+	public void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false)
 	{
+		if (preserveBufferedAudio && source is not null)
+			throw new ArgumentException("Only natural detachment can preserve the final PCM.", nameof(source));
 		if (source is not null && source.Format != Format)
 			throw new ArgumentException("Replacement must match the output format.", nameof(source));
 		lock (_controlGate)
@@ -240,7 +243,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			if (ReferenceEquals(source, _source)) return;
 			FirPreparationScheduler? oldScheduler = _firScheduler;
 			var next = new SourceSwitch(source,
-				source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null);
+				source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null,
+				preserveBufferedAudio);
 			var oldSource = _source;
 			Volatile.Write(ref _pendingSwitch, next);
 			try
@@ -264,7 +268,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		{
 			if (Volatile.Read(ref _pendingSwitch) is { } next)
 			{
-				Volatile.Write(ref _discardBefore, Volatile.Read(ref _writtenFrames));
+				if (!next.PreserveBufferedAudio)
+					Volatile.Write(ref _discardBefore, Volatile.Read(ref _writtenFrames));
 				Volatile.Write(ref _source, next.Source);
 				Volatile.Write(ref _firScheduler, next.Scheduler);
 				Volatile.Write(ref _fault, null);

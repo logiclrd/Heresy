@@ -138,6 +138,7 @@ public sealed class SongPlaybackTransport
 					PollRuntimeDiagnostics();
 					PollAudioHealth();
 					PollOlderAudioVoices();
+					PollNaturalCompletion();
 				},
 				null,
 				Timeout.Infinite,
@@ -844,6 +845,27 @@ public sealed class SongPlaybackTransport
 				// UI/logging subscribers must never interrupt transport polling.
 			}
 		}
+	}
+
+	// The control worker retires the completed source while its final PCM
+	// drains. Match the exact request before clearing transport metadata,
+	// and let the existing position presentation reach its logical end.
+	private void PollNaturalCompletion()
+	{
+		var completed = _controller.LastCompletedRequest;
+		if (completed is null) return;
+		PlaybackSnapshotInfo state;
+		lock (_positionGate)
+		{
+			if (!ReferenceEquals(_diagnosticRequest, completed)
+				|| _positionTimeline is not null)
+				return;
+			_diagnosticRequest = null;
+			state = new PlaybackSnapshotInfo(_currentPlaybackSnapshot.Generation + 1, null, 0);
+			_currentPlaybackSnapshot = state;
+			_positionTimer.Change(Timeout.Infinite, Timeout.Infinite);
+		}
+		NotifyPlaybackSnapshotChanged(state);
 	}
 
 	private void PollPlaybackPosition()

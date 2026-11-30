@@ -364,7 +364,17 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			}, () => positions?.EditorCallsiteTracingEnabled == true,
 				nextEditorPositionBoundaryFrame);
 		}
-		LiveRecursiveSource live = new(plan, positions, AuditionLatencyTrace.CurrentId);
+		// Empty ad-hoc requests are used as open-ended live event inputs.
+		// Finite arrangements and nonempty scheduled auditions may retire
+		// after the logical end AND all natural voice/filter tails finish.
+		bool canCompleteNaturally = request switch
+		{
+			PatternPlaybackRequest pattern => !pattern.Repeat,
+			SequencePlaybackRequest => true,
+			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
+			_ => false,
+		};
+		LiveRecursiveSource live = new(plan, positions, AuditionLatencyTrace.CurrentId, canCompleteNaturally);
 		lock (_gate)
 		{
 			_active.Clear();
@@ -416,8 +426,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions, long creationTraceId) : ILiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
-		IFirPreparationAudioSource, ICooperativeRenderStop, IDisposable
+		PlaybackPositionTimeline? positions, long creationTraceId, bool canCompleteNaturally) : ILiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
@@ -429,6 +439,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
 		private readonly ConcurrentQueue<SequencingDiagnostic> _warnings = new();
 		private int _olderAudioVoiceCount;
+		private int _playbackComplete;
+		public bool CanCompleteNaturally => canCompleteNaturally;
+		public bool IsPlaybackComplete => Volatile.Read(ref _playbackComplete) != 0;
 		public int OlderAudioVoiceCount => Volatile.Read(ref _olderAudioVoiceCount);
 		public SequencingDiagnostic[] DrainRuntimeDiagnostics()
 		{
@@ -498,6 +511,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_warnings.Enqueue(message);
 			if (plan.Source.IsComplete && positions is not null)
 				positions.Finish(plan.Source.LogicalDuration);
+			if (canCompleteNaturally && plan.Source.IsComplete
+				&& plan.Source.NextFrame >= FrameTime.Ceiling(plan.Source.LogicalDuration, Format.SampleRate)
+				&& plan.Source.Session.IsAudioQuiescent)
+				Volatile.Write(ref _playbackComplete, 1);
 		}
 		public void RequestStop() => plan.Source.RequestStop();
 		public void Dispose() => plan.Dispose();

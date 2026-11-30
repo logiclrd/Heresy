@@ -110,7 +110,16 @@ public interface IAudioOutputSession : IDisposable
 /// source disposal. Null means continuously render silence.</summary>
 public interface IReplaceableAudioOutputSession : IAudioOutputSession
 {
-	void ReplaceSource(IAudioOutputSource? source);
+	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
+}
+
+/// <summary>Optional producer-published natural completion signal. An
+/// attached live source or repeating arrangement never completes merely
+/// because it is silent. Completion includes all renderer-owned tails.</summary>
+public interface INaturalPlaybackCompletion
+{
+	bool CanCompleteNaturally { get; }
+	bool IsPlaybackComplete { get; }
 }
 
 public interface IAudioOutputBackend : IDisposable

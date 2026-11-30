@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -60,11 +61,19 @@ public sealed class BackgroundPlaybackController
 	private long _nextAudioSessionId;
 	private IAudioOutputSource? _source;
 	private bool _disposed;
+	private readonly TimeSpan _idleTimeout;
+	private long? _idleSince;
+	private bool _idlePauseAttempted;
+	private PlaybackRequest? _activeRequest;
+	private PlaybackRequest? _lastCompletedRequest;
 
 	public BackgroundPlaybackController(
 		IAudioOutputBackend backend,
-		IBackgroundPlaybackSourceFactory sourceFactory)
+		IBackgroundPlaybackSourceFactory sourceFactory, TimeSpan? idleTimeout = null)
 	{
+		_idleTimeout = idleTimeout ?? TimeSpan.FromSeconds(10);
+		if (_idleTimeout <= TimeSpan.Zero || _idleTimeout.TotalMilliseconds > int.MaxValue)
+			throw new ArgumentOutOfRangeException(nameof(idleTimeout));
 		_backend =
 			backend
 				?? throw new ArgumentNullException(nameof(backend));
@@ -96,6 +105,8 @@ public sealed class BackgroundPlaybackController
 				? counter.UnderrunCount : 0,
 			session?.Fault);
 	}
+
+	public PlaybackRequest? LastCompletedRequest => Volatile.Read(ref _lastCompletedRequest);
 
 	public Task PlayAsync(PlaybackRequest request)
 	{
@@ -203,8 +214,13 @@ public sealed class BackgroundPlaybackController
 
 	private void WorkerLoop()
 	{
-		foreach (Command command in _commands.GetConsumingEnumerable())
+		while (true)
 		{
+			if (!_commands.TryTake(out Command? command, GetMaintenanceWaitMilliseconds()))
+			{
+				MaintainOutput();
+				continue;
+			}
 			using var latency = AuditionLatencyTrace.Attach(command.TraceId);
 			AuditionLatencyTrace.Mark("worker.begin");
 			try
@@ -212,7 +228,9 @@ public sealed class BackgroundPlaybackController
 				switch (command)
 				{
 					case PlayCommand play:
+						Volatile.Write(ref _lastCompletedRequest, null);
 						ReplacePlayback(play.Request);
+						_activeRequest = play.Request;
 						command.Completion.SetResult();
 						break;
 
@@ -230,6 +248,7 @@ public sealed class BackgroundPlaybackController
 						break;
 
 					case StopCommand:
+						Volatile.Write(ref _lastCompletedRequest, null);
 						StopCurrent();
 						command.Completion.SetResult();
 						break;
@@ -254,6 +273,57 @@ public sealed class BackgroundPlaybackController
 		}
 	}
 
+	private int GetMaintenanceWaitMilliseconds()
+	{
+		if (_session is not IReplaceableAudioOutputSession) return Timeout.Infinite;
+		if (_source is INaturalPlaybackCompletion { CanCompleteNaturally: true })
+			return 100;
+		if (_source is not null || _idleSince is not long since || _idlePauseAttempted)
+			return Timeout.Infinite;
+		return (int)Math.Clamp(Math.Ceiling(
+			(_idleTimeout - Stopwatch.GetElapsedTime(since)).TotalMilliseconds), 0, int.MaxValue);
+	}
+
+	// Runs only on the same serialized worker as Play/Stop/Shutdown.
+	// No timer callback can race a newer attachment or pause a live source.
+	private void MaintainOutput()
+	{
+		if (_session is not IReplaceableAudioOutputSession session) return;
+		if (_source is INaturalPlaybackCompletion
+			{ CanCompleteNaturally: true, IsPlaybackComplete: true })
+		{
+			using var trace = AuditionLatencyTrace.Begin("worker.source.complete");
+			var completed = _activeRequest;
+			try
+			{
+				StopCurrent(preserveBufferedAudio: true);
+				Volatile.Write(ref _lastCompletedRequest, completed);
+			}
+			catch (Exception error)
+			{
+				Console.Error.WriteLine("Could not retire completed playback: " + error.Message);
+			}
+		}
+
+		if (_source is not null || _idleSince is not long since
+			|| _idlePauseAttempted || Stopwatch.GetElapsedTime(since) < _idleTimeout)
+			return;
+		_idlePauseAttempted = true;
+		using var latency = AuditionLatencyTrace.Begin("worker.device.idle.pause.begin");
+		try
+		{
+			if (session.IsRunning) session.Stop();
+			AuditionLatencyTrace.Mark("worker.device.idle.pause.end");
+		}
+		catch (Exception error)
+		{
+			// A pause failure must not kill the command worker. Keep the
+			// session available; a faulted device will reopen on next play.
+			AuditionLatencyTrace.Mark("worker.device.idle.pause.failed");
+			Console.Error.WriteLine("Could not pause idle audio: " + error.Message);
+		}
+	}
+
 	private void ReplacePlayback(
 		PlaybackRequest request)
 	{
@@ -268,22 +338,30 @@ public sealed class BackgroundPlaybackController
 		// A healthy persistent stream stays open between musical sources.
 		// Legacy backends still use the original per-session contract.
 		if (_session is IReplaceableAudioOutputSession replaceable
-			&& _session.Format == source.Format && _session.Fault is null
-			&& _session.IsRunning)
+			&& _session.Format == source.Format && _session.Fault is null)
 		{
 			try
 			{
 				AuditionLatencyTrace.Mark("worker.source.attach.begin");
 				replaceable.ReplaceSource(source);
 				_source = source;
+				_idleSince = null;
+				_idlePauseAttempted = false;
 				AuditionLatencyTrace.Mark("worker.source.attach.end");
+				if (!replaceable.IsRunning)
+				{
+					AuditionLatencyTrace.Mark("worker.device.idle.resume.begin");
+					replaceable.Start();
+					AuditionLatencyTrace.Mark("worker.device.idle.resume.end");
+				}
 				return;
 			}
 			catch
 			{
 				// A failed switch cannot leave an unowned source in use.
+				bool alreadyOwned = ReferenceEquals(_source, source);
 				try { CloseDevice(); }
-				finally { (source as IDisposable)?.Dispose(); }
+				finally { if (!alreadyOwned) (source as IDisposable)?.Dispose(); }
 				throw;
 			}
 		}
@@ -362,19 +440,22 @@ public sealed class BackgroundPlaybackController
 		AuditionLatencyTrace.Mark("worker.live.enqueued");
 	}
 
-	private void StopCurrent()
+	private void StopCurrent(bool preserveBufferedAudio = false)
 	{
+		_activeRequest = null;
 		if (_session is IReplaceableAudioOutputSession replaceable)
 		{
 			if (_source is not { } old) return;
 			AuditionLatencyTrace.Mark("worker.source.detach.begin");
-			try { replaceable.ReplaceSource(null); }
+			try { replaceable.ReplaceSource(null, preserveBufferedAudio); }
 			catch
 			{
 				CloseDevice();
 				throw;
 			}
 			_source = null;
+			_idleSince = Stopwatch.GetTimestamp();
+			_idlePauseAttempted = false;
 			(old as IDisposable)?.Dispose();
 			AuditionLatencyTrace.Mark("worker.source.detach.end");
 			return;
@@ -393,6 +474,9 @@ public sealed class BackgroundPlaybackController
 		IAudioOutputSource? source = _source;
 		_session = null;
 		_source = null;
+		_idleSince = null;
+		_idlePauseAttempted = false;
+		_activeRequest = null;
 		try
 		{
 			if (session is not null)

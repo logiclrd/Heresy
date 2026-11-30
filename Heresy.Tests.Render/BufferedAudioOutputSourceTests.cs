@@ -180,6 +180,21 @@ public sealed class BufferedAudioOutputSourceTests
 		Assert.That(pcm, Is.All.Zero);
 	}
 
+	[Test]
+	public void NaturalDetachmentPreservesFinalBufferedAudio()
+	{
+		var source = new ConstantSource(1);
+		using var ring = new BufferedAudioOutputSource(source, 512, 128);
+		WaitFull(ring, 512);
+		ring.ReplaceSource(null, preserveBufferedAudio: true);
+		float[] pcm = new float[512];
+		ring.Render(512, pcm);
+		Assert.That(pcm, Is.All.EqualTo(1));
+		WaitFull(ring, 512);
+		ring.Render(512, pcm);
+		Assert.That(pcm, Is.All.Zero);
+	}
+
 	private static void WaitFull(BufferedAudioOutputSource ring, int frames)
 		=> Assert.That(SpinWait.SpinUntil(() => ring.BufferedFrames >= frames,
 			TimeSpan.FromSeconds(5)), Is.True);

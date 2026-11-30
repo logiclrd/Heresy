@@ -112,12 +112,12 @@ internal sealed class SdlAudioOutputSession
 	public Exception? Fault =>
 		Volatile.Read(ref _fault) ?? _source.RenderingFault;
 
-	public void ReplaceSource(IAudioOutputSource? source)
+	public void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false)
 	{
 		lock (_gate)
 		{
 			ThrowIfDisposed();
-			_source.ReplaceSource(source);
+			_source.ReplaceSource(source, preserveBufferedAudio);
 		}
 	}
 
