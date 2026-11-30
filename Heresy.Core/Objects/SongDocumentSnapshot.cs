@@ -1,5 +1,7 @@
 using System;
 
+using Heresy.Core.Envelopes;
+using Heresy.Core.Instruments;
 using Heresy.Core.Persistence;
 using Heresy.Core.Patterns;
 using Heresy.Core.Samples;
@@ -73,6 +75,12 @@ public sealed class SongDocumentSnapshot
 					clonedSample.Asset = sourceSample.Asset;
 					clonedSample.PcmData = sourceSample.PcmData;
 					clonedSample.PendingAsset = sourceSample.PendingAsset;
+					break;
+				case (ScriptEnvelopeDefinition sourceEnvelope, ScriptEnvelopeDefinition clonedEnvelope):
+					clonedEnvelope.ShareCompilationCacheFrom(sourceEnvelope);
+					break;
+				case (ScriptInstrumentDefinition sourceInstrument, ScriptInstrumentDefinition clonedInstrument):
+					clonedInstrument.ShareCompilationCacheFrom(sourceInstrument);
 					break;
 				case (ScriptPatternDefinition sourcePattern, ScriptPatternDefinition clonedPattern):
 					clonedPattern.ShareCompilationCacheFrom(sourcePattern);

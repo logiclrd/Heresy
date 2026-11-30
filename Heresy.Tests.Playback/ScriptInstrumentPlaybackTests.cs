@@ -10,6 +10,11 @@ using Heresy.Core.Sequences;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.Core.Persistence;
+using Heresy.Core.Sequencing;
+using Heresy.Render.Envelopes;
+using System.Threading;
+using System.Threading.Tasks;
 using Heresy.Core.Samples;
 using Heresy.Playback;
 using Heresy.Render.Configuration;
@@ -747,6 +752,202 @@ public sealed class ScriptInstrumentPlaybackTests
             Assert.That(candidate.SequencingContext.Diagnostics.DroppedOutOfOrderNotes, Is.Zero);
             Assert.That(chunks.SequencingContext.Diagnostics.DroppedOutOfOrderNotes, Is.Zero);
             Assert.That(offline.Diagnostics.DroppedOutOfOrderNotes, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void ScalarCachesShareColdCloneChainsAndPreserveSnapshotLocalPlaybackData()
+    {
+        SongDocument song = new();
+        ObjectId loud = Sample(song, 16384);
+        ObjectId quiet = Sample(song, 8192);
+        ScriptEnvelopeDefinition envelope = new(song.AllocateObjectId(), "Scale")
+        {
+            Source = "0.5",
+            ReleaseDuration = TimeSpan.FromMilliseconds(10),
+        };
+        song.Add(envelope);
+        ScriptInstrumentDefinition instrument = new(song.AllocateObjectId(), "Selector")
+        {
+            Source = "0",
+            PitchExpression = "2.0",
+            NnaExpression = "InstrumentNnaAction.Fade",
+            NnaFadeDuration = TimeSpan.FromMilliseconds(20),
+        };
+        instrument.ToneSpecifications.Add(new ToneSpecification
+        { SourceId = loud, VolumeEnvelopeId = envelope.Id });
+        song.Add(instrument);
+        ObjectId root = ScriptPattern(song, $"Note(0, 0, _O({instrument.Id.Value}));");
+        var snapshot = SongDocumentSnapshot.Create(song);
+        var clone = SongDocumentSnapshot.Create(snapshot.Document);
+        var frozenInstrument = (ScriptInstrumentDefinition)clone.Document.Objects[instrument.Id];
+        var frozenEnvelope = (ScriptEnvelopeDefinition)clone.Document.Objects[envelope.Id];
+        var selector = instrument.SelectorCompilationCache;
+        var pitch = instrument.PitchCompilationCache;
+        var nna = instrument.NnaCompilationCache;
+        var expression = envelope.CompilationCache;
+        Assert.Multiple(() =>
+        {
+            Assert.That(frozenInstrument.SelectorCompilationCache, Is.SameAs(selector));
+            Assert.That(frozenInstrument.PitchCompilationCache, Is.SameAs(pitch));
+            Assert.That(frozenInstrument.NnaCompilationCache, Is.SameAs(nna));
+            Assert.That(frozenEnvelope.CompilationCache, Is.SameAs(expression));
+            Assert.That(selector.IsPrepared || pitch.IsPrepared || nna.IsPrepared || expression.IsPrepared, Is.False);
+        });
+
+        uint revision = song.DocumentRevision, audioRevision = song.AudioRevision;
+        var factory = new PreparedIncrementalPlaybackFactory(Mono());
+        using var oldPlan = factory.Create(clone, root);
+        Assert.Multiple(() =>
+        {
+            Assert.That(selector.GetPrepared().Evaluator!(1.0), Is.Zero);
+            Assert.That(pitch.GetPrepared().Evaluator!(1.0), Is.EqualTo(2.0));
+            Assert.That(nna.GetPrepared().Evaluator!(1.0), Is.EqualTo(InstrumentNnaAction.Fade));
+            Assert.That(expression.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.5));
+            Assert.That(song.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(song.AudioRevision, Is.EqualTo(audioRevision));
+        });
+
+        // Only authored non-code data changes; reuse every compiled delegate.
+        instrument.Name = "Renamed";
+        instrument.Source = "0";
+        instrument.ToneSpecifications[0] = new ToneSpecification
+        { SourceId = quiet, VolumeEnvelopeId = envelope.Id };
+        instrument.NnaFadeDuration = TimeSpan.FromMilliseconds(40);
+        envelope.ReleaseDuration = TimeSpan.FromMilliseconds(30);
+        using var newPlan = factory.Create(song, root);
+        float[] oldPcm = new float[8], newPcm = new float[8];
+        oldPlan.Source.Render(oldPcm.Length, oldPcm);
+        newPlan.Source.Render(newPcm.Length, newPcm);
+        Assert.Multiple(() =>
+        {
+            Assert.That(oldPcm, Is.All.EqualTo(0.25f).Within(1e-5f));
+            Assert.That(newPcm, Is.All.EqualTo(0.125f).Within(1e-5f));
+            Assert.That(instrument.SelectorCompilationCache, Is.SameAs(selector));
+            Assert.That(instrument.PitchCompilationCache, Is.SameAs(pitch));
+            Assert.That(instrument.NnaCompilationCache, Is.SameAs(nna));
+            Assert.That(envelope.CompilationCache, Is.SameAs(expression));
+            Assert.That(frozenInstrument.ResolveNna(1, frozenInstrument.ToneSpecifications[0],
+                nna.GetPrepared().Evaluator), Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(20))));
+            Assert.That(instrument.ResolveNna(1, instrument.ToneSpecifications[0],
+                nna.GetPrepared().Evaluator), Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(40))));
+            Assert.That(new ScriptEnvelopeCurve(expression.GetPrepared().Evaluator!, frozenEnvelope.ReleaseDuration)
+                .GetValue(20, 1000, 0), Is.Zero);
+            Assert.That(new ScriptEnvelopeCurve(expression.GetPrepared().Evaluator!, envelope.ReleaseDuration)
+                .GetValue(20, 1000, 0), Is.EqualTo(0.5));
+        });
+
+        instrument.PitchExpression = "0.5";
+        Assert.That(instrument.PitchCompilationCache, Is.Not.SameAs(pitch));
+        Assert.That(instrument.SelectorCompilationCache, Is.SameAs(selector));
+        Assert.That(instrument.NnaCompilationCache, Is.SameAs(nna));
+        instrument.NnaExpression = "InstrumentNnaAction.Cut";
+        Assert.That(instrument.NnaCompilationCache, Is.Not.SameAs(nna));
+        Assert.That(instrument.SelectorCompilationCache, Is.SameAs(selector));
+        instrument.Source = "-1";
+        envelope.Source = "0.25";
+        Assert.That(instrument.SelectorCompilationCache, Is.Not.SameAs(selector));
+        Assert.That(envelope.CompilationCache, Is.Not.SameAs(expression));
+        using var changedPlan = factory.Create(song, root);
+        Assert.Multiple(() =>
+        {
+            Assert.That(instrument.SelectorCompilationCache.GetPrepared().Evaluator!(1), Is.EqualTo(-1));
+            Assert.That(instrument.PitchCompilationCache.GetPrepared().Evaluator!(1), Is.EqualTo(0.5));
+            Assert.That(instrument.NnaCompilationCache.GetPrepared().Evaluator!(1), Is.EqualTo(InstrumentNnaAction.Cut));
+            Assert.That(envelope.CompilationCache.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.25));
+            Assert.That(selector.GetPrepared().Evaluator!(1), Is.Zero);
+            Assert.That(expression.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.5));
+        });
+    }
+
+    [Test]
+    public void ScalarFailureIsVersionLocalAndUsesCurrentSnapshotName()
+    {
+        SongDocument song = new();
+        ScriptInstrumentDefinition instrument = new(song.AllocateObjectId(), "Before")
+        { Source = "unknownScalarName" };
+        song.Add(instrument);
+        ObjectId root = ScriptPattern(song, "");
+        var factory = new PreparedIncrementalPlaybackFactory(Mono());
+        var first = Assert.Throws<InvalidOperationException>(() => factory.Create(song, root));
+        var cache = instrument.SelectorCompilationCache;
+        Assert.That(first!.Message, Does.StartWith("Instrument 'Before' failed to compile: "));
+        Assert.That(cache.IsPrepared, Is.True);
+        string? failure = cache.GetPrepared().Failure;
+        Assert.That(failure, Is.Not.Null.And.Not.Empty);
+        instrument.Name = "After";
+        var second = Assert.Throws<InvalidOperationException>(() => factory.Create(song, root));
+        Assert.That(second!.Message, Is.EqualTo("Instrument 'After' failed to compile: " + failure));
+        instrument.Source = "-1";
+        using var recovered = factory.Create(song, root);
+        Assert.That(instrument.SelectorCompilationCache.GetPrepared().Evaluator!(1), Is.EqualTo(-1));
+        Assert.That(cache.GetPrepared().Failure, Is.EqualTo(failure));
+
+        ScriptEnvelopeDefinition envelope = new(song.AllocateObjectId(), "Bad envelope")
+        { Source = "unknownScalarName" };
+        song.Add(envelope);
+        var envelopeFailure = Assert.Throws<InvalidOperationException>(() => factory.Create(song, root));
+        Assert.That(envelopeFailure!.Message, Does.StartWith("Envelope 'Bad envelope' failed to compile: "));
+        Assert.That(envelope.CompilationCache.GetPrepared().Failure, Is.Not.Null.And.Not.Empty);
+        envelope.Source = "1.0";
+        using var recoveredEnvelope = factory.Create(song, root);
+        Assert.That(envelope.CompilationCache.GetPrepared().Evaluator!(0, -1), Is.EqualTo(1.0));
+    }
+
+    [Test]
+    public void ScalarHolderRetriesUnexpectedFailuresAndPublishesOnceConcurrently()
+    {
+        PreparedScalarScriptCache<Func<double, double>> cache = new();
+        Assert.Throws<InvalidOperationException>(() => cache.GetPrepared());
+        Assert.Throws<NotSupportedException>(() => cache.Prepare(
+            () => throw new NotSupportedException("unexpected")));
+        Assert.That(cache.IsPrepared, Is.False);
+        int compiles = 0;
+        Parallel.For(0, 16, _ => cache.Prepare(() =>
+        {
+            Interlocked.Increment(ref compiles);
+            return (value => value * 2, null);
+        }));
+        Assert.That(compiles, Is.EqualTo(1));
+        Func<double, double> evaluator = cache.GetPrepared().Evaluator!;
+        Parallel.For(0, 16, i =>
+        {
+            if (evaluator(i) != i * 2)
+                throw new InvalidOperationException("Shared evaluator changed state.");
+        });
+        Assert.That(cache.GetPrepared().Evaluator, Is.SameAs(evaluator));
+    }
+
+    [Test]
+    public void ScalarCacheIsNotSerializedOrSharedBetweenIndependentDefinitions()
+    {
+        SongDocument song = new();
+        ScriptEnvelopeDefinition a = new(song.AllocateObjectId(), "A") { Source = "0.5" };
+        ScriptEnvelopeDefinition b = new(song.AllocateObjectId(), "B") { Source = "0.5" };
+        ScriptInstrumentDefinition instrument = new(song.AllocateObjectId(), "Instrument");
+        song.Add(a);
+        song.Add(b);
+        song.Add(instrument);
+        ObjectId root = ScriptPattern(song, "");
+        string Serialize() => SongDocumentJson.SerializeAuthoringSnapshot(song);
+        string before = Serialize();
+        using var plan = new PreparedIncrementalPlaybackFactory(Mono()).Create(song, root);
+        Assert.Multiple(() =>
+        {
+            Assert.That(a.CompilationCache, Is.Not.SameAs(b.CompilationCache));
+            Assert.That(a.CompilationCache.GetPrepared().Evaluator,
+                Is.Not.SameAs(b.CompilationCache.GetPrepared().Evaluator));
+            Assert.That(Serialize(), Is.EqualTo(before));
+        });
+        SongDocument loaded = SongDocumentJson.Deserialize(before, Path.Combine(Path.GetTempPath(), "scalar-cache.heresy"));
+        var loadedEnvelope = (ScriptEnvelopeDefinition)loaded.Objects[a.Id];
+        var loadedInstrument = (ScriptInstrumentDefinition)loaded.Objects[instrument.Id];
+        Assert.Multiple(() =>
+        {
+            Assert.That(loadedEnvelope.CompilationCache.IsPrepared, Is.False);
+            Assert.That(loadedInstrument.SelectorCompilationCache.IsPrepared, Is.False);
+            Assert.That(loadedInstrument.PitchCompilationCache.IsPrepared, Is.False);
+            Assert.That(loadedInstrument.NnaCompilationCache.IsPrepared, Is.False);
         });
     }
 
