@@ -104,7 +104,7 @@ public sealed class SongPlaybackTransport
 	private PlaybackSnapshotInfo _currentPlaybackSnapshot = new(0, null, 0);
 	private long _lastAudioSessionId = -1;
 	private long _lastAudioUnderruns;
-	private bool _lastAudioFaultReported;
+	private Exception? _lastAudioFault;
 	private readonly Timer _positionTimer;
 
 	private PlaybackPositionTimeline? _positionTimeline;
@@ -819,15 +819,18 @@ public sealed class SongPlaybackTransport
 			{
 				_lastAudioSessionId = health.SessionId;
 				_lastAudioUnderruns = 0;
-				_lastAudioFaultReported = false;
+				_lastAudioFault = null;
 			}
-			bool newFault = health.Fault is not null && !_lastAudioFaultReported;
-			if (!changed && !newFault
+			// Renderer faults can clear on a musical source change without
+			// opening a new physical device. Observe recovery and subsequent
+			// distinct faults within the same device lifetime.
+			bool faultChanged = !ReferenceEquals(health.Fault, _lastAudioFault);
+			bool newFault = faultChanged && health.Fault is not null;
+			if (!changed && !faultChanged
 				&& health.UnderrunCount == _lastAudioUnderruns)
 				return;
 			_lastAudioUnderruns = health.UnderrunCount;
-			if (newFault)
-				_lastAudioFaultReported = true;
+			_lastAudioFault = health.Fault;
 			args = new PlaybackAudioHealthChangedEventArgs(health, newFault);
 		}
 		if (AudioHealthChanged is not { } observers)

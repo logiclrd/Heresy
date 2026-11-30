@@ -38,6 +38,11 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private readonly AutoResetEvent _wake = new(false);
 	private readonly Thread _worker;
     private FirPreparationScheduler? _firScheduler;
+	// Device-lifetime qualification totals include retired source workers.
+	// Read/merge only on non-PCM threads under the source-control gate.
+	private long _retiredCompletedMulti, _retiredCancelledMulti,
+		_retiredConstituents, _retiredAllocated, _retiredAbandoned, _retiredTicks;
+	private int _retiredPeakQueue;
 	private long _readFrames;
 	private long _writtenFrames;
 	private long _underruns;
@@ -92,22 +97,49 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		/ Stopwatch.Frequency);
 	/// <summary>Read-only, allocation-free diagnostics sampled from the
 	/// off-PCM preparation worker. They do not affect callback deadlines.</summary>
-	public long CompletedMultiExpansions =>
-		_firScheduler?.CompletedMultiExpansionCount ?? 0;
-	public long CancelledMultiExpansions =>
-		_firScheduler?.CancelledMultiExpansionCount ?? 0;
-	public long PreparedMultiConstituents =>
-		_firScheduler?.PreparedMultiConstituentCount ?? 0;
-	public long MultiPreparationAllocatedBytes =>
-		_firScheduler?.MultiPreparationAllocatedBytes ?? 0;
-	public long AbandonedMultiPreparationAllocatedBytes =>
-		_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0;
-	public int PeakPreparationQueueDepth =>
-		_firScheduler?.PeakQueuedWorkItems ?? 0;
-	public TimeSpan MultiPreparationElapsedTime =>
-		_firScheduler?.MultiPreparationElapsedTime ?? TimeSpan.Zero;
+	public long CompletedMultiExpansions
+	{
+		get { lock (_controlGate) return _retiredCompletedMulti + (_firScheduler?.CompletedMultiExpansionCount ?? 0); }
+	}
+	public long CancelledMultiExpansions
+	{
+		get { lock (_controlGate) return _retiredCancelledMulti + (_firScheduler?.CancelledMultiExpansionCount ?? 0); }
+	}
+	public long PreparedMultiConstituents
+	{
+		get { lock (_controlGate) return _retiredConstituents + (_firScheduler?.PreparedMultiConstituentCount ?? 0); }
+	}
+	public long MultiPreparationAllocatedBytes
+	{
+		get { lock (_controlGate) return _retiredAllocated + (_firScheduler?.MultiPreparationAllocatedBytes ?? 0); }
+	}
+	public long AbandonedMultiPreparationAllocatedBytes
+	{
+		get { lock (_controlGate) return _retiredAbandoned + (_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0); }
+	}
+	public int PeakPreparationQueueDepth
+	{
+		get { lock (_controlGate) return Math.Max(_retiredPeakQueue, _firScheduler?.PeakQueuedWorkItems ?? 0); }
+	}
+	public TimeSpan MultiPreparationElapsedTime
+	{
+		get { lock (_controlGate) return TimeSpan.FromTicks(_retiredTicks) + (_firScheduler?.MultiPreparationElapsedTime ?? TimeSpan.Zero); }
+	}
+	private void RetireScheduler(FirPreparationScheduler? scheduler)
+	{
+		if (scheduler is null) return;
+		scheduler.Dispose();
+		_retiredCompletedMulti += scheduler.CompletedMultiExpansionCount;
+		_retiredCancelledMulti += scheduler.CancelledMultiExpansionCount;
+		_retiredConstituents += scheduler.PreparedMultiConstituentCount;
+		_retiredAllocated += scheduler.MultiPreparationAllocatedBytes;
+		_retiredAbandoned += scheduler.AbandonedMultiPreparationAllocatedBytes;
+		_retiredPeakQueue = Math.Max(_retiredPeakQueue, scheduler.PeakQueuedWorkItems);
+		_retiredTicks += scheduler.MultiPreparationElapsedTime.Ticks;
+	}
+
 	public Exception? RenderingFault => Volatile.Read(ref _fault)
-        ?? _firScheduler?.Fault;
+        ?? Volatile.Read(ref _firScheduler)?.Fault;
 
 	/// <summary>
 	/// The source's own live-event input must be a thread-safe command queue.
@@ -221,7 +253,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				_wake.Set();
 				_switched.WaitOne();
 				// Producer cannot access old scheduler/source after acknowledgement.
-				oldScheduler?.Dispose();
+				RetireScheduler(oldScheduler);
 			}
 		}
 	}
@@ -316,7 +348,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			if (_source is ICooperativeRenderStop stop)
 				stop.RequestStop();
 			_worker.Join();
-			_firScheduler?.Dispose();
+			RetireScheduler(_firScheduler);
+			Volatile.Write(ref _firScheduler, null);
 			_switched.Dispose();
 			_wake.Dispose();
 		}
