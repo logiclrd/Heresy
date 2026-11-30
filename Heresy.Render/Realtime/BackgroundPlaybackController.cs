@@ -31,6 +31,7 @@ public sealed class BackgroundPlaybackController
 	private sealed record LiveEventCommand(
 		ChannelTarget Target,
 		IReadOnlyList<NoteCommand> Commands,
+		LiveEventTiming? Timing,
 		TaskCompletionSource Completion)
 		: Command(Completion);
 
@@ -120,7 +121,8 @@ public sealed class BackgroundPlaybackController
 
 	public Task SendLiveEventAsync(
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands,
+		LiveEventTiming? timing = null)
 	{
 		ArgumentNullException.ThrowIfNull(commands);
 
@@ -130,6 +132,7 @@ public sealed class BackgroundPlaybackController
 			new LiveEventCommand(
 				target,
 				commands,
+				timing,
 				completion));
 		return completion.Task;
 	}
@@ -249,9 +252,8 @@ public sealed class BackgroundPlaybackController
 						break;
 
 					case LiveEventCommand live:
-						SendLiveEvent(
-							live.Target,
-							live.Commands);
+						if (live.Timing?.Cancellation.IsCancellationRequested != true)
+							SendLiveEvent(live.Target, live.Commands, live.Timing);
 						command.Completion.SetResult();
 						break;
 
@@ -451,7 +453,8 @@ public sealed class BackgroundPlaybackController
 
 	private void SendLiveEvent(
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands,
+		LiveEventTiming? timing)
 	{
 		if (_source is not ILiveAudioOutputSource liveSource)
 		{
@@ -459,9 +462,11 @@ public sealed class BackgroundPlaybackController
 				"The active playback source does not accept live events.");
 		}
 
-		liveSource.EnqueueLiveEvent(
-			target,
-			commands);
+		if (timing is LiveEventTiming timestamp
+			&& liveSource is ITimedLiveAudioOutputSource timed)
+			timed.EnqueueTimedLiveEvent(target, commands, timestamp);
+		else
+			liveSource.EnqueueLiveEvent(target, commands);
 		AuditionLatencyTrace.Mark("worker.live.enqueued");
 	}
 

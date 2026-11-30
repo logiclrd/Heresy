@@ -86,6 +86,101 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void TimedColdBurstRendersBetweenBatchesAtExactFramesAcrossBlocks()
+	{
+		SongDocument document = new();
+		ObjectId first = document.AllocateObjectId(), second = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(first, "First",
+			new FmSynthGraph([new FmConstantNode(0, 0.25)], 0)));
+		document.Add(new FmSynthDefinition(second, "Second",
+			new FmSynthGraph([new FmConstantNode(0, 0.5)], 0)));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(1000));
+		var request = AdHocPlaybackRequest.Create(document, new NoteScheduleBuilder().Freeze());
+		IAudioOutputSource timed = factory.Create(request), reference = factory.Create(request);
+		using var timedCleanup = (IDisposable)timed;
+		using var referenceCleanup = (IDisposable)reference;
+		var input = (ITimedLiveAudioOutputSource)timed;
+		var immediate = (ILiveAudioOutputSource)reference;
+		ChannelTarget target = ChannelTarget.Physical(0);
+		ObjectId[] ids = [first, second, first, second];
+		int[] frames = [0, 72, 80, 115];
+		NoteCommand[] Commands(ObjectId id) =>
+			[new NoteOffCommand(), new NoteCutCommand(), new StartNoteCommand(id)];
+		long origin = Stopwatch.GetTimestamp() - 2 * Stopwatch.Frequency;
+		for (int i = 0; i < ids.Length; i++)
+			input.EnqueueTimedLiveEvent(target, Commands(ids[i]),
+				new LiveEventTiming(origin + frames[i] * Stopwatch.Frequency / 1000, default));
+
+		float[] actual = new float[160], expected = new float[160];
+		// Unequal blocks cross multiple scheduled deadlines.
+		for (int at = 0; at < actual.Length;)
+		{
+			int count = Math.Min(37, actual.Length - at);
+			timed.Render(count, actual.AsSpan(at, count));
+			at += count;
+		}
+		for (int i = 0; i < ids.Length; i++)
+		{
+			immediate.EnqueueLiveEvent(target, Commands(ids[i]));
+			int end = i + 1 < ids.Length ? frames[i + 1] : expected.Length;
+			reference.Render(end - frames[i], expected.AsSpan(frames[i], end - frames[i]));
+		}
+		actual.Should().Equal(expected);
+		actual[30].Should().BeApproximately(0.25f, 1e-6f);
+		actual[77].Should().BeApproximately(0.5f, 1e-6f);
+		actual[100].Should().BeApproximately(0.25f, 1e-6f);
+		actual[150].Should().BeApproximately(0.5f, 1e-6f);
+	}
+
+	[Test]
+	public void CancelledTimedPendingNoteDoesNotStartEvenAfterItsDeadline()
+	{
+		SongDocument document = new();
+		ObjectId synth = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(synth, "Pending",
+			new FmSynthGraph([new FmConstantNode(0, 0.25)], 0)));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(1000));
+		IAudioOutputSource output = factory.Create(AdHocPlaybackRequest.Create(
+			document, new NoteScheduleBuilder().Freeze()));
+		using var cleanup = (IDisposable)output;
+		using var cancelled = new CancellationTokenSource();
+		var input = (ITimedLiveAudioOutputSource)output;
+		long origin = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+		input.EnqueueTimedLiveEvent(ChannelTarget.Virtual(1), [new NoteCutCommand()],
+			new LiveEventTiming(origin, cancelled.Token));
+		input.EnqueueTimedLiveEvent(ChannelTarget.Virtual(2), [new StartNoteCommand(synth)],
+			new LiveEventTiming(origin + Stopwatch.Frequency / 10, cancelled.Token));
+		float[] before = new float[10], after = new float[200];
+		output.Render(before.Length, before);
+		cancelled.Cancel();
+		output.Render(after.Length, after);
+		before.Should().OnlyContain(x => x == 0);
+		after.Should().OnlyContain(x => x == 0);
+		((ILiveAudioOutputSource)output).EnqueueLiveEvent(ChannelTarget.Virtual(3),
+			[new StartNoteCommand(synth)]);
+		float[] fresh = new float[4];
+		output.Render(fresh.Length, fresh);
+		fresh.Should().OnlyContain(x => Math.Abs(x - 0.25f) < 1e-6f);
+	}
+
+	[Test]
+	public void LiveFrameClockReanchorsFreshInputAfterColdCohortAndPreservesLateDeliverySpacing()
+	{
+		long second = Stopwatch.Frequency;
+		var clock = new LiveEventFrameClock();
+		clock.Schedule(0, 2 * second, 0, 1000).Should().Be(0);
+		clock.Schedule(second / 10, 3 * second, 0, 1000).Should().Be(100);
+		// The third old input reaches the producer late, after its deadline.
+		clock.Schedule(second / 5, 3 * second, 250, 1000).Should().Be(250);
+		clock.Schedule(3 * second / 10, 3 * second, 250, 1000).Should().Be(350);
+		// Fresh input must not inherit a two-second preparation offset.
+		clock.Schedule(3 * second, 3 * second, 400, 1000).Should().Be(400);
+		clock.Schedule(4 * second, 4 * second, 410, 1000).Should().Be(410);
+		clock.Reset();
+		clock.Schedule(5 * second, 5 * second, 411, 1000).Should().Be(411);
+	}
+
+	[Test]
 	public void PublishedSynthRevisionChangesFutureNotesWithoutRestartingExistingVoices()
 	{
 		SongDocument document = new();

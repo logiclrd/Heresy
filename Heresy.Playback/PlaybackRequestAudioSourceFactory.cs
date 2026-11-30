@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 
@@ -426,17 +427,23 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions, long creationTraceId, bool canCompleteNaturally) : ILiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		PlaybackPositionTimeline? positions, long creationTraceId, bool canCompleteNaturally) : ITimedLiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
-		private sealed record NoteAction(LivePlaybackEvent Event, long TraceId) : LiveAction;
+		private sealed record NoteAction(LivePlaybackEvent Event, long TraceId,
+			LiveEventTiming? Timing) : LiveAction;
 		private readonly long _sessionTraceId = creationTraceId;
 		private long _firstRenderTraceId = creationTraceId;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
+		private readonly LiveEventFrameClock _liveClock = new();
+		// One producer-owned pending command. Keep it across render calls;
+		// never reorder a Synth publication around a future note.
+		private LiveAction? _pendingAction;
+		private long _pendingFrame;
 		private readonly ConcurrentQueue<SequencingDiagnostic> _warnings = new();
 		private int _olderAudioVoiceCount;
 		private int _playbackComplete;
@@ -460,10 +467,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public void EnqueueLiveEvent(ChannelTarget target,
 			IReadOnlyList<NoteCommand> commands)
+			=> EnqueueNote(target, commands, null);
+
+		public void EnqueueTimedLiveEvent(ChannelTarget target,
+			IReadOnlyList<NoteCommand> commands, LiveEventTiming timing)
+			=> EnqueueNote(target, commands, timing);
+
+		private void EnqueueNote(ChannelTarget target,
+			IReadOnlyList<NoteCommand> commands, LiveEventTiming? timing)
 		{
 			ArgumentNullException.ThrowIfNull(commands);
 			_commands.Enqueue(new NoteAction(
-				new LivePlaybackEvent(target, commands.ToArray()), AuditionLatencyTrace.CurrentId));
+				new LivePlaybackEvent(target, commands.ToArray()),
+				AuditionLatencyTrace.CurrentId, timing));
 		}
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
 		{
@@ -483,23 +499,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_firstRenderTraceId = 0;
 				AuditionLatencyTrace.Mark(first, "pcm.first-render", plan.Source.NextFrame, frameCount, Format.SampleRate);
 			}
-			while (_commands.TryDequeue(out LiveAction? action))
-			{
-				switch (action)
-				{
-					case NoteAction note:
-						if (note.TraceId != 0)
-							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", plan.Source.NextFrame, frameCount, _sessionTraceId);
-						plan.Source.ApplyLiveEvent(
-							note.Event.Target, note.Event.Commands);
-						break;
-					case SynthAction synth:
-						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,
-							synth.ApplyToExistingVoices);
-						break;
-				}
-			}
-			plan.Source.Render(frameCount, destination);
+			RenderLiveCommands(frameCount, destination);
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
 			Volatile.Write(ref _olderAudioVoiceCount,
@@ -516,6 +516,64 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				&& plan.Source.Session.IsAudioQuiescent)
 				Volatile.Write(ref _playbackComplete, 1);
 		}
+		private void RenderLiveCommands(int frameCount, Span<float> destination)
+		{
+			if (frameCount < 0 || destination.Length != checked(frameCount * Format.ChannelCount))
+				throw new ArgumentException("Destination must match the requested interleaved frames.");
+			int written = 0;
+			while (written < frameCount)
+			{
+				long now = plan.Source.NextFrame;
+				if (_pendingAction is null)
+				{
+					if (!_commands.TryDequeue(out _pendingAction))
+					{
+						plan.Source.Render(frameCount - written,
+							destination[(written * Format.ChannelCount)..]);
+						return;
+					}
+					_pendingFrame = now;
+					if (_pendingAction is NoteAction { Timing: LiveEventTiming timing })
+					{
+						if (!timing.Cancellation.IsCancellationRequested)
+							_pendingFrame = _liveClock.Schedule(timing.InputTimestamp,
+								Stopwatch.GetTimestamp(), now, Format.SampleRate);
+					}
+				}
+				if (_pendingAction is NoteAction { Timing: LiveEventTiming pending }
+					&& pending.Cancellation.IsCancellationRequested)
+				{
+					_pendingAction = null;
+					_liveClock.Reset();
+					continue;
+				}
+				if (_pendingFrame > now)
+				{
+					int count = (int)Math.Min(frameCount - written, _pendingFrame - now);
+					plan.Source.Render(count, destination.Slice(
+						written * Format.ChannelCount, count * Format.ChannelCount));
+					written += count;
+					continue;
+				}
+				LiveAction action = _pendingAction!;
+				_pendingAction = null;
+				switch (action)
+				{
+					case NoteAction note:
+						if (note.Timing is null)
+							_liveClock.Reset();
+						if (note.TraceId != 0)
+							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", now, frameCount, _sessionTraceId);
+						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands);
+						break;
+					case SynthAction synth:
+						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,
+							synth.ApplyToExistingVoices);
+						break;
+				}
+			}
+		}
+
 		public void RequestStop() => plan.Source.RequestStop();
 		public void Dispose() => plan.Dispose();
 	}

@@ -99,6 +99,12 @@ public sealed class SongPlaybackTransport
 	private readonly BackgroundPlaybackController _controller;
 	private readonly IBackgroundPlaybackSourceFactory _sourceFactory;
 	private readonly SemaphoreSlim _commandGate = new(1, 1);
+	// No cancellation registrations or WaitHandles: the producer only
+	// reads the token. Retired epochs can be collected with their events.
+	private CancellationTokenSource _liveInputEpoch = new();
+
+	private void InvalidateLiveInput()
+		=> Interlocked.Exchange(ref _liveInputEpoch, new CancellationTokenSource()).Cancel();
 	private readonly object _positionGate = new();
 	private readonly Stopwatch _positionStopwatch = new();
 	private PlaybackSnapshotInfo _currentPlaybackSnapshot = new(0, null, 0);
@@ -276,19 +282,27 @@ public sealed class SongPlaybackTransport
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(commands);
 
+		// Capture before waiting on the gate: the cold compiler must not
+		// collapse the musical spacing of independent input gestures.
+		LiveEventTiming timing = new(Stopwatch.GetTimestamp(),
+			Volatile.Read(ref _liveInputEpoch).Token);
 		using var latency = AuditionLatencyTrace.Begin("transport.live", document.AudioRevision, commands.Count);
 		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			AuditionLatencyTrace.Mark("transport.gate.acquired", document.AudioRevision);
+			if (timing.Cancellation.IsCancellationRequested)
+				return;
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
 				.ConfigureAwait(false);
+			if (timing.Cancellation.IsCancellationRequested)
+				return;
 			AuditionLatencyTrace.Mark("transport.live.enqueue");
 			await _controller.SendLiveEventAsync(
 					target,
-					commands)
+					commands, timing)
 				.ConfigureAwait(false);
 		}
 		catch
@@ -476,6 +490,7 @@ public sealed class SongPlaybackTransport
 
 	public async Task StopAsync()
 	{
+		InvalidateLiveInput();
 		using var trace = AuditionLatencyTrace.Begin("transport.stop");
 		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
@@ -502,6 +517,7 @@ public sealed class SongPlaybackTransport
 		SongDocument sourceDocument)
 	{
 		ArgumentNullException.ThrowIfNull(request);
+		InvalidateLiveInput();
 
 		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
@@ -927,6 +943,7 @@ public sealed class SongPlaybackTransport
 
 	public void Dispose()
 	{
+		InvalidateLiveInput();
 		StopPositionTracking();
 		_controller.Dispose();
 		_positionTimer.Dispose();

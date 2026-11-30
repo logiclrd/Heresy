@@ -256,6 +256,35 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
+	public async Task StopInvalidatesLiveEventsWaitingForColdPreparation()
+	{
+		SongDocument document = new();
+		var factory = new BlockingLiveFactory();
+		TestBackend backend = new();
+		using SongPlaybackTransport transport = new(backend, factory);
+		var first = transport.SendLiveEventAsync(document, ChannelTarget.Physical(0),
+			[new StartNoteCommand((ObjectId)17U)]);
+		Task second;
+		Task stop;
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			second = transport.SendLiveEventAsync(document, ChannelTarget.Physical(0),
+				[new StartNoteCommand((ObjectId)18U)]);
+			stop = transport.StopAsync();
+		}
+		finally
+		{
+			factory.Release.Set();
+		}
+		await Task.WhenAll(first, second, stop);
+		factory.Source.Events.Should().BeEmpty();
+		await transport.SendLiveEventAsync(document, ChannelTarget.Physical(0),
+			[new StartNoteCommand((ObjectId)19U)]);
+		factory.Source.Events.Should().ContainSingle();
+	}
+
+	[Test]
 	public async Task LiveEventAfterStopStartsFreshSession()
 	{
 		SongDocument document = new();
@@ -888,6 +917,21 @@ public sealed class SongPlaybackTransportTests
 		public void Render(RenderContext context, SoundState state,
 			long startFrame, int frameCount, Span<float> destination)
 			=> destination.Clear();
+	}
+
+	private sealed class BlockingLiveFactory : IBackgroundPlaybackSourceFactory
+	{
+		public System.Threading.ManualResetEventSlim Entered { get; } = new(false);
+		public System.Threading.ManualResetEventSlim Release { get; } = new(false);
+		public LiveSource Source { get; } = new();
+
+		public IAudioOutputSource Create(PlaybackRequest request)
+		{
+			Entered.Set();
+			if (!Release.Wait(TimeSpan.FromSeconds(10)))
+				throw new TimeoutException("Test did not release cold preparation.");
+			return Source;
+		}
 	}
 
 	private sealed class LiveFactory

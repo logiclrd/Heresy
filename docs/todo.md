@@ -9,6 +9,13 @@ Do not reintroduce completed-task checklists here.
 
 ### Pattern editing
 
+- [ ] **Preserve musical context when stepping with 4/8.** At normal row cadence,
+  manual 8 playback must match F6 (NNA, release/Filter tails, timing, effects,
+  nested voices and sequencing memory); 4 must preserve the appropriate
+  note/channel context. Define manual step/seek, edit and stop semantics.
+  Current ad-hoc requests replace the musical source; removing note-entry
+  Off/Cut is not a fix. See [Issue #89](https://github.com/logiclrd/Heresy/issues/89).
+
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
   On both desktops, exercise Insert/Delete and Alt+Insert/Delete near the
   beginning/end of long populated, multi-channel Patterns and reused Patterns

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 using Heresy.Core.Sequencing;
 using Heresy.Render.Filters;
@@ -73,6 +74,24 @@ public interface ILiveAudioOutputSource : IAudioOutputSource
 	void EnqueueLiveEvent(
 		ChannelTarget target,
 		IReadOnlyList<NoteCommand> commands);
+}
+
+/// <summary>
+/// Input time on Stopwatch's monotonic clock, captured before transport
+/// preparation. Cancellation invalidates old input without a callback or
+/// registration on the PCM producer.
+/// </summary>
+public readonly record struct LiveEventTiming(
+	long InputTimestamp, CancellationToken Cancellation);
+
+/// <summary>
+/// Optional timestamped input path. Untimed callers retain the existing
+/// next-render-boundary semantics, including intentional simultaneous batches.
+/// </summary>
+public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
+{
+	void EnqueueTimedLiveEvent(ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, LiveEventTiming timing);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>
