@@ -87,8 +87,9 @@ constructs both `PlaybackRequestAudioSourceFactory` and
 Each factory captures the choice exactly once at **new render-plan
 creation**; the configuration of an active playback source or export
 is never mutated. Before publishing a new choice, MainWindow awaits
-`StopAsync` to dispose the active SDL stream. The next realtime
-request opens the proper channel-count/sample-rate stream. Offline
+`StopAsync` to detach the active musical source. The next realtime
+request reuses a healthy matching-format device or reopens it for a
+different channel count/sample rate (or device fault). Offline
 export captures the format synchronously before starting the
 background file render, so changing UI preferences does not change
 the format of an already running file.
@@ -182,6 +183,35 @@ executes scripts, waits, or touches controls.
 Regression coverage exercises empty-ring silence, count increments,
 worker-exception retention, per-session observation/reset, duplicate-fault
 suppression, observer isolation and subscriptions through lazy transport.
+
+## Persistent realtime device and idle lifecycle
+
+The SDL output session and PCM ring are physical-device resources, independent
+of the attached musical source. The serialized playback controller detaches
+the old source before preparing its replacement; an unattached stream
+produces silence. Healthy same-format playback reuses the device across
+F8, audition, F6, song changes and preparation failures. Device health
+IDs/counters belong to the physical session, not the frozen song snapshot.
+Shutdown, changed output format or device fault require reopening/closing.
+Backends without the replaceable-session contract retain the legacy behavior.
+
+Source replacement is acknowledged at a producer boundary even when the ring
+is full; old FIR work and source disposal occur off the PCM producer. For an
+explicit stop/replacement the consumer discards obsolete unread PCM with up
+to a 2 ms anti-click fade; already-submitted hardware samples cannot be
+withdrawn. Natural completion instead preserves final buffered PCM after the
+logical end and all actual sound/filter tails are quiescent. A silent
+attached live audition or repeating arrangement is not naturally complete.
+
+Idle pause is based solely on the SDL callback's requested output-frame
+count (including silence/underrun padding), not a wall-clock timer.
+Each request with an attached source updates the last attached-source frame;
+a source-absent interval of at least 10 * sample rate frames triggers a
+one-shot wake of the existing serialized controller, which rechecks actual
+absence and threshold before pausing off callback. Repeated F8 while detached
+does not reset this clock. A matching-format new source resumes the same
+healthy device. No idle clock progress occurs without consumer requests.
+See the [historical qualification](tracker-audition-latency.md).
 
 ## Opt-in C5(e) device qualification CSV
 

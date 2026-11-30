@@ -1634,7 +1634,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		KeyEventArgs e)
 	{
 		long inputTimestamp = Stopwatch.GetTimestamp();
-		using var latency = AuditionLatencyTrace.Begin("ui.key", (int)e.PhysicalKey, row, channel);
 		// Each new key event expires any unmatched suppressed TextInput
 		// from the preceding physically handled punctuation key.
 		_suppressHandledTrackerKeyTextInput = false;
@@ -2201,7 +2200,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				}
 			}
 
-			AuditionLatencyTrace.Mark("ui.edit.begin", _workspace.Document.AudioRevision);
 			PatternNoteInputResult noteResult =
 				EditCurrentPattern(
 					_context,
@@ -2214,7 +2212,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 							_noteInputState,
 							e.PhysicalKey));
 
-			AuditionLatencyTrace.Mark("ui.edit.end", _workspace.Document.AudioRevision);
 			if (lifecyclePitchEntry && edited.Pattern.Grid[edited.PatternRow, editedChannel]?.Note is not StartPatternNote)
 				_cursor.SetPosition(_cursor.Row, _cursor.Channel, PatternCellField.Octave);
 			if (noteResult.Handled)
@@ -2247,9 +2244,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 				if (!noteResult.Rejected && noteResult.NoteApplied)
 				{
-					AuditionLatencyTrace.Mark("ui.entry.send", _workspace.Document.AudioRevision);
 					await PlayEnteredNoteAsync(edited, editedChannel, inputTimestamp);
-					AuditionLatencyTrace.Mark("ui.entry.done");
 				}
 				return;
 			}
@@ -2496,7 +2491,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternEditorRow editorRow,
 		int channel)
 	{
-		AuditionLatencyTrace.Mark("ui.adhoc.compile.begin", (int)kind);
 		NoteSchedule schedule =
 			kind switch
 			{
@@ -2514,7 +2508,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 						nameof(kind)),
 			};
 
-		AuditionLatencyTrace.Mark("ui.adhoc.compile.end");
 		try
 		{
 			if (_audition is null)
@@ -2525,7 +2518,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			else
 			{
 				await _audition(schedule);
-				AuditionLatencyTrace.Mark("ui.adhoc.done");
 				_message.Text =
 					kind == PatternAuditionKind.Note
 						? "Auditioned current note."

@@ -18,10 +18,7 @@ public sealed class BackgroundPlaybackController
 	: IDisposable
 {
 	private abstract record Command(
-		TaskCompletionSource Completion)
-	{
-		public long TraceId { get; set; }
-	}
+		TaskCompletionSource Completion);
 
 	private sealed record PlayCommand(
 		PlaybackRequest Request,
@@ -65,8 +62,6 @@ public sealed class BackgroundPlaybackController
 	private bool _idlePauseAttempted;
 	private PlaybackRequest? _activeRequest;
 	private PlaybackRequest? _lastCompletedRequest;
-	private long _sourceTraceId;
-	private long _deviceOpeningTraceId;
 
 	public BackgroundPlaybackController(
 		IAudioOutputBackend backend,
@@ -188,12 +183,7 @@ public sealed class BackgroundPlaybackController
 
 			_disposed = true;
 			completion = NewCompletion();
-			using var trace = AuditionLatencyTrace.Begin("worker.shutdown.submit");
-			_commands.Enqueue(new ShutdownCommand(completion)
-			{
-				TraceId = AuditionLatencyTrace.CurrentId,
-			});
-			AuditionLatencyTrace.Mark("worker.enqueue");
+			_commands.Enqueue(new ShutdownCommand(completion));
 			_workAvailable.Set();
 		}
 
@@ -211,18 +201,6 @@ public sealed class BackgroundPlaybackController
 				throw new ObjectDisposedException(
 					nameof(BackgroundPlaybackController));
 
-			// Public controller APIs may be called without a transport/UI
-			// scope. Guarantee an ID for every command in opt-in traces.
-			using var trace = AuditionLatencyTrace.Begin("worker.submit", command switch
-			{
-				PlayCommand => 1,
-				LiveEventCommand => 2,
-				PublishSynthCommand => 3,
-				StopCommand => 4,
-				_ => 0,
-			});
-			command.TraceId = AuditionLatencyTrace.CurrentId;
-			AuditionLatencyTrace.Mark("worker.enqueue");
 			_commands.Enqueue(command);
 			_workAvailable.Set();
 		}
@@ -238,8 +216,6 @@ public sealed class BackgroundPlaybackController
 				_workAvailable.WaitOne(GetMaintenanceWaitMilliseconds());
 				continue;
 			}
-			using var latency = AuditionLatencyTrace.Attach(command.TraceId);
-			AuditionLatencyTrace.Mark("worker.begin");
 			try
 			{
 				switch (command)
@@ -272,7 +248,6 @@ public sealed class BackgroundPlaybackController
 					case ShutdownCommand:
 						try { CloseDevice(); }
 						finally { _backend.Dispose(); }
-						AuditionLatencyTrace.Mark("worker.shutdown.end");
 						command.Completion.SetResult();
 						return;
 
@@ -280,11 +255,9 @@ public sealed class BackgroundPlaybackController
 						throw new InvalidOperationException(
 							$"Unsupported playback command {command.GetType().Name}.");
 				}
-				AuditionLatencyTrace.Mark("worker.command.end");
 			}
 			catch (Exception ex)
 			{
-				AuditionLatencyTrace.Mark("worker.command.failed");
 				command.Completion.SetException(ex);
 				if (command is ShutdownCommand)
 					return;
@@ -309,8 +282,6 @@ public sealed class BackgroundPlaybackController
 		if (_source is INaturalPlaybackCompletion
 			{ CanCompleteNaturally: true, IsPlaybackComplete: true })
 		{
-			using var trace = AuditionLatencyTrace.Begin("worker.source.complete",
-				_audioSession.Id, _sourceTraceId);
 			var completed = _activeRequest;
 			try
 			{
@@ -328,18 +299,14 @@ public sealed class BackgroundPlaybackController
 			|| !ReferenceEquals(session, idle) || !idle.IsIdlePauseDue)
 			return;
 		_idlePauseAttempted = true;
-		using var latency = AuditionLatencyTrace.Begin("worker.device.idle.pause.begin",
-			_audioSession.Id, _deviceOpeningTraceId);
 		try
 		{
 			if (session.IsRunning) session.Stop();
-			AuditionLatencyTrace.Mark("worker.device.idle.pause.end", _audioSession.Id, _deviceOpeningTraceId);
 		}
 		catch (Exception error)
 		{
 			// A pause failure must not kill the command worker. Keep the
 			// session available; a faulted device will reopen on next play.
-			AuditionLatencyTrace.Mark("worker.device.idle.pause.failed", _audioSession.Id, _deviceOpeningTraceId);
 			Console.Error.WriteLine("Could not pause idle audio: " + error.Message);
 		}
 	}
@@ -347,13 +314,9 @@ public sealed class BackgroundPlaybackController
 	private void ReplacePlayback(
 		PlaybackRequest request)
 	{
-		AuditionLatencyTrace.Mark("worker.stop.begin");
 		StopCurrent();
-		AuditionLatencyTrace.Mark("worker.stop.end");
 
-		AuditionLatencyTrace.Mark("worker.prepare.begin");
 		IAudioOutputSource source = _sourceFactory.Create(request);
-		AuditionLatencyTrace.Mark("worker.prepare.end");
 
 		// A healthy persistent stream stays open between musical sources.
 		// Legacy backends still use the original per-session contract.
@@ -362,17 +325,12 @@ public sealed class BackgroundPlaybackController
 		{
 			try
 			{
-				AuditionLatencyTrace.Mark("worker.source.attach.begin", _audioSession.Id, AuditionLatencyTrace.CurrentId);
 				replaceable.ReplaceSource(source);
 				_source = source;
-				_sourceTraceId = AuditionLatencyTrace.CurrentId;
 				_idlePauseAttempted = false;
-				AuditionLatencyTrace.Mark("worker.source.attach.end", _audioSession.Id, _sourceTraceId);
 				if (!replaceable.IsRunning)
 				{
-					AuditionLatencyTrace.Mark("worker.device.idle.resume.begin", _audioSession.Id, _deviceOpeningTraceId);
 					replaceable.Start();
-					AuditionLatencyTrace.Mark("worker.device.idle.resume.end", _audioSession.Id, _deviceOpeningTraceId);
 				}
 				return;
 			}
@@ -395,11 +353,7 @@ public sealed class BackgroundPlaybackController
 		IAudioOutputSession session;
 		try
 		{
-			AuditionLatencyTrace.Mark("worker.device.open.begin", _nextAudioSessionId + 1,
-				source.Format.SampleRate, source.Format.ChannelCount);
 			session = _backend.Open(source.Format, source);
-			AuditionLatencyTrace.Mark("worker.device.open.end", _nextAudioSessionId + 1,
-				source.Format.SampleRate, source.Format.ChannelCount);
 		}
 		catch
 		{
@@ -411,21 +365,16 @@ public sealed class BackgroundPlaybackController
 		{
 			if (session is IIdleAudioOutputSession idle)
 				idle.IdleThresholdReached = WakeForIdleThreshold;
-			AuditionLatencyTrace.Mark("worker.device.start.begin", _nextAudioSessionId + 1);
 			session.Start();
 			_source = source;
 			_session = session;
-			_sourceTraceId = _deviceOpeningTraceId = AuditionLatencyTrace.CurrentId;
 			Volatile.Write(ref _audioSession, new AudioSession(
 				Interlocked.Increment(ref _nextAudioSessionId), session));
-			AuditionLatencyTrace.Mark("worker.device.start.end", _audioSession.Id, _sourceTraceId);
 		}
 		catch
 		{
-			AuditionLatencyTrace.Mark("worker.device.start.failed", _nextAudioSessionId + 1);
 			session.Dispose();
 			(source as IDisposable)?.Dispose();
-			AuditionLatencyTrace.Mark("worker.device.unstarted.disposed", _nextAudioSessionId + 1);
 			throw;
 		}
 	}
@@ -442,9 +391,7 @@ public sealed class BackgroundPlaybackController
 		// All potentially expensive work stays on this background control
 		// worker. The fully prepared sound is then queued before any later
 		// NoteOn from this same serialized command stream.
-		AuditionLatencyTrace.Mark("worker.synth.prepare.begin", sourceId.Value);
 		var prepared = factory.PrepareLiveSynthSource(snapshot, sourceId);
-		AuditionLatencyTrace.Mark("worker.synth.prepare.end", sourceId.Value);
 		if (applyToExistingVoices)
 			live.EnqueueLiveSynthParameters(sourceId, prepared);
 		else
@@ -467,7 +414,6 @@ public sealed class BackgroundPlaybackController
 			timed.EnqueueTimedLiveEvent(target, commands, timestamp);
 		else
 			liveSource.EnqueueLiveEvent(target, commands);
-		AuditionLatencyTrace.Mark("worker.live.enqueued");
 	}
 
 	private void StopCurrent(bool preserveBufferedAudio = false)
@@ -476,9 +422,6 @@ public sealed class BackgroundPlaybackController
 		if (_session is IReplaceableAudioOutputSession replaceable)
 		{
 			if (_source is not { } old) return;
-			long oldTraceId = _sourceTraceId;
-			AuditionLatencyTrace.Mark("worker.source.detach.begin", _audioSession.Id, oldTraceId,
-				preserveBufferedAudio ? 1 : 0);
 			try { replaceable.ReplaceSource(null, preserveBufferedAudio); }
 			catch
 			{
@@ -486,11 +429,8 @@ public sealed class BackgroundPlaybackController
 				throw;
 			}
 			_source = null;
-			_sourceTraceId = 0;
 			_idlePauseAttempted = false;
 			(old as IDisposable)?.Dispose();
-			AuditionLatencyTrace.Mark("worker.source.detach.end", _audioSession.Id, oldTraceId,
-				preserveBufferedAudio ? 1 : 0);
 			return;
 		}
 		CloseDevice();
@@ -499,9 +439,6 @@ public sealed class BackgroundPlaybackController
 	private void CloseDevice()
 	{
 		if (_session is null && _source is null) return;
-		long closingId = _audioSession.Id;
-		long openingTraceId = _deviceOpeningTraceId;
-		AuditionLatencyTrace.Mark("worker.device.close.begin", closingId, openingTraceId);
 		// Withdraw the session before disposal so transport observers cannot
 		// confuse a stopped/replaced session with the next one.
 		Volatile.Write(ref _audioSession, new AudioSession(
@@ -510,7 +447,6 @@ public sealed class BackgroundPlaybackController
 		IAudioOutputSource? source = _source;
 		_session = null;
 		_source = null;
-		_sourceTraceId = _deviceOpeningTraceId = 0;
 		_idlePauseAttempted = false;
 		_activeRequest = null;
 		try
@@ -526,7 +462,6 @@ public sealed class BackgroundPlaybackController
 		finally
 		{
 			(source as IDisposable)?.Dispose();
-			AuditionLatencyTrace.Mark("worker.device.close.end", closingId, openingTraceId);
 		}
 	}
 

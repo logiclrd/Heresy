@@ -375,7 +375,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
 			_ => false,
 		};
-		LiveRecursiveSource live = new(plan, positions, AuditionLatencyTrace.CurrentId, canCompleteNaturally);
+		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally);
 		lock (_gate)
 		{
 			_active.Clear();
@@ -427,15 +427,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions, long creationTraceId, bool canCompleteNaturally) : ITimedLiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		PlaybackPositionTimeline? positions, bool canCompleteNaturally) : ITimedLiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
-		private sealed record NoteAction(LivePlaybackEvent Event, long TraceId,
+		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
-		private readonly long _sessionTraceId = creationTraceId;
-		private long _firstRenderTraceId = creationTraceId;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
@@ -479,7 +477,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			ArgumentNullException.ThrowIfNull(commands);
 			_commands.Enqueue(new NoteAction(
 				new LivePlaybackEvent(target, commands.ToArray()),
-				AuditionLatencyTrace.CurrentId, timing));
+				timing));
 		}
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
 		{
@@ -493,12 +491,6 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		}
 		public void Render(int frameCount, Span<float> destination)
 		{
-			long first = _firstRenderTraceId;
-			if (first != 0)
-			{
-				_firstRenderTraceId = 0;
-				AuditionLatencyTrace.Mark(first, "pcm.first-render", plan.Source.NextFrame, frameCount, Format.SampleRate);
-			}
 			RenderLiveCommands(frameCount, destination);
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
@@ -562,8 +554,6 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case NoteAction note:
 						if (note.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						if (note.TraceId != 0)
-							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", now, frameCount, _sessionTraceId);
 						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands);
 						break;
 					case SynthAction synth:

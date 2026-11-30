@@ -305,22 +305,13 @@ public sealed class PreparedIncrementalPlaybackFactory
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		ArgumentNullException.ThrowIfNull(schedule);
-		AuditionLatencyTrace.Mark("prepare.frozen.begin");
 		SongDocumentSnapshot frozen =
 			SongDocumentSnapshot.Create(snapshot.Document);
-		AuditionLatencyTrace.Mark("prepare.frozen.end");
-		AuditionLatencyTrace.Mark("prepare.scripts.begin");
 		PreparedRoslynIncrementalScriptSources scripts = new(frozen);
-		AuditionLatencyTrace.Mark("prepare.scripts.end");
-		AuditionLatencyTrace.Mark("prepare.resolver.begin");
 		PlaybackSnapshotSoundResolver sounds = new(
 			SongDocumentSnapshot.Create(frozen.Document).Document, _samples,
 			_configuration.SampleRate, reserveSynthMultiHeadroom);
-		AuditionLatencyTrace.Mark("prepare.resolver.end");
-		AuditionLatencyTrace.Mark("prepare.direct.begin");
 		sounds.PrepareDirectSources();
-		AuditionLatencyTrace.Mark("prepare.direct.end");
-		AuditionLatencyTrace.Mark("prepare.timeline.begin");
 		AdHocPattern transient = new(frozen.Document.AllocateObjectId(), schedule);
 		SequencingContext context = new();
 		IncrementalRecursiveTimeline timeline =
@@ -339,7 +330,6 @@ public sealed class PreparedIncrementalPlaybackFactory
 					timeline, session, scripts, sounds, [transient.Id],
 					out Action disposeChildren,
 					context.Diagnostics, context.Cancellation);
-			AuditionLatencyTrace.Mark("prepare.timeline.end");
 			return new PreparedIncrementalPlaybackPlan(
 				frozen, timeline, session, source,
 				invocation, disposeChildren, context, liveSynthResolver);

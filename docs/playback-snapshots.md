@@ -2,8 +2,10 @@
 
 Heresy's realtime playback consumes an **immutable `SongDocumentSnapshot`**
 captured when each Sequence, Pattern, song or ad-hoc request is created.
-A completed request starts a new session on the dedicated PCM worker;
-subsequent authoring changes cannot modify the already-running snapshot.
+A completed request starts a new musical source on the dedicated PCM worker
+(or reuses the live audition where safe); subsequent authoring changes cannot
+modify the already-running snapshot. The physical output device has its own
+independent lifecycle.
 
 ## Separate document and audio revisions
 
@@ -43,9 +45,40 @@ edits may be compiled and published through a revision-aware overlay,
 allowing compatible held voices to migrate and new direct Synth notes
 to use revised definitions **without replacing the session's base song
 snapshot**. Other sounds can still belong to the original snapshot;
-a non-Synth note start that cannot use the overlay takes the conservative
-fresh-session path. A different authoring document always starts a fresh
-audition session even when its revision number happens to match.
+a non-Synth note start that cannot use the overlay normally takes the
+conservative fresh-source path. Plain direct Sample starts with only the
+supported lifecycle commands may reuse the existing source across Data
+Pattern note/source/volume-only changes when the same document's
+`AuditionPreparationRevision` still matches. The full frozen audio revision
+does not advance. Other audio edits, scoped/filtered/recursive starts and
+different authoring document identities retain conservative refresh rules.
+
+## Compiled program ownership and live event time
+
+Script Pattern/Sequence definitions own version-local nonpersistent prepared
+factory holders (separate ordinary/editor-trace slots). Script Instrument
+selector, pitch and NNA expressions and Script Envelope expressions each own
+independent scalar delegate holders. Matching snapshot clones share the
+corresponding holder even before compilation, not mutable invocation or sound
+state. Actual compilation-input changes replace that holder; independent
+objects and disk-loaded definitions start with independent holders. Pattern
+dimensions affect Pattern compilation; tone data, fade/release bounds and
+other non-code parameters remain snapshot-local. Preparation publishes
+immutable code or deterministic failure once, off PCM; unexpected failures
+remain retryable. No cross-song cache or new assembly unloading policy.
+
+Tracker note entry and held-preview gestures carry their original monotonic
+timestamps into the live producer. A finite cohort of input captured before
+the first producer observation retains relative ceiling-rounded sample-frame
+deadlines; render blocks split at deadlines, with each command batch and
+ordered Synth publication intact. Later input reanchors to the earliest
+available frame, without overtaking pending events; continued input during
+replay may remain delayed and cross-cohort spacing need not be preserved.
+Untimestamped programmatic events retain immediate-boundary semantics.
+Explicit Stop/Play invalidate pending input before the transport gate;
+in-flight preparation need not be interrupted, but stale events must not
+subsequently apply. Current 4/8 independent ad-hoc playback semantics are
+unchanged; continuous stepping is tracked in #89.
 
 ## User-facing status
 

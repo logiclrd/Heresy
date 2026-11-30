@@ -20,7 +20,6 @@ internal sealed class SdlAudioOutputSession
 	private readonly AudioOutputWaveformCapture.Session? _captureSession;
 	private readonly AudioDeviceQualificationCsvRecorder? _qualificationRecorder;
 	private readonly AudioOutputIdleClock _idleClock;
-	private readonly long _openingTraceId;
 	private Action? _idleThresholdReached;
 	private long _callbackCount;
 	private long _callbackRequestedFrames;
@@ -41,7 +40,6 @@ internal sealed class SdlAudioOutputSession
 	{
 		Format = format;
 		_idleClock = new AudioOutputIdleClock(format.SampleRate);
-		_openingTraceId = AuditionLatencyTrace.CurrentId;
 		ArgumentNullException.ThrowIfNull(source);
 		_onDisposed =
 			onDisposed
@@ -221,10 +219,6 @@ internal sealed class SdlAudioOutputSession
 			requestedFrames = frameCount;
 			if (_idleClock.ObserveRequest(frameCount, _source.HasAttachedSource))
 			{
-				// Exactly one record per idle threshold crossing. Explicit
-				// opening ID: no AsyncLocal access or allocation in callback.
-				AuditionLatencyTrace.Mark(_openingTraceId, "sdl.idle.threshold",
-					_idleClock.RequestedFrames, _idleClock.LastSourceFrame, Format.SampleRate);
 				Volatile.Read(ref _idleThresholdReached)?.Invoke();
 			}
 			int sampleCount =
