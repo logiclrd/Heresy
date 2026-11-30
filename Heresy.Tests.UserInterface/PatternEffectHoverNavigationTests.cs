@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -126,6 +127,116 @@ public sealed class PatternEffectHoverNavigationTests
 			Assert.That(strips[(1, 0)].IsExpanded, Is.False, "distance-based collapse remains intact");
 			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(documentRevision));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioRevision));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task EmptySlotsCollapseWithEnterAndClicksOnlySelectWhileDragsReorder()
+	{
+		DocumentWorkspace workspace = new();
+		var pattern = PatternDocumentEditor.CreateDataPattern(
+			workspace, "Stack gestures", rowCount: 8, channelCount: 1);
+		PatternCell empty = pattern.Grid.GetOrCreateCell(0, 0);
+		empty.Effects.Add(new EmptyTrackerPatternEffect());
+		empty.Effects.Add(new EmptyTrackerPatternEffect());
+		PatternCell populated = pattern.Grid.GetOrCreateCell(1, 0);
+		PatternEffect[] original =
+		[
+			new TonePortamentoPatternEffect(0x11),
+			new VibratoPatternEffect(0x22),
+			new ArpeggioPatternEffect(0x33),
+		];
+		foreach (PatternEffect effect in original)
+			populated.Effects.Add(effect);
+
+		Window window = new() { Width = 1400, Height = 900 };
+		PatternEditorControl editor = new(window, workspace, pattern, () => { }, _ => { });
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
+			var strips = Field<Dictionary<(int, int), PatternEffectStripControl>>(
+				editor, "_effectStrips");
+			var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+			Assert.That(cells[(0, 0)].Focus(), Is.True);
+			async Task Settle()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			async Task Press(Key key, PhysicalKey physical)
+			{
+				window.KeyPress(key, RawInputModifiers.None, physical, "");
+				window.KeyRelease(key, RawInputModifiers.None, physical, "");
+				await Settle();
+			}
+			for (int i = 0; i < 4; i++)
+				await Press(Key.Right, PhysicalKey.ArrowRight);
+			Assert.That(cursor.Field, Is.EqualTo(PatternCellField.EffectCommand));
+			await Press(Key.Enter, PhysicalKey.Enter);
+			Assert.That(strips[(0, 0)].IsExpanded, Is.True);
+			Assert.That(cursor.ExpandedField, Is.EqualTo(ExpandedEffectField.Command));
+			await Press(Key.Enter, PhysicalKey.Enter);
+			Assert.That(strips[(0, 0)].IsExpanded, Is.False);
+			Assert.That(cursor.IsExpanded, Is.False);
+
+			await Press(Key.Down, PhysicalKey.ArrowDown);
+			await Press(Key.Enter, PhysicalKey.Enter);
+			var strip = strips[(1, 0)];
+			Assert.That(strip.IsExpanded, Is.True);
+			Point Tab(int index, double x)
+			{
+				Border tab = Field<Canvas>(strip, "_canvas").Children.OfType<Border>().ElementAt(index);
+				return tab.TranslatePoint(new Point(x, tab.Bounds.Height / 2), window)!.Value;
+			}
+			uint doc = workspace.Document.DocumentRevision;
+			uint audio = workspace.Document.AudioRevision;
+			foreach (int index in new[] { 1, 0, 2 })
+			{
+				foreach (double x in new[] { 10.0, 35.0 })
+				{
+					Point point = Tab(index, x);
+					window.MouseMove(point);
+					window.MouseDown(point, MouseButton.Left);
+					await Settle();
+					window.MouseUp(point, MouseButton.Left);
+					await Settle();
+					Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(index));
+					Assert.That(cursor.ExpandedField, Is.EqualTo(x < 20
+						? ExpandedEffectField.Command : ExpandedEffectField.Parameter));
+					Assert.That(populated.Effects, Is.EqualTo(original));
+					Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc));
+					Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
+				}
+			}
+
+			Point start = Tab(0, 10), end = Tab(1, 35);
+			window.MouseMove(start);
+			window.MouseDown(start, MouseButton.Left);
+			await Settle();
+			window.MouseMove(end);
+			window.MouseUp(end, MouseButton.Left);
+			await Settle();
+			Assert.That(populated.Effects, Is.EqualTo(new[] { original[1], original[0], original[2] }));
+			Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc + 1));
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
+
+			start = Tab(1, 35);
+			end = Tab(0, 10);
+			window.MouseMove(start);
+			window.MouseDown(start, MouseButton.Left);
+			await Settle();
+			window.MouseMove(end);
+			window.MouseUp(end, MouseButton.Left);
+			await Settle();
+			Assert.That(populated.Effects, Is.EqualTo(original));
+			Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(0));
 		}
 		finally { window.Close(); }
 	}

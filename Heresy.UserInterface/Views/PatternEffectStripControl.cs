@@ -21,6 +21,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private const double RevealWidth = 5;
 	private const double EdgeWidth = 16;
 	private const double ScrollStep = 12;
+	private const double DragThreshold = 4;
 
 	private static readonly Color[] Palette =
 	[
@@ -67,6 +68,8 @@ public sealed class PatternEffectStripControl : UserControl
 	private double _scrollOffset;
 	private int _scrollDirection;
 	private int _dragSourceIndex = -1;
+	private IPointer? _dragPointer;
+	private Point _dragStart;
 
 	public PatternEffectStripControl(
 		double viewportWidth,
@@ -124,6 +127,14 @@ public sealed class PatternEffectStripControl : UserControl
 		VerticalAlignment = VerticalAlignment.Center;
 		ClipToBounds = true;
 		Content = _canvas;
+		PointerReleased += OnDragReleased;
+		PointerCaptureLost += (_, e) =>
+		{
+			// Capture transfer can raise a bubbled loss from a former
+			// child. Only loss of the stable strip's capture cancels.
+			if (ReferenceEquals(e.Source, this))
+				CancelDrag();
+		};
 
 		_scrollTimer =
 			new DispatcherTimer
@@ -162,8 +173,9 @@ public sealed class PatternEffectStripControl : UserControl
 
 	public void SetEffects(IReadOnlyList<PatternEffectViewModel> effects)
 	{
-		_effects =
-			effects ?? throw new ArgumentNullException(nameof(effects));
+		ArgumentNullException.ThrowIfNull(effects);
+		CancelDrag();
+		_effects = effects;
 		ContextMenu =
 			_effects.Count == 0
 				? BuildEmptyContextMenu()
@@ -184,7 +196,7 @@ public sealed class PatternEffectStripControl : UserControl
 		{
 			_scrollOffset = 0;
 			StopScrolling();
-			_dragSourceIndex = -1;
+			CancelDrag();
 		}
 
 		_expanded = expanded;
@@ -339,34 +351,51 @@ public sealed class PatternEffectStripControl : UserControl
 					: ExpandedEffectField.Parameter;
 			}
 
+			// Selecting a field rebuilds the tabs. Record coordinates
+			// in the stable strip, and capture that strip, not the tab
+			// which the selection callback may already have removed.
+			Point start = e.GetPosition(this);
 			_requestSelection(index, field);
 
-			if (properties.IsLeftButtonPressed)
+			if (properties.IsLeftButtonPressed && _expanded)
 			{
+				CancelDrag();
 				_dragSourceIndex = index;
-				e.Pointer.Capture(outer);
+				_dragStart = start;
+				_dragPointer = e.Pointer;
+				e.Pointer.Capture(this);
 			}
-			e.Handled = true;
-		};
-
-		outer.PointerReleased += (_, e) =>
-		{
-			if (!_expanded || _dragSourceIndex < 0)
-				return;
-
-			int source = _dragSourceIndex;
-			_dragSourceIndex = -1;
-			Point point = e.GetPosition(_canvas);
-			int target = GetDragTargetIndex(point.X);
-			e.Pointer.Capture(null);
-
-			if (target != source)
-				_requestReorder(source, target);
 			e.Handled = true;
 		};
 
 		ToolTip.SetTip(outer, effect.CompactText);
 		return outer;
+	}
+
+	private void OnDragReleased(object? sender, PointerReleasedEventArgs e)
+	{
+		if (!ReferenceEquals(_dragPointer, e.Pointer)
+			|| e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+			return;
+
+		int source = _dragSourceIndex;
+		bool moved = Math.Abs(e.GetPosition(this).X - _dragStart.X) >= DragThreshold;
+		int target = GetDragTargetIndex(e.GetPosition(_canvas).X);
+		CancelDrag();
+		if (_expanded && moved && source >= 0 && target != source)
+			_requestReorder(source, target);
+		e.Handled = true;
+	}
+
+	private void CancelDrag()
+	{
+		IPointer? pointer = _dragPointer;
+		_dragPointer = null;
+		_dragSourceIndex = -1;
+		// Clear state first: releasing capture can synchronously raise
+		// PointerCaptureLost.
+		if (pointer is not null && ReferenceEquals(pointer.Captured, this))
+			pointer.Capture(null);
 	}
 
 	private ContextMenu BuildContextMenu(
@@ -537,10 +566,9 @@ public sealed class PatternEffectStripControl : UserControl
 			: Math.Max(0, _viewportWidth - contentWidth);
 		double contentX =
 			canvasX + _scrollOffset - firstX;
-		int index =
-			(int)Math.Floor(
-				(contentX + (TabWidth / 2))
-					/ TabWidth);
+		// The destination is the tab containing the drop point, not
+		// the next tab when the pointer is in a tab's right half.
+		int index = (int)Math.Floor(contentX / TabWidth);
 		return Math.Clamp(index, 0, _effects.Count - 1);
 	}
 
