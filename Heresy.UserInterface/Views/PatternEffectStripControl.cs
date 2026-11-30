@@ -416,7 +416,7 @@ public sealed class PatternEffectStripControl : UserControl
 			Width = tab.Width,
 			Height = tab.Height,
 			Stroke = Brushes.White,
-			StrokeThickness = 1,
+			StrokeThickness = 2,
 			StrokeDashArray = new() { 1, 2 },
 			IsHitTestVisible = false,
 		};

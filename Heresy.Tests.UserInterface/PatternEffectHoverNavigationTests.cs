@@ -229,6 +229,7 @@ public sealed class PatternEffectHoverNavigationTests
 			await Settle();
 			Assert.That(Outline(), Is.Not.Null, "vertical movement alone activates drag");
 			Assert.That(Outline()!.IsHitTestVisible, Is.False);
+			Assert.That(Outline()!.StrokeThickness, Is.EqualTo(2.0));
 			Assert.That(Outline()!.StrokeDashArray, Is.EqualTo(new[] { 1.0, 2.0 }));
 			Assert.That(Canvas.GetLeft(Outline()!), Is.EqualTo(
 				Canvas.GetLeft(Field<Canvas>(strip, "_canvas").Children[0])));
