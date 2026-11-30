@@ -233,6 +233,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	// persistent song and its audio revision.
 	private PatternRowMutationTiming? _lastRowMutationTiming;
 	private (int Row, int Channel)? _expandedCell;
+	// Editor coordinates survive tab rebuilds, cursor changes and scrolling.
+	// A new visual under an unmoved pointer is not a new hover gesture.
+	private Point? _lastEffectPointerPosition;
 	private PlaybackPatternPosition? _playbackPosition;
 
 	public PatternEditorControl(
@@ -812,6 +815,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			selectable.IsTabStop = false;
 
 		root.PointerMoved += OnRootPointerMoved;
+		root.PointerExited += (_, _) => _lastEffectPointerPosition = null;
 		root.AddHandler(
 			InputElement.PointerPressedEvent,
 			OnRootPointerPressed,
@@ -4082,6 +4086,27 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		object? sender,
 		PointerEventArgs e)
 	{
+		Point pointer = e.GetPosition(this);
+		if (_lastEffectPointerPosition == pointer)
+			return;
+		_lastEffectPointerPosition = pointer;
+
+		// Hover is driven by a moved pointer on the stable editor route,
+		// not PointerEntered on tabs that SetVisualState recreates. Hit the
+		// actual tab (including its text descendants), not empty strip space.
+		if (e.Source is Visual hit)
+		{
+			for (Visual? visual = hit; visual is not null && visual != this;
+				visual = visual.GetVisualParent())
+			{
+				if (visual is PatternEffectStripControl hovered)
+				{
+					hovered.TryExpandFromPointer(hit);
+					break;
+				}
+			}
+		}
+
 		if (_expandedCell is not (int row, int channel)
 			|| _patternGrid is null
 			|| !_cellBorders.TryGetValue(
@@ -4102,7 +4127,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (cellOrigin is null || gridOrigin is null)
 			return;
 
-		Point pointer = e.GetPosition(this);
 		EffectStripRect rowBounds =
 			new(
 				gridOrigin.Value.X,

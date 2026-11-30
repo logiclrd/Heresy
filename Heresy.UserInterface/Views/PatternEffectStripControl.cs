@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.ViewModels;
@@ -138,6 +139,27 @@ public sealed class PatternEffectStripControl : UserControl
 
 	public bool IsExpanded => _expanded;
 
+	/// <summary>Called only for a moved pointer by the owning editor.
+	/// Layout-generated enter events on newly rebuilt tabs are not hover
+	/// gestures. An already-expanded strip needs no further hover rebuild.</summary>
+	internal void TryExpandFromPointer(Visual hit)
+	{
+		if (_expanded || _effects.Count == 0)
+			return;
+
+		// In compact mode the canvas's Border children are the actual
+		// effect tabs. Do not expand merely for the transparent viewport.
+		for (Visual? visual = hit; visual is not null && visual != this;
+			visual = visual.GetVisualParent())
+		{
+			if (visual is Border && ReferenceEquals(visual.GetVisualParent(), _canvas))
+			{
+				_requestExpansion();
+				return;
+			}
+		}
+	}
+
 	public void SetEffects(IReadOnlyList<PatternEffectViewModel> effects)
 	{
 		_effects =
@@ -266,7 +288,6 @@ public sealed class PatternEffectStripControl : UserControl
 				: BuildNativeContent(effect);
 		outer.ContextMenu = BuildContextMenu(index, effect);
 
-		outer.PointerEntered += (_, _) => _requestExpansion();
 		outer.PointerPressed += (_, e) =>
 		{
 			PointerPointProperties properties =
