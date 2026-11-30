@@ -133,6 +133,28 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void UntimedCancellableEventsRetainImmediateBatchSemantics()
+	{
+		SongDocument document = new();
+		ObjectId synth = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(synth, "Immediate",
+			new FmSynthGraph([new FmConstantNode(0, 0.25)], 0)));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(1000));
+		IAudioOutputSource output = factory.Create(AdHocPlaybackRequest.Create(
+			document, new NoteScheduleBuilder().Freeze()));
+		using var cleanup = (IDisposable)output;
+		var input = (ITimedLiveAudioOutputSource)output;
+		long origin = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+		input.EnqueueTimedLiveEvent(ChannelTarget.Virtual(1), [new StartNoteCommand(synth)],
+			new LiveEventTiming(origin, default, PreserveSpacing: false));
+		input.EnqueueTimedLiveEvent(ChannelTarget.Virtual(2), [new StartNoteCommand(synth)],
+			new LiveEventTiming(origin + Stopwatch.Frequency / 10, default, PreserveSpacing: false));
+		float[] actual = new float[10];
+		output.Render(actual.Length, actual);
+		actual.Should().OnlyContain(x => Math.Abs(x - 0.5f) < 1e-6f);
+	}
+
+	[Test]
 	public void CancelledTimedPendingNoteDoesNotStartEvenAfterItsDeadline()
 	{
 		SongDocument document = new();

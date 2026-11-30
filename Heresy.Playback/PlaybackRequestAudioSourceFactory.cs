@@ -535,7 +535,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					_pendingFrame = now;
 					if (_pendingAction is NoteAction { Timing: LiveEventTiming timing })
 					{
-						if (!timing.Cancellation.IsCancellationRequested)
+						if (timing.PreserveSpacing && !timing.Cancellation.IsCancellationRequested)
 							_pendingFrame = _liveClock.Schedule(timing.InputTimestamp,
 								Stopwatch.GetTimestamp(), now, Format.SampleRate);
 					}
@@ -560,7 +560,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				switch (action)
 				{
 					case NoteAction note:
-						if (note.Timing is null)
+						if (note.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
 						if (note.TraceId != 0)
 							AuditionLatencyTrace.Mark(note.TraceId, "pcm.live.apply", now, frameCount, _sessionTraceId);

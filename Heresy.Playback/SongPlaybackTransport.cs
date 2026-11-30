@@ -41,6 +41,11 @@ public interface ISongPlaybackTransport
 		ChannelTarget target,
 		IReadOnlyList<NoteCommand> commands);
 
+	// Existing transport implementations need not implement timed input.
+	Task SendLiveEventAsync(SongDocument document, ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
+		=> SendLiveEventAsync(document, target, commands);
+
 	Task StopAsync();
 }
 
@@ -274,19 +279,30 @@ public sealed class SongPlaybackTransport
 		return PlayRequestAsync(request, document);
 	}
 
-	public async Task SendLiveEventAsync(
+	public Task SendLiveEventAsync(
+		SongDocument document, ChannelTarget target, IReadOnlyList<NoteCommand> commands)
+		=> SendLiveEventCoreAsync(document, target, commands, null);
+
+	public Task SendLiveEventAsync(SongDocument document, ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
+		=> SendLiveEventCoreAsync(document, target, commands, inputTimestamp);
+
+	private async Task SendLiveEventCoreAsync(
 		SongDocument document,
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands, long? inputTimestamp)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(commands);
 
-		// Capture before waiting on the gate: the cold compiler must not
-		// collapse the musical spacing of independent input gestures.
-		LiveEventTiming timing = new(Stopwatch.GetTimestamp(),
-			Volatile.Read(ref _liveInputEpoch).Token);
+		// Only callers with a real gesture timestamp request musical
+		// spacing. Explicit/programmatic commands retain immediate semantics
+		// but still participate in input epoch cancellation.
+		LiveEventTiming timing = new(inputTimestamp ?? Stopwatch.GetTimestamp(),
+			Volatile.Read(ref _liveInputEpoch).Token, inputTimestamp.HasValue);
 		using var latency = AuditionLatencyTrace.Begin("transport.live", document.AudioRevision, commands.Count);
+		if (timing.PreserveSpacing)
+			AuditionLatencyTrace.Mark("transport.live.input", timing.InputTimestamp, Stopwatch.Frequency);
 		AuditionLatencyTrace.Mark("transport.gate.wait");
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try

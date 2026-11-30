@@ -1633,6 +1633,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		KeyEventArgs e)
 	{
+		long inputTimestamp = Stopwatch.GetTimestamp();
 		using var latency = AuditionLatencyTrace.Begin("ui.key", (int)e.PhysicalKey, row, channel);
 		// Each new key event expires any unmatched suppressed TextInput
 		// from the preceding physically handled punctuation key.
@@ -1743,7 +1744,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				e.PhysicalKey, _noteInputState.BaseOctave, e.KeyModifiers);
 			if (_liveAudition is not null
 				&& action is StartHeldNotePreviewAction preview)
-				await StartHeldPreviewAsync(editorRow, channel, preview);
+				await StartHeldPreviewAsync(editorRow, channel, preview, inputTimestamp);
 			return;
 		}
 
@@ -2193,7 +2194,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 						{
 							await PlayEnteredNoteAsync(
 								edited,
-								chordChannel);
+								chordChannel, inputTimestamp);
 						}
 					}
 					return;
@@ -2247,7 +2248,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				if (!noteResult.Rejected && noteResult.NoteApplied)
 				{
 					AuditionLatencyTrace.Mark("ui.entry.send", _workspace.Document.AudioRevision);
-					await PlayEnteredNoteAsync(edited, editedChannel);
+					await PlayEnteredNoteAsync(edited, editedChannel, inputTimestamp);
 					AuditionLatencyTrace.Mark("ui.entry.done");
 				}
 				return;
@@ -2468,7 +2469,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private async Task PlayEnteredNoteAsync(
 		PatternEditorRow editorRow,
-		int channel)
+		int channel, long inputTimestamp)
 	{
 		if (_liveAudition is null)
 			return;
@@ -2481,7 +2482,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					editorRow.PatternRow,
 					channel);
 			if (liveEvent is not null)
-				await _liveAudition.SendEventAsync(liveEvent);
+				await _liveAudition.SendEventAsync(liveEvent with { InputTimestamp = inputTimestamp });
 		}
 		catch (Exception ex)
 		{
@@ -2610,6 +2611,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private async Task OnConfirmedPreviewKeyUpAsync(PhysicalKey key)
 	{
+		// Preserve the established repeat-filter confirmation semantics.
+		long inputTimestamp = Stopwatch.GetTimestamp();
 		HeldNotePreviewAction? action = _heldPreviewKeys.KeyUp(key);
 		if (action is not ReleaseHeldNotePreviewAction release)
 			return;
@@ -2619,7 +2622,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			await _liveAudition.SendEventAsync(
 				PatternLiveEventCompiler.CompileHeldPreviewRelease(
-					(uint)release.VoiceId));
+					(uint)release.VoiceId) with { InputTimestamp = inputTimestamp });
 			_message.Text = "Released preview note.";
 		}
 		catch (Exception ex)
@@ -2631,7 +2634,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private async Task StartHeldPreviewAsync(
 		PatternEditorRow editorRow,
 		int channel,
-		StartHeldNotePreviewAction preview)
+		StartHeldNotePreviewAction preview, long inputTimestamp)
 	{
 		if (_liveAudition is null)
 			return;
@@ -2653,7 +2656,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				return;
 			}
 
-			await _liveAudition.SendEventAsync(liveEvent);
+			await _liveAudition.SendEventAsync(liveEvent with { InputTimestamp = inputTimestamp });
 			_message.Text =
 				"Previewing tracker note; release the key for Note Off.";
 		}

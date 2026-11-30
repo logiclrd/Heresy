@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -37,10 +38,12 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         TaskCompletionSource playback = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
         bool auditionReached = false;
+        long? inputTimestamp = null;
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { },
-            liveAudition: new PatternLiveAuditionActions(_ =>
+            liveAudition: new PatternLiveAuditionActions(ev =>
             {
+                inputTimestamp = ev.InputTimestamp;
                 auditionReached = true;
                 return playback.Task;
             }));
@@ -58,12 +61,16 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             PhysicalKey = PhysicalKey.Z,
             KeyModifiers = KeyModifiers.None,
         };
+        long before = Stopwatch.GetTimestamp();
         Task action = InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, keyDown);
+        long after = Stopwatch.GetTimestamp();
         try
         {
             auditionReached.Should().BeTrue(
                 "the test must exercise the incomplete realtime playback await");
             action.IsCompleted.Should().BeFalse();
+            Assert.That(inputTimestamp, Is.Not.Null);
+            Assert.That(inputTimestamp!.Value, Is.InRange(before, after));
             pattern.Grid[0, 0]!.Note.Should().BeOfType<StartPatternNote>();
             cursor.Row.Should().Be(1, "Skip is applied synchronously at note entry");
             keyDown.Handled.Should().BeTrue(

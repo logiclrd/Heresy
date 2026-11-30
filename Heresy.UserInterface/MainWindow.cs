@@ -2856,11 +2856,11 @@ public sealed class MainWindow : Window
 				_playbackTransport is null
 					? null
 					: new PatternLiveAuditionActions(
-						liveEvent =>
-							_playbackTransport.SendLiveEventAsync(
-								_workspace.Document,
-								liveEvent.Target,
-								liveEvent.Commands)),
+						liveEvent => liveEvent.InputTimestamp is long timestamp
+							? _playbackTransport.SendLiveEventAsync(
+								_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
+							: _playbackTransport.SendLiveEventAsync(
+								_workspace.Document, liveEvent.Target, liveEvent.Commands)),
 				switchPattern,
 				initialState);
 		if (!TrySetEditorContent(editor))

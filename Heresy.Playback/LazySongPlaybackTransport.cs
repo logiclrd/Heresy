@@ -251,6 +251,10 @@ public sealed class LazySongPlaybackTransport
 			target,
 			commands);
 
+	public Task SendLiveEventAsync(SongDocument document, ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
+		=> GetInner().SendLiveEventAsync(document, target, commands, inputTimestamp);
+
 	public Task PublishSynthEditAsync(SongDocument document, ObjectId sourceId)
 	{
 		lock (_gate)
