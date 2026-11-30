@@ -1,6 +1,8 @@
 using System;
+using System.Text.Json.Serialization;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Sequencing;
 
 namespace Heresy.Core.Envelopes;
 
@@ -18,7 +20,27 @@ public sealed class ScriptEnvelopeDefinition : EnvelopeDefinition
 	/// Single deterministic double-valued expression. An empty expression is
 	/// invalid when preparing playback.
 	/// </summary>
-	public string Source { get; set; } = "releaseSeconds < 0 ? 1.0 : 0.0";
+	private string _source = "releaseSeconds < 0 ? 1.0 : 0.0";
+
+	public string Source
+	{
+		get => _source;
+		set
+		{
+			if (_source == value) return;
+			_source = value;
+			CompilationCache = new();
+		}
+	}
+
+	[JsonIgnore]
+	public PreparedScalarScriptCache<Func<double, double, double>> CompilationCache { get; private set; } = new();
+
+	internal void ShareCompilationCacheFrom(ScriptEnvelopeDefinition original)
+	{
+		if (Source == original.Source)
+			CompilationCache = original.CompilationCache;
+	}
 
 	/// <summary>
 	/// A promised bound for the release in active-envelope time. The renderer

@@ -11,6 +11,7 @@ using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
 using Heresy.Core.Samples;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
 using Heresy.Render.FmSynthesis;
@@ -33,9 +34,7 @@ internal sealed class PlaybackSnapshotSoundResolver
 	private readonly ISampleDataProvider _sampleDataProvider;
 	private readonly Dictionary<(ObjectId, bool), ISound?> _sounds = [];
 	private readonly Dictionary<ObjectId, IEnvelopeCurve?> _envelopes = [];
-	private readonly Dictionary<ObjectId, IScriptInstrumentToneEvaluator> _instrumentPrograms = [];
-	private readonly Dictionary<ObjectId, IScriptInstrumentPitchEvaluator> _pitchPrograms = [];
-    private readonly Dictionary<ObjectId, IScriptInstrumentNnaEvaluator> _nnaPrograms = [];
+	private bool _preparingDirectSources;
 	private readonly Dictionary<string, Func<double, double, double>> _parametricPrograms = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<ObjectId, ISound> _preparedMixdowns = new();
 	private uint _nextPreparedId = uint.MaxValue;
@@ -96,6 +95,19 @@ internal sealed class PlaybackSnapshotSoundResolver
 	/// </summary>
 	public void PrepareDirectSources()
 	{
+		_preparingDirectSources = true;
+		try
+		{
+			PrepareDirectSourcesCore();
+		}
+		finally
+		{
+			_preparingDirectSources = false;
+		}
+	}
+
+	private void PrepareDirectSourcesCore()
+	{
 		if (_toneFilterPlans is not null)
 		{
 			// Both Instrument kinds select from a finite, persisted list
@@ -123,7 +135,9 @@ internal sealed class PlaybackSnapshotSoundResolver
 		foreach (SongObject source in _document.Objects.Values)
 			if (source is SampleDefinition or InstrumentDefinition
 				or ScriptInstrumentDefinition or FmSynthDefinition)
+			{
 				TryResolve(source.Id, mixdown: false, out _);
+			}
 
 		// All data-grid expression sources must compile *before* any PCM work,
 		// including unreachable patterns and private nested invocations.
@@ -136,7 +150,9 @@ internal sealed class PlaybackSnapshotSoundResolver
 
 		foreach (SongObject source in _document.Objects.Values)
 			if (source is EnvelopeDefinition)
+			{
 				TryResolve(source.Id, out IEnvelopeCurve? _);
+			}
 	}
 
 	public bool TryResolve(
@@ -181,10 +197,12 @@ internal sealed class PlaybackSnapshotSoundResolver
 				break;
 
 			case ScriptInstrumentDefinition scripted:
-				// Compile once during source preparation, never in SDL callbacks.
+				// Only explicit source preparation may populate a holder.
+				if (_preparingDirectSources)
+					PrepareInstrumentPrograms(scripted);
 				GetInstrumentProgram(scripted);
 				GetInstrumentPitchProgram(scripted);
-                GetInstrumentNnaProgram(scripted);
+				GetInstrumentNnaProgram(scripted);
                 sound = new InstrumentSound(
                     pitch => SelectTone(scripted, pitch), this, this,
                     (pitch, tone) => SelectNna(scripted, pitch, tone));
@@ -269,16 +287,14 @@ internal sealed class PlaybackSnapshotSoundResolver
 	private ToneSpecification? SelectScriptTone(
 		ScriptInstrumentDefinition definition, double pitchMultiplier)
 	{
-		int index = GetInstrumentProgram(definition)
-			.SelectToneIndex(pitchMultiplier);
+		int index = GetInstrumentProgram(definition)(pitchMultiplier);
 		if (index == -1)
 			return null;
 		if ((uint)index >= (uint)definition.ToneSpecifications.Count)
 			throw new InvalidOperationException(
 				$"Instrument '{definition.Name}' selected invalid tone index {index}.");
 		ToneSpecification tone = definition.ToneSpecifications[index];
-		double factor = GetInstrumentPitchProgram(definition)
-			.GetPitchScale(pitchMultiplier);
+		double factor = GetInstrumentPitchProgram(definition)(pitchMultiplier);
 		double ratio = tone.PitchMultiplier * factor;
 		if (!(ratio > 0.0) || !double.IsFinite(ratio))
 			throw new InvalidOperationException(
@@ -308,56 +324,64 @@ internal sealed class PlaybackSnapshotSoundResolver
             InstrumentDefinition table => table.ResolveNna(pitch, tone),
             ScriptInstrumentDefinition scripted =>
                 scripted.ResolveNna(pitch, tone,
-                    GetInstrumentNnaProgram(scripted).SelectNna),
+                    GetInstrumentNnaProgram(scripted)),
             _ => tone.Nna,
         };
 
-    private IScriptInstrumentNnaEvaluator GetInstrumentNnaProgram(
-        ScriptInstrumentDefinition definition)
-    {
-        if (_nnaPrograms.TryGetValue(definition.Id, out var cached))
-            return cached;
-        ScriptCompilationResult<IScriptInstrumentNnaEvaluator> compiled =
-            ScriptCompiler.CompileInstrumentNna(definition);
-        if (!compiled.Success || compiled.Program is null)
-            throw new InvalidOperationException(
-                $"Instrument '{definition.Name}' NNA expression failed to compile: " +
-                string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-        _nnaPrograms.Add(definition.Id, compiled.Program);
-        return compiled.Program;
-    }
-
-	private IScriptInstrumentPitchEvaluator GetInstrumentPitchProgram(
-		ScriptInstrumentDefinition definition)
+	private static void PrepareInstrumentPrograms(ScriptInstrumentDefinition definition)
 	{
-		if (_pitchPrograms.TryGetValue(definition.Id,
-			out IScriptInstrumentPitchEvaluator? program))
-			return program;
-		ScriptCompilationResult<IScriptInstrumentPitchEvaluator> compiled =
-			ScriptCompiler.CompileInstrumentPitch(definition);
-		if (!compiled.Success || compiled.Program is null)
-			throw new InvalidOperationException(
-				$"Instrument '{definition.Name}' pitch expression failed to compile: " +
-				string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		_pitchPrograms.Add(definition.Id, compiled.Program);
-		return compiled.Program;
+		PrepareScalar(definition.SelectorCompilationCache,
+			() => ScriptCompiler.CompileInstrument(definition),
+			program => program.SelectToneIndex);
+		GetInstrumentProgram(definition);
+		PrepareScalar(definition.PitchCompilationCache,
+			() => ScriptCompiler.CompileInstrumentPitch(definition),
+			program => program.GetPitchScale);
+		GetInstrumentPitchProgram(definition);
+		PrepareScalar(definition.NnaCompilationCache,
+			() => ScriptCompiler.CompileInstrumentNna(definition),
+			program => program.SelectNna);
+		GetInstrumentNnaProgram(definition);
 	}
 
-	private IScriptInstrumentToneEvaluator GetInstrumentProgram(
-		ScriptInstrumentDefinition definition)
+	private static void PrepareScalar<TProgram, TEvaluator>(
+		PreparedScalarScriptCache<TEvaluator> cache,
+		Func<ScriptCompilationResult<TProgram>> compile,
+		Func<TProgram, TEvaluator> bind)
+		where TProgram : class
+		where TEvaluator : Delegate
 	{
-		if (_instrumentPrograms.TryGetValue(definition.Id,
-			out IScriptInstrumentToneEvaluator? evaluator))
-			return evaluator;
-		ScriptCompilationResult<IScriptInstrumentToneEvaluator> compiled =
-			ScriptCompiler.CompileInstrument(definition);
-		if (!compiled.Success || compiled.Program is null)
-			throw new InvalidOperationException(
-				$"Instrument '{definition.Name}' failed to compile: " +
-				string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		_instrumentPrograms.Add(definition.Id, compiled.Program);
-		return compiled.Program;
+		cache.Prepare(() =>
+		{
+			ScriptCompilationResult<TProgram> compiled = compile();
+			return compiled.Success && compiled.Program is TProgram program
+				? (bind(program), null)
+				: (null, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+		});
 	}
+
+	// Only the failure branch formats a name-dependent message. The
+	// successful PCM lookup reads an already bound delegate without allocation.
+	private static T GetRequired<T>(PreparedScalarScriptCache<T> cache,
+		SongObject definition, string kind, string expression = "")
+		where T : Delegate
+	{
+		var (evaluator, failure) = cache.GetPrepared();
+		return evaluator ?? throw new InvalidOperationException(
+			$"{kind} '{definition.Name}'{expression} failed to compile: {failure}");
+	}
+
+	private static Func<double, InstrumentNnaAction> GetInstrumentNnaProgram(
+		ScriptInstrumentDefinition definition)
+		=> GetRequired(definition.NnaCompilationCache, definition, "Instrument", " NNA expression");
+
+	private static Func<double, double> GetInstrumentPitchProgram(
+		ScriptInstrumentDefinition definition)
+		=> GetRequired(definition.PitchCompilationCache, definition, "Instrument", " pitch expression");
+
+	private static Func<double, int> GetInstrumentProgram(
+		ScriptInstrumentDefinition definition)
+		=> GetRequired(definition.SelectorCompilationCache, definition, "Instrument");
 
 	public Func<double, double, double> GetParametricEvaluator(string source)
 		=> _parametricPrograms.TryGetValue(source,
@@ -379,18 +403,15 @@ internal sealed class PlaybackSnapshotSoundResolver
 		_parametricPrograms.Add(source, compiled.Program.Evaluate);
 	}
 
-	private static IEnvelopeCurve CompileScriptEnvelope(
+	private IEnvelopeCurve CompileScriptEnvelope(
 		ScriptEnvelopeDefinition definition)
 	{
-		ScriptCompilationResult<IScriptEnvelopeEvaluator> compiled =
-			ScriptCompiler.CompileEnvelope(definition);
-		if (!compiled.Success || compiled.Program is null)
-		{
-			throw new InvalidOperationException(
-				$"Envelope '{definition.Name}' failed to compile: " +
-				string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		}
+		if (_preparingDirectSources)
+			PrepareScalar(definition.CompilationCache,
+				() => ScriptCompiler.CompileEnvelope(definition),
+				program => program.Evaluate);
 		return new ScriptEnvelopeCurve(
-			compiled.Program.Evaluate, definition.ReleaseDuration);
+			GetRequired(definition.CompilationCache, definition, "Envelope"),
+			definition.ReleaseDuration);
 	}
 }

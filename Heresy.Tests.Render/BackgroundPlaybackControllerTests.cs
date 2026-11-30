@@ -184,6 +184,222 @@ public sealed class BackgroundPlaybackControllerTests
 		second.Fault.Should().BeNull();
 	}
 
+	[Test]
+	public async Task PersistentDeviceSurvivesReplacementStopAndNewSongUntilFormatChangeOrShutdown()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var document = new SongDocument();
+		PlaybackRequest Request(SongDocument song) =>
+			AdHocPlaybackRequest.Create(song, new NoteScheduleBuilder().Freeze());
+
+		await controller.StopAsync();
+		backend.Sessions.Should().BeEmpty();
+		await controller.PlayAsync(Request(document));
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var health = controller.GetAudioHealth();
+		await controller.PlayAsync(Request(document));
+		factory.Sources[0].Disposed.Should().BeTrue();
+		session.Source.Should().BeSameAs(factory.Sources[1]);
+		await controller.StopAsync();
+		await controller.StopAsync();
+		session.Source.Should().BeNull();
+		session.IsRunning.Should().BeTrue();
+		factory.Sources[1].Disposed.Should().BeTrue();
+		controller.GetAudioHealth().SessionId.Should().Be(health.SessionId);
+		await controller.PlayAsync(Request(new SongDocument()));
+		backend.Sessions.Should().ContainSingle();
+		session.Source.Should().BeSameAs(factory.Sources[2]);
+
+		factory.Format = new AudioOutputFormat(44100, 2);
+		await controller.PlayAsync(Request(document));
+		session.Disposed.Should().BeTrue();
+		factory.Sources[2].Disposed.Should().BeTrue();
+		backend.Sessions.Should().HaveCount(2);
+		controller.GetAudioHealth().SessionId.Should().BeGreaterThan(health.SessionId);
+		controller.Dispose();
+		backend.Sessions[1].Disposed.Should().BeTrue();
+		factory.Sources[3].Disposed.Should().BeTrue();
+	}
+
+	[Test]
+	public async Task FailedPreparationLeavesPersistentDeviceRunningWithSilence()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		factory.Fail = true;
+		Func<Task> fail = () => controller.PlayAsync(request);
+		await fail.Should().ThrowAsync<InvalidOperationException>();
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		session.IsRunning.Should().BeTrue();
+		session.Source.Should().BeNull();
+		factory.Sources[0].Disposed.Should().BeTrue();
+		factory.Fail = false;
+		await controller.PlayAsync(request);
+		backend.Sessions.Should().ContainSingle();
+		session.Source.Should().BeSameAs(factory.Sources[1]);
+	}
+
+	[TestCase(44100)]
+	[TestCase(48000)]
+	[TestCase(96000)]
+	public void IdleClockUsesRequestedFramesNotChannelsOrWallTime(int rate)
+	{
+		var clock = new AudioOutputIdleClock(rate);
+		clock.ObserveRequest(20 * rate, true).Should().BeFalse();
+		clock.ObserveRequest(10 * rate - 1, false).Should().BeFalse();
+		clock.IsPauseDue.Should().BeFalse();
+		clock.ObserveRequest(1, false).Should().BeTrue();
+		clock.IsPauseDue.Should().BeTrue();
+		clock.RequestedFrames.Should().Be(30L * rate);
+		clock.LastSourceFrame.Should().Be(20L * rate);
+		clock.ObserveRequest(128, false).Should().BeFalse();
+		clock.ObserveRequest(128, true).Should().BeFalse();
+		clock.IsPauseDue.Should().BeFalse();
+		clock.ObserveRequest(10 * rate, false).Should().BeTrue();
+		clock.RequestedFrames.Should().Be(40L * rate + 256);
+		clock.LastSourceFrame.Should().Be(30L * rate + 256);
+	}
+
+	[Test]
+	public async Task ConsumerFrameThresholdPausesOnlyDetachedSourceAndResumesSameDevice()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var id = controller.GetAudioHealth().SessionId;
+		// This source renders only zeroes but remains attached.
+		session.RequestFrames(20 * session.Format.SampleRate);
+		session.Stops.Should().Be(0);
+		await controller.StopAsync();
+		session.Source.Should().BeNull();
+		session.RequestFrames(10 * session.Format.SampleRate - 1);
+		// No wall-clock deadline. No additional consumer frames, no pause.
+		await Task.Delay(150);
+		session.Stops.Should().Be(0);
+		session.RequestFrames(1);
+		Assert.That(SpinWait.SpinUntil(() => !session.IsRunning,
+			TimeSpan.FromSeconds(5)), Is.True);
+		session.Stops.Should().Be(1);
+		session.Disposed.Should().BeFalse();
+		await controller.StopAsync();
+		session.Stops.Should().Be(1);
+		await controller.PlayAsync(request);
+		backend.Sessions.Should().ContainSingle();
+		session.IsRunning.Should().BeTrue();
+		session.Starts.Should().Be(2);
+		controller.GetAudioHealth().SessionId.Should().Be(id);
+		session.RequestFrames(20 * session.Format.SampleRate);
+		session.Stops.Should().Be(1);
+		await controller.StopAsync();
+		session.RequestFrames(10 * session.Format.SampleRate);
+		Assert.That(SpinWait.SpinUntil(() => session.Stops == 2,
+			TimeSpan.FromSeconds(5)), Is.True);
+	}
+
+	[Test]
+	public async Task NaturalCompletionRetiresSourceWithoutDiscardingFinalPcmThenPauses()
+	{
+		var factory = new DisposableFactory { CanComplete = true };
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var source = factory.Sources[0];
+		source.Complete();
+		Assert.That(SpinWait.SpinUntil(() => ReferenceEquals(controller.LastCompletedRequest, request),
+			TimeSpan.FromSeconds(5)), Is.True);
+		session.Source.Should().BeNull();
+		session.PreservedFinalPcm.Should().BeTrue();
+		source.Disposed.Should().BeTrue();
+		session.RequestFrames(10 * session.Format.SampleRate);
+		Assert.That(SpinWait.SpinUntil(() => !session.IsRunning,
+			TimeSpan.FromSeconds(5)), Is.True);
+		await controller.PlayAsync(request);
+		controller.LastCompletedRequest.Should().BeNull();
+		backend.Sessions.Should().ContainSingle();
+		session.IsRunning.Should().BeTrue();
+	}
+
+	private sealed class DisposableFactory : IBackgroundPlaybackSourceFactory
+	{
+		public List<DisposableSource> Sources { get; } = [];
+		public AudioOutputFormat Format { get; set; } = new(48000, 2);
+		public bool Fail { get; set; }
+		public bool CanComplete { get; set; }
+		public IAudioOutputSource Create(PlaybackRequest request)
+		{
+			if (Fail) throw new InvalidOperationException("Preparation failed");
+			var source = new DisposableSource(Format, CanComplete);
+			Sources.Add(source);
+			return source;
+		}
+	}
+
+	private sealed class DisposableSource(AudioOutputFormat format, bool canComplete) : IAudioOutputSource, INaturalPlaybackCompletion, IDisposable
+	{
+		private int _complete;
+		public bool CanCompleteNaturally => canComplete;
+		public bool IsPlaybackComplete => Volatile.Read(ref _complete) != 0;
+		public void Complete() => Volatile.Write(ref _complete, 1);
+		public AudioOutputFormat Format => format;
+		public bool Disposed { get; private set; }
+		public void Render(int frames, Span<float> destination) => destination.Clear();
+		public void Dispose() => Disposed = true;
+	}
+
+	private sealed class PersistentBackend : IAudioOutputBackend
+	{
+		public List<PersistentSession> Sessions { get; } = [];
+		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
+		{
+			var session = new PersistentSession(format, source);
+			Sessions.Add(session);
+			return session;
+		}
+		public void Dispose() { }
+	}
+
+	private sealed class PersistentSession(AudioOutputFormat format, IAudioOutputSource source)
+		: IIdleAudioOutputSession
+	{
+		private readonly AudioOutputIdleClock _clock = new(format.SampleRate);
+		private Action? _idleThresholdReached;
+		public bool IsIdlePauseDue => _clock.IsPauseDue;
+		public Action? IdleThresholdReached { set => Volatile.Write(ref _idleThresholdReached, value); }
+		public void RequestFrames(int count)
+		{
+			if (_clock.ObserveRequest(count, Source is not null))
+				Volatile.Read(ref _idleThresholdReached)?.Invoke();
+		}
+		public AudioOutputFormat Format => format;
+		public IAudioOutputSource? Source { get; private set; } = source;
+		private int _running, _starts, _stops;
+		public bool IsRunning => Volatile.Read(ref _running) != 0;
+		public int Starts => Volatile.Read(ref _starts);
+		public int Stops => Volatile.Read(ref _stops);
+		public bool Disposed { get; private set; }
+		public Exception? Fault => null;
+		public bool PreservedFinalPcm { get; private set; }
+		public void ReplaceSource(IAudioOutputSource? replacement, bool preserveBufferedAudio = false)
+		{
+			PreservedFinalPcm = preserveBufferedAudio;
+			if (Source is DisposableSource old) old.Disposed.Should().BeFalse();
+			Source = replacement;
+		}
+		public void Start() { Interlocked.Increment(ref _starts); Volatile.Write(ref _running, 1); }
+		public void Stop() { Interlocked.Increment(ref _stops); Volatile.Write(ref _running, 0); }
+		public void Dispose() { Disposed = true; Source = null; }
+	}
+
 	private sealed class RecordingFactory
 		: IBackgroundPlaybackSourceFactory
 	{

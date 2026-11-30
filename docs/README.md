@@ -39,7 +39,8 @@ tests supersede contradictory old prose.
 | PR #12 **open** physical Synth listening/editor acceptance matrix and staged human test instructions | [C6 physical listening](synth-live-pr12-c6-physical-listening.md) |
 | Physical Filter audition status and outstanding Windows/Linux acceptance cases | [Filter manual acceptance](filter-physical-acceptance.md) |
 | Native seek semantics and replay warnings | [Source-seek hints](source-seek-hints.md) |
-| PCM ring, speakers, device settings, filters | [Audio output](audio-output.md) |
+| PCM ring, persistent device lifecycle, speakers, device settings, filters | [Audio output](audio-output.md) |
+| Tracker audition latency investigation and measured qualification (historical) | [Tracker audition latency](tracker-audition-latency.md) |
 | Export, formats, progress, cancellation and parity | [Export workflow](export-workflow.md) |
 | Engine hot-path versus cooler-path managed allocations; author-script policy | [Managed allocation policy](allocation-policy.md) |
 | Live song vs. frozen playback revisions | [Playback snapshots](playback-snapshots.md) |

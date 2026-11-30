@@ -9,6 +9,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
+using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
@@ -39,6 +40,11 @@ public interface ISongPlaybackTransport
 		SongDocument document,
 		ChannelTarget target,
 		IReadOnlyList<NoteCommand> commands);
+
+	// Existing transport implementations need not implement timed input.
+	Task SendLiveEventAsync(SongDocument document, ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
+		=> SendLiveEventAsync(document, target, commands);
 
 	Task StopAsync();
 }
@@ -98,12 +104,18 @@ public sealed class SongPlaybackTransport
 	private readonly BackgroundPlaybackController _controller;
 	private readonly IBackgroundPlaybackSourceFactory _sourceFactory;
 	private readonly SemaphoreSlim _commandGate = new(1, 1);
+	// No cancellation registrations or WaitHandles: the producer only
+	// reads the token. Retired epochs can be collected with their events.
+	private CancellationTokenSource _liveInputEpoch = new();
+
+	private void InvalidateLiveInput()
+		=> Interlocked.Exchange(ref _liveInputEpoch, new CancellationTokenSource()).Cancel();
 	private readonly object _positionGate = new();
 	private readonly Stopwatch _positionStopwatch = new();
 	private PlaybackSnapshotInfo _currentPlaybackSnapshot = new(0, null, 0);
 	private long _lastAudioSessionId = -1;
 	private long _lastAudioUnderruns;
-	private bool _lastAudioFaultReported;
+	private Exception? _lastAudioFault;
 	private readonly Timer _positionTimer;
 
 	private PlaybackPositionTimeline? _positionTimeline;
@@ -112,6 +124,7 @@ public sealed class SongPlaybackTransport
 	private bool _liveAuditionActive;
 	private SongDocument? _liveAuditionDocument;
 	private uint _liveAuditionAudioRevision;
+	private uint _liveAuditionPreparationRevision;
 	// Do not advance the session's frozen base revision for a partial
 	// Synth publication: other direct Sounds still use that snapshot.
 	private readonly Dictionary<ObjectId, uint> _preparedSynthRevisions = [];
@@ -136,6 +149,7 @@ public sealed class SongPlaybackTransport
 					PollRuntimeDiagnostics();
 					PollAudioHealth();
 					PollOlderAudioVoices();
+					PollNaturalCompletion();
 				},
 				null,
 				Timeout.Infinite,
@@ -197,12 +211,10 @@ public sealed class SongPlaybackTransport
 		SongDocument document,
 		ObjectId sequenceId,
 		SequencePlaybackPosition? startPosition = null)
-		=> PlayRequestAsync(
-			SequencePlaybackRequest.Create(
-				document,
-				sequenceId,
-				startPosition),
-			document);
+	{
+		var request = SequencePlaybackRequest.Create(document, sequenceId, startPosition);
+		return PlayRequestAsync(request, document);
+	}
 
 	public Task PlayEditorSequenceAsync(
 		SongDocument document,
@@ -212,12 +224,11 @@ public sealed class SongPlaybackTransport
 		if (editorCallsiteSession <= 0)
 			throw new ArgumentException("Editor trace ID must be positive.",
 				nameof(editorCallsiteSession));
-		return PlayRequestAsync(
-			SequencePlaybackRequest.Create(document, sequenceId) with
-			{
-				EditorCallsiteSession = editorCallsiteSession,
-			},
-			document);
+		var request = SequencePlaybackRequest.Create(document, sequenceId) with
+		{
+			EditorCallsiteSession = editorCallsiteSession,
+		};
+		return PlayRequestAsync(request, document);
 	}
 
 	public Task PlayEditorPatternAsync(
@@ -226,12 +237,12 @@ public sealed class SongPlaybackTransport
 		if (editorCallsiteSession <= 0)
 			throw new ArgumentException("Editor trace ID must be positive.",
 				nameof(editorCallsiteSession));
-		return PlayRequestAsync(
-			PatternPlaybackRequest.Create(document, patternId,
-				startRow: 0, repeat: true) with
-			{
-				EditorCallsiteSession = editorCallsiteSession,
-			}, document);
+		var request = PatternPlaybackRequest.Create(document, patternId,
+			startRow: 0, repeat: true) with
+		{
+			EditorCallsiteSession = editorCallsiteSession,
+		};
+		return PlayRequestAsync(request, document);
 	}
 
 	public Task PlayPatternAsync(
@@ -239,40 +250,53 @@ public sealed class SongPlaybackTransport
 		ObjectId patternId,
 		int startRow = 0,
 		bool repeat = false)
-		=> PlayRequestAsync(
-			PatternPlaybackRequest.Create(
-				document,
-				patternId,
-				startRow,
-				repeat),
-			document);
+	{
+		var request = PatternPlaybackRequest.Create(document, patternId, startRow, repeat);
+		return PlayRequestAsync(request, document);
+	}
 
 	public Task PlayAdHocAsync(
 		SongDocument document,
 		NoteSchedule schedule)
-		=> PlayRequestAsync(
-			AdHocPlaybackRequest.Create(
-				document,
-				schedule),
-			document);
+	{
+		var request = AdHocPlaybackRequest.Create(document, schedule);
+		return PlayRequestAsync(request, document);
+	}
 
-	public async Task SendLiveEventAsync(
+	public Task SendLiveEventAsync(
+		SongDocument document, ChannelTarget target, IReadOnlyList<NoteCommand> commands)
+		=> SendLiveEventCoreAsync(document, target, commands, null);
+
+	public Task SendLiveEventAsync(SongDocument document, ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
+		=> SendLiveEventCoreAsync(document, target, commands, inputTimestamp);
+
+	private async Task SendLiveEventCoreAsync(
 		SongDocument document,
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands, long? inputTimestamp)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(commands);
 
+		// Only callers with a real gesture timestamp request musical
+		// spacing. Explicit/programmatic commands retain immediate semantics
+		// but still participate in input epoch cancellation.
+		LiveEventTiming timing = new(inputTimestamp ?? Stopwatch.GetTimestamp(),
+			Volatile.Read(ref _liveInputEpoch).Token, inputTimestamp.HasValue);
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			if (timing.Cancellation.IsCancellationRequested)
+				return;
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
 				.ConfigureAwait(false);
+			if (timing.Cancellation.IsCancellationRequested)
+				return;
 			await _controller.SendLiveEventAsync(
 					target,
-					commands)
+					commands, timing)
 				.ConfigureAwait(false);
 		}
 		catch
@@ -330,7 +354,10 @@ public sealed class SongPlaybackTransport
 					out uint revision)
 					&& revision == document.AudioRevision)
 					continue;
-				snapshot ??= SongDocumentSnapshot.Create(document);
+				if (snapshot is null)
+				{
+					snapshot = SongDocumentSnapshot.Create(document);
+				}
 				await _controller.PublishLiveSynthParametersAsync(
 						snapshot, affectedId).ConfigureAwait(false);
 				_preparedSynthRevisions[affectedId] = snapshot.AudioRevision;
@@ -452,6 +479,7 @@ public sealed class SongPlaybackTransport
 
 	public async Task StopAsync()
 	{
+		InvalidateLiveInput();
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
@@ -474,6 +502,7 @@ public sealed class SongPlaybackTransport
 		SongDocument sourceDocument)
 	{
 		ArgumentNullException.ThrowIfNull(request);
+		InvalidateLiveInput();
 
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
@@ -538,6 +567,19 @@ public sealed class SongPlaybackTransport
 			return;
 		}
 
+		// Ordinary tracker note entry changes the full song revision but
+		// does not change any prepared Sample, Filter, envelope, or script.
+		// Reuse the existing frozen direct Sample resolver for plain starts
+		// in that case. Do not advance the full frozen snapshot revision:
+		// recursive sources still require their current Pattern contents.
+		if (_liveAuditionActive
+			&& ReferenceEquals(_liveAuditionDocument, document)
+			&& _liveAuditionPreparationRevision == document.AuditionPreparationRevision
+			&& IsPlainSampleStart(document, commands))
+		{
+			return;
+		}
+
 		// A direct Synth NoteOn can use a newer prepared graph without
 		// tearing down the running session. Previously started voices
 		// retain their existing ISound/SoundState; new starts resolve through
@@ -556,7 +598,10 @@ public sealed class SongPlaybackTransport
 					out uint publishedRevision)
 					&& publishedRevision == document.AudioRevision)
 					continue;
-				snapshot ??= SongDocumentSnapshot.Create(document);
+				if (snapshot is null)
+				{
+					snapshot = SongDocumentSnapshot.Create(document);
+				}
 				await _controller.PublishLiveSynthAsync(snapshot, sourceId)
 					.ConfigureAwait(false);
 				_preparedSynthRevisions[sourceId] = snapshot.AudioRevision;
@@ -578,6 +623,7 @@ public sealed class SongPlaybackTransport
 			_liveAuditionActive = true;
 			_liveAuditionDocument = document;
 			_liveAuditionAudioRevision = request.Snapshot.AudioRevision;
+			_liveAuditionPreparationRevision = request.Snapshot.AuditionPreparationRevision;
 			_preparedSynthRevisions.Clear();
 		}
 		catch
@@ -588,6 +634,36 @@ public sealed class SongPlaybackTransport
 			PublishPlaybackSnapshot(null, 0);
 			throw;
 		}
+	}
+
+	/// <summary>Conservative fast path for direct Sample starts and their
+	/// monophonic entry lifecycle commands. Unknown commands, event Filters,
+	/// and nested starts retain the existing full-revision refresh policy.</summary>
+	private static bool IsPlainSampleStart(SongDocument document,
+		IReadOnlyList<NoteCommand> commands)
+	{
+		bool found = false;
+		foreach (NoteCommand command in commands)
+		{
+			switch (command)
+			{
+				case NoteOffCommand:
+				case NoteCutCommand:
+					break;
+				case StartNoteCommand start when !start.Mixdown
+					&& start.EventFilterDefinitionId is null
+					&& start.EventFilterConfiguration is null
+					&& start.ParentOverallChannels is null
+					&& start.ParentSourceScopes is null
+					&& document.TryGet(start.SourceId, out SongObject? source)
+					&& source is SampleDefinition:
+					found = true;
+					break;
+				default:
+					return false;
+			}
+		}
+		return found;
 	}
 
 	/// <summary>Only allow direct Synth NoteOn updates through the current
@@ -751,15 +827,18 @@ public sealed class SongPlaybackTransport
 			{
 				_lastAudioSessionId = health.SessionId;
 				_lastAudioUnderruns = 0;
-				_lastAudioFaultReported = false;
+				_lastAudioFault = null;
 			}
-			bool newFault = health.Fault is not null && !_lastAudioFaultReported;
-			if (!changed && !newFault
+			// Renderer faults can clear on a musical source change without
+			// opening a new physical device. Observe recovery and subsequent
+			// distinct faults within the same device lifetime.
+			bool faultChanged = !ReferenceEquals(health.Fault, _lastAudioFault);
+			bool newFault = faultChanged && health.Fault is not null;
+			if (!changed && !faultChanged
 				&& health.UnderrunCount == _lastAudioUnderruns)
 				return;
 			_lastAudioUnderruns = health.UnderrunCount;
-			if (newFault)
-				_lastAudioFaultReported = true;
+			_lastAudioFault = health.Fault;
 			args = new PlaybackAudioHealthChangedEventArgs(health, newFault);
 		}
 		if (AudioHealthChanged is not { } observers)
@@ -773,6 +852,27 @@ public sealed class SongPlaybackTransport
 				// UI/logging subscribers must never interrupt transport polling.
 			}
 		}
+	}
+
+	// The control worker retires the completed source while its final PCM
+	// drains. Match the exact request before clearing transport metadata,
+	// and let the existing position presentation reach its logical end.
+	private void PollNaturalCompletion()
+	{
+		var completed = _controller.LastCompletedRequest;
+		if (completed is null) return;
+		PlaybackSnapshotInfo state;
+		lock (_positionGate)
+		{
+			if (!ReferenceEquals(_diagnosticRequest, completed)
+				|| _positionTimeline is not null)
+				return;
+			_diagnosticRequest = null;
+			state = new PlaybackSnapshotInfo(_currentPlaybackSnapshot.Generation + 1, null, 0);
+			_currentPlaybackSnapshot = state;
+			_positionTimer.Change(Timeout.Infinite, Timeout.Infinite);
+		}
+		NotifyPlaybackSnapshotChanged(state);
 	}
 
 	private void PollPlaybackPosition()
@@ -815,6 +915,7 @@ public sealed class SongPlaybackTransport
 
 	public void Dispose()
 	{
+		InvalidateLiveInput();
 		StopPositionTracking();
 		_controller.Dispose();
 		_positionTimer.Dispose();

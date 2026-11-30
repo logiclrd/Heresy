@@ -75,6 +75,33 @@ public sealed class ScriptEnvelopePlaybackTests
 	}
 
 	[Test]
+	public void ChangingReleaseBoundReusesExpressionButChangesActualPcmTail()
+	{
+		(SongDocument song, ObjectId root, ObjectId envelopeId) =
+			MakeSong("0.5", TimeSpan.FromMilliseconds(10));
+		var envelope = (ScriptEnvelopeDefinition)song.Objects[envelopeId];
+		var factory = new PreparedIncrementalPlaybackFactory(Mono());
+		using var before = factory.Create(song, root);
+		var cache = envelope.CompilationCache;
+		var evaluate = cache.GetPrepared().Evaluator;
+		envelope.ReleaseDuration = TimeSpan.FromMilliseconds(100);
+		using var after = factory.Create(song, root);
+		float[] shortTail = new float[205], longTail = new float[205];
+		before.Source.Render(shortTail.Length, shortTail);
+		after.Source.Render(longTail.Length, longTail);
+		Assert.Multiple(() =>
+		{
+			Assert.That(envelope.CompilationCache, Is.SameAs(cache));
+			Assert.That(cache.GetPrepared().Evaluator, Is.SameAs(evaluate));
+			Assert.That(shortTail[10], Is.EqualTo(0.25f).Within(1e-4f));
+			Assert.That(longTail[10], Is.EqualTo(0.25f).Within(1e-4f));
+			Assert.That(shortTail[90], Is.Zero.Within(1e-6f));
+			Assert.That(longTail[90], Is.EqualTo(0.25f).Within(1e-4f));
+			Assert.That(longTail[170], Is.Zero.Within(1e-6f));
+		});
+	}
+
+	[Test]
 	public void FmEnvelopeNodeResolvesScriptedExpressionInProductionPlayback()
 	{
 		SongDocument song = new();
@@ -98,6 +125,33 @@ public sealed class ScriptEnvelopePlaybackTests
 		float[] output = new float[3];
 		plan.Source.Render(output.Length, output);
 		Assert.That(output, Is.All.EqualTo(0.4f).Within(1e-5f));
+	}
+
+	[Test]
+	public void LiveSynthPreparationSharesScalarCacheAndRespectsSourceEdits()
+	{
+		SongDocument song = new();
+		ScriptEnvelopeDefinition envelope = new(song.AllocateObjectId(), "FM modulation")
+		{ Source = "0.4" };
+		song.Add(envelope);
+		ObjectId fmId = song.AllocateObjectId();
+		song.Add(new FmSynthDefinition(fmId, "Envelope output",
+			new FmSynthGraph([new FmEnvelopeNode(1, envelope.Id)], outputNodeId: 1)));
+		var factory = new PlaybackRequestAudioSourceFactory(Mono());
+		var oldCache = envelope.CompilationCache;
+		Assert.That(oldCache.IsPrepared, Is.False);
+		factory.PrepareLiveSynthSource(SongDocumentSnapshot.Create(song), fmId);
+		var evaluate = oldCache.GetPrepared().Evaluator!;
+		factory.PrepareLiveSynthSource(SongDocumentSnapshot.Create(song), fmId);
+		Assert.That(oldCache.GetPrepared().Evaluator, Is.SameAs(evaluate));
+		envelope.Source = "0.8";
+		factory.PrepareLiveSynthSource(SongDocumentSnapshot.Create(song), fmId);
+		Assert.Multiple(() =>
+		{
+			Assert.That(envelope.CompilationCache, Is.Not.SameAs(oldCache));
+			Assert.That(envelope.CompilationCache.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.8));
+			Assert.That(evaluate(0, -1), Is.EqualTo(0.4));
+		});
 	}
 
 	[Test]

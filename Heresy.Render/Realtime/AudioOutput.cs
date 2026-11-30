@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 using Heresy.Core.Sequencing;
 using Heresy.Render.Filters;
@@ -66,13 +67,36 @@ public interface IIncrementalArrangementSource : IAudioOutputSource
 
 public sealed record LivePlaybackEvent(
 	ChannelTarget Target,
-	IReadOnlyList<NoteCommand> Commands);
+	IReadOnlyList<NoteCommand> Commands)
+{
+	/// <summary>Optional input-gesture timestamp in Stopwatch ticks.
+	/// Programmatic events without a timestamp retain immediate semantics.</summary>
+	public long? InputTimestamp { get; init; }
+}
 
 public interface ILiveAudioOutputSource : IAudioOutputSource
 {
 	void EnqueueLiveEvent(
 		ChannelTarget target,
 		IReadOnlyList<NoteCommand> commands);
+}
+
+/// <summary>
+/// Input time on Stopwatch's monotonic clock, captured before transport
+/// preparation. Cancellation invalidates old input without a callback or
+/// registration on the PCM producer.
+/// </summary>
+public readonly record struct LiveEventTiming(
+	long InputTimestamp, CancellationToken Cancellation, bool PreserveSpacing = true);
+
+/// <summary>
+/// Optional timestamped input path. Untimed callers retain the existing
+/// next-render-boundary semantics, including intentional simultaneous batches.
+/// </summary>
+public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
+{
+	void EnqueueTimedLiveEvent(ChannelTarget target,
+		IReadOnlyList<NoteCommand> commands, LiveEventTiming timing);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>
@@ -82,8 +106,10 @@ public interface IAudioOutputUnderrunCounter
 }
 
 /// <summary>
-/// Stable snapshot from an active or stopped output session. SessionId advances
-/// on every replacement/stop, so stale callback reports cannot revive old UI.
+/// Stable snapshot of device health. A persistent device retains its ID
+/// and counters across musical source replacement and silence; reopening
+/// a device advances the ID. Legacy nonpersistent sessions retain their
+/// original stop/replacement behavior.
 /// </summary>
 public readonly record struct PlaybackAudioHealthSnapshot(
 	long SessionId,
@@ -99,6 +125,33 @@ public interface IAudioOutputSession : IDisposable
 
 	void Start();
 	void Stop();
+}
+
+/// <summary>Optional persistent device contract. A serialized control
+/// worker may install or detach a same-format musical source without
+/// stopping the device. Return only after the old source is no longer
+/// accessed by the producer or its preparation worker; the caller owns
+/// source disposal. Null means continuously render silence.</summary>
+public interface IReplaceableAudioOutputSession : IAudioOutputSession
+{
+	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
+}
+
+/// <summary>Optional producer-published natural completion signal. An
+/// attached live source or repeating arrangement never completes merely
+/// because it is silent. Completion includes all renderer-owned tails.</summary>
+public interface INaturalPlaybackCompletion
+{
+	bool CanCompleteNaturally { get; }
+	bool IsPlaybackComplete { get; }
+}
+
+/// <summary>Consumer-clock idle signal. Callback publishes readiness and
+/// wakes the serialized worker, which rechecks attachment before pausing.</summary>
+public interface IIdleAudioOutputSession : IReplaceableAudioOutputSession
+{
+	bool IsIdlePauseDue { get; }
+	Action? IdleThresholdReached { set; }
 }
 
 public interface IAudioOutputBackend : IDisposable

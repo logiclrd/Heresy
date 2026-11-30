@@ -57,6 +57,12 @@ public sealed class SongDocument
 	public uint DocumentRevision { get; private set; }
 	public uint AudioRevision { get; private set; }
 
+	/// <summary>Changes to prepared audition inputs, conservatively including
+	/// every audio edit except explicitly classified Pattern note/source/volume
+	/// field edits. The full AudioRevision still changes for those edits.
+	/// A recursive source must continue to use the full revision.</summary>
+	public uint AuditionPreparationRevision { get; private set; }
+
 	internal uint NextObjectIdForPersistence => _nextObjectId;
 
 	/// <summary>The next ID that AllocateObjectId would return, without
@@ -228,12 +234,24 @@ public sealed class SongDocument
 	}
 
 	public void MarkChanged(bool affectsAudio)
+		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio);
+
+	/// <summary>Only for authored Data Pattern note/source/volume field
+	/// changes which do not modify any sound definition, effect stack or
+	/// other preparation input. Normal playback still sees a new revision.
+	/// Unclassified edits must use MarkChanged instead.</summary>
+	public void MarkPatternNoteFieldsChanged()
+		=> MarkChangedCore(affectsAudio: true, affectsAuditionPreparation: false);
+
+	private void MarkChangedCore(bool affectsAudio, bool affectsAuditionPreparation)
 	{
 		unchecked
 		{
 			DocumentRevision++;
 			if (affectsAudio)
 				AudioRevision++;
+			if (affectsAuditionPreparation)
+				AuditionPreparationRevision++;
 		}
 		Changed?.Invoke(this, new SongDocumentChangedEventArgs(
 			affectsAudio, DocumentRevision, AudioRevision));
@@ -305,6 +323,7 @@ public sealed class SongDocument
 		uint previousNext = _nextObjectId;
 		uint previousDocumentRevision = DocumentRevision;
 		uint previousAudioRevision = AudioRevision;
+		uint previousAuditionPreparationRevision = AuditionPreparationRevision;
 		string originalSnapshot =
 			Heresy.Core.Persistence.SongDocumentJson.SerializeAuthoringSnapshot(this);
 		int installed = 0;
@@ -337,6 +356,7 @@ public sealed class SongDocument
 			_nextObjectId = previousNext;
 			DocumentRevision = previousDocumentRevision;
 			AudioRevision = previousAudioRevision;
+			AuditionPreparationRevision = previousAuditionPreparationRevision;
 			throw;
 		}
 	}
@@ -386,6 +406,7 @@ public sealed class SongDocument
 		uint priorNext = _nextObjectId;
 		uint priorDocumentRevision = DocumentRevision;
 		uint priorAudioRevision = AudioRevision;
+		uint priorAuditionPreparationRevision = AuditionPreparationRevision;
 		int changed = 0;
 		try
 		{
@@ -454,6 +475,7 @@ public sealed class SongDocument
 			_nextObjectId = priorNext;
 			DocumentRevision = priorDocumentRevision;
 			AudioRevision = priorAudioRevision;
+			AuditionPreparationRevision = priorAuditionPreparationRevision;
 			throw;
 		}
 	}

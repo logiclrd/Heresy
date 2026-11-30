@@ -28,6 +28,7 @@ public sealed class BackgroundPlaybackController
 	private sealed record LiveEventCommand(
 		ChannelTarget Target,
 		IReadOnlyList<NoteCommand> Commands,
+		LiveEventTiming? Timing,
 		TaskCompletionSource Completion)
 		: Command(Completion);
 
@@ -49,7 +50,8 @@ public sealed class BackgroundPlaybackController
 	private readonly object _gate = new();
 	private readonly IAudioOutputBackend _backend;
 	private readonly IBackgroundPlaybackSourceFactory _sourceFactory;
-	private readonly BlockingCollection<Command> _commands = new();
+	private readonly ConcurrentQueue<Command> _commands = new();
+	private readonly AutoResetEvent _workAvailable = new(false);
 	private readonly Thread _worker;
 
 	private IAudioOutputSession? _session;
@@ -57,6 +59,9 @@ public sealed class BackgroundPlaybackController
 	private long _nextAudioSessionId;
 	private IAudioOutputSource? _source;
 	private bool _disposed;
+	private bool _idlePauseAttempted;
+	private PlaybackRequest? _activeRequest;
+	private PlaybackRequest? _lastCompletedRequest;
 
 	public BackgroundPlaybackController(
 		IAudioOutputBackend backend,
@@ -94,6 +99,8 @@ public sealed class BackgroundPlaybackController
 			session?.Fault);
 	}
 
+	public PlaybackRequest? LastCompletedRequest => Volatile.Read(ref _lastCompletedRequest);
+
 	public Task PlayAsync(PlaybackRequest request)
 	{
 		ArgumentNullException.ThrowIfNull(request);
@@ -109,7 +116,8 @@ public sealed class BackgroundPlaybackController
 
 	public Task SendLiveEventAsync(
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands,
+		LiveEventTiming? timing = null)
 	{
 		ArgumentNullException.ThrowIfNull(commands);
 
@@ -119,6 +127,7 @@ public sealed class BackgroundPlaybackController
 			new LiveEventCommand(
 				target,
 				commands,
+				timing,
 				completion));
 		return completion.Task;
 	}
@@ -174,13 +183,13 @@ public sealed class BackgroundPlaybackController
 
 			_disposed = true;
 			completion = NewCompletion();
-			_commands.Add(
-				new ShutdownCommand(completion));
+			_commands.Enqueue(new ShutdownCommand(completion));
+			_workAvailable.Set();
 		}
 
 		completion.Task.GetAwaiter().GetResult();
 		_worker.Join();
-		_commands.Dispose();
+		_workAvailable.Dispose();
 		GC.SuppressFinalize(this);
 	}
 
@@ -192,27 +201,35 @@ public sealed class BackgroundPlaybackController
 				throw new ObjectDisposedException(
 					nameof(BackgroundPlaybackController));
 
-			_commands.Add(command);
+			_commands.Enqueue(command);
+			_workAvailable.Set();
 		}
 	}
 
 	private void WorkerLoop()
 	{
-		foreach (Command command in _commands.GetConsumingEnumerable())
+		while (true)
 		{
+			if (!_commands.TryDequeue(out Command? command))
+			{
+				MaintainOutput();
+				_workAvailable.WaitOne(GetMaintenanceWaitMilliseconds());
+				continue;
+			}
 			try
 			{
 				switch (command)
 				{
 					case PlayCommand play:
+						Volatile.Write(ref _lastCompletedRequest, null);
 						ReplacePlayback(play.Request);
+						_activeRequest = play.Request;
 						command.Completion.SetResult();
 						break;
 
 					case LiveEventCommand live:
-						SendLiveEvent(
-							live.Target,
-							live.Commands);
+						if (live.Timing?.Cancellation.IsCancellationRequested != true)
+							SendLiveEvent(live.Target, live.Commands, live.Timing);
 						command.Completion.SetResult();
 						break;
 
@@ -223,13 +240,14 @@ public sealed class BackgroundPlaybackController
 						break;
 
 					case StopCommand:
+						Volatile.Write(ref _lastCompletedRequest, null);
 						StopCurrent();
 						command.Completion.SetResult();
 						break;
 
 					case ShutdownCommand:
-						StopCurrent();
-						_backend.Dispose();
+						try { CloseDevice(); }
+						finally { _backend.Dispose(); }
 						command.Completion.SetResult();
 						return;
 
@@ -247,12 +265,91 @@ public sealed class BackgroundPlaybackController
 		}
 	}
 
+	// Only natural completion needs periodic observation. Idle pause is
+	// driven entirely by the consumer frame threshold and its wake signal.
+	private int GetMaintenanceWaitMilliseconds()
+		=> _session is IReplaceableAudioOutputSession
+			&& _source is INaturalPlaybackCompletion { CanCompleteNaturally: true }
+				? 100 : Timeout.Infinite;
+
+	private void WakeForIdleThreshold() => _workAvailable.Set();
+
+	// Runs only on the same serialized worker as Play/Stop/Shutdown.
+	// No timer callback can race a newer attachment or pause a live source.
+	private void MaintainOutput()
+	{
+		if (_session is not IReplaceableAudioOutputSession session) return;
+		if (_source is INaturalPlaybackCompletion
+			{ CanCompleteNaturally: true, IsPlaybackComplete: true })
+		{
+			var completed = _activeRequest;
+			try
+			{
+				StopCurrent(preserveBufferedAudio: true);
+				Volatile.Write(ref _lastCompletedRequest, completed);
+			}
+			catch (Exception error)
+			{
+				Console.Error.WriteLine("Could not retire completed playback: " + error.Message);
+			}
+		}
+
+		if (_source is not null || _idlePauseAttempted
+			|| _session is not IIdleAudioOutputSession idle
+			|| !ReferenceEquals(session, idle) || !idle.IsIdlePauseDue)
+			return;
+		_idlePauseAttempted = true;
+		try
+		{
+			if (session.IsRunning) session.Stop();
+		}
+		catch (Exception error)
+		{
+			// A pause failure must not kill the command worker. Keep the
+			// session available; a faulted device will reopen on next play.
+			Console.Error.WriteLine("Could not pause idle audio: " + error.Message);
+		}
+	}
+
 	private void ReplacePlayback(
 		PlaybackRequest request)
 	{
 		StopCurrent();
 
 		IAudioOutputSource source = _sourceFactory.Create(request);
+
+		// A healthy persistent stream stays open between musical sources.
+		// Legacy backends still use the original per-session contract.
+		if (_session is IReplaceableAudioOutputSession replaceable
+			&& _session.Format == source.Format && _session.Fault is null)
+		{
+			try
+			{
+				replaceable.ReplaceSource(source);
+				_source = source;
+				_idlePauseAttempted = false;
+				if (!replaceable.IsRunning)
+				{
+					replaceable.Start();
+				}
+				return;
+			}
+			catch
+			{
+				// A failed switch cannot leave an unowned source in use.
+				bool alreadyOwned = ReferenceEquals(_source, source);
+				try { CloseDevice(); }
+				finally { if (!alreadyOwned) (source as IDisposable)?.Dispose(); }
+				throw;
+			}
+		}
+
+		try { CloseDevice(); }
+		catch
+		{
+			(source as IDisposable)?.Dispose();
+			throw;
+		}
 		IAudioOutputSession session;
 		try
 		{
@@ -266,6 +363,8 @@ public sealed class BackgroundPlaybackController
 
 		try
 		{
+			if (session is IIdleAudioOutputSession idle)
+				idle.IdleThresholdReached = WakeForIdleThreshold;
 			session.Start();
 			_source = source;
 			_session = session;
@@ -301,7 +400,8 @@ public sealed class BackgroundPlaybackController
 
 	private void SendLiveEvent(
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands,
+		LiveEventTiming? timing)
 	{
 		if (_source is not ILiveAudioOutputSource liveSource)
 		{
@@ -309,13 +409,36 @@ public sealed class BackgroundPlaybackController
 				"The active playback source does not accept live events.");
 		}
 
-		liveSource.EnqueueLiveEvent(
-			target,
-			commands);
+		if (timing is LiveEventTiming timestamp
+			&& liveSource is ITimedLiveAudioOutputSource timed)
+			timed.EnqueueTimedLiveEvent(target, commands, timestamp);
+		else
+			liveSource.EnqueueLiveEvent(target, commands);
 	}
 
-	private void StopCurrent()
+	private void StopCurrent(bool preserveBufferedAudio = false)
 	{
+		_activeRequest = null;
+		if (_session is IReplaceableAudioOutputSession replaceable)
+		{
+			if (_source is not { } old) return;
+			try { replaceable.ReplaceSource(null, preserveBufferedAudio); }
+			catch
+			{
+				CloseDevice();
+				throw;
+			}
+			_source = null;
+			_idlePauseAttempted = false;
+			(old as IDisposable)?.Dispose();
+			return;
+		}
+		CloseDevice();
+	}
+
+	private void CloseDevice()
+	{
+		if (_session is null && _source is null) return;
 		// Withdraw the session before disposal so transport observers cannot
 		// confuse a stopped/replaced session with the next one.
 		Volatile.Write(ref _audioSession, new AudioSession(
@@ -324,10 +447,14 @@ public sealed class BackgroundPlaybackController
 		IAudioOutputSource? source = _source;
 		_session = null;
 		_source = null;
+		_idlePauseAttempted = false;
+		_activeRequest = null;
 		try
 		{
 			if (session is not null)
 			{
+				if (session is IIdleAudioOutputSession idle)
+					idle.IdleThresholdReached = null;
 				try { session.Stop(); }
 				finally { session.Dispose(); }
 			}

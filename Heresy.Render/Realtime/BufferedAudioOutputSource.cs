@@ -17,7 +17,16 @@ namespace Heresy.Render.Realtime;
 /// </summary>
 public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposable
 {
-	private readonly IAudioOutputSource _source;
+	private IAudioOutputSource? _source;
+	private readonly object _controlGate = new();
+	private sealed record SourceSwitch(IAudioOutputSource? Source, FirPreparationScheduler? Scheduler,
+		bool PreserveBufferedAudio);
+	private SourceSwitch? _pendingSwitch;
+	private readonly AutoResetEvent _switched = new(false);
+	// Producer publishes the exclusive end of obsolete PCM; only the
+	// consumer advances the read cursor. Never overwrite unread storage.
+	private long _discardBefore;
+	private readonly int _fadeFrames;
 	private readonly float[] _samples;
 	private readonly int _capacityFrames;
 	private readonly int _blockFrames;
@@ -29,7 +38,12 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private long _producerBlocksOverBudget;
 	private readonly AutoResetEvent _wake = new(false);
 	private readonly Thread _worker;
-    private readonly FirPreparationScheduler? _firScheduler;
+    private FirPreparationScheduler? _firScheduler;
+	// Device-lifetime qualification totals include retired source workers.
+	// Read/merge only on non-PCM threads under the source-control gate.
+	private long _retiredCompletedMulti, _retiredCancelledMulti,
+		_retiredConstituents, _retiredAllocated, _retiredAbandoned, _retiredTicks;
+	private int _retiredPeakQueue;
 	private long _readFrames;
 	private long _writtenFrames;
 	private long _underruns;
@@ -48,6 +62,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		if (blockFrames <= 0 || blockFrames > capacityFrames)
 			throw new ArgumentOutOfRangeException(nameof(blockFrames));
 		Format = source.Format;
+		_fadeFrames = Math.Max(1, Format.SampleRate / 500); // 2 ms
 		_capacityFrames = capacityFrames;
 		_blockFrames = blockFrames;
 		_profileProducerRender = profileProducerRender;
@@ -63,6 +78,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	}
 
 	public AudioOutputFormat Format { get; }
+	public bool HasAttachedSource => Volatile.Read(ref _source) is not null;
 	public int CapacityFrames => _capacityFrames;
 	public int RenderBlockFrames => _blockFrames;
 	public long BufferedFrames =>
@@ -83,22 +99,49 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		/ Stopwatch.Frequency);
 	/// <summary>Read-only, allocation-free diagnostics sampled from the
 	/// off-PCM preparation worker. They do not affect callback deadlines.</summary>
-	public long CompletedMultiExpansions =>
-		_firScheduler?.CompletedMultiExpansionCount ?? 0;
-	public long CancelledMultiExpansions =>
-		_firScheduler?.CancelledMultiExpansionCount ?? 0;
-	public long PreparedMultiConstituents =>
-		_firScheduler?.PreparedMultiConstituentCount ?? 0;
-	public long MultiPreparationAllocatedBytes =>
-		_firScheduler?.MultiPreparationAllocatedBytes ?? 0;
-	public long AbandonedMultiPreparationAllocatedBytes =>
-		_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0;
-	public int PeakPreparationQueueDepth =>
-		_firScheduler?.PeakQueuedWorkItems ?? 0;
-	public TimeSpan MultiPreparationElapsedTime =>
-		_firScheduler?.MultiPreparationElapsedTime ?? TimeSpan.Zero;
+	public long CompletedMultiExpansions
+	{
+		get { lock (_controlGate) return _retiredCompletedMulti + (_firScheduler?.CompletedMultiExpansionCount ?? 0); }
+	}
+	public long CancelledMultiExpansions
+	{
+		get { lock (_controlGate) return _retiredCancelledMulti + (_firScheduler?.CancelledMultiExpansionCount ?? 0); }
+	}
+	public long PreparedMultiConstituents
+	{
+		get { lock (_controlGate) return _retiredConstituents + (_firScheduler?.PreparedMultiConstituentCount ?? 0); }
+	}
+	public long MultiPreparationAllocatedBytes
+	{
+		get { lock (_controlGate) return _retiredAllocated + (_firScheduler?.MultiPreparationAllocatedBytes ?? 0); }
+	}
+	public long AbandonedMultiPreparationAllocatedBytes
+	{
+		get { lock (_controlGate) return _retiredAbandoned + (_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0); }
+	}
+	public int PeakPreparationQueueDepth
+	{
+		get { lock (_controlGate) return Math.Max(_retiredPeakQueue, _firScheduler?.PeakQueuedWorkItems ?? 0); }
+	}
+	public TimeSpan MultiPreparationElapsedTime
+	{
+		get { lock (_controlGate) return TimeSpan.FromTicks(_retiredTicks) + (_firScheduler?.MultiPreparationElapsedTime ?? TimeSpan.Zero); }
+	}
+	private void RetireScheduler(FirPreparationScheduler? scheduler)
+	{
+		if (scheduler is null) return;
+		scheduler.Dispose();
+		_retiredCompletedMulti += scheduler.CompletedMultiExpansionCount;
+		_retiredCancelledMulti += scheduler.CancelledMultiExpansionCount;
+		_retiredConstituents += scheduler.PreparedMultiConstituentCount;
+		_retiredAllocated += scheduler.MultiPreparationAllocatedBytes;
+		_retiredAbandoned += scheduler.AbandonedMultiPreparationAllocatedBytes;
+		_retiredPeakQueue = Math.Max(_retiredPeakQueue, scheduler.PeakQueuedWorkItems);
+		_retiredTicks += scheduler.MultiPreparationElapsedTime.Ticks;
+	}
+
 	public Exception? RenderingFault => Volatile.Read(ref _fault)
-        ?? _firScheduler?.Fault;
+        ?? Volatile.Read(ref _firScheduler)?.Fault;
 
 	/// <summary>
 	/// The source's own live-event input must be a thread-safe command queue.
@@ -109,7 +152,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		IReadOnlyList<NoteCommand> commands)
 	{
 		ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-		if (_source is not ILiveAudioOutputSource live)
+		if (Volatile.Read(ref _source) is not ILiveAudioOutputSource live)
 			throw new InvalidOperationException("The underlying playback source does not support live events.");
 		ArgumentNullException.ThrowIfNull(commands);
 		live.EnqueueLiveEvent(target, commands.ToArray());
@@ -138,31 +181,108 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		}
 
 		long read = Volatile.Read(ref _readFrames);
+		// Read the cut before the write cursor; publication of a cut follows
+		// publication of all its preceding PCM. A concurrent transition can
+		// affect the next callback, not PCM already being copied/submitted.
+		long discard = Volatile.Read(ref _discardBefore);
 		long written = Volatile.Read(ref _writtenFrames);
-		int available = checked((int)Math.Min(frameCount, written - read));
+		int channels = Format.ChannelCount;
+		int fade = 0;
+		bool transitioned = read < discard;
+		if (transitioned)
+		{
+			// Fade the first unread old frames, not the producer's future
+			// playhead. Short requests shorten the fade; discard the rest.
+			fade = (int)Math.Min(Math.Min(frameCount, _fadeFrames), discard - read);
+			CopyFrames(read, fade, destination);
+			for (int frame = 0; frame < fade; frame++)
+			{
+				float gain = (float)(fade - frame - 1) / fade;
+				for (int channel = 0; channel < channels; channel++)
+					destination[frame * channels + channel] *= gain;
+			}
+			read = discard;
+		}
+		int available = checked((int)Math.Min(frameCount - fade, written - read));
+		CopyFrames(read, available, destination.Slice(fade * channels));
+		int supplied = fade + available;
+		if (supplied < frameCount)
+		{
+			destination.Slice(supplied * channels).Clear();
+			// Dropping stale lookahead is deliberate, not a producer underrun.
+			if (!transitioned)
+				Interlocked.Increment(ref _underruns);
+		}
+		Volatile.Write(ref _readFrames, read + available);
+		_wake.Set();
+	}
+
+	private void CopyFrames(long read, int count, Span<float> destination)
+	{
 		int channels = Format.ChannelCount;
 		int first = (int)(read % _capacityFrames);
-		int firstFrames = Math.Min(available, _capacityFrames - first);
+		int firstFrames = Math.Min(count, _capacityFrames - first);
 		if (firstFrames > 0)
-			_samples.AsSpan(first * channels, firstFrames * channels)
-				.CopyTo(destination);
-		if (available > firstFrames)
-			_samples.AsSpan(0, (available - firstFrames) * channels)
+			_samples.AsSpan(first * channels, firstFrames * channels).CopyTo(destination);
+		if (count > firstFrames)
+			_samples.AsSpan(0, (count - firstFrames) * channels)
 				.CopyTo(destination.Slice(firstFrames * channels));
-		if (available < frameCount)
+	}
+
+	/// <summary>Serialized non-PCM control operation. The old source remains
+	/// owned by the caller. A producer acknowledgement is independent of
+	/// consumer progress, including when the ring is completely full.</summary>
+	public void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false)
+	{
+		if (preserveBufferedAudio && source is not null)
+			throw new ArgumentException("Only natural detachment can preserve the final PCM.", nameof(source));
+		if (source is not null && source.Format != Format)
+			throw new ArgumentException("Replacement must match the output format.", nameof(source));
+		lock (_controlGate)
 		{
-			destination.Slice(available * channels).Clear();
-			Interlocked.Increment(ref _underruns);
+			ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+			if (ReferenceEquals(source, _source)) return;
+			FirPreparationScheduler? oldScheduler = _firScheduler;
+			var next = new SourceSwitch(source,
+				source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null,
+				preserveBufferedAudio);
+			var oldSource = _source;
+			Volatile.Write(ref _pendingSwitch, next);
+			try
+			{
+				// A suspended recursive script must be allowed to leave Render.
+				if (oldSource is ICooperativeRenderStop stop) stop.RequestStop();
+			}
+			finally
+			{
+				_wake.Set();
+				_switched.WaitOne();
+				// Producer cannot access old scheduler/source after acknowledgement.
+				RetireScheduler(oldScheduler);
+			}
 		}
-		if (available > 0)
-			Volatile.Write(ref _readFrames, read + available);
-		_wake.Set();
 	}
 
 	private void Produce()
 	{
 		while (Volatile.Read(ref _disposed) == 0)
 		{
+			if (Volatile.Read(ref _pendingSwitch) is { } next)
+			{
+				if (!next.PreserveBufferedAudio)
+					Volatile.Write(ref _discardBefore, Volatile.Read(ref _writtenFrames));
+				Volatile.Write(ref _source, next.Source);
+				Volatile.Write(ref _firScheduler, next.Scheduler);
+				Volatile.Write(ref _fault, null);
+				Volatile.Write(ref _pendingSwitch, null);
+				_switched.Set();
+			}
+			if (Volatile.Read(ref _fault) is not null)
+			{
+				// Remain available for a control-side detach/recovery.
+				_wake.WaitOne();
+				continue;
+			}
 			long read = Volatile.Read(ref _readFrames);
 			long written = Volatile.Read(ref _writtenFrames);
 			long free = _capacityFrames - (written - read);
@@ -186,7 +306,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
                     preparing.AdoptPreparedFirControls();
 				long started = _profileProducerRender
 					? Stopwatch.GetTimestamp() : 0;
-				_source.Render(count, output);
+				_source?.Render(count, output);
 				if (_profileProducerRender)
 				{
 					long ticks = Stopwatch.GetTimestamp() - started;
@@ -208,14 +328,15 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
                     && _source is IFirPreparationAudioSource controls)
                     controls.QueuePendingFirControls(worker);
 			}
-			catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0)
+			catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0
+				|| Volatile.Read(ref _pendingSwitch) is not null)
 			{
-				return;
+				continue;
 			}
 			catch (Exception error)
 			{
 				Volatile.Write(ref _fault, error);
-				return;
+				continue;
 			}
 			Volatile.Write(ref _writtenFrames, written + count);
 		}
@@ -223,16 +344,20 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 
 	public void Dispose()
 	{
-		if (Interlocked.Exchange(ref _disposed, 1) != 0)
-			return;
-		_wake.Set();
 		if (Thread.CurrentThread == _worker)
-			throw new InvalidOperationException(
-				"A PCM rendering worker cannot dispose itself.");
-		if (_source is ICooperativeRenderStop stop)
-			stop.RequestStop();
-		_worker.Join();
-        _firScheduler?.Dispose();
-		_wake.Dispose();
+			throw new InvalidOperationException("A PCM rendering worker cannot dispose itself.");
+		lock (_controlGate)
+		{
+			if (Interlocked.Exchange(ref _disposed, 1) != 0)
+				return;
+			_wake.Set();
+			if (_source is ICooperativeRenderStop stop)
+				stop.RequestStop();
+			_worker.Join();
+			RetireScheduler(_firScheduler);
+			Volatile.Write(ref _firScheduler, null);
+			_switched.Dispose();
+			_wake.Dispose();
+		}
 	}
 }

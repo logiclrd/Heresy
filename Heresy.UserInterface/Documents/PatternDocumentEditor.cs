@@ -64,7 +64,7 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).Note = note;
 		}
 
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkPatternNoteFieldsChanged();
 	}
 
 	public static void SetSource(
@@ -102,7 +102,7 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).SourceId = sourceId;
 		}
 
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkPatternNoteFieldsChanged();
 	}
 
 	public static void SetVolume(
@@ -132,7 +132,7 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).Volume = volume;
 		}
 
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkPatternNoteFieldsChanged();
 	}
 
 	/// <summary>
@@ -225,7 +225,7 @@ public static class PatternDocumentEditor
 		if (cell.IsEmpty)
 			pattern.Grid.ClearCell(row, channel);
 
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkPatternNoteFieldsChanged();
 		return true;
 	}
 

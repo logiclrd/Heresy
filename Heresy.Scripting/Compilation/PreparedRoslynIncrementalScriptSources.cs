@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -10,73 +8,57 @@ using Heresy.Core.Sequencing;
 namespace Heresy.Scripting.Compilation;
 
 /// <summary>
-/// A snapshot-owned source resolver and streaming script compiler
-/// for production recursive playback. All restricted Roslyn scripts are
-/// compiled once before creating a timeline. Compiled program factories
-/// are immutable and reused; their invocation-local script state and RNG
-/// are never shared between executions.
+/// A snapshot-owned source resolver and streaming script compiler for
+/// production recursive playback. Restricted scripts are prepared before
+/// creating a timeline. Immutable compiled factories are shared only
+/// between a definition version and its snapshots. Invocation-local
+/// program state, RNG and timeline are never shared.
 /// </summary>
 /// <remarks>
-/// Preparation takes a private copy of the supplied snapshot. Neither
-/// subsequent authoring edits nor mutations to the caller's snapshot can
-/// affect the prepared source graph or the compiled Pattern dimensions.
-/// Scripts are compiled eagerly, before the playback timeline is created,
-/// but a failure is retained against its own source ID. An unreferenced
-/// broken script cannot prevent unrelated audition/preview; requesting the
-/// broken source rethrows its original diagnostic before that source runs.
+/// Preparation takes a private copy of the supplied snapshot. Source edits
+/// replace the authoring object's holder, leaving previously prepared
+/// snapshots unchanged. A deterministic compilation failure is retained
+/// in the appropriate slot and reported only when that source is requested.
+/// No compilation or lock acquisition occurs during producer lookup.
 /// </remarks>
 public sealed class PreparedRoslynIncrementalScriptSources :
 	IIncrementalInvocationResolver, IIncrementalScriptSourceCompiler
 {
 	private readonly SongDocument _document;
-	private readonly Dictionary<ObjectId, IIncrementalRawPatternNoteGenerator>
-		_patterns = [];
-	private readonly Dictionary<ObjectId, ISequenceEntrySourceFactory>
-		_sequences = [];
-	private readonly Dictionary<ObjectId, ExceptionDispatchInfo>
-		_failedPatterns = [];
-	private readonly Dictionary<ObjectId, ExceptionDispatchInfo>
-		_failedSequences = [];
+	private readonly ObjectId? _editorSequenceCallsites;
+	private readonly ObjectId? _editorPatternCallsites;
 
 	public PreparedRoslynIncrementalScriptSources(
 		SongDocumentSnapshot snapshot, ObjectId? editorSequenceCallsites = null,
 		ObjectId? editorPatternCallsites = null)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
-
-		// A SongDocumentSnapshot owns a private clone but exposes its document
-		// for reading; take another clone so that the caller cannot mutate
-		// the definitions after we prepare them. PCM remains shared/immutable.
 		_document = SongDocumentSnapshot.Create(snapshot.Document).Document;
+		_editorSequenceCallsites = editorSequenceCallsites;
+		_editorPatternCallsites = editorPatternCallsites;
 		RoslynIncrementalScriptSourceCompiler compiler = new();
 		foreach (SongObject source in _document.Objects.Values)
 		{
 			switch (source)
 			{
 				case ScriptPatternDefinition pattern:
-					try
-					{
-						_patterns.Add(pattern.Id, compiler.CompilePattern(pattern,
-							instrumentActionCallsites:
-								 editorPatternCallsites == pattern.Id));
-					}
-					catch (NotSupportedException error)
-					{
-						_failedPatterns.Add(pattern.Id, ExceptionDispatchInfo.Capture(error));
-					}
+				{
+					bool instrumented = _editorPatternCallsites == pattern.Id;
+					var cache = pattern.CompilationCache;
+					if (!cache.IsPrepared(instrumented))
+						cache.Prepare(instrumented,
+							() => compiler.CompilePattern(pattern, instrumented));
 					break;
+				}
 				case ScriptSequenceDefinition sequence:
-					try
-					{
-						_sequences.Add(sequence.Id, compiler.CompileSequence(
-							sequence, instrumentPlayCallsites:
-								editorSequenceCallsites == sequence.Id));
-					}
-					catch (NotSupportedException error)
-					{
-						_failedSequences.Add(sequence.Id, ExceptionDispatchInfo.Capture(error));
-					}
+				{
+					bool instrumented = _editorSequenceCallsites == sequence.Id;
+					var cache = sequence.CompilationCache;
+					if (!cache.IsPrepared(instrumented))
+						cache.Prepare(instrumented,
+							() => compiler.CompileSequence(sequence, instrumented));
 					break;
+				}
 			}
 		}
 	}
@@ -88,24 +70,18 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 		ScriptPatternDefinition source)
 	{
 		RequirePreparedSource(source);
-		if (_failedPatterns.TryGetValue(source.Id, out ExceptionDispatchInfo? failure))
-			failure.Throw();
-		return _patterns[source.Id];
+		return source.CompilationCache.GetPrepared(_editorPatternCallsites == source.Id);
 	}
 
 	public ISequenceEntrySourceFactory CompileSequence(
 		ScriptSequenceDefinition source)
 	{
 		RequirePreparedSource(source);
-		if (_failedSequences.TryGetValue(source.Id, out ExceptionDispatchInfo? failure))
-			failure.Throw();
-		return _sequences[source.Id];
+		return source.CompilationCache.GetPrepared(_editorSequenceCallsites == source.Id);
 	}
 
-	/// <summary>
-	/// Create a fresh shared-clock coordinator from this immutable song
-	/// snapshot, for realtime, offline or nested private playback.
-	/// </summary>
+	/// <summary>Create a fresh shared-clock coordinator from the prepared
+	/// definitions, for realtime, offline or nested private playback.</summary>
 	public IncrementalRecursiveTimeline CreateTimeline(SequencingContext context)
 	{
 		ArgumentNullException.ThrowIfNull(context);
