@@ -31,6 +31,60 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class PlaybackRequestAudioSourceFactoryTests
 {
+	[TestCase(false)]
+	[TestCase(true)]
+	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "One second sample");
+		ObjectId pattern = AddPatternWithNote(document, sample);
+		ObjectId root = AddSequence(document, pattern);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(100),
+			new RecordingSampleProvider(new MemorySampleData(100, 1,
+				Enumerable.Repeat(0.5f, 100).ToArray())));
+		PlaybackRequest request = sequence
+			? SequencePlaybackRequest.Create(document, root)
+			: PatternPlaybackRequest.Create(document, pattern, repeat: false);
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var completion = (INaturalPlaybackCompletion)source;
+		completion.CanCompleteNaturally.Should().BeTrue();
+		float[] first = new float[20];
+		source.Render(first.Length, first);
+		first[^1].Should().BeApproximately(0.5f, 1e-6f);
+		completion.IsPlaybackComplete.Should().BeFalse(
+			"the one-row arrangement has ended but the Sample is still sounding");
+		float[] tail = new float[128];
+		source.Render(tail.Length, tail);
+		tail[0].Should().BeApproximately(0.5f, 1e-6f);
+		tail[^1].Should().Be(0);
+		completion.IsPlaybackComplete.Should().BeTrue();
+	}
+
+	[Test]
+	public void SilentLiveSourceAndRepeatingPatternNeverNaturallyDetach()
+	{
+		SongDocument document = new();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(new DataPatternDefinition(id, "Empty") { RowCount = 1, ChannelCount = 1 });
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(100));
+		foreach (var request in new PlaybackRequest[]
+		{
+			AdHocPlaybackRequest.Create(document, new NoteScheduleBuilder().Freeze()),
+			PatternPlaybackRequest.Create(document, id, repeat: true),
+		})
+		{
+			IAudioOutputSource source = factory.Create(request);
+			using var cleanup = (IDisposable)source;
+			var completion = (INaturalPlaybackCompletion)source;
+			float[] output = new float[1200];
+			source.Render(output.Length, output);
+			output.Should().OnlyContain(x => x == 0);
+			completion.CanCompleteNaturally.Should().BeFalse();
+			completion.IsPlaybackComplete.Should().BeFalse();
+		}
+	}
+
 	[Test]
 	public void PublishedSynthRevisionChangesFutureNotesWithoutRestartingExistingVoices()
 	{
