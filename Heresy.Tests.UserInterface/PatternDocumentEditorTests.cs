@@ -73,6 +73,31 @@ public sealed class PatternDocumentEditorTests
 	}
 
 	[Test]
+	public void NoteFieldChangesDoNotInvalidatePreparedAuditionButStillChangeFullAudioRevision()
+	{
+		DocumentWorkspace workspace = new();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pattern");
+		ObjectId id = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(id, "Sample",
+			new Heresy.Core.Assets.ExternalAssetReference("audition.wav")));
+		uint preparation = workspace.Document.AuditionPreparationRevision;
+		uint audio = workspace.Document.AudioRevision;
+		PatternDocumentEditor.SetMaskedEntry(workspace, pattern, 0, 0,
+			PatternEditMask.Note | PatternEditMask.Source | PatternEditMask.Volume,
+			new StartPatternNote(id), id, 0.5);
+		PatternDocumentEditor.SetNote(workspace, pattern, 1, 0, new StartPatternNote(id));
+		PatternDocumentEditor.SetSource(workspace, pattern, 1, 0, id);
+		PatternDocumentEditor.SetVolume(workspace, pattern, 1, 0, 0.75);
+		workspace.Document.AudioRevision.Should().Be(audio + 4);
+		workspace.Document.AuditionPreparationRevision.Should().Be(preparation);
+		var snapshot = SongDocumentSnapshot.Create(workspace.Document);
+		snapshot.AuditionPreparationRevision.Should().Be(preparation);
+		snapshot.AudioRevision.Should().Be(audio + 4);
+		PatternDocumentEditor.UpdateLayout(workspace, pattern, 32, 4, 4, 16);
+		workspace.Document.AuditionPreparationRevision.Should().Be(preparation + 1);
+	}
+
+	[Test]
 	public void SettingSameNoteIsNoOp()
 	{
 		DocumentWorkspace workspace = new();

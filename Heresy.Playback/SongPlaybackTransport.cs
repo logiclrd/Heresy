@@ -9,6 +9,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
+using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
@@ -112,6 +113,7 @@ public sealed class SongPlaybackTransport
 	private bool _liveAuditionActive;
 	private SongDocument? _liveAuditionDocument;
 	private uint _liveAuditionAudioRevision;
+	private uint _liveAuditionPreparationRevision;
 	// Do not advance the session's frozen base revision for a partial
 	// Synth publication: other direct Sounds still use that snapshot.
 	private readonly Dictionary<ObjectId, uint> _preparedSynthRevisions = [];
@@ -548,6 +550,22 @@ public sealed class SongPlaybackTransport
 			return;
 		}
 
+		// Ordinary tracker note entry changes the full song revision but
+		// does not change any prepared Sample, Filter, envelope, or script.
+		// Reuse the existing frozen direct Sample resolver for plain starts
+		// in that case. Do not advance the full frozen snapshot revision:
+		// recursive sources still require their current Pattern contents.
+		if (_liveAuditionActive
+			&& ReferenceEquals(_liveAuditionDocument, document)
+			&& _liveAuditionPreparationRevision == document.AuditionPreparationRevision
+			&& IsPlainSampleStart(document, commands))
+		{
+			AuditionLatencyTrace.Mark("transport.live.reuse-note-fields",
+				document.AudioRevision, _liveAuditionAudioRevision,
+				document.AuditionPreparationRevision);
+			return;
+		}
+
 		// A direct Synth NoteOn can use a newer prepared graph without
 		// tearing down the running session. Previously started voices
 		// retain their existing ISound/SoundState; new starts resolve through
@@ -597,6 +615,7 @@ public sealed class SongPlaybackTransport
 			_liveAuditionActive = true;
 			_liveAuditionDocument = document;
 			_liveAuditionAudioRevision = request.Snapshot.AudioRevision;
+			_liveAuditionPreparationRevision = request.Snapshot.AuditionPreparationRevision;
 			_preparedSynthRevisions.Clear();
 		}
 		catch
@@ -607,6 +626,36 @@ public sealed class SongPlaybackTransport
 			PublishPlaybackSnapshot(null, 0);
 			throw;
 		}
+	}
+
+	/// <summary>Conservative fast path for direct Sample starts and their
+	/// monophonic entry lifecycle commands. Unknown commands, event Filters,
+	/// and nested starts retain the existing full-revision refresh policy.</summary>
+	private static bool IsPlainSampleStart(SongDocument document,
+		IReadOnlyList<NoteCommand> commands)
+	{
+		bool found = false;
+		foreach (NoteCommand command in commands)
+		{
+			switch (command)
+			{
+				case NoteOffCommand:
+				case NoteCutCommand:
+					break;
+				case StartNoteCommand start when !start.Mixdown
+					&& start.EventFilterDefinitionId is null
+					&& start.EventFilterConfiguration is null
+					&& start.ParentOverallChannels is null
+					&& start.ParentSourceScopes is null
+					&& document.TryGet(start.SourceId, out SongObject? source)
+					&& source is SampleDefinition:
+					found = true;
+					break;
+				default:
+					return false;
+			}
+		}
+		return found;
 	}
 
 	/// <summary>Only allow direct Synth NoteOn updates through the current

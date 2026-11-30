@@ -5,7 +5,9 @@ using System.Threading.Tasks;
 
 using AwesomeAssertions;
 
+using Heresy.Core.Assets;
 using Heresy.Core.Envelopes;
+using Heresy.Core.Samples;
 using Heresy.Core.Filters;
 using Heresy.Core.Diagnostics;
 using Heresy.Core.FmSynthesis;
@@ -302,6 +304,83 @@ public sealed class SongPlaybackTransportTests
 			ChannelTarget.Virtual(42),
 			[new StartNoteCommand((ObjectId)17U)]);
 		backend.OpenCount.Should().Be(2);
+	}
+
+	[Test]
+	public async Task PlainSampleEntryReusesSessionAcrossNoteFieldEditsButNotOtherAudioChanges()
+	{
+		SongDocument document = new();
+		ObjectId sampleId = document.AllocateObjectId();
+		var sample = new SampleDefinition(sampleId, "Sample",
+			new ExternalAssetReference("audition.wav"));
+		document.Add(sample);
+		ObjectId patternId = document.AllocateObjectId();
+		document.Add(new DataPatternDefinition(patternId, "Pattern"));
+		LiveFactory factory = new();
+		TestBackend backend = new();
+		using SongPlaybackTransport transport = new(backend, factory);
+		ChannelTarget channel = ChannelTarget.Physical(0);
+		async Task Start(double pitch)
+			=> await transport.SendLiveEventAsync(document, channel,
+				[new NoteOffCommand(), new NoteCutCommand(), new StartNoteCommand(sampleId, pitch)]);
+
+		await Start(1);
+		uint frozenRevision = transport.CurrentPlaybackSnapshot.AudioRevision;
+		uint preparationRevision = document.AuditionPreparationRevision;
+		for (int i = 2; i <= 5; i++)
+		{
+			document.MarkPatternNoteFieldsChanged();
+			await Start(i);
+		}
+		backend.OpenCount.Should().Be(1);
+		factory.Source.Events.Select(e => e.Commands.OfType<StartNoteCommand>().Single().PitchMultiplier)
+			.Should().Equal(1, 2, 3, 4, 5);
+		document.AudioRevision.Should().Be(frozenRevision + 4);
+		document.AuditionPreparationRevision.Should().Be(preparationRevision);
+		transport.CurrentPlaybackSnapshot.AudioRevision.Should().Be(frozenRevision,
+			"reuse must not imply that the whole frozen document has been updated");
+
+		// Real source changes remain invalidating, even after note edits.
+		sample.SourceChannelPositions.Add(new System.Numerics.Vector3(0.5f, 0, 0));
+		document.MarkChanged(affectsAudio: true);
+		await Start(6);
+		backend.OpenCount.Should().Be(2);
+		document.MarkPatternNoteFieldsChanged();
+		await Start(7);
+		backend.OpenCount.Should().Be(2);
+
+		// Recursive starts must see the new grid, not the stale snapshot.
+		await transport.SendLiveEventAsync(document, channel, [new StartNoteCommand(patternId)]);
+		backend.OpenCount.Should().Be(3);
+		document.MarkPatternNoteFieldsChanged();
+		await transport.SendLiveEventAsync(document, channel,
+			[new StartNoteCommand(sampleId) { EventFilterDefinitionId = (ObjectId)999U }]);
+		backend.OpenCount.Should().Be(4);
+	}
+
+	[Test]
+	public async Task RapidSampleEntryQueuesEveryStartInOneSession()
+	{
+		SongDocument document = new();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(new SampleDefinition(id, "Sample", new ExternalAssetReference("audition.wav")));
+		LiveFactory factory = new();
+		TestBackend backend = new();
+		using SongPlaybackTransport transport = new(backend, factory);
+		// Establish a warm session, then dispatch without awaiting each
+		// command (like overlapping asynchronous tracker key handlers).
+		await transport.SendLiveEventAsync(document, ChannelTarget.Physical(0), [new StartNoteCommand(id)]);
+		List<Task> pending = [];
+		for (int i = 2; i <= 5; i++)
+		{
+			document.MarkPatternNoteFieldsChanged();
+			pending.Add(transport.SendLiveEventAsync(document, ChannelTarget.Physical(0),
+				[new NoteOffCommand(), new NoteCutCommand(), new StartNoteCommand(id, i)]));
+		}
+		await Task.WhenAll(pending);
+		backend.OpenCount.Should().Be(1);
+		factory.Source.Events.Select(e => e.Commands.OfType<StartNoteCommand>().Single().PitchMultiplier)
+			.Should().Equal(1, 2, 3, 4, 5);
 	}
 
 	[Test]
