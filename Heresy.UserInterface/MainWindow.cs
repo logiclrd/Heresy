@@ -149,6 +149,7 @@ public sealed class MainWindow : Window
 	private Window? _runtimeDiagnosticsWindow;
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
+	private readonly DocumentCompilationWarmup _compilationWarmup = new();
 	private const int MaximumVisibleRuntimeDiagnostics = 500;
 	private readonly UserInterfaceConfiguration _uiConfiguration = new();
 	private readonly Dictionary<SongTreeSection, TreeView> _trees = [];
@@ -299,6 +300,7 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			_compilationWarmup.Cancel();
 			CancelTreeDrag();
 			_exportCancellation?.Cancel();
 			if (_runtimeDiagnosticsTransport is not null)
@@ -2850,17 +2852,22 @@ public sealed class MainWindow : Window
 				_playbackTransport is null
 					? null
 					: schedule =>
-						_playbackTransport.PlayAdHocAsync(
-							_workspace.Document,
-							schedule),
+					{
+						_compilationWarmup.Cancel();
+						return _playbackTransport.PlayAdHocAsync(_workspace.Document, schedule);
+					},
 				_playbackTransport is null
 					? null
 					: new PatternLiveAuditionActions(
-						liveEvent => liveEvent.InputTimestamp is long timestamp
-							? _playbackTransport.SendLiveEventAsync(
-								_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
-							: _playbackTransport.SendLiveEventAsync(
-								_workspace.Document, liveEvent.Target, liveEvent.Commands)),
+						liveEvent =>
+						{
+							_compilationWarmup.Cancel();
+							return liveEvent.InputTimestamp is long timestamp
+								? _playbackTransport.SendLiveEventAsync(
+									_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
+								: _playbackTransport.SendLiveEventAsync(
+									_workspace.Document, liveEvent.Target, liveEvent.Commands);
+						}),
 				switchPattern,
 				initialState);
 		if (!TrySetEditorContent(editor))
@@ -3161,10 +3168,11 @@ public sealed class MainWindow : Window
 					? null
 					: new PatternLiveAuditionActions(
 						liveEvent =>
-							_playbackTransport.SendLiveEventAsync(
-								_workspace.Document,
-								liveEvent.Target,
-								liveEvent.Commands)),
+						{
+							_compilationWarmup.Cancel();
+							return _playbackTransport.SendLiveEventAsync(
+								_workspace.Document, liveEvent.Target, liveEvent.Commands);
+						}),
 				_playbackTransport is ILiveSynthEditTransport synthEdits
 					? () => synthEdits.PublishSynthEditAsync(
 						_workspace.Document, synth.Id)
@@ -3197,8 +3205,11 @@ public sealed class MainWindow : Window
 			_playbackTransport is null
 				? null
 				: new PatternLiveAuditionActions(liveEvent =>
-					_playbackTransport.SendLiveEventAsync(
-						_workspace.Document, liveEvent.Target, liveEvent.Commands)),
+				{
+					_compilationWarmup.Cancel();
+					return _playbackTransport.SendLiveEventAsync(
+						_workspace.Document, liveEvent.Target, liveEvent.Commands);
+				}),
 			_playbackTransport is null
 				? null : () => _playbackTransport.StopAsync());
 		await dialog.ShowDialog(this);
@@ -3942,6 +3953,8 @@ public sealed class MainWindow : Window
 
 		try
 		{
+			if (key is Key.F5 or Key.F6 or Key.F7)
+				_compilationWarmup.Cancel();
 			switch (key)
 			{
 				case Key.F5:
@@ -4240,6 +4253,7 @@ public sealed class MainWindow : Window
 				_observedDocument.Changed -= OnDocumentChanged;
 			_observedDocument = document;
 			document.Changed += OnDocumentChanged;
+			_compilationWarmup.Start(document);
 		}
 		UpdatePlaybackSnapshotIndicator();
 	}

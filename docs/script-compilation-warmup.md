@@ -74,3 +74,31 @@ with many scripts, immediate play during warmup, editing while warming, rapid
 module replacement, failure/cancellation and warm playback. Existing #84
 timing, continuous SDL device, script sandbox and snapshot semantics remain
 unchanged.
+
+
+## C2 implementation and exact C4 appearance
+
+C2 starts automatic warmup at MainWindow.TrackWorkspaceDocument when authoring
+document identity changes (initial window, successful open/recovery, New and
+song history replacement). Normal same-document tree refreshes and edits do
+not restart it. DocumentCompilationWarmup captures snapshots synchronously
+on the owner thread; skips songs with no unprepared ordinary slots; serializes
+speculative workers across replacement; exposes a generation-tagged coherent
+state for future UI polling; catches unexpected errors in state without modal
+dialogs. Explicit F5/F6/F7 and tracker/ad hoc, Synth and Sample preview entry
+points cancel speculative work before transport submission; no waiting for
+the full speculative queue. Close cancels without joining. A current Roslyn
+invocation or cache-lock wait remains noninterruptible; actual playback may
+wait for that overlapping slot. No priority guarantee for unrelated render
+export or live dependency publication in this slice. No visible progress yet.
+
+Owner measured a period InstallShield progress bar and specified exact style:
+- Each filled tick 11 x 17 pixels; horizontal spacing 2 pixels (pitch 13).
+- Outer frame height 19 pixels, one pixel edge on all sides enclosing the
+  17-pixel interior. No additional padding between frame and block vertically.
+- Light: fill #000080, background #D4D0C8, top/left #808080, bottom/right #FFFFFF.
+- Dark: fill #0000C0, background #202020, all four edges #C0C0C0.
+- Preserve exact discrete rectangles, no partial-width ticks. Implement at
+  nominal 100% DPI using DIPs and device-pixel snapping at scaled DPI; verify
+  rendering in the UI slice. Use effective application theme.
+- Exact width/number of ticks and visibility policy remain C4 design details.

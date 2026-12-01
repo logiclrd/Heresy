@@ -48,7 +48,7 @@ public sealed class PreparedRoslynScriptSourcesTests
 		var snapshot = SongDocumentSnapshot.Create(document);
 		List<ScriptWarmupProgress> progress = [];
 		ScriptCompilationWarmup.Prepare(snapshot, progress: progress.Add);
-		progress.Should().Equal(Enumerable.Range(0, 8).Select(n => new ScriptWarmupProgress(n, 8)));
+		progress.Should().Equal(Enumerable.Range(0, 9).Select(n => new ScriptWarmupProgress(n, 8)));
 		pattern.CompilationCache.IsPrepared(false).Should().BeTrue();
 		pattern.CompilationCache.IsPrepared(true).Should().BeFalse();
 		sequence.CompilationCache.IsPrepared(false).Should().BeTrue();
