@@ -150,3 +150,38 @@ fast cached preparation. No UI dispatch or progress reports during PCM/SDL.
 The C3 scope reports source/plan creation, not native device startup or
 authoring snapshot capture. Automated checks cover cold/ordinary warm/F6
 counts, failure/stop clearing, and lazy initialization. No UI indicator yet.
+
+
+## C4 implementation: main-window presentation
+
+The existing bottom status bar owns a rightmost noninteractive indicator;
+its content has a stable minimum height of 21 DIPs whether the indicator
+is shown or hidden. A UI DispatcherTimer polls every 50 ms only while the
+window is open. No audio callback or compilation worker posts UI work.
+Demand preparation for the current authoring document wins over warmup;
+foreign document demand progress is ignored. Document identity replacement
+resets presentation synchronously; operation replacement, stop, failure
+and completion clear it on the next poll. No audio behavior changes.
+An operation must remain observable for 150 ms before it shows (polling
+adds up to one interval to initial detection). Phase changes within one
+operation do not restart this delay. Separate operations, including
+warmup-to-demand transfer, start their own delay; the bar may briefly hide
+and restart with the new outstanding total. Counts are genuine, not
+smoothed or padded. Unknown totals and expression/audio phases use the
+empty framed bar with explicit phase text rather than fake animation.
+The label is bold and includes completed/total when determinate. Normal
+status text and diagnostic controls are independent.
+
+The bar has ten full ticks, outer width 132 and height 21 DIPs. One-pixel
+border, one-pixel inner background margin, 11 x 17 ticks spaced two pixels
+apart (pitch 13), including the rightmost inner margin. At 100% DPI these
+are exact pixels; at other scales the control uses layout rounding and
+rounds rectangle edges to device pixels. Light/dark colors follow the
+owner's specified palettes exactly, and effective theme changes invalidate
+rendering. The bar uses floor(completed * 10 / total), clamped to [0,10].
+No forced 100% frame or minimum display duration. Physical styling and
+DPI acceptance still required.
+
+C3 exact-head CI #46557731343 passed. C4 tests exercise the real indicator
+control, tick geometry, palette, delay, priority, phase changes and
+replacement; desktop acceptance remains separate.

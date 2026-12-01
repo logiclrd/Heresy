@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -150,6 +151,8 @@ public sealed class MainWindow : Window
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
 	private readonly DocumentCompilationWarmup _compilationWarmup = new();
+	private readonly PreparationStatusIndicator _preparationIndicator = new();
+	private readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
 	private const int MaximumVisibleRuntimeDiagnostics = 500;
 	private readonly UserInterfaceConfiguration _uiConfiguration = new();
 	private readonly Dictionary<SongTreeSection, TreeView> _trees = [];
@@ -286,9 +289,16 @@ public sealed class MainWindow : Window
 			new TextBlock
 			{
 				VerticalAlignment = VerticalAlignment.Center,
+				TextTrimming = TextTrimming.CharacterEllipsis,
 			};
 
 		Content = BuildShell();
+		_preparationTimer.Tick += (_, _) => UpdatePreparationIndicator();
+		Opened += (_, _) =>
+		{
+			UpdatePreparationIndicator();
+			_preparationTimer.Start();
+		};
 		// Tree activation must run before TreeViewItem's class handlers.
 		// Script shortcuts also precede the global File menu gesture.
 		// Each command has a narrowly scoped source/selection gate.
@@ -300,6 +310,8 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			_preparationTimer.Stop();
+			_preparationIndicator.Reset();
 			_compilationWarmup.Cancel();
 			CancelTreeDrag();
 			_exportCancellation?.Cancel();
@@ -342,8 +354,10 @@ public sealed class MainWindow : Window
 				Padding = new Thickness(10, 5),
 				Child = new DockPanel
 				{
+					MinHeight = ClassicCompilationProgressBar.OuterHeight,
 					Children =
 					{
+						_preparationIndicator,
 						_playbackSnapshotIndicator,
 						_underrunIndicator,
 						_diagnosticsButton,
@@ -351,6 +365,7 @@ public sealed class MainWindow : Window
 					},
 				},
 			};
+		DockPanel.SetDock(_preparationIndicator, Dock.Right);
 		DockPanel.SetDock(_playbackSnapshotIndicator, Dock.Right);
 		DockPanel.SetDock(_underrunIndicator, Dock.Right);
 		DockPanel.SetDock(_diagnosticsButton, Dock.Right);
@@ -4253,9 +4268,22 @@ public sealed class MainWindow : Window
 				_observedDocument.Changed -= OnDocumentChanged;
 			_observedDocument = document;
 			document.Changed += OnDocumentChanged;
+			_preparationIndicator.Reset();
 			_compilationWarmup.Start(document);
 		}
 		UpdatePlaybackSnapshotIndicator();
+	}
+
+	private void UpdatePreparationIndicator()
+	{
+		if (_windowClosed || !ReferenceEquals(_observedDocument, _workspace.Document))
+		{
+			_preparationIndicator.Reset();
+			return;
+		}
+		_preparationIndicator.Update(_workspace.Document, _compilationWarmup.State,
+			(_playbackTransport as IPlaybackPreparationTransport)?.CurrentPreparation,
+			Stopwatch.GetTimestamp());
 	}
 
 	private void OnPlaybackSnapshotChanged(
