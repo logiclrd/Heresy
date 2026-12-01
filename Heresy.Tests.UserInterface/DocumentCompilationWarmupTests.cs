@@ -19,6 +19,14 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class DocumentCompilationWarmupTests
 {
+	private sealed class TempDir : IDisposable
+	{
+		public string Path { get; } = System.IO.Path.Combine(
+			System.IO.Path.GetTempPath(), "heresy-compilation-warmup-" + Guid.NewGuid().ToString("N"));
+		public TempDir() => Directory.CreateDirectory(Path);
+		public void Dispose() => Directory.Delete(Path, recursive: true);
+	}
+
 	private static (SongDocument Document, ScriptEnvelopeDefinition Envelope) Song(string expression)
 	{
 		SongDocument document = new();

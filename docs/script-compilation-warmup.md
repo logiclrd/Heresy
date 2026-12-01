@@ -6,6 +6,10 @@ Open a module normally, then automatically populate its ordinary compiled
 script caches off the UI thread. Reuse unchanged code for subsequent playback
 and show a temporary non-modal compilation progress indication. Do not wait
 for warmup to complete before enabling editing or accepting playback input.
+Accepting playback input is not immediate audio: playback must complete all
+required compilation and remaining preparation before producing audio.
+Speculative warmup only reduces outstanding compilation work; on-demand
+preparation retains its existing validation and playback prerequisites.
 
 ## Slice 1: shared compilation-only preparation
 
@@ -94,11 +98,22 @@ export or live dependency publication in this slice. No visible progress yet.
 
 Owner measured a period InstallShield progress bar and specified exact style:
 - Each filled tick 11 x 17 pixels; horizontal spacing 2 pixels (pitch 13).
-- Outer frame height 19 pixels, one pixel edge on all sides enclosing the
-  17-pixel interior. No additional padding between frame and block vertically.
+- Overall outer height 21 pixels: one-pixel border on all four sides,
+  enclosing a 19-pixel client area. A one-pixel background margin on every
+  side of the block area leaves the 17-pixel-tall ticks. At 100% scaling,
+  the first block starts at (2, 2), and its successors at (2 + 13*n, 2).
+  For N whole ticks with no trailing inter-tick gap, outer width is 13*N + 2 pixels.
 - Light: fill #000080, background #D4D0C8, top/left #808080, bottom/right #FFFFFF.
 - Dark: fill #0000C0, background #202020, all four edges #C0C0C0.
 - Preserve exact discrete rectangles, no partial-width ticks. Implement at
   nominal 100% DPI using DIPs and device-pixel snapping at scaled DPI; verify
   rendering in the UI slice. Use effective application theme.
 - Exact width/number of ticks and visibility policy remain C4 design details.
+
+### C2 acceptance clarification
+
+An immediate playback request during warmup is accepted without waiting for
+the speculative queue; the requested audio must still wait for its required
+cache entries and other preparation. Do not bypass those requirements or
+imply audio is available before compilation completes. C2-A/B owner checks
+were marked passed; remaining desktop checks are not yet confirmed.
