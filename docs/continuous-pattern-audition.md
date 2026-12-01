@@ -216,3 +216,42 @@ without duplicate cleanup. Include speed/tempo changes and row delays,
 with unchanged automatic F6 PCM reference behavior.
 
 S2a exact-head CI #46566601723 passed. This clarification is design-only.
+
+
+## S2b1 — bounded shared clock and natural manual-row expiry
+
+The owner's latest clarification is authoritative: manual row cadence does
+not govern natural row-effect duration. Retain live tempo/speed and
+ordinary fine/pattern delay semantics; terminate row-scoped work at the
+earlier of the next manual delivery or natural expiry. Cleanup exactly
+once; wait without terminating voices, memory or independent children.
+
+The first lifecycle sub-slice introduces an inclusive bounded timeline
+step (TryStepThrough). It returns at most one existing due operation;
+false means all work through the deadline has been serviced, NOT that the
+timeline has ended. It advances the shared tick/wall clock to the limit
+without interpreting future commands, including when nothing is active.
+Existing unbounded automatic TryStep uses the same scheduler unchanged.
+Bounded stepping is not yet used by the PCM renderer; its lookahead must
+be updated before exposing manual delivery to the transport. Test normal
+cadence PCM against F6 once that integration exists.
+
+A persistent Data Pattern manual cursor begins parked, receives one
+authored row at the current shared tick, processes it through the same
+BeginRow, timing/effect resolution, delayed operations and natural
+cleanup path, then parks instead of autonomously acquiring the next row.
+Its identity and context survive even the last authored row. Manual
+acquisition, not SBx/Bxx/Cxx flow, chooses the next authored row; normal
+automatic flow is unchanged. Other cursors continue while it waits.
+A parked cursor is not complete; bounded callers must not treat an
+empty step result as arrangement completion. Cancel is still explicit.
+
+S2b1 deliberately accepts delivery only when parked, including at natural
+expiry. Early delivery is NOT yet implemented: the next sub-slice must
+truncate outstanding row work, retire cleanup at the actual boundary,
+and reconcile Txx ramp ownership and equal-deadline ordering before
+renderer/transport integration. No 4/8 behavior change or local build.
+Tests cover no future command commitment, live clock advancement,
+natural retrigger expiry at changed speed/tempo, arbitrary next row
+within one Data Pattern, remembered source, and independent child cursor
+continuation. S2a CI #46566601723 passed.

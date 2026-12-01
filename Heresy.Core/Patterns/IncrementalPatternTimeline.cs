@@ -106,6 +106,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		}
 
 		private readonly IIncrementalRawPatternNoteGenerator _generator;
+		private readonly DataPatternDefinition? _manualPattern;
 		private IEnumerator<RawPatternStep> _source;
 		private readonly Action<long, VirtualChannelIdentity> _finalUse;
 		private VirtualChannelRetirementTracker? _virtualRetirement;
@@ -145,7 +146,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			double tick,
 			long sequence,
 			double timelineClockRate,
-			Action<long, VirtualChannelIdentity> finalUse)
+			Action<long, VirtualChannelIdentity> finalUse,
+			DataPatternDefinition? manualPattern = null)
 		{
 			_finalUse = finalUse;
 			Context = context;
@@ -159,7 +161,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			DueTick = tick;
 			Sequence = sequence;
 			_generator = generator;
-			_source = generator.EnumerateRawSteps(context).GetEnumerator();
+			_manualPattern = manualPattern;
+			Parked = manualPattern is not null;
+			_source = Parked
+				? Enumerable.Empty<RawPatternStep>().GetEnumerator()
+				: generator.EnumerateRawSteps(context).GetEnumerator();
 		}
 
 		public SequencingContext Context { get; }
@@ -167,8 +173,27 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public int Row { get; private set; }
 		public double DueTick { get; private set; }
 		public long Sequence { get; }
-		public bool Complete => Row >= RowCount;
+		public bool Complete => _manualPattern is null && Row >= RowCount;
+		public bool Parked { get; private set; }
 		public bool InRow => _inRow;
+
+		public void DeliverRow(int row, double tick)
+		{
+			if (_manualPattern is not { } pattern)
+				throw new InvalidOperationException("This cursor has an automatic row source.");
+			if (!Parked)
+				throw new InvalidOperationException("The previous delivered row has not ended.");
+			if ((uint)row >= (uint)RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			_source.Dispose();
+			_source = pattern.EnumerateRawRow(Context, row).GetEnumerator();
+			_lookahead = null;
+			_ended = false;
+			_lastRow = 0;
+			Row = row;
+			DueTick = tick;
+			Parked = false;
+		}
 		public double RowSpeed => _rowSpeed;
 		public double TickRate => _tickRate;
 		public int FineDelayTicks => _fineDelayTicks;
@@ -399,7 +424,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		/// </summary>
 		public void DeferCleanupForBackwardLoop()
 		{
-			if (_rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
+			// Manual acquisition is independent of authored flow. Its
+			// cleanup belongs to this row, never a future backward visit.
+			if (_manualPattern is not null || _rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
 				return;
 			bool backward = false;
 			foreach (var instruction in _rowLoopCommands
@@ -434,7 +461,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 		public bool BeginRow(double tick, TimeSpan now)
 		{
-			if (_inRow || Complete)
+			if (_inRow || Complete || Parked)
 				throw new InvalidOperationException("Cursor row is not available.");
 
 			if (_preparation is null)
@@ -691,6 +718,18 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				|| DueScheduled is not null)
 				throw new InvalidOperationException("Cursor row is not finished.");
 
+			if (_manualPattern is not null)
+			{
+				FinishRowWork();
+				_pendingTiming.Clear();
+				_deferredLoopCleanup.Clear();
+				_wrapCleanup.Clear();
+				Parked = true;
+				// The caller delivers the next authored row. No loop,
+				// jump, final-row completion or automatic source advance.
+				return PatternFlowControl.None;
+			}
+
 			int nextRow = Row + 1;
 			int? firstActiveLoopChannel = null;
 			foreach (var instruction in _rowLoopCommands
@@ -755,14 +794,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				throw new NotSupportedException(
 					"SBx backwards loops require a replay-safe raw Pattern generator.");
 
-			_inRow = false;
-			_rowEvents = [];
-			_rowEndCommands.Clear();
-			_repeated.Clear();
-			_scheduled.Clear();
-			_readyTiming.Clear();
-			_rowLoopCommands.Clear();
-			_rowFlowCommands.Clear();
+			FinishRowWork();
 			if (flow.HasControl)
 			{
 				_pendingTiming.Clear();
@@ -788,6 +820,20 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			else
 				Row = nextRow;
 			return flow;
+		}
+
+		// Common row-local retirement. Neither source acquisition nor
+		// the lifetime of a physical channel/voice is part of this step.
+		private void FinishRowWork()
+		{
+			_inRow = false;
+			_rowEvents = [];
+			_rowEndCommands.Clear();
+			_repeated.Clear();
+			_scheduled.Clear();
+			_readyTiming.Clear();
+			_rowLoopCommands.Clear();
+			_rowFlowCommands.Clear();
 		}
 
 		private void RefreshDue()
@@ -1192,6 +1238,41 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	}
 
 	/// <summary>
+	/// Add a persistent Data Pattern cursor with no automatic row source.
+	/// It is initially parked; DeliverManualRow supplies an authored row.
+	/// This stage supports delivery after natural expiry only. A parked
+	/// cursor is still live and must not be mistaken for completion.
+	/// Drive it with TryStepThrough so the shared clock progresses while
+	/// there is no root row. All calls belong to the timeline owner.
+	/// </summary>
+	public long AddManual(DataPatternDefinition pattern, SequencingContext context)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		ArgumentNullException.ThrowIfNull(pattern);
+		ArgumentNullException.ThrowIfNull(context);
+		if (!ReferenceEquals(_root.State, context.State))
+			throw new ArgumentException("All merged cursors must share the same sequencing clock.", nameof(context));
+		if (context.FlattenedSourceExpander is not null)
+			throw new NotSupportedException("Use explicit cursor invocation, not eager flattened expansion.");
+		context.ResolvePatternSourcesAtRowTime = true;
+		long id = _nextSequence++;
+		_active.Add(new Cursor(pattern, context, pattern.RowCount, 0, _tick,
+			id, _clockRate, ReportVirtualChannelFinalUse, manualPattern: pattern));
+		return id;
+	}
+
+	public bool IsAwaitingManualRow(long invocationId)
+		=> _active.Any(c => c.Sequence == invocationId && c.Parked);
+
+	public void DeliverManualRow(long invocationId, int row)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		cursor.DeliverRow(row, _tick);
+	}
+
+	/// <summary>
 	/// Cancels a particular invocation immediately, disposing its suspended
 	/// enumerator without affecting other active Patterns. The caller owns
 	/// the association between a playback note and its invocation ID.
@@ -1257,6 +1338,34 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// </summary>
 
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
+		=> TryStepCore(null, out result);
+
+	/// <summary>
+	/// Process at most one operation due at or before the inclusive wall
+	/// deadline. False means there are no more due operations through
+	/// that boundary, NOT that the timeline has completed. In that case
+	/// advance the shared clock to the deadline without visiting future
+	/// rows or resolving future events. Call repeatedly until false.
+	/// This is the bounded producer path for manually supplied rows.
+	/// </summary>
+	public bool TryStepThrough(TimeSpan deadline, out IncrementalPatternTimelineStep? result)
+	{
+		if (deadline < Elapsed)
+			throw new ArgumentOutOfRangeException(nameof(deadline));
+		return TryStepCore(deadline, out result);
+	}
+
+	private bool AdvanceToLimit(TimeSpan? limit)
+	{
+		if (limit is TimeSpan deadline && deadline > Elapsed)
+		{
+			MoveByWallSeconds((deadline - Elapsed).TotalSeconds);
+			Elapsed = deadline;
+		}
+		return false;
+	}
+
+	private bool TryStepCore(TimeSpan? limit, out IncrementalPatternTimelineStep? result)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		result = null;
@@ -1270,6 +1379,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				return true;
 			}
 			Cursor? current = _active
+				.Where(c => !c.Parked)
 				.OrderBy(c => c.DueTick)
 				.ThenBy(c => c.Context.PhysicalChannelBase)
 				.ThenBy(c => c.Sequence)
@@ -1323,6 +1433,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 						|| current.DueTick >= boundaryTick - TickTolerance)
 					&& (nextWall is null || nextWall.Deadline >= boundaryWall))
 				{
+					if (limit is TimeSpan rampLimit && boundaryWall > rampLimit)
+						return AdvanceToLimit(limit);
 					MoveToTick(boundaryTick);
 					Elapsed = boundaryWall;
 					CheckCooperationBudget();
@@ -1379,6 +1491,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 								&& nextWall.Owner.Sequence < current.Sequence));
 			if (useWall)
 			{
+				if (limit is TimeSpan wallLimit && nextWall!.Deadline > wallLimit)
+					return AdvanceToLimit(limit);
 				TimeSpan delta = nextWall!.Deadline - Elapsed;
 				if (delta < TimeSpan.Zero)
 					throw new InvalidOperationException("A delayed raw note moved backwards.");
@@ -1424,7 +1538,15 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			}
 
 			if (current is null)
+			{
+				// A parked manual cursor has no due row, but owns live
+				// channel/recursive state. It is not a completed cursor.
+				if (_active.Any(c => c.Parked))
+					return AdvanceToLimit(limit);
 				throw new InvalidOperationException("No advancing musical or wall event.");
+			}
+			if (limit is TimeSpan tickLimit && nextTickTime > tickLimit)
+				return AdvanceToLimit(limit);
 			MoveToTick(current.DueTick);
 			Elapsed = nextTickTime;
 			CheckCooperationBudget();
@@ -1438,7 +1560,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			// their due timing before any one of them is resolved. Otherwise
 			// creation order would arbitrarily change simultaneous Txx.
 			foreach (Cursor ready in _active
-				.Where(c => !c.Complete && !c.InRow
+				.Where(c => !c.Parked && !c.Complete && !c.InRow
 					&& Math.Abs(c.DueTick - _tick) <= TickTolerance)
 				.OrderBy(c => c.Context.PhysicalChannelBase)
 				.ThenBy(c => c.Sequence).ToArray())
@@ -1475,7 +1597,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				continue;
 			}
 			// Row preparation can change this cursor's next deadline.
-			current = _active.OrderBy(c => c.DueTick)
+			current = _active.Where(c => !c.Parked).OrderBy(c => c.DueTick)
 				.ThenBy(c => c.Context.PhysicalChannelBase)
 				.ThenBy(c => c.Sequence).First();
 			if (current.DueTick > _tick + TickTolerance)
@@ -1483,7 +1605,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			if (TryOperate(current, out result))
 				return true;
 		}
-		return false;
+		return AdvanceToLimit(limit);
 	}
 
 	/// <summary>
