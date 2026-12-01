@@ -562,3 +562,49 @@ automatic and manual requests at 1000/44100 Hz, with different
 render partitions and a late wait past natural row expiry. Parity
 alone cannot catch a shared renderer defect. No local build or
 physical test; exact-head CI and owner retest required before S5.
+
+## S4b — Qxy volume ownership and owner reference cases
+
+Previous Sample-origin fix 787e7cecde21 passed exact-head CI
+#46767334686, but owner still did not hear the attack restart on
+the actual bell sample. Further investigation needs the actual
+module/PCM or an equivalent reproduction; do not claim desktop
+attack acceptance. Owner identified independent volume leakage
+when repeatedly auditioning a note-start row.
+
+Qxy transforms the current voice's base note volume, not the
+remembered initialization volume or overall channel volume. A new
+start without explicit volume restores the remembered value (64
+by default; an explicit 32 continues to initialize later notes at
+32). Q-only rows act on the current voice, including across blank
+rows and arbitrary manual delivery order. Whole-byte Q00 memory
+and the existing countdown rules are unchanged.
+
+Owner independent attack tick:volume references (A06/T125):
+1. start Q22: 0:64 2:62 4:60.
+2. start; Q22: 0:64 6:62 8:60 10:58.
+3. start Q22; blank; Q00: 0:64 2:62 4:60 12:58 14:56 16:54.
+4. start; uninitialized Q00: 0:64 6:64 7:64 8:64 9:64 10:64 11:64.
+5. start; blank; Q23; blank; Q91: 0:64 12:62 15:60 24:61
+   25:62 26:63 27:64 28:64 29:64.
+6. start volume 32; blank; Q22; blank; Q93: 0:32 12:30 14:28
+   16:26 24:27 27:28.
+7. start Q71; start: 0:64 1:32 2:16 3:8 4:4 5:2 6:64.
+8. start volume 32 QB2; start: 0:32 2:36 4:40 6:32.
+
+Voice retains a separate initialization baseline only after Qxy.
+Explicit absolute note volume reunifies the bases; independent
+persistent volume deltas and committed slides advance both
+independently, retaining the existing recall contract for other
+volume effects. This latter mixed-effect policy is an implementation
+decision, not a Schism equivalence claim. Row-end slide cleanup
+captures memory without resetting the local voice. Both physical
+start and flattened-source remembered-volume reads use the new
+accessor. Existing Qxy cancellation of a current tracker volume
+slide remains. No per-sample allocation. Updated old test which
+required transformed channel memory; assert both local and recalled
+volume and next start instead. Production request PCM tests cover
+all eight cases plus repeat same start row, at 1k/44.1k Hz;
+manual authored rows reverse order with skipped Cut traps, and
+every tick is independently checked for attack/absence and tail.
+No local build or desktop test; CI and owner qualification pending.

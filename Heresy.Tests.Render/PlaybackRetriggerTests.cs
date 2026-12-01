@@ -56,7 +56,7 @@ public sealed class PlaybackRetriggerTests
 	}
 
 	[Test]
-	public void RetriggerVolumeTransformPersistsOnPhysicalChannel()
+	public void RetriggerVolumeTransformStaysOnVoiceAndNextStartRecallsInitializationVolume()
 	{
 		ObjectId sourceId = (ObjectId)10U;
 		SampleSound sound = ConstantSample(1.0f, 100, 1000);
@@ -69,17 +69,25 @@ public sealed class PlaybackRetriggerTests
 					new StartNoteCommand(sourceId)),
 				Event(
 					Frame(3, 1000),
-					new RetriggerCurrentVoiceCommand(0x0B))),
+					new RetriggerCurrentVoiceCommand(0x0B)),
+				Event(
+					Frame(6, 1000),
+					new StartNoteCommand(sourceId))),
 			new TestResolver((sourceId, false, sound)));
 
 		session.Render(0, 4, new float[4]);
 
 		Assert.That(
 			session.GetChannelState(0).NoteVolume,
-			Is.EqualTo(36.0 / 64.0).Within(1e-14));
+			Is.EqualTo(32.0 / 64.0).Within(1e-14));
 		Assert.That(
 			session.GetChannelState(0).CurrentVoice!.NoteVolume,
 			Is.EqualTo(36.0 / 64.0).Within(1e-14));
+		Assert.That(session.GetRememberedNoteVolume(0, 0, 4), Is.EqualTo(0.5));
+
+		session.Render(4, 3, new float[3]);
+		Assert.That(session.GetChannelState(0).CurrentVoice!.NoteVolume, Is.EqualTo(0.5));
+		Assert.That(session.GetChannelState(0).NoteVolume, Is.EqualTo(0.5));
 	}
 
 	[Test]
@@ -103,8 +111,9 @@ public sealed class PlaybackRetriggerTests
 		session.Render(0, 21, new float[21]);
 
 		Assert.That(
-			session.GetChannelState(0).NoteVolume,
+			session.GetChannelState(0).CurrentVoice!.NoteVolume,
 			Is.EqualTo(33.0 / 64.0).Within(1e-14));
+		Assert.That(session.GetChannelState(0).NoteVolume, Is.EqualTo(0.5));
 	}
 
 	[Test]

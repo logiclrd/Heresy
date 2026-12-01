@@ -940,7 +940,7 @@ public sealed class PlaybackSession
 	{
 		PlaybackChannelState channel = GetChannelState(host, owner);
 		return channel.CurrentFlattenedSource?.Read(frame)
-			?? channel.CurrentVoice?.GetBaseNoteVolume(frame)
+			?? channel.CurrentVoice?.GetRememberedNoteVolume(frame)
 			?? channel.NoteVolume;
 	}
 
@@ -2503,7 +2503,7 @@ public sealed class PlaybackSession
 				{
 					double volume =
 						channel.CurrentVoice.ClearNoteVolumeSlide(eventFrame);
-					channel.SetNoteVolume(volume);
+					channel.CaptureCurrentNoteVolume(volume);
 				}
 				break;
 
@@ -2548,10 +2548,8 @@ public sealed class PlaybackSession
 					PlaybackVoice voice = channel.CurrentVoice;
 					voice.AddCutTo(channel.AntiClickTail);
 
-					double volume = TrackerRetrigger.ApplyVolumeTransform(
-						voice.GetBaseNoteVolume(eventFrame),
-						retrigger.VolumeTransform);
-					channel.SetNoteVolume(volume);
+					voice.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
+					channel.CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(eventFrame));
 
 					voice.Retrigger(eventFrame);
 					if (voice.Sound is ISourceFrameSeekableSound retriggerSeekable
@@ -3172,7 +3170,7 @@ public sealed class PlaybackSession
 		}
 		else if (channel.CurrentVoice is not null)
 			channel.CaptureCurrentNoteVolume(
-				channel.CurrentVoice.GetBaseNoteVolume(frame));
+				channel.CurrentVoice.GetRememberedNoteVolume(frame));
 		DisplaceCurrentVoice(channel, frame);
 		channel.ResetPanbrelloOffsetForNewNote();
 		FlattenedSourceVolume source = new(begin.ChildScopeId,
@@ -3289,7 +3287,7 @@ public sealed class PlaybackSession
 		}
 		else if (channel.CurrentVoice is not null)
 			channel.CaptureCurrentNoteVolume(
-				channel.CurrentVoice.GetBaseNoteVolume(eventFrame));
+				channel.CurrentVoice.GetRememberedNoteVolume(eventFrame));
 		channel.CurrentFlattenedSource = null;
 
 		DisplaceCurrentVoice(channel, eventFrame);

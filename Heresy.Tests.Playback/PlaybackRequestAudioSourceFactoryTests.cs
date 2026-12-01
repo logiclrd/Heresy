@@ -208,6 +208,133 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		regular[At(166)].Should().BeApproximately(0.125f * 60 / 64, 1e-6f);
 	}
 
+	// Owner's Schism reference cases, with independently enumerated attack
+	// ticks and tracker volumes. Case 9 repeats the same authored start row.
+	[TestCase(1, 1000)]
+	[TestCase(2, 1000)]
+	[TestCase(3, 1000)]
+	[TestCase(4, 1000)]
+	[TestCase(5, 1000)]
+	[TestCase(6, 1000)]
+	[TestCase(7, 1000)]
+	[TestCase(8, 1000)]
+	[TestCase(9, 1000)]
+	[TestCase(1, 44100)]
+	[TestCase(2, 44100)]
+	[TestCase(3, 44100)]
+	[TestCase(4, 44100)]
+	[TestCase(5, 44100)]
+	[TestCase(6, 44100)]
+	[TestCase(7, 44100)]
+	[TestCase(8, 44100)]
+	[TestCase(9, 44100)]
+	public void QxyOwnerCasesHaveExactAttacksAndIndependentInitializationVolume(int example, int rate)
+	{
+		// Each row is (new note, explicit volume in tracker units, Q byte).
+		(bool Start, int? Volume, byte? Q)[] rows = example switch
+		{
+			1 => [(true, null, 0x22)],
+			2 => [(true, null, null), (false, null, 0x22)],
+			3 => [(true, null, 0x22), (false, null, null), (false, null, 0x00)],
+			4 => [(true, null, null), (false, null, 0x00)],
+			5 => [(true, null, null), (false, null, null), (false, null, 0x23),
+				(false, null, null), (false, null, 0x91)],
+			6 => [(true, 32, null), (false, null, null), (false, null, 0x22),
+				(false, null, null), (false, null, 0x93)],
+			7 => [(true, null, 0x71), (true, null, null)],
+			8 => [(true, 32, 0xB2), (true, null, null)],
+			9 => [(true, null, 0x22), (true, null, 0x22)],
+			_ => throw new ArgumentOutOfRangeException(nameof(example)),
+		};
+		(int Tick, int Volume)[] attacks = example switch
+		{
+			1 => [(0, 64), (2, 62), (4, 60)],
+			2 => [(0, 64), (6, 62), (8, 60), (10, 58)],
+			3 => [(0, 64), (2, 62), (4, 60), (12, 58), (14, 56), (16, 54)],
+			4 => [(0, 64), (6, 64), (7, 64), (8, 64), (9, 64), (10, 64), (11, 64)],
+			5 => [(0, 64), (12, 62), (15, 60), (24, 61), (25, 62), (26, 63),
+				(27, 64), (28, 64), (29, 64)],
+			6 => [(0, 32), (12, 30), (14, 28), (16, 26), (24, 27), (27, 28)],
+			7 => [(0, 64), (1, 32), (2, 16), (3, 8), (4, 4), (5, 2), (6, 64)],
+			8 => [(0, 32), (2, 36), (4, 40), (6, 32)],
+			9 => [(0, 64), (2, 62), (4, 60), (6, 64), (8, 62), (10, 60)],
+			_ => throw new ArgumentOutOfRangeException(nameof(example)),
+		};
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Long attack marker");
+		var ordinary = new DataPatternDefinition(document.AllocateObjectId(), "Consecutive")
+		{ RowCount = rows.Length, ChannelCount = 1 };
+		var authored = new DataPatternDefinition(document.AllocateObjectId(), "Manual reversed")
+		{ RowCount = example == 9 ? 1 : rows.Length * 2 - 1, ChannelCount = 1 };
+		int ManualRow(int row) => example == 9 ? 0 : (rows.Length - 1 - row) * 2;
+		void Populate(DataPatternDefinition pattern, int row, (bool Start, int? Volume, byte? Q) spec)
+		{
+			if (!spec.Start && !spec.Volume.HasValue && !spec.Q.HasValue)
+				return;
+			var cell = pattern.Grid.GetOrCreateCell(row, 0);
+			if (spec.Start)
+			{
+				cell.SourceId = sample;
+				cell.Note = new StartPatternNote();
+			}
+			if (spec.Volume.HasValue)
+				cell.Volume = spec.Volume.Value / 64.0;
+			if (spec.Q.HasValue)
+				cell.Effects.Add(new RetriggerPatternEffect(spec.Q.Value));
+		}
+		for (int row = 0; row < rows.Length; row++)
+		{
+			Populate(ordinary, row, rows[row]);
+			if (example != 9 || row == 0)
+				Populate(authored, ManualRow(row), rows[row]);
+		}
+		for (int row = 1; row < authored.RowCount; row += 2)
+			authored.Grid.GetOrCreateCell(row, 0).Note = new PatternNoteCut();
+		document.Add(ordinary);
+		document.Add(authored);
+
+		int At(int ms) => checked((int)FrameTime.Ceiling(TimeSpan.FromMilliseconds(ms), rate));
+		float[] pcm = Enumerable.Range(0, rate * 2)
+			.Select(i => i < At(10) ? 0.5f : 0.125f).ToArray();
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, pcm)));
+		IAudioOutputSource automatic = factory.Create(PatternPlaybackRequest.Create(document, ordinary.Id, repeat: true));
+		using var automaticCleanup = (IDisposable)automatic;
+		IAudioOutputSource manual = factory.Create(ManualPatternPlaybackRequest.Create(document, authored.Id, ManualRow(0)));
+		using var manualCleanup = (IDisposable)manual;
+		var delivery = (IManualPatternAudioOutputSource)manual;
+		int rowFrames = At(120);
+		float[] regular = new float[rows.Length * rowFrames], stepped = new float[regular.Length];
+		automatic.Render(regular.Length, regular);
+		for (int row = 0; row < rows.Length; row++)
+		{
+			if (row != 0)
+				delivery.EnqueueManualRow(ManualRow(row));
+			for (int offset = 0; offset < rowFrames;)
+			{
+				int count = Math.Min(37, rowFrames - offset);
+				manual.Render(count, stepped.AsSpan(row * rowFrames + offset, count));
+				offset += count;
+			}
+		}
+		stepped.Should().Equal(regular);
+		int attackIndex = 0;
+		int volume = 0;
+		for (int tick = 0; tick < rows.Length * 6; tick++)
+		{
+			bool attack = attackIndex < attacks.Length && attacks[attackIndex].Tick == tick;
+			if (attack)
+				volume = attacks[attackIndex++].Volume;
+			// Every tick is checked for both an expected attack (or its
+			// absence) and the continuing tail, after anti-click decay.
+			regular[At(tick * 20 + 6)].Should().BeApproximately(
+				(attack ? 0.5f : 0.125f) * volume / 64, 1e-6f, $"case {example}, tick {tick} attack");
+			regular[At(tick * 20 + 16)].Should().BeApproximately(
+				0.125f * volume / 64, 1e-6f, $"case {example}, tick {tick} tail");
+		}
+		attackIndex.Should().Be(attacks.Length);
+	}
+
 	[TestCase(1000)]
 	[TestCase(44100)]
 	public void ManuallyDeliveredPatternRowsMatchOrdinaryPlaybackAtExactCadence(int rate)

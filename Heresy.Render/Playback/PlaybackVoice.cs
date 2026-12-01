@@ -219,6 +219,9 @@ public sealed class PlaybackVoice
 	private ActiveTonePortamento? _activeTonePortamento;
 	private IRowPlaybackOperator? _activeArpeggioOperator;
 	private ActiveNoteVolumeSlide? _activeNoteVolumeSlide;
+	// Qxy changes this voice's base volume, not the initialization volume
+	// recalled by the next note. Allocate no separate voice/operator.
+	private double? _retriggerInitializationVolume;
 
 	private PitchCurve _basePitchCurve = new ConstantPitchCurve(1.0);
 	private long _basePitchCurveStartFrame;
@@ -1788,8 +1791,7 @@ public sealed class PlaybackVoice
 			_nativeParametric.RemoveAt(i);
 			if (active.Parameter == ParametricEffectParameter.NoteVolume)
 			{
-				NoteVolume = Math.Clamp(NoteVolume +
-					committed![PlaybackParameter.NoteVolume], 0.0, 1.0);
+				CommitNoteVolumeDelta(committed![PlaybackParameter.NoteVolume]);
 			}
 			else
 			{
@@ -1808,6 +1810,34 @@ public sealed class PlaybackVoice
 	{
 		CancelNoteVolumeSlide();
 		NoteVolume = volume;
+		_retriggerInitializationVolume = null;
+	}
+
+	internal void ApplyRetriggerVolume(long absoluteFrame, byte transform)
+	{
+		double volume = TrackerRetrigger.ApplyVolumeTransform(
+			GetBaseNoteVolume(absoluteFrame), transform);
+		// Preserve the independent baseline, including the accrued slide
+		// contribution which the existing retrigger policy terminates.
+		CommitNoteVolumeSlide(absoluteFrame);
+		_retriggerInitializationVolume ??= NoteVolume;
+		NoteVolume = volume;
+	}
+
+	internal double GetRememberedNoteVolume(long absoluteFrame)
+	{
+		double current = GetBaseNoteVolume(absoluteFrame);
+		return _retriggerInitializationVolume is double remembered
+			? Math.Clamp(remembered + _operators.GetPersistentTotalDelta(
+				PlaybackParameter.NoteVolume), 0.0, 1.0)
+			: current;
+	}
+
+	private void CommitNoteVolumeDelta(double delta)
+	{
+		NoteVolume = Math.Clamp(NoteVolume + delta, 0.0, 1.0);
+		if (_retriggerInitializationVolume is double remembered)
+			_retriggerInitializationVolume = Math.Clamp(remembered + delta, 0.0, 1.0);
 	}
 
 	internal double AdjustNoteVolume(
@@ -1826,8 +1856,15 @@ public sealed class PlaybackVoice
 			0.0,
 			1.0);
 
+		// An independent persistent volume adjustment affects both bases;
+		// it must not promote Qxy's accumulated transform into memory.
+		double? remembered = _retriggerInitializationVolume.HasValue
+			? Math.Clamp(GetRememberedNoteVolume(absoluteFrame)
+				+ trackerUnits / 64.0, 0.0, 1.0)
+			: null;
 		SetNoteVolume(adjusted);
-		return adjusted;
+		_retriggerInitializationVolume = remembered;
+		return remembered ?? adjusted;
 	}
 
 	internal void SetNoteVolumeSlide(
@@ -1873,7 +1910,7 @@ public sealed class PlaybackVoice
 	internal double ClearNoteVolumeSlide(long absoluteFrame)
 	{
 		CommitNoteVolumeSlide(absoluteFrame);
-		return NoteVolume;
+		return _retriggerInitializationVolume ?? NoteVolume;
 	}
 
 	private void CommitNoteVolumeSlide(long absoluteFrame)
@@ -1892,11 +1929,7 @@ public sealed class PlaybackVoice
 					slide.TicksPerRow,
 					absoluteFrame));
 
-		NoteVolume = Math.Clamp(
-			NoteVolume
-				+ committed[PlaybackParameter.NoteVolume],
-			0.0,
-			1.0);
+		CommitNoteVolumeDelta(committed[PlaybackParameter.NoteVolume]);
 		_activeNoteVolumeSlide = null;
 	}
 
