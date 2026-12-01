@@ -8,6 +8,7 @@ using System.Threading;
 using Heresy.Core.Diagnostics;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Configuration;
@@ -167,6 +168,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					repeatPattern: pattern.Repeat,
 					instrumentedPatternId: pattern.EditorCallsiteSession.HasValue
 						? pattern.PatternId : null),
+				ManualPatternPlaybackRequest manual => factory.Create(
+					manual.Snapshot, manual.PatternId, manualPattern: true),
 				AdHocPlaybackRequest adHoc =>
 					factory.CreateAdHoc(adHoc.Snapshot, adHoc.Schedule,
 						reserveSynthMultiHeadroom: adHoc.ReserveSynthMultiHeadroom),
@@ -182,7 +185,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					"HRS3001", ScriptDiagnosticSeverity.Error,
 					error.Message, new ScriptSourceSpan(0, 0))]);
 		}
-		PlaybackPositionTimeline? positions = request is AdHocPlaybackRequest
+		PlaybackPositionTimeline? positions = request is AdHocPlaybackRequest or ManualPatternPlaybackRequest
 			? null : new PlaybackPositionTimeline(request switch
 			{
 				PatternPlaybackRequest pattern => pattern.EditorCallsiteSession,
@@ -403,7 +406,20 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
 			_ => false,
 		};
-		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally);
+		int? manualRows = request is ManualPatternPlaybackRequest manualRequest
+			? ((DataPatternDefinition)plan.Snapshot.Document.Objects[manualRequest.PatternId]).RowCount
+			: null;
+		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, manualRows);
+		try
+		{
+			if (request is ManualPatternPlaybackRequest initial)
+				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming);
+		}
+		catch
+		{
+			live.Dispose();
+			throw;
+		}
 		lock (_gate)
 		{
 			_active.Clear();
@@ -456,13 +472,22 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions, bool canCompleteNaturally) : ITimedLiveAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
+		int? manualRowCount) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
+		private sealed record RowAction(int Row, LiveEventTiming? Timing) : LiveAction;
+
+		private static LiveEventTiming? InputTiming(LiveAction action) => action switch
+		{
+			NoteAction note => note.Timing,
+			RowAction row => row.Timing,
+			_ => null,
+		};
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
@@ -508,6 +533,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				new LivePlaybackEvent(target, commands.ToArray()),
 				timing));
 		}
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null)
+		{
+			if (manualRowCount is not int count)
+				throw new InvalidOperationException("The playback request is not a manual Pattern.");
+			if ((uint)row >= (uint)count)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			_commands.Enqueue(new RowAction(row, timing));
+		}
+
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
 		{
 			ArgumentNullException.ThrowIfNull(preparedSound);
@@ -554,14 +588,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						return;
 					}
 					_pendingFrame = now;
-					if (_pendingAction is NoteAction { Timing: LiveEventTiming timing })
+					if (InputTiming(_pendingAction) is LiveEventTiming timing)
 					{
 						if (timing.PreserveSpacing && !timing.Cancellation.IsCancellationRequested)
 							_pendingFrame = _liveClock.Schedule(timing.InputTimestamp,
 								Stopwatch.GetTimestamp(), now, Format.SampleRate);
 					}
 				}
-				if (_pendingAction is NoteAction { Timing: LiveEventTiming pending }
+				if (InputTiming(_pendingAction!) is LiveEventTiming pending
 					&& pending.Cancellation.IsCancellationRequested)
 				{
 					_pendingAction = null;
@@ -584,6 +618,11 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						if (note.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
 						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands);
+						break;
+					case RowAction row:
+						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
+							_liveClock.Reset();
+						plan.Source.DeliverManualRow(row.Row);
 						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 
 namespace Heresy.Render.Realtime;
@@ -103,6 +104,29 @@ public sealed record PatternPlaybackRequest(
 			patternId,
 			startRow,
 			repeat);
+	}
+}
+
+/// <summary>One snapshot-isolated, open-ended manual Pattern session.
+	/// The first row is queued before device attachment; later deliveries
+	/// target this exact request instance, not merely its Pattern ID.</summary>
+public sealed record ManualPatternPlaybackRequest(
+	SongDocumentSnapshot Snapshot,
+	ObjectId PatternId,
+	int InitialRow,
+	LiveEventTiming? InitialTiming = null)
+	: PlaybackRequest(Snapshot)
+{
+	public static ManualPatternPlaybackRequest Create(SongDocument document,
+		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null)
+	{
+		ArgumentNullException.ThrowIfNull(document);
+		if (!document.Objects.TryGetValue(patternId, out var source)
+			|| source is not DataPatternDefinition pattern)
+			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
+		if ((uint)initialRow >= (uint)pattern.RowCount)
+			throw new ArgumentOutOfRangeException(nameof(initialRow));
+		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming);
 	}
 }
 

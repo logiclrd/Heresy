@@ -32,6 +32,10 @@ public sealed class BackgroundPlaybackController
 		TaskCompletionSource Completion)
 		: Command(Completion);
 
+	private sealed record ManualRowCommand(
+		ManualPatternPlaybackRequest Request, int Row, LiveEventTiming? Timing,
+		TaskCompletionSource Completion) : Command(Completion);
+
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
 		bool ApplyToExistingVoices, TaskCompletionSource Completion)
@@ -129,6 +133,20 @@ public sealed class BackgroundPlaybackController
 				commands,
 				timing,
 				completion));
+		return completion.Task;
+	}
+
+	/// <summary>Deliver to the exact installed manual request. Superseded
+	/// requests and cancelled input are ignored; never redirect a stale
+	/// row to a different source or rebuild a plan to process it.</summary>
+	public Task SendManualRowAsync(ManualPatternPlaybackRequest request,
+		int row, LiveEventTiming? timing = null)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		if (row < 0)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		TaskCompletionSource completion = NewCompletion();
+		Enqueue(new ManualRowCommand(request, row, timing, completion));
 		return completion.Task;
 	}
 
@@ -230,6 +248,17 @@ public sealed class BackgroundPlaybackController
 					case LiveEventCommand live:
 						if (live.Timing?.Cancellation.IsCancellationRequested != true)
 							SendLiveEvent(live.Target, live.Commands, live.Timing);
+						command.Completion.SetResult();
+						break;
+
+					case ManualRowCommand row:
+						if (ReferenceEquals(_activeRequest, row.Request)
+							&& row.Timing?.Cancellation.IsCancellationRequested != true)
+						{
+							if (_source is not IManualPatternAudioOutputSource manual)
+								throw new InvalidOperationException("The active source does not accept manual rows.");
+							manual.EnqueueManualRow(row.Row, row.Timing);
+						}
 						command.Completion.SetResult();
 						break;
 

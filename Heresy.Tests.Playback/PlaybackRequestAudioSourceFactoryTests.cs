@@ -521,6 +521,79 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		render.Should().Throw<OperationCanceledException>();
 	}
 
+	[Test]
+	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual request")
+		{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var request = ManualPatternPlaybackRequest.Create(document, pattern.Id, 0);
+		// Subsequent authoring changes must not leak into the installed plan.
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IManualPatternAudioOutputSource)source;
+		var completion = (INaturalPlaybackCompletion)source;
+		completion.CanCompleteNaturally.Should().BeFalse();
+		float[] first = new float[45], wait = new float[300], cut = new float[64];
+		source.Render(first.Length, first);
+		first[^1].Should().BeApproximately(0.25f, 1e-6f);
+		rows.EnqueueManualRow(1);
+		source.Render(wait.Length, wait);
+		wait.Should().OnlyContain(x => x == 0.25f);
+		completion.IsPlaybackComplete.Should().BeFalse();
+		rows.EnqueueManualRow(2);
+		source.Render(cut.Length, cut);
+		cut[^1].Should().Be(0);
+		Action invalid = () => rows.EnqueueManualRow(3);
+		invalid.Should().Throw<ArgumentOutOfRangeException>();
+		factory.TryTakePlaybackPositionTimeline(request, out _).Should().BeFalse();
+	}
+
+	[Test]
+	public void ManualRequestReplaysColdInputSpacingAndSkipsCancelledRows()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Cold rows")
+		{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(0, 0).Volume = 0.5;
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(2, 0).Volume = 1.0;
+		document.Add(pattern);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate * 2).ToArray())));
+		long origin = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+		var request = ManualPatternPlaybackRequest.Create(document, pattern.Id, 0,
+			new LiveEventTiming(origin, default));
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		using var cancelled = new CancellationTokenSource();
+		var rows = (IManualPatternAudioOutputSource)source;
+		rows.EnqueueManualRow(2, new LiveEventTiming(origin + Stopwatch.Frequency / 10, default));
+		rows.EnqueueManualRow(1, new LiveEventTiming(origin + Stopwatch.Frequency / 5, cancelled.Token));
+		float[] before = new float[50], after = new float[250];
+		source.Render(before.Length, before);
+		cancelled.Cancel();
+		source.Render(after.Length, after);
+		before[^1].Should().BeApproximately(0.25f, 1e-6f);
+		after[30].Should().BeApproximately(0.25f, 1e-6f);
+		after[80].Should().BeApproximately(0.5f, 1e-6f);
+		after[^1].Should().BeApproximately(0.5f, 1e-6f);
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)

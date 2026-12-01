@@ -99,6 +99,15 @@ public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
 		IReadOnlyList<NoteCommand> commands, LiveEventTiming timing);
 }
 
+/// <summary>Thread-safe input to a manual Pattern's sole PCM producer.
+	/// Enqueueing does not interpret a row or mutate its playback state.
+	/// Untimed input applies at the next producer boundary; timestamped
+	/// input can preserve spacing within a queued input cohort.</summary>
+public interface IManualPatternAudioOutputSource : IAudioOutputSource
+{
+	void EnqueueManualRow(int row, LiveEventTiming? timing = null);
+}
+
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>
 public interface IAudioOutputUnderrunCounter
 {

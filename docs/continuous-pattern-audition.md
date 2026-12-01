@@ -385,3 +385,41 @@ delivery. The final acceptance target remains transport/keyboard
 behavior; CI pending and no local/desktop run. The rare mixed opposing
 Txx clamp edge case remains an acknowledged limitation of early
 contributor completion, rather than claiming exhaustive parity.
+
+
+## S3a — realtime manual request and ordered producer delivery
+
+S2c3 exact-head CI #46575873619 passed. ManualPatternPlaybackRequest
+captures the detached Data Pattern and initial row (optional monotonic
+input timing). The existing realtime factory creates the manual prepared
+plan, queues the initial row before attaching the source, and suppresses
+automatic playback-position following. Manual input is open-ended, not
+eligible for natural source detachment. Use the existing preparation
+progress, diagnostics, PCM worker and device lifecycle.
+
+IManualPatternAudioOutputSource.EnqueueManualRow adds an immutable
+row action to the existing producer FIFO. No sequencing mutation on
+the UI/control thread or native callback. Validate row range against
+the prepared snapshot. Untimed input is immediate; optional timing
+uses the existing cold-input cohort clock and cancellation checks,
+including a pending action across render blocks. Distinct queued
+timestamped inputs retain their spacing instead of collapsing.
+No new queue policy beyond the existing live FIFO; transport-level
+input ownership and epoch invalidation are next. The source's manual
+capability is validated by the request and row-count guard.
+
+BackgroundPlaybackController.SendManualRowAsync targets the exact
+installed ManualPatternPlaybackRequest reference, not Pattern ID or
+value equality. The serialized control worker ignores stale/replaced
+or cancelled commands, then forwards to the producer FIFO. A row
+does not construct a new source or replace/reopen the device. The
+first row belongs to the initial request to avoid an attached silent
+source racing its first command.
+
+Tests cover initial row, frozen authoring isolation, early/late
+delivery, noncompletion, range validation, cold timestamp replay,
+cancelled input, and exact-request controller routing across stop
+and replacement with a persistent backend. S3b will establish
+SongPlaybackTransport ownership, compatibility/revision and navigation
+policy, epoch invalidation and lazy transport forwarding. No 4/8
+keyboard wiring, local build, or desktop testing yet.
