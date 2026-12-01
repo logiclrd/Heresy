@@ -96,6 +96,113 @@ public sealed class IncrementalPatternTimelineTests
 	}
 
 	[Test]
+	public void EarlyManualDeliveryCancelsPendingTickWorkAndCleansUpBeforeNewRow()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Manual")
+		{ RowCount = 2, ChannelCount = 3 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote((ObjectId)42U);
+		first.Effects.Add(new RetriggerPatternEffect(0x01));
+		first.Effects.Add(new TrackerNoteCutPatternEffect(5));
+		first.Effects.Add(new VibratoPatternEffect(0x34));
+		var delayed = pattern.Grid.GetOrCreateCell(0, 1);
+		delayed.Note = new StartPatternNote((ObjectId)43U);
+		delayed.Effects.Add(new TrackerNoteDelayPatternEffect(4));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote();
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var before = Through(timeline, 45);
+		Assert.That(before.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(),
+			Is.EqualTo(2));
+		Assert.That(before.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Count(), Is.EqualTo(1));
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 45);
+		var commands = boundary.SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<ClearPitchModulationCommand>().Count(), Is.EqualTo(1));
+		Assert.That(commands.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		Assert.That(Array.FindIndex(commands, c => c is ClearPitchModulationCommand),
+			Is.LessThan(Array.FindIndex(commands, c => c is StartNoteCommand)));
+		Assert.That(boundary.All(n => n.Offset.TimeOffset == TimeSpan.FromMilliseconds(45)), Is.True);
+		Assert.That(Through(timeline, 300), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
+	public void EarlyManualDeliveryFreezesTempoAtReachedValue()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Tempo")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x13));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var first = Through(timeline, 40);
+		Assert.That(first.SelectMany(n => n.Commands).OfType<SetTempoRampCommand>().Count(),
+			Is.EqualTo(1));
+		double reached = root.State.Tempo;
+		Assert.That(reached, Is.GreaterThan(125).And.LessThan(140));
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 40);
+		Assert.That(boundary.SelectMany(n => n.Commands).OfType<SetTempoCommand>()
+			.Single().TicksPerDiachron, Is.EqualTo(reached).Within(1e-9));
+		Through(timeline, 500);
+		Assert.That(root.State.Tempo, Is.EqualTo(reached).Within(1e-9));
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
+	public void EarlyManualTempoInterruptionPreservesConcurrentChildContribution()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Manual")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x13));
+		var child = new DataPatternDefinition((ObjectId)2U, "Automatic")
+		{ RowCount = 1, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x12));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.AddFlattenedChild(child, 1, root, physicalChannelOffset: 2);
+		timeline.DeliverManualRow(manual, 0);
+		Through(timeline, 40);
+		double reached = root.State.Tempo;
+		double tick = timeline.Tick;
+		double expectedEnd = reached + (6 - tick) * 10.0 / 6;
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 40);
+		var commands = boundary.SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<SetTempoCommand>().Single().TicksPerDiachron,
+			Is.EqualTo(reached).Within(1e-9));
+		Assert.That(commands.OfType<SetTempoRampCommand>().Single().EndingTempo,
+			Is.EqualTo(expectedEnd).Within(1e-9));
+		Through(timeline, 500);
+		Assert.That(root.State.Tempo, Is.EqualTo(expectedEnd).Within(1e-9));
+	}
+
+	[TestCase(120)]
+	[TestCase(200)]
+	public void NaturalCleanupIsNotRepeatedByOnTimeOrLateDelivery(int delivery)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Cleanup")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new VibratoPatternEffect(0x34));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var old = Through(timeline, delivery);
+		var cleanup = old.Single(n => n.Commands.Any(c => c is ClearPitchModulationCommand));
+		Assert.That(cleanup.Offset.TimeOffset, Is.EqualTo(TimeSpan.FromMilliseconds(120)));
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		timeline.DeliverManualRow(manual, 1);
+		Assert.That(Through(timeline, delivery + 200), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
 	public void ParkedManualCursorDoesNotPreventOtherCursorsFromAdvancing()
 	{
 		SequencingContext root = new();

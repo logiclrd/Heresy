@@ -255,3 +255,32 @@ Tests cover no future command commitment, live clock advancement,
 natural retrigger expiry at changed speed/tempo, arbitrary next row
 within one Data Pattern, remembered source, and independent child cursor
 continuation. S2a CI #46566601723 passed.
+
+## S2b2 — early manual row transition
+
+S2b1 exact-head CI #46567656639 passed. DeliverManualRow now also accepts
+a row while the previous one is active, after the producer has drained
+operations through the current boundary. It shortens that cursor's
+row endpoint, discards pending tick work and tracker-row-bounded wall
+deadlines, and runs the existing cleanup emission and FinishRowWork
+before starting the supplied row at the same shared tick. Does not
+cut existing notes, re-prime memory, or cancel independent cursors.
+Natural expiry followed by late delivery does not repeat cleanup.
+Ordinary fixed wall-time events retain their existing separate lifetime.
+
+Early Txx interruption preserves instantaneous reached tempo and emits a
+SetTempo to freeze the renderer trajectory. Retain contributors for
+manual-participating ordinary analytic ramps so an interrupted contributor
+can be removed and surviving sources reprojected through the existing
+cross-tempo machinery; existing automatic-only arithmetic is unchanged.
+Manual transport cancellation, mixed-source same-deadline arbitration,
+bounded recursive/PCM integration and exact frame-clock rounding remain
+qualification work. The inclusive TryStepThrough contract means operations
+already processed at the delivery boundary are not retroactively undone;
+producer integration must define priority for still-unprocessed coincident
+operations before wiring the keyboard. A row must be started/drained
+before another delivery replaces it.
+
+Added core tests for early Qxx/SCx/SDx cancellation, cleanup before
+incoming note, reached-tempo freeze, and on-time/late single cleanup.
+No keyboard changes, local build or desktop verification.

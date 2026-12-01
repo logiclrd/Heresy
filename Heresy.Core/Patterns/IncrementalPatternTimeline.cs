@@ -107,6 +107,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 		private readonly IIncrementalRawPatternNoteGenerator _generator;
 		private readonly DataPatternDefinition? _manualPattern;
+		private int? _nextManualRow;
+		private double? _earlyEndTick;
 		private IEnumerator<RawPatternStep> _source;
 		private readonly Action<long, VirtualChannelIdentity> _finalUse;
 		private VirtualChannelRetirementTracker? _virtualRetirement;
@@ -175,7 +177,31 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public long Sequence { get; }
 		public bool Complete => _manualPattern is null && Row >= RowCount;
 		public bool Parked { get; private set; }
+		public bool IsManual => _manualPattern is not null;
 		public bool InRow => _inRow;
+
+		// Leave the already-generated cleanup commands intact. They are
+		// consumed by the usual TryOperate row-end path, before acquiring
+		// the incoming row. Data Patterns do not own generated virtual
+		// leases, so discarding unvisited raw events needs no lease replay.
+		public void EndEarlyForDelivery(int row, double tick)
+		{
+			if (!IsManual || !_inRow || _nextManualRow.HasValue)
+				throw new InvalidOperationException("Drain the previous manual row delivery before replacing it.");
+			if ((uint)row >= (uint)RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (tick < _rowStartTick - TickTolerance || tick > RowEndTick + TickTolerance)
+				throw new InvalidOperationException("Manual boundary lies outside the current row.");
+			if (_readyTiming.Count != 0)
+				throw new InvalidOperationException("Resolve the current row's initial timing before replacing it.");
+			_nextManualRow = row;
+			_earlyEndTick = tick;
+			_eventIndex = _rowEvents.Count;
+			_repeated.Clear();
+			_scheduled.Clear();
+			_pendingTiming.Clear();
+			RefreshDue();
+		}
 
 		public void DeliverRow(int row, double tick)
 		{
@@ -200,7 +226,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public int ExtraRowSpans => _extraRowSpans;
 		public double EffectiveSpanTicks => _rowSpeed + _fineDelayTicks;
 		public double TotalRowTicks => EffectiveSpanTicks * (_extraRowSpans + 1);
-		public double RowEndTick => _rowStartTick + TotalRowTicks / _tickRate;
+		public double RowEndTick => _earlyEndTick ?? (_rowStartTick + TotalRowTicks / _tickRate);
 		public NoteEvent? DueRepeated => _inRow && _repeated.Count != 0
 			&& (_eventIndex >= _rowEvents.Count
 				|| _repeated[0].TickOffset < RawEventTickOffset - TickTolerance)
@@ -725,8 +751,13 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				_deferredLoopCleanup.Clear();
 				_wrapCleanup.Clear();
 				Parked = true;
-				// The caller delivers the next authored row. No loop,
-				// jump, final-row completion or automatic source advance.
+				// Only an explicit delivery can acquire a new root row.
+				// Finish cleanup before its tick-zero commands run.
+				if (_nextManualRow is int next)
+				{
+					_nextManualRow = null;
+					DeliverRow(next, DueTick);
+				}
 				return PatternFlowControl.None;
 			}
 
@@ -827,6 +858,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		private void FinishRowWork()
 		{
 			_inRow = false;
+			_earlyEndTick = null;
 			_rowEvents = [];
 			_rowEndCommands.Clear();
 			_repeated.Clear();
@@ -838,6 +870,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 		private void RefreshDue()
 		{
+			if (_earlyEndTick is double boundary)
+			{
+				DueTick = boundary;
+				return;
+			}
 			if (DueTiming is not null)
 			{
 				DueTick = _rowStartTick;
@@ -1103,6 +1140,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	private readonly Queue<ActiveTempoRamp> _futureTempoRamps = new();
 	private long _futureTempoOwner = -1;
 	private readonly List<RepeatedTempoSource> _crossTempoSources = [];
+	// Preserve contributor identity for the ordinary analytic Txx plan
+	// when a manual row participates. Do not change the initial ramp
+	// arithmetic or automatic-only arbitration.
+	private readonly List<RepeatedTempoSource> _manualInterruptibleTempoSources = [];
 	// After a physical-channel clamp, continue subsequent cross-rate
 	// segments from the exact ordered local-tick result, not a sum
 	// of smooth slopes that could undo the earlier clipping.
@@ -1240,8 +1281,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// <summary>
 	/// Add a persistent Data Pattern cursor with no automatic row source.
 	/// It is initially parked; DeliverManualRow supplies an authored row.
-	/// This stage supports delivery after natural expiry only. A parked
-	/// cursor is still live and must not be mistaken for completion.
+	/// Early delivery retires the current row's work before beginning the
+	/// next. A parked cursor is still live and not arrangement completion.
 	/// Drive it with TryStepThrough so the shared clock progresses while
 	/// there is no root row. All calls belong to the timeline owner.
 	/// </summary>
@@ -1269,7 +1310,16 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
-		cursor.DeliverRow(row, _tick);
+		if (cursor.Parked)
+		{
+			cursor.DeliverRow(row, _tick);
+			return;
+		}
+		cursor.EndEarlyForDelivery(row, _tick);
+		// Synthetic tracker wall deadlines are row-scoped. Independently
+		// authored fixed-wall events have the ordinary persistence rule.
+		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
+		EndManualTempoContribution(invocationId);
 	}
 
 	/// <summary>
@@ -1324,6 +1374,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		}
 		if (cursor is null)
 			return removed != 0;
+		_manualInterruptibleTempoSources.RemoveAll(x => x.InvocationId == invocationId);
 		_active.Remove(cursor);
 		cursor.Dispose();
 		return true;
@@ -1677,6 +1728,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				_futureTempoRamps.Clear();
 				_futureTempoOwner = -1;
 				_crossTempoSources.Clear();
+				_manualInterruptibleTempoSources.Clear();
 				_crossTempoBoundaryPending = false;
 				_root.State.Tempo = parameter;
 				QueueTimingEvent(raw with
@@ -1697,6 +1749,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		if (crossInvocationRepeat
 			|| (slides.Count > 1 && slides.Any(x => x.Rate != 1.0)))
 		{
+			_manualInterruptibleTempoSources.Clear();
 			_crossTempoUseDiscrete = false;
 			_crossTempoSources.Clear();
 			_crossTempoSources.AddRange(crossSources);
@@ -1728,6 +1781,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 						new MusicalTime(Elapsed, 0), ChannelTarget.Global,
 						[ramp]), pending[0].Cursor.Sequence);
 				}
+				RememberInterruptibleTempoSources(crossSources);
 				return true;
 			}
 			int[] spans = slides.Select(x => x.Span).Distinct()
@@ -1789,6 +1843,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 						segments[0].EndTick - segments[0].StartTick)]),
 					_futureTempoOwner);
 			}
+			RememberInterruptibleTempoSources(crossSources);
 		}
 		return true;
 	}
@@ -1855,6 +1910,39 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_crossTempoSources.AddRange(newSources);
 		_crossTempoBoundaryPending = false;
 		RebuildCrossTempoPlan();
+	}
+
+	private void EndManualTempoContribution(long invocationId)
+	{
+		bool cross = _crossTempoSources.Any(x => x.InvocationId == invocationId
+			&& _tick < x.EndTick - TickTolerance);
+		bool ordinary = _manualInterruptibleTempoSources.Any(x => x.InvocationId == invocationId
+			&& _tick < x.EndTick - TickTolerance);
+		if (!cross && !ordinary)
+			return;
+
+		if (ordinary)
+		{
+			_crossTempoSources.Clear();
+			_crossTempoSources.AddRange(_manualInterruptibleTempoSources);
+			_manualInterruptibleTempoSources.Clear();
+			_crossTempoUseDiscrete = false;
+		}
+		_crossTempoSources.RemoveAll(x => x.InvocationId == invocationId
+			|| _tick >= x.EndTick - TickTolerance);
+		_crossTempoBoundaryPending = false;
+		// Freeze the renderer's old ramp at the instantaneous shared
+		// tempo, even if the remaining contributors yield no new ramp.
+		QueueTimingEvent(new NoteEvent(new MusicalTime(Elapsed, 0),
+			ChannelTarget.Global, [new SetTempoCommand(_root.State.Tempo)]), invocationId);
+		RebuildCrossTempoPlan();
+	}
+
+	private void RememberInterruptibleTempoSources(List<RepeatedTempoSource> sources)
+	{
+		_manualInterruptibleTempoSources.Clear();
+		if (sources.Any(s => _active.Any(c => c.IsManual && c.Sequence == s.InvocationId)))
+			_manualInterruptibleTempoSources.AddRange(sources);
 	}
 
 	private void RebuildCrossTempoPlan()
@@ -2152,6 +2240,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_futureTempoRamps.Clear();
 		_futureTempoOwner = -1;
 		_crossTempoSources.Clear();
+		_manualInterruptibleTempoSources.Clear();
 		_crossTempoUseDiscrete = false;
 		_crossTempoBoundaryPending = false;
 		_tempoRamp = new ActiveTempoRamp(
@@ -2201,6 +2290,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				_futureTempoRamps.Clear();
 				_futureTempoOwner = -1;
 				_crossTempoSources.Clear();
+				_manualInterruptibleTempoSources.Clear();
 				_crossTempoBoundaryPending = false;
 			}
 
@@ -2578,6 +2668,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_queuedTempoEvents.Clear();
 		_futureTempoRamps.Clear();
 		_crossTempoSources.Clear();
+		_manualInterruptibleTempoSources.Clear();
 		_crossTempoBoundaryPending = false;
 	}
 }
