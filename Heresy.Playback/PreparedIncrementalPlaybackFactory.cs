@@ -236,9 +236,13 @@ public sealed class PreparedIncrementalPlaybackFactory
 		bool repeatPattern = false,
 		ObjectId? instrumentedSequenceId = null,
 		ObjectId? instrumentedPatternId = null,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		bool manualPattern = false)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
+		if (manualPattern && (repeatPattern || startOrder != 0 || startRow.HasValue
+			|| shouldFollowOrderJump is not null))
+			throw new ArgumentException("A manual Pattern receives rows explicitly.", nameof(manualPattern));
 
 		// Never give the producer or renderer the caller's mutable snapshot.
 		// Cloning shares immutable PCM but captures editable source parameters.
@@ -275,8 +279,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 			scripts.CreateTimeline(sequencingContext);
 		try
 		{
-			long invocationId = timeline.AddRoot(
-				root, startOrder, startRow, shouldFollowOrderJump);
+			long invocationId = manualPattern
+				? timeline.AddManualRoot(root)
+				: timeline.AddRoot(root, startOrder, startRow, shouldFollowOrderJump);
 			PlaybackSession session = new(
 				new RenderContext(_configuration),
 				new NoteScheduleBuilder().Freeze(), sounds);
@@ -285,7 +290,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 				out Action disposePrivateMixdowns,
 				sequencingContext.Diagnostics, sequencingContext.Cancellation,
 				repeatSourceId: repeatPattern ? root : null,
-				repeatStartRow: startRow);
+				repeatStartRow: startRow,
+				manualRoot: manualPattern ? invocationId : null);
 			return new PreparedIncrementalPlaybackPlan(
 				frozen, timeline, session, source, invocationId,
 				disposePrivateMixdowns, sequencingContext);
@@ -364,7 +370,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 		bool isPrivateChild = false,
 		double privateClockRate = 1.0,
 		ObjectId? repeatSourceId = null,
-		int? repeatStartRow = null)
+		int? repeatStartRow = null,
+		long? manualRoot = null)
 	{
 		// The same bounded diagnostic sink is shared by root and nested
 		// private mixdowns. Never invoke the UI from audio rendering.
@@ -981,6 +988,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 			repeatRoot: repeatSourceId is ObjectId repeated
 				? () => timeline.AddRoot(repeated, startRow: repeatStartRow)
 				: null,
-			afterRender: RetireFinished, cancellation: cancellation);
+			afterRender: RetireFinished, cancellation: cancellation,
+			manualRoot: manualRoot);
 	}
 }

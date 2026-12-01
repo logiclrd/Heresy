@@ -1388,27 +1388,62 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// never commits commands from future rows or fractional positions.
 	/// </summary>
 
+	/// <summary>Earliest outstanding operation's wall deadline, without
+	/// reading a raw producer, applying commands or moving the clock.
+	/// Null means no scheduled work (not necessarily completion).</summary>
+	public TimeSpan? NextDeadline
+	{
+		get
+		{
+			ObjectDisposedException.ThrowIf(_disposed, this);
+			if (_queuedTempoEvents.Count != 0 || _crossTempoBoundaryPending)
+				return Elapsed;
+			TimeSpan? next = null;
+			foreach (Cursor cursor in _active)
+			{
+				if (cursor.Parked)
+					continue;
+				TimeSpan due = Elapsed + TimeSpan.FromSeconds(PredictWallSeconds(cursor.DueTick));
+				if (next is null || due < next.Value)
+					next = due;
+			}
+			foreach (DeferredNote note in _delayed)
+				if (next is null || note.Deadline < next.Value)
+					next = note.Deadline;
+			if (_futureTempoRamps.Count != 0 && _tempoRamp is { } segment)
+			{
+				TimeSpan due = Elapsed + TimeSpan.FromSeconds(PredictWallSeconds(segment.EndTick));
+				if (next is null || due < next.Value)
+					next = due;
+			}
+			return next;
+		}
+	}
+
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
-		=> TryStepCore(null, out result);
+		=> TryStepCore(null, out result, advanceClockToDeadline: false);
 
 	/// <summary>
 	/// Process at most one operation due at or before the inclusive wall
 	/// deadline. False means there are no more due operations through
 	/// that boundary, NOT that the timeline has completed. In that case
-	/// advance the shared clock to the deadline without visiting future
-	/// rows or resolving future events. Call repeatedly until false.
+	/// optionally advance the shared clock to the deadline without visiting
+	/// future rows or resolving future events. Call repeatedly until false.
+	/// Rendering can leave the clock at its last operation to avoid
+	/// accumulating wall-clock rounding at arbitrary PCM block boundaries.
 	/// This is the bounded producer path for manually supplied rows.
 	/// </summary>
-	public bool TryStepThrough(TimeSpan deadline, out IncrementalPatternTimelineStep? result)
+	public bool TryStepThrough(TimeSpan deadline, out IncrementalPatternTimelineStep? result,
+		bool advanceClockToDeadline = true)
 	{
 		if (deadline < Elapsed)
 			throw new ArgumentOutOfRangeException(nameof(deadline));
-		return TryStepCore(deadline, out result);
+		return TryStepCore(deadline, out result, advanceClockToDeadline);
 	}
 
-	private bool AdvanceToLimit(TimeSpan? limit)
+	private bool AdvanceToLimit(TimeSpan? limit, bool advanceClockToDeadline)
 	{
-		if (limit is TimeSpan deadline && deadline > Elapsed)
+		if (advanceClockToDeadline && limit is TimeSpan deadline && deadline > Elapsed)
 		{
 			MoveByWallSeconds((deadline - Elapsed).TotalSeconds);
 			Elapsed = deadline;
@@ -1416,7 +1451,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		return false;
 	}
 
-	private bool TryStepCore(TimeSpan? limit, out IncrementalPatternTimelineStep? result)
+	private bool TryStepCore(TimeSpan? limit, out IncrementalPatternTimelineStep? result,
+		bool advanceClockToDeadline)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		result = null;
@@ -1485,7 +1521,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					&& (nextWall is null || nextWall.Deadline >= boundaryWall))
 				{
 					if (limit is TimeSpan rampLimit && boundaryWall > rampLimit)
-						return AdvanceToLimit(limit);
+						return AdvanceToLimit(limit, advanceClockToDeadline);
 					MoveToTick(boundaryTick);
 					Elapsed = boundaryWall;
 					CheckCooperationBudget();
@@ -1543,7 +1579,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			if (useWall)
 			{
 				if (limit is TimeSpan wallLimit && nextWall!.Deadline > wallLimit)
-					return AdvanceToLimit(limit);
+					return AdvanceToLimit(limit, advanceClockToDeadline);
 				TimeSpan delta = nextWall!.Deadline - Elapsed;
 				if (delta < TimeSpan.Zero)
 					throw new InvalidOperationException("A delayed raw note moved backwards.");
@@ -1593,11 +1629,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				// A parked manual cursor has no due row, but owns live
 				// channel/recursive state. It is not a completed cursor.
 				if (_active.Any(c => c.Parked))
-					return AdvanceToLimit(limit);
+					return AdvanceToLimit(limit, advanceClockToDeadline);
 				throw new InvalidOperationException("No advancing musical or wall event.");
 			}
 			if (limit is TimeSpan tickLimit && nextTickTime > tickLimit)
-				return AdvanceToLimit(limit);
+				return AdvanceToLimit(limit, advanceClockToDeadline);
 			MoveToTick(current.DueTick);
 			Elapsed = nextTickTime;
 			CheckCooperationBudget();
@@ -1656,7 +1692,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			if (TryOperate(current, out result))
 				return true;
 		}
-		return AdvanceToLimit(limit);
+		return AdvanceToLimit(limit, advanceClockToDeadline);
 	}
 
 	/// <summary>

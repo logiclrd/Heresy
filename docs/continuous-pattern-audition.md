@@ -299,3 +299,38 @@ S2b2 exact-head CI #46571188075 passed. S2b2a tests cover upward,
 downward and clamped tempo destinations, full delayed-row destination
 and T00 recall in the next row, and continued concurrent child slope.
 No keyboard/renderer wiring or local build yet.
+
+
+## S2c1 — recursive and PCM integration
+
+The manual root is now an ordinary recursive invocation frame with a
+manual Data Pattern cursor rather than an automatic enumerator.
+AddManualRoot and DeliverManualRow preserve the same ownership maps,
+scope handling, source transformation and recursive child behavior.
+Bounded recursive stepping uses the common event-processing path;
+no due work through a deadline is distinct from completion.
+
+The manual PCM plan is opt-in (manualPattern on the existing prepared
+factory), so normal F6, export and private child rendering retain the
+existing lookahead path. The manual source discovers the next scheduler
+deadline without executing it, renders to its ceiling frame, then
+processes only work due at the current frame. No per-sample polling.
+Rendering leaves the musical clock at the last processed deadline to
+avoid cumulative rounding at arbitrary buffer boundaries. Explicit
+delivery advances the shared clock to the actual producer frame,
+processes previous work due through that inclusive boundary, delivers
+the new authored row, and applies its due operations before rendering
+another sample. Owner thread only. This first boundary policy deliberately
+does not undo coincident operations already due; exact-deadline arbitration
+with independent children and fractional-frame cadence need further tests.
+
+Tests compare actual manual-source PCM against ordinary Pattern playback
+at integral row-frame cadence (1000 and 44100 Hz, changed speed/tempo,
+retrigger, empty row, delayed note, irregular render chunks), and verify
+that early delivery cancels a scheduled cut while a late wait retains
+the sounding sample and never ends input. S2c1 is not transport/keyboard
+integration. Additional flattened/mixdown, fractional frame and cancellation
+qualification is next. Also added a focused nested Pattern/Sequence,
+flattened/mixdown test in which the first child note starts after the
+manual root naturally expires, and survives a later blank row delivery.
+S2b2a exact-head CI #46571926310 passed. No local build.

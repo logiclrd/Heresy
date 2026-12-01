@@ -30,6 +30,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Action? _repeatRoot;
 	private readonly Func<NoteEvent, long, long, NoteEvent>? _transform;
 	private readonly Action? _afterRender;
+	private readonly long? _manualRoot;
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -58,7 +59,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		bool endInputAtNaturalCompletion = false,
 		Action? repeatRoot = null,
 		Action? afterRender = null,
-		SequencingCancellation? cancellation = null)
+		SequencingCancellation? cancellation = null,
+		long? manualRoot = null)
 	{
 		_timeline = timeline ?? throw new ArgumentNullException(nameof(timeline));
 		_session = session ?? throw new ArgumentNullException(nameof(session));
@@ -68,6 +70,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_transform = prepareEvent;
 		_afterRender = afterRender;
 		_cancellation = cancellation;
+		_manualRoot = manualRoot;
 		_timeline.ScopeRetired += OnScopeRetired;
 		_timeline.VirtualChannelFinalUse += OnVirtualChannelFinalUse;
 		_timeline.ScopeCanceled += OnScopeCanceled;
@@ -147,19 +150,35 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// <summary>Reconstruct the events due at the selected PCM boundary
 	/// without rendering or advancing a sample. Later events remain pending
 	/// until the caller either resumes playback or stops the producer.</summary>
-	internal void ApplyEventsAtCurrentFrame()
+	internal void ApplyEventsAtCurrentFrame(bool advanceManualClock = false)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		long now = _session.NextFrame;
 		for (int i = 0; i < MaximumStepsPerRender; i++)
 		{
 			CheckCancellation();
-			FindNextEvent(now == long.MaxValue ? now : now + 1);
+			FindNextEvent(now == long.MaxValue ? now : now + 1, advanceManualClock);
 			if (_pendingEvent is not { } next || next.Frame != now)
 				return;
 			ApplyPendingEvent(next, now);
 		}
 		throw new InvalidOperationException("Recursive boundary exceeded the event budget.");
+	}
+
+	/// <summary>Deliver one authored row at the current PCM producer
+	/// boundary. Previously due work through this boundary is applied
+	/// first; no future command has been prefetched. The incoming row
+	/// is then interpreted before rendering another sample. Owner thread
+	/// only; this is not a UI or device-callback entry point.</summary>
+	public void DeliverManualRow(int row)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_manualRoot is not long root || _inputStopped || _complete
+			|| !_timeline.IsInvocationActive(root))
+			throw new InvalidOperationException("No active manual Pattern root.");
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		_timeline.DeliverManualRow(root, row);
+		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 
 	/// <summary>
@@ -274,7 +293,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return true;
 	}
 
-	private void FindNextEvent(long exclusiveFrame)
+	private void FindNextEvent(long exclusiveFrame, bool advanceManualClock = false)
 	{
 		if (_pendingEvent is not null || _complete || _inputStopped)
 			return;
@@ -283,9 +302,16 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			IncrementalPatternTimelineStep? step = _deferredStep;
 			_deferredStep = null;
-			if (step is null && !_timeline.TryStep(out step))
+			if (step is null && (_manualRoot.HasValue
+				? !_timeline.TryStepThrough(
+					FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate),
+					out step, advanceManualClock)
+				: !_timeline.TryStep(out step)))
 			{
 				FlushRetiredScopes();
+				// No due work through this frame is not completion.
+				if (_manualRoot.HasValue && !_timeline.IsComplete)
+					return;
 				if (_repeatRoot is not null)
 				{
 					_repeatRoot();
@@ -389,7 +415,15 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		while (_session.NextFrame < end)
 		{
 			long now = _session.NextFrame;
-			FindNextEvent(end);
+			if (!_manualRoot.HasValue)
+				FindNextEvent(end);
+			else if (!_complete && !_inputStopped)
+			{
+				CheckCancellation();
+				if (_timeline.IsComplete || (_timeline.NextDeadline is TimeSpan due
+					&& FrameTime.Ceiling(due, Format.SampleRate) <= now))
+					FindNextEvent(now == long.MaxValue ? now : now + 1);
+			}
 			if (stopAtLogicalEnd && _complete)
 			{
 				long logicalEnd = FrameTime.Ceiling(
@@ -412,6 +446,9 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			long boundary = end;
 			if (_pendingEvent is { } future)
 				boundary = Math.Min(boundary, future.Frame);
+			if (_manualRoot.HasValue && !_complete && !_inputStopped
+				&& _timeline.NextDeadline is TimeSpan manualDue)
+				boundary = Math.Min(boundary, FrameTime.Ceiling(manualDue, Format.SampleRate));
 			// F6-only presentation backpressure: render to the upcoming
 			// due row/action boundary before looking ahead through more
 			// silent rows. Unlike the audio event queue, this is metadata.

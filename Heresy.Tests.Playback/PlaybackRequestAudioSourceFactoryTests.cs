@@ -163,6 +163,121 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		isolated.Should().OnlyContain(value => value == 0);
 	}
 
+	[TestCase(1000)]
+	[TestCase(44100)]
+	public void ManuallyDeliveredPatternRowsMatchOrdinaryPlaybackAtExactCadence(int rate)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustained sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual reference")
+		{ RowCount = 4, ChannelCount = 2 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Effects.Add(new SetSpeedPatternEffect(4));
+		first.Effects.Add(new SetTempoPatternEffect(250));
+		first.Effects.Add(new RetriggerPatternEffect(0x02));
+		var next = pattern.Grid.GetOrCreateCell(2, 1);
+		next.Note = new StartPatternNote(sample);
+		next.Volume = 0.25;
+		next.Effects.Add(new TrackerNoteDelayPatternEffect(1));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate * 2).ToArray())));
+		int rowFrames = checked((int)FrameTime.Ceiling(TimeSpan.FromMilliseconds(40), rate));
+		float[] expected = new float[4 * rowFrames], actual = new float[4 * rowFrames];
+		using var automatic = factory.Create(document, pattern.Id);
+		automatic.Source.Render(expected.Length, expected);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		for (int row = 0; row < pattern.RowCount; row++)
+		{
+			manual.Source.DeliverManualRow(row);
+			int remaining = rowFrames, offset = row * rowFrames;
+			while (remaining > 0)
+			{
+				int count = Math.Min(remaining, 37);
+				manual.Source.Render(count, actual.AsSpan(offset, count));
+				offset += count;
+				remaining -= count;
+			}
+		}
+		actual.Should().Equal(expected);
+		manual.Source.IsComplete.Should().BeFalse();
+		manual.Session.InputEnded.Should().BeFalse();
+	}
+
+	[Test]
+	public void EarlyManualRowCancelsDelayedCutAndLateWaitPreservesSampleVoice()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustained sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Early and late")
+		{ RowCount = 3, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Effects.Add(new TrackerNoteCutPatternEffect(4));
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate * 2).ToArray())));
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		float[] early = new float[45];
+		manual.Source.Render(early.Length, early);
+		early[^1].Should().BeApproximately(0.5f, 1e-6f);
+		manual.Source.DeliverManualRow(1);
+		float[] waiting = new float[400];
+		manual.Source.Render(waiting.Length, waiting);
+		waiting.Should().OnlyContain(x => x == 0.5f);
+		manual.Source.IsComplete.Should().BeFalse();
+		manual.Session.InputEnded.Should().BeFalse();
+		manual.Source.DeliverManualRow(2);
+		float[] cut = new float[64];
+		manual.Source.Render(cut.Length, cut);
+		cut[^1].Should().Be(0);
+	}
+
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	public void ManualRootWaitDoesNotPauseNestedPatternOrSequence(bool mixdown, bool sequence)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Child sample");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+		{ RowCount = 4, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote(sample);
+		document.Add(child);
+		ObjectId sourceId = sequence ? AddSequence(document, child.Id) : child.Id;
+		var parent = new DataPatternDefinition(document.AllocateObjectId(), "Manual parent")
+		{ RowCount = 2, ChannelCount = 1 };
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sourceId, mixdown: mixdown);
+		document.Add(parent);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate).ToArray())));
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), parent.Id,
+			manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		// The root's natural row end is at frame 120. Its child must
+		// start a note at frame 240 even without any second keypress.
+		float[] first = new float[300];
+		manual.Source.Render(first.Length, first);
+		first.Take(240).Should().OnlyContain(x => x == 0);
+		first[280].Should().BeApproximately(0.5f, 1e-6f);
+		manual.Source.DeliverManualRow(1);
+		float[] resumed = new float[50];
+		manual.Source.Render(resumed.Length, resumed);
+		resumed[^1].Should().BeApproximately(0.5f, 1e-6f);
+		manual.Source.IsComplete.Should().BeFalse();
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)

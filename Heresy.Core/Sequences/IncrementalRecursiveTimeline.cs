@@ -168,6 +168,26 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			shouldFollowOrderJump);
 	}
 
+	/// <summary>Start an explicitly supplied Data Pattern root, using the
+	/// same recursive invocation ownership as ordinary playback.</summary>
+	public long AddManualRoot(ObjectId sourceId)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (!_resolver.TryResolve(sourceId, out SongObject? source)
+			|| source is not DataPatternDefinition pattern)
+			throw new ArgumentException("A manual root requires a Data Pattern.", nameof(sourceId));
+		return AddInvocation(pattern, _root, null, manualRoot: true);
+	}
+
+	public void DeliverManualRow(long invocationId, int row)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (!_frames.TryGetValue(invocationId, out Invocation? frame)
+			|| frame.ParentId is not null || frame.PatternId is not long pattern)
+			throw new ArgumentOutOfRangeException(nameof(invocationId));
+		_timeline.DeliverManualRow(pattern, row);
+	}
+
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);
 
@@ -252,7 +272,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private long AddInvocation(SongObject source,
 		SequencingContext context, long? parentId,
 		int startOrder = 0, int? startRow = null,
-		Func<SequenceOrderJumpEncounter, bool>? followJump = null)
+		Func<SequenceOrderJumpEncounter, bool>? followJump = null,
+		bool manualRoot = false)
 	{
 		int depth = 0;
 		for (long? id = parentId; id.HasValue;)
@@ -275,6 +296,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		};
 		switch (source)
 		{
+			case DataPatternDefinition data when manualRoot:
+				frame.PatternId = _timeline.AddManual(data, context);
+				break;
 			case ScriptPatternDefinition script:
 				if (startOrder != 0)
 					throw new ArgumentOutOfRangeException(nameof(startOrder));
@@ -435,7 +459,45 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Physical note events can redirect to scope-owned
 	/// instigating-note lifecycle actions without changing host notes.</summary>
+	private bool HasReadySequence()
+	{
+		foreach (Invocation sequence in _frames.Values)
+		{
+			if (!sequence.IsSequence || sequence.OrdersEnded)
+				continue;
+			bool active = false;
+			foreach (long id in sequence.Children)
+			{
+				if (_frames[id].PatternId is long pattern
+					&& _timeline.HasUnfinishedRows(pattern))
+				{
+					active = true;
+					break;
+				}
+			}
+			if (!active)
+				return true;
+		}
+		return false;
+	}
+
+	/// <summary>Inspect only scheduling metadata. A ready sequence order
+	/// requires work at the current time, not speculative enumeration.</summary>
+	public TimeSpan? NextDeadline => HasReadySequence() ? Elapsed : _timeline.NextDeadline;
+
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
+		=> TryStepCore(null, out result, advanceClockToDeadline: false);
+
+	public bool TryStepThrough(TimeSpan deadline, out IncrementalPatternTimelineStep? result,
+		bool advanceClockToDeadline = true)
+	{
+		if (deadline < Elapsed)
+			throw new ArgumentOutOfRangeException(nameof(deadline));
+		return TryStepCore(deadline, out result, advanceClockToDeadline);
+	}
+
+	private bool TryStepCore(TimeSpan? limit, out IncrementalPatternTimelineStep? result,
+		bool advanceClockToDeadline)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		result = null;
@@ -443,7 +505,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		{
 			PrepareSequences();
 			PruneCompleted();
-			if (_timeline.TryStep(out IncrementalPatternTimelineStep? step))
+			// A missing/skipped order must not cause bounded stepping to
+			// advance the clock before the next valid order is acquired.
+			if (limit.HasValue && HasReadySequence())
+				continue;
+			IncrementalPatternTimelineStep? step;
+			if (limit is TimeSpan deadline
+				? _timeline.TryStepThrough(deadline, out step, advanceClockToDeadline)
+				: _timeline.TryStep(out step))
 			{
 				switch (step)
 				{
@@ -689,7 +758,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			}
 			PrepareSequences();
 			PruneCompleted();
-			if (IsComplete)
+			if (limit.HasValue || IsComplete)
 				return false;
 		}
 		throw new InvalidOperationException(
