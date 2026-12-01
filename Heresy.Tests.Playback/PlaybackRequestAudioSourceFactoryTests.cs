@@ -351,6 +351,176 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		manual.Source.IsComplete.Should().BeFalse();
 	}
 
+	// Drive actual manual delivery from the automatic source's authored
+	// row timestamps, including cumulative row delays and tempo changes.
+	private static float[] CompareManualPcm(PreparedIncrementalPlaybackFactory factory,
+		SongDocument document, DataPatternDefinition pattern, int rate, int frames)
+	{
+		float[] expected = new float[frames], actual = new float[frames];
+		var times = new System.Collections.Generic.List<TimeSpan>();
+		using var automatic = factory.Create(document, pattern.Id);
+		automatic.Timeline.RowBegan += (id, row, _, _, time) =>
+		{
+			if (id == pattern.Id)
+				times.Add(time);
+		};
+		automatic.Source.Render(frames, expected);
+		times.Should().HaveCount(pattern.RowCount);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		for (int row = 0; row < times.Count; row++)
+		{
+			int start = checked((int)FrameTime.Ceiling(times[row], rate));
+			int end = row + 1 < times.Count
+				? checked((int)FrameTime.Ceiling(times[row + 1], rate)) : frames;
+			manual.Source.NextFrame.Should().Be(start);
+			manual.Source.DeliverManualRow(row);
+			for (int offset = start; offset < end;)
+			{
+				int count = Math.Min(end - offset, 29);
+				manual.Source.Render(count, actual.AsSpan(offset, count));
+				offset += count;
+			}
+		}
+		actual.Should().Equal(expected);
+		manual.Source.IsComplete.Should().BeFalse();
+		manual.Session.InputEnded.Should().BeFalse();
+		return actual;
+	}
+
+	[TestCase("Continue")]
+	[TestCase("Off")]
+	[TestCase("Fade")]
+	[TestCase("Cut")]
+	public void ManualRowsPreserveScriptInstrumentNnaAndEnvelopeTails(string action)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var envelope = new ScriptEnvelopeDefinition(document.AllocateObjectId(), "Release")
+		{
+			Source = "releaseSeconds < 0 ? 1.0 : Math.Max(0.0, 1.0 - releaseSeconds / 0.08)",
+			ReleaseDuration = TimeSpan.FromMilliseconds(80),
+		};
+		document.Add(envelope);
+		var instrument = new ScriptInstrumentDefinition(document.AllocateObjectId(), "NNA")
+		{
+			Source = "0",
+			NnaExpression = "InstrumentNnaAction." + action,
+			NnaFadeDuration = TimeSpan.FromMilliseconds(60),
+		};
+		instrument.ToneSpecifications.Add(new ToneSpecification
+		{ SourceId = sample, VolumeEnvelopeId = envelope.Id });
+		document.Add(instrument);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "NNA reference")
+		{ RowCount = 4, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(instrument.Id);
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(instrument.Id);
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new PatternNoteOff();
+		pattern.Grid.GetOrCreateCell(3, 0).Effects.Add(
+			new TrackerPastNoteActionPatternEffect(TrackerPastNoteAction.Cut));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		float[] pcm = CompareManualPcm(factory, document, pattern, rate, 600);
+		pcm[100].Should().BeApproximately(0.25f, 1e-6f);
+		if (action == "Continue")
+			pcm[200].Should().BeApproximately(0.5f, 1e-6f);
+		pcm[^1].Should().BeApproximately(0, 1e-6f);
+	}
+
+	[Test]
+	public void ManualRowsPreserveEffectMemoryAndDelayedRowLifetimes()
+	{
+		const int rate = 11025;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Varying sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Effect memory")
+		{ RowCount = 6, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.SourceId = sample;
+		first.Note = new StartPatternNote();
+		first.Volume = 0.75;
+		first.Effects.Add(new TrackerVolumeSlidePatternEffect(0x02));
+		first.Effects.Add(new VibratoPatternEffect(0x34));
+		var recalled = pattern.Grid.GetOrCreateCell(1, 0);
+		recalled.Effects.Add(new TrackerVolumeSlidePatternEffect(0));
+		recalled.Effects.Add(new VibratoPatternEffect(0));
+		recalled.Effects.Add(new TrackerFinePatternDelayPatternEffect(2));
+		recalled.Effects.Add(new TrackerPatternDelayPatternEffect(1));
+		var target = pattern.Grid.GetOrCreateCell(2, 0);
+		target.Note = new StartPatternNote(pitchMultiplier: 1.5);
+		target.Effects.Add(new TonePortamentoPatternEffect(0x12));
+		pattern.Grid.GetOrCreateCell(3, 0).Effects.Add(new TonePortamentoPatternEffect(0));
+		pattern.Grid.GetOrCreateCell(4, 0).Effects.Add(new TrackerPitchSlideDownPatternEffect(0x02));
+		pattern.Grid.GetOrCreateCell(5, 0).Effects.Add(new TrackerPitchSlideDownPatternEffect(0));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Range(0, rate * 4).Select(i => (i % 101) / 200f).ToArray())));
+		float[] pcm = CompareManualPcm(factory, document, pattern, rate, rate * 2);
+		pcm.Any(x => x != 0).Should().BeTrue();
+	}
+
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	public void CancelManualRootRetiresCurrentAndFutureNestedWork(bool parked, bool mixdown)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Nested sample");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+		{ RowCount = 4, ChannelCount = 2 };
+		child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		child.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote(sample);
+		document.Add(child);
+		var parent = new DataPatternDefinition(document.AllocateObjectId(), "Manual")
+		{ RowCount = 2, ChannelCount = 1 };
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(child.Id, mixdown: mixdown);
+		document.Add(parent);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), parent.Id,
+			manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		float[] before = new float[parked ? 160 : 45];
+		manual.Source.Render(before.Length, before);
+		before[^1].Should().BeApproximately(0.25f, 1e-6f);
+		manual.Source.Cancel(manual.RootInvocationId).Should().BeTrue();
+		manual.Timeline.IsInvocationActive(manual.RootInvocationId).Should().BeFalse();
+		Action deliver = () => manual.Source.DeliverManualRow(1);
+		deliver.Should().Throw<InvalidOperationException>();
+		float[] after = new float[500];
+		manual.Source.Render(after.Length, after);
+		after.Skip(20).Should().OnlyContain(x => Math.Abs(x) < 1e-6f);
+		manual.Source.IsComplete.Should().BeTrue();
+		manual.SequencingContext.ScopedMemory.ActiveScopeCount.Should().Be(0);
+	}
+
+	[Test]
+	public void ParkedManualSourceObservesExternalCancellationWithoutNewDelivery()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Empty")
+		{ RowCount = 2, ChannelCount = 1 };
+		document.Add(pattern);
+		using CancellationTokenSource cancellation = new();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate));
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			cancellationToken: cancellation.Token, manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		manual.Source.Render(200, new float[200]);
+		manual.Source.IsComplete.Should().BeFalse();
+		cancellation.Cancel();
+		Action render = () => manual.Source.Render(32, new float[32]);
+		render.Should().Throw<OperationCanceledException>();
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)

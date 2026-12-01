@@ -365,3 +365,23 @@ schedule is derived from the reference rather than rounding an
 individual row duration repeatedly. No transport/keyboard change or
 local build. Further cancellation and more complex effects remain
 qualification work.
+
+
+## S2c3 — core parity and cancellation qualification
+
+S2c2 exact-head CI #46573442227 passed, including the restored
+reflection cancellation tests and all four fractional-frame tests.
+This slice adds tests only; no production change. Compare manual
+delivery against automatic timestamps and full PCM for Script Instrument
+NNA Continue/Off/Fade/Cut, a Script Envelope release, past-note Cut,
+remembered source selection, recalled volume slide, vibrato, tone
+portamento and pitch slide, combined fine/pattern delay. Use a
+nonconstant sample for pitch-effect comparison. Verify explicit manual
+root cancellation before and after natural row expiry, for flattened
+and mixed-down child sources with pending future notes; reject further
+delivery and check audible retirement and scoped memory. Verify that
+external cancellation is observed while parked, even without new
+delivery. The final acceptance target remains transport/keyboard
+behavior; CI pending and no local/desktop run. The rare mixed opposing
+Txx clamp edge case remains an acknowledged limitation of early
+contributor completion, rather than claiming exhaustive parity.
