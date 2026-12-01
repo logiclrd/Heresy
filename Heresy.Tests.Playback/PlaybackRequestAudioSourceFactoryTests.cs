@@ -109,6 +109,60 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		}
 	}
 
+	// #89 characterization: the target is PCM from the ordinary F6
+	// request, not a separately compiled approximation of each row.
+	// Keep this reference test when the manual-step source is introduced.
+	[Test]
+	public void ContinuousPatternReferenceIsIndependentOfRowSizedRenderBlocks()
+	{
+		const int rate = 1000;
+		int rowFrames = checked((int)FrameTime.Ceiling(
+			TimeSpan.FromMilliseconds(120), rate));
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustained sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual step reference")
+		{ RowCount = 4, ChannelCount = 2 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.SourceId = sample;
+		first.Note = new StartPatternNote();
+		// Row 1 has no commands. The voice must continue, not restart.
+		var second = pattern.Grid.GetOrCreateCell(2, 1);
+		second.SourceId = sample;
+		second.Note = new StartPatternNote();
+		second.Volume = 0.25;
+		document.Add(pattern);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate * 2).ToArray())));
+
+		float[] uninterrupted = new float[4 * rowFrames];
+		var request = PatternPlaybackRequest.Create(document, pattern.Id, repeat: true);
+		var continuous = factory.Create(request);
+		using var continuousCleanup = (IDisposable)continuous;
+		continuous.Render(uninterrupted.Length, uninterrupted);
+
+		float[] steppedReference = new float[uninterrupted.Length];
+		var samePattern = factory.Create(PatternPlaybackRequest.Create(document, pattern.Id, repeat: true));
+		using var referenceCleanup = (IDisposable)samePattern;
+		for (int row = 0; row < pattern.RowCount; row++)
+			samePattern.Render(rowFrames, steppedReference.AsSpan(row * rowFrames, rowFrames));
+
+		steppedReference.Should().Equal(uninterrupted,
+			"the ordinary recursive renderer retains all state across row-sized calls");
+		uninterrupted[rowFrames + rowFrames / 2].Should().BeApproximately(0.5f, 1e-6f);
+		uninterrupted[3 * rowFrames + rowFrames / 2].Should().BeGreaterThan(0.5f);
+
+		// Historical 8 implementation: replace playback with a freshly
+		// compiled one-row ad-hoc schedule. A silent row loses the still
+		// sounding Sample even though no note-off or cut was authored.
+		var legacy = factory.Create(AdHocPlaybackRequest.Create(document,
+			PatternAuditionCompiler.CompileRow(pattern, 1)));
+		using var legacyCleanup = (IDisposable)legacy;
+		float[] isolated = new float[rowFrames];
+		legacy.Render(rowFrames, isolated);
+		isolated.Should().OnlyContain(value => value == 0);
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)
