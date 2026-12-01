@@ -109,6 +109,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		private readonly DataPatternDefinition? _manualPattern;
 		private int? _nextManualRow;
 		private double? _earlyEndTick;
+		private (int Row, TimeSpan After, TimeSpan Through)? _boundaryOffer;
 		private IEnumerator<RawPatternStep> _source;
 		private readonly Action<long, VirtualChannelIdentity> _finalUse;
 		private VirtualChannelRetirementTracker? _virtualRetirement;
@@ -201,6 +202,30 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			_scheduled.Clear();
 			_pendingTiming.Clear();
 			RefreshDue();
+		}
+
+		// The producer can offer a delivery for the natural endpoint
+		// if that endpoint belongs to its current PCM frame. Do not
+		// predict the endpoint through not-yet-processed tempo changes.
+		public bool OfferBoundaryRow(int row, TimeSpan after, TimeSpan through)
+		{
+			if (!IsManual)
+				throw new InvalidOperationException("This cursor has an automatic row source.");
+			if ((uint)row >= (uint)RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (_boundaryOffer.HasValue || _nextManualRow.HasValue)
+				throw new InvalidOperationException("A manual row delivery is already pending.");
+			if (!_inRow)
+				return false;
+			_boundaryOffer = (row, after, through);
+			return true;
+		}
+
+		public bool WithdrawBoundaryOffer()
+		{
+			bool pending = _boundaryOffer.HasValue;
+			_boundaryOffer = null;
+			return pending;
 		}
 
 		public void DeliverRow(int row, double tick)
@@ -738,7 +763,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			RefreshDue();
 		}
 
-		public PatternFlowControl FinishRow()
+		public PatternFlowControl FinishRow(TimeSpan elapsed)
 		{
 			if (!_inRow || DueEvent is not null || DueRepeated is not null
 				|| DueScheduled is not null)
@@ -757,6 +782,12 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				{
 					_nextManualRow = null;
 					DeliverRow(next, DueTick);
+				}
+				else if (_boundaryOffer is { } offer
+					&& elapsed > offer.After && elapsed <= offer.Through)
+				{
+					_boundaryOffer = null;
+					DeliverRow(offer.Row, DueTick);
 				}
 				return PatternFlowControl.None;
 			}
@@ -1304,6 +1335,25 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 	public bool IsAwaitingManualRow(long invocationId)
 		=> _active.Any(c => c.Sequence == invocationId && c.Parked);
+
+	public bool OfferManualRowAtBoundary(long invocationId, int row,
+		TimeSpan after, TimeSpan through)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (through < after || through < Elapsed)
+			throw new ArgumentOutOfRangeException(nameof(through));
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		return cursor.OfferBoundaryRow(row, after, through);
+	}
+
+	public bool WithdrawManualRowOffer(long invocationId)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		return cursor.WithdrawBoundaryOffer();
+	}
 
 	public void DeliverManualRow(long invocationId, int row)
 	{
@@ -2708,7 +2758,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, current)
 			&& n.RowEndTick is double limit
 			&& _tick >= limit - TickTolerance);
-		PatternFlowControl completed = current.FinishRow();
+		PatternFlowControl completed = current.FinishRow(Elapsed);
 		if (current.Complete)
 			RowsEnded?.Invoke(current.Sequence, Elapsed);
 		result = completed.HasControl

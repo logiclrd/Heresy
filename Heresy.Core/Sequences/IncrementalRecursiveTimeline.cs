@@ -179,14 +179,25 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		return AddInvocation(pattern, _root, null, manualRoot: true);
 	}
 
-	public void DeliverManualRow(long invocationId, int row)
+	private long RequireRootPatternCursor(long invocationId)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_frames.TryGetValue(invocationId, out Invocation? frame)
 			|| frame.ParentId is not null || frame.PatternId is not long pattern)
 			throw new ArgumentOutOfRangeException(nameof(invocationId));
-		_timeline.DeliverManualRow(pattern, row);
+		return pattern;
 	}
+
+	public bool OfferManualRowAtBoundary(long invocationId, int row,
+		TimeSpan after, TimeSpan through)
+		=> _timeline.OfferManualRowAtBoundary(RequireRootPatternCursor(invocationId),
+			row, after, through);
+
+	public bool WithdrawManualRowOffer(long invocationId)
+		=> _timeline.WithdrawManualRowOffer(RequireRootPatternCursor(invocationId));
+
+	public void DeliverManualRow(long invocationId, int row)
+		=> _timeline.DeliverManualRow(RequireRootPatternCursor(invocationId), row);
 
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);

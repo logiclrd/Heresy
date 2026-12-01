@@ -207,6 +207,79 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		manual.Session.InputEnded.Should().BeFalse();
 	}
 
+	[TestCase(11025, false)]
+	[TestCase(44100, false)]
+	[TestCase(11025, true)]
+	[TestCase(44100, true)]
+	public void ExactCadenceUsesNaturalFractionalFrameBoundariesWithoutDrift(int rate, bool nested)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Boundary sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Fractional cadence")
+		{ RowCount = 12, ChannelCount = 3 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Effects.Add(new SetTempoPatternEffect(137));
+		first.Effects.Add(new SetSpeedPatternEffect(5));
+		for (int row = 1; row < pattern.RowCount; row++)
+		{
+			var cell = pattern.Grid.GetOrCreateCell(row, 0);
+			cell.Note = new StartPatternNote(sample);
+			cell.Volume = row % 2 == 0 ? 0.25 : 0.5;
+			cell.Effects.Add(new RetriggerPatternEffect(0x02));
+		}
+		if (nested)
+		{
+			var child = new DataPatternDefinition(document.AllocateObjectId(), "Concurrent timing")
+			{ RowCount = 12, ChannelCount = 1 };
+			child.Grid.GetOrCreateCell(1, 0).Effects.Add(new TrackerTempoPatternEffect(0x12));
+			child.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote(sample);
+			document.Add(child);
+			pattern.Grid.GetOrCreateCell(0, 2).Note = new StartPatternNote(child.Id);
+			pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(new TrackerTempoPatternEffect(0x13));
+		}
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Range(0, rate * 2).Select(i => (i % 97) / 200f).ToArray())));
+		float[] expected = new float[rate * 2], actual = new float[expected.Length];
+		var times = new System.Collections.Generic.List<TimeSpan>();
+		using var automatic = factory.Create(document, pattern.Id);
+		automatic.Timeline.RowBegan += (id, row, _, _, time) =>
+		{
+			if (id == pattern.Id)
+				times.Add(time);
+		};
+		automatic.Source.Render(expected.Length, expected);
+		times.Should().HaveCount(pattern.RowCount);
+		times.Any(time => (Int128)time.Ticks * rate % TimeSpan.TicksPerSecond != 0)
+			.Should().BeTrue("at least one authored boundary is between sample frames");
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		var observed = new System.Collections.Generic.List<TimeSpan>();
+		manual.Timeline.RowBegan += (id, row, _, _, time) =>
+		{
+			if (id == pattern.Id)
+				observed.Add(time);
+		};
+		for (int row = 0; row < times.Count; row++)
+		{
+			int start = checked((int)FrameTime.Ceiling(times[row], rate));
+			int end = row + 1 < times.Count
+				? checked((int)FrameTime.Ceiling(times[row + 1], rate)) : actual.Length;
+			manual.Source.NextFrame.Should().Be(start);
+			manual.Source.DeliverManualRow(row);
+			for (int offset = start; offset < end;)
+			{
+				int count = Math.Min(113, end - offset);
+				manual.Source.Render(count, actual.AsSpan(offset, count));
+				offset += count;
+			}
+		}
+		observed.Should().Equal(times);
+		actual.Should().Equal(expected);
+	}
+
 	[Test]
 	public void EarlyManualRowCancelsDelayedCutAndLateWaitPreservesSampleVoice()
 	{

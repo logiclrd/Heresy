@@ -334,3 +334,34 @@ qualification is next. Also added a focused nested Pattern/Sequence,
 flattened/mixdown test in which the first child note starts after the
 manual root naturally expires, and survives a later blank row delivery.
 S2b2a exact-head CI #46571926310 passed. No local build.
+
+
+## S2c2 — natural boundary delivery at fractional frames
+
+S2c1 CI #46572546185: all seven new PCM tests passed, five existing
+reflection-driven cancellation tests failed with parameter count mismatch.
+Restore the original private FindNextEvent(long) entry point as a
+forwarder, keeping the existing test contract and automatic behavior.
+
+A manual delivery at the ceiling frame of the outgoing row's natural
+endpoint should use the exact natural musical timestamp, rather than
+rounding every new row's origin up to the PCM frame. Offer the explicit
+row to its cursor for the current frame's (previous frame start,
+current frame start] wall interval before draining due operations.
+Accept the offer only during actual natural row-end processing, after
+cleanup, using the existing tick and wall clock. No prediction through
+pending tempo changes, no future row prefetch. The newly delivered row
+participates in ordinary same-tick sequencing order, including other
+cursors. If no natural end falls within the interval, withdraw the
+offer and use the previous actual-frame delivery path. This retains
+the inclusive policy for early input and the independently progressing
+clock for late input. The offer is producer-owned and synchronous.
+
+Regression tests capture real automatic root row timestamps, deliver
+manual rows at the corresponding ceiling frames, and compare both
+musical row timestamps and PCM, at 11025 and 44100 Hz, including a
+flattened child with simultaneous tracker tempo effects. The input
+schedule is derived from the reference rather than rounding an
+individual row duration repeatedly. No transport/keyboard change or
+local build. Further cancellation and more complex effects remain
+qualification work.

@@ -157,7 +157,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		for (int i = 0; i < MaximumStepsPerRender; i++)
 		{
 			CheckCancellation();
-			FindNextEvent(now == long.MaxValue ? now : now + 1, advanceManualClock);
+			FindNextEventCore(now == long.MaxValue ? now : now + 1, advanceManualClock);
 			if (_pendingEvent is not { } next || next.Frame != now)
 				return;
 			ApplyPendingEvent(next, now);
@@ -166,9 +166,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	}
 
 	/// <summary>Deliver one authored row at the current PCM producer
-	/// boundary. Previously due work through this boundary is applied
-	/// first; no future command has been prefetched. The incoming row
-	/// is then interpreted before rendering another sample. Owner thread
+	/// boundary. On-time delivery shares the natural musical endpoint;
+	/// otherwise previously due work through the boundary is applied first.
+	/// No future command is prefetched. The incoming row is interpreted
+	/// before rendering another sample. Owner thread
 	/// only; this is not a UI or device-callback entry point.</summary>
 	public void DeliverManualRow(int row)
 	{
@@ -176,6 +177,23 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_manualRoot is not long root || _inputStopped || _complete
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
+		long frame = _session.NextFrame;
+		// If the natural boundary falls in this frame's ceiling interval,
+		// accept the delivery at that exact musical timestamp. Rounding
+		// the start of every row up to a sample would accumulate drift.
+		// The offer is made BEFORE processing coincident events so the
+		// next row participates in the normal shared-clock arbitration.
+		bool offered = frame > 0 && _timeline.OfferManualRowAtBoundary(root, row,
+			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
+			FrameTime.FrameStartTime(frame, Format.SampleRate));
+		if (offered)
+		{
+			bool unused;
+			try { ApplyEventsAtCurrentFrame(advanceManualClock: false); }
+			finally { unused = _timeline.WithdrawManualRowOffer(root); }
+			if (!unused)
+				return;
+		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
 		_timeline.DeliverManualRow(root, row);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
@@ -293,7 +311,12 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return true;
 	}
 
-	private void FindNextEvent(long exclusiveFrame, bool advanceManualClock = false)
+	// Preserve the one-argument entry point used by the existing
+	// cancellation/prefetch regression tests.
+	private void FindNextEvent(long exclusiveFrame)
+		=> FindNextEventCore(exclusiveFrame, advanceManualClock: false);
+
+	private void FindNextEventCore(long exclusiveFrame, bool advanceManualClock)
 	{
 		if (_pendingEvent is not null || _complete || _inputStopped)
 			return;
