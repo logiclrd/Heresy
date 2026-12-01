@@ -268,11 +268,21 @@ cut existing notes, re-prime memory, or cancel independent cursors.
 Natural expiry followed by late delivery does not repeat cleanup.
 Ordinary fixed wall-time events retain their existing separate lifetime.
 
-Early Txx interruption preserves instantaneous reached tempo and emits a
-SetTempo to freeze the renderer trajectory. Retain contributors for
-manual-participating ordinary analytic ramps so an interrupted contributor
-can be removed and surviving sources reprojected through the existing
-cross-tempo machinery; existing automatic-only arithmetic is unchanged.
+Early Txx interruption originally preserved instantaneous reached tempo.
+Owner refinement (S2b2a) supersedes that policy: commit the outgoing
+row's intended tempo endpoint before interpreting the incoming row.
+Emit SetTempo at the transition to replace the old renderer trajectory.
+When only outgoing contributors remain, use the actual projected final
+endpoint including clamps and all SEy spans. When independent contributors
+also remain, add only the outgoing slides' remaining analytic contribution
+to the reached shared tempo, clamp to [32,255], then reproject surviving
+contributors through the existing cross-tempo machinery. This is an
+explicit policy for the otherwise nonunique target of overlapping slides:
+do not complete a child's future tempo work early. Mixed opposing slides
+near clamps need further integration qualification. Existing automatic-only
+arithmetic is unchanged. No other pending tick operations are accelerated;
+they still cancel normally. This exception applies to early row delivery,
+not F8 or transport cancellation.
 Manual transport cancellation, mixed-source same-deadline arbitration,
 bounded recursive/PCM integration and exact frame-clock rounding remain
 qualification work. The inclusive TryStepThrough contract means operations
@@ -284,3 +294,8 @@ before another delivery replaces it.
 Added core tests for early Qxx/SCx/SDx cancellation, cleanup before
 incoming note, reached-tempo freeze, and on-time/late single cleanup.
 No keyboard changes, local build or desktop verification.
+
+S2b2 exact-head CI #46571188075 passed. S2b2a tests cover upward,
+downward and clamped tempo destinations, full delayed-row destination
+and T00 recall in the next row, and continued concurrent child slope.
+No keyboard/renderer wiring or local build yet.

@@ -1928,11 +1928,40 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			_manualInterruptibleTempoSources.Clear();
 			_crossTempoUseDiscrete = false;
 		}
+		RepeatedTempoSource[] ending = _crossTempoSources
+			.Where(x => x.InvocationId == invocationId && _tick < x.EndTick - TickTolerance)
+			.ToArray();
+		// Unlike retriggers and other transient tick work, commit the
+		// outgoing row's tempo destination before interpreting the next
+		// row. With no other live contributor, use the actual projected
+		// endpoint (including clamps and SEy segments), not an estimate.
+		if (ending.Any(x => x.Parameter is > 0 and < 0x20))
+		{
+			if (!_crossTempoSources.Any(x => x.InvocationId != invocationId
+				&& _tick < x.EndTick - TickTolerance))
+			{
+				_root.State.Tempo = _futureTempoRamps.Count != 0
+					? _futureTempoRamps.Last().EndTempo
+					: _tempoRamp?.EndTempo ?? _root.State.Tempo;
+			}
+			else
+			{
+				// Only accelerate the outgoing contributor's remaining
+				// slide, never the independent child's musical clock or
+				// its pending slope. Use the same per-span slope as the
+				// shared analytic plan and clamp the resulting tempo.
+				double remaining = ending.Where(x => x.Parameter is > 0 and < 0x20)
+					.Sum(x => (x.Parameter < 0x10 ? -1 : 1)
+						* (x.Parameter & 0x0F) * (x.Span - 1.0)
+						* (x.EndTick - _tick) / x.SharedSpan);
+				_root.State.Tempo = Math.Clamp(_root.State.Tempo + remaining, 32, 255);
+			}
+		}
 		_crossTempoSources.RemoveAll(x => x.InvocationId == invocationId
 			|| _tick >= x.EndTick - TickTolerance);
 		_crossTempoBoundaryPending = false;
-		// Freeze the renderer's old ramp at the instantaneous shared
-		// tempo, even if the remaining contributors yield no new ramp.
+		// Replace the renderer's old ramp with the committed tempo,
+		// even if the remaining contributors yield no new ramp.
 		QueueTimingEvent(new NoteEvent(new MusicalTime(Elapsed, 0),
 			ChannelTarget.Global, [new SetTempoCommand(_root.State.Tempo)]), invocationId);
 		RebuildCrossTempoPlan();

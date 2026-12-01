@@ -129,28 +129,55 @@ public sealed class IncrementalPatternTimelineTests
 		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
 	}
 
-	[Test]
-	public void EarlyManualDeliveryFreezesTempoAtReachedValue()
+	[TestCase(125.0, (byte)0x13, 140.0)]
+	[TestCase(125.0, (byte)0x03, 110.0)]
+	[TestCase(250.0, (byte)0x13, 255.0)]
+	[TestCase(35.0, (byte)0x03, 32.0)]
+	public void EarlyManualDeliveryCommitsProjectedTempoEndpoint(double initial, byte parameter, double target)
 	{
 		var pattern = new DataPatternDefinition((ObjectId)1U, "Tempo")
 		{ RowCount = 2, ChannelCount = 1 };
-		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x13));
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(parameter));
 		SequencingContext root = new();
+		root.State.Tempo = initial;
 		using IncrementalPatternTimeline timeline = new(root);
 		long manual = timeline.AddManual(pattern, root);
 		timeline.DeliverManualRow(manual, 0);
 		var first = Through(timeline, 40);
-		Assert.That(first.SelectMany(n => n.Commands).OfType<SetTempoRampCommand>().Count(),
-			Is.EqualTo(1));
-		double reached = root.State.Tempo;
-		Assert.That(reached, Is.GreaterThan(125).And.LessThan(140));
+		Assert.That(first.SelectMany(n => n.Commands).OfType<SetTempoRampCommand>()
+			.Single().EndingTempo, Is.EqualTo(target));
+		Assert.That(root.State.Tempo, Is.Not.EqualTo(target));
 		timeline.DeliverManualRow(manual, 1);
 		var boundary = Through(timeline, 40);
 		Assert.That(boundary.SelectMany(n => n.Commands).OfType<SetTempoCommand>()
-			.Single().TicksPerDiachron, Is.EqualTo(reached).Within(1e-9));
-		Through(timeline, 500);
-		Assert.That(root.State.Tempo, Is.EqualTo(reached).Within(1e-9));
+			.Single().TicksPerDiachron, Is.EqualTo(target).Within(1e-9));
+		Through(timeline, 1000);
+		Assert.That(root.State.Tempo, Is.EqualTo(target).Within(1e-9));
 		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
+	public void EarlyDeliveryCommitsDelayedRowTempoBeforeNextRowsRememberedSlide()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Tempo")
+		{ RowCount = 2, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Effects.Add(new TrackerTempoPatternEffect(0x12));
+		first.Effects.Add(new TrackerPatternDelayPatternEffect(1));
+		pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(new TrackerTempoPatternEffect(0));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		Through(timeline, 40);
+		timeline.DeliverManualRow(manual, 1);
+		var commands = Through(timeline, 40).SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<SetTempoCommand>().Single().TicksPerDiachron,
+			Is.EqualTo(145.0));
+		Assert.That(commands.OfType<SetTempoRampCommand>().Single().EndingTempo,
+			Is.EqualTo(155.0));
+		Through(timeline, 500);
+		Assert.That(root.State.Tempo, Is.EqualTo(155.0));
 	}
 
 	[Test]
@@ -170,12 +197,13 @@ public sealed class IncrementalPatternTimelineTests
 		Through(timeline, 40);
 		double reached = root.State.Tempo;
 		double tick = timeline.Tick;
-		double expectedEnd = reached + (6 - tick) * 10.0 / 6;
+		double committed = reached + (6 - tick) * 15.0 / 6;
+		double expectedEnd = committed + (6 - tick) * 10.0 / 6;
 		timeline.DeliverManualRow(manual, 1);
 		var boundary = Through(timeline, 40);
 		var commands = boundary.SelectMany(n => n.Commands).ToArray();
 		Assert.That(commands.OfType<SetTempoCommand>().Single().TicksPerDiachron,
-			Is.EqualTo(reached).Within(1e-9));
+			Is.EqualTo(committed).Within(1e-9));
 		Assert.That(commands.OfType<SetTempoRampCommand>().Single().EndingTempo,
 			Is.EqualTo(expectedEnd).Within(1e-9));
 		Through(timeline, 500);
