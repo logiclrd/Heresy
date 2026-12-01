@@ -14,6 +14,71 @@ namespace Heresy.Tests.Core;
 public sealed class DataPatternDefinitionTests
 {
 	[Test]
+	public void ExplicitRowAcquisitionDoesNotReadEarlierOrLaterRows()
+	{
+		DataPatternDefinition pattern = new((ObjectId)1U, "Delivered row")
+		{
+			RowCount = 4,
+			ChannelCount = 2,
+		};
+		ObjectId before = (ObjectId)10U, after = (ObjectId)20U;
+		pattern.Grid.GetOrCreateCell(0, 0).SourceId = before;
+		pattern.Grid.GetOrCreateCell(3, 0).SourceId = after;
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
+		var cell = pattern.Grid.GetOrCreateCell(2, 1);
+		cell.Note = new PatternNoteCut();
+		cell.Effects.Add(new SetTempoPatternEffect(150));
+		SequencingContext context = new();
+		ObjectId selected = (ObjectId)30U;
+		context.GetPhysicalChannelState(0).CurrentSourceId = selected;
+
+		RawPatternStep[] empty = pattern.EnumerateRawRow(context, 1).ToArray();
+		Assert.That(empty, Is.EqualTo(new RawPatternStep[] { new RawPatternStep.Advance(2) }));
+		RawPatternStep[] steps = pattern.EnumerateRawRow(context, 2).ToArray();
+		Assert.That(steps.Select(s => s.Row), Is.EqualTo(new[] { 2.0, 2.0, 2.0, 3.0 }));
+		var notes = steps.OfType<RawPatternStep.Emit>().Select(s => s.Note).ToArray();
+		Assert.That(notes[0].Target, Is.EqualTo(ChannelTarget.Physical(0)));
+		Assert.That(notes[0].Commands.Single(), Is.EqualTo(new StartNoteCommand(selected)));
+		Assert.That(notes[1].Target, Is.EqualTo(ChannelTarget.Global));
+		Assert.That(notes[1].Commands.Single(), Is.EqualTo(new SetTempoCommand(150)));
+		Assert.That(notes[2].Target, Is.EqualTo(ChannelTarget.Physical(1)));
+		Assert.That(notes[2].Commands.Single(), Is.TypeOf<NoteCutCommand>());
+		Assert.That(context.GetPhysicalChannelState(0).CurrentSourceId, Is.EqualTo(selected));
+		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.EnumerateRawRow(context, -1));
+		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.EnumerateRawRow(context, 4));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DeliveredRowsUseSameTranslationAsSequentialEnumeration(bool deferred)
+	{
+		DataPatternDefinition pattern = new((ObjectId)1U, "Same raw commands")
+		{ RowCount = 5, ChannelCount = 2 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.SourceId = (ObjectId)17U;
+		first.Note = new StartPatternNote();
+		first.Effects.Add(new SetSpeedPatternEffect(3));
+		var second = pattern.Grid.GetOrCreateCell(2, 0);
+		second.Note = new StartPatternNote(pitchMultiplier: 1.5);
+		second.Effects.Add(new TonePortamentoPatternEffect(0x12));
+		pattern.Grid.GetOrCreateCell(4, 1).Note = new PatternNoteOff();
+
+		SequencingContext sequential = new() { ResolvePatternSourcesAtRowTime = deferred };
+		SequencingContext delivered = new() { ResolvePatternSourcesAtRowTime = deferred };
+		NoteEvent[] expected = pattern.EnumerateRawSteps(sequential)
+			.OfType<RawPatternStep.Emit>().Select(e => e.Note).ToArray();
+		NoteEvent[] actual = Enumerable.Range(0, pattern.RowCount)
+			.SelectMany(row => pattern.EnumerateRawRow(delivered, row))
+			.OfType<RawPatternStep.Emit>().Select(e => e.Note).ToArray();
+		Assert.That(actual, Is.EqualTo(expected).Using<NoteEvent>(
+			(left, right) => left.Offset == right.Offset
+				&& left.Target == right.Target
+				&& left.Commands.SequenceEqual(right.Commands)));
+		Assert.That(delivered.GetPhysicalChannelState(0).CurrentSourceId,
+			Is.EqualTo(sequential.GetPhysicalChannelState(0).CurrentSourceId));
+	}
+
+	[Test]
 	public void IncrementalEmptyDataPatternCooperatesAfterHundredSilentRows()
 	{
 		DataPatternDefinition pattern = new((ObjectId)1U, "Silent")

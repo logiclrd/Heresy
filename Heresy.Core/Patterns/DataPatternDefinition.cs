@@ -46,12 +46,33 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 	}
 
 	public IEnumerable<RawPatternStep> EnumerateRawSteps(SequencingContext context)
+		=> EnumerateRawRange(context, startRow: 0, endRowExclusive: null);
+
+	/// <summary>
+	/// Acquire only the explicitly selected authored row, using the same
+	/// raw command translation as normal playback. No earlier or later
+	/// cells are visited, even for an empty row. Positions remain in
+	/// authored Pattern coordinates. The final Advance marks the next
+	/// row coordinate, not a wall-time deadline or a command.
+	/// The caller owns the supplied sequencing context and must enumerate
+	/// on its owning thread, from a detached definition for playback.
+	/// </summary>
+	public IEnumerable<RawPatternStep> EnumerateRawRow(SequencingContext context, int row)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+		if ((uint)row >= (uint)RowCount)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		return EnumerateRawRange(context, row, row + 1);
+	}
+
+	private IEnumerable<RawPatternStep> EnumerateRawRange(
+		SequencingContext context, int startRow, int? endRowExclusive)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
-		long nextProgressRow = 100;
-		long lastProgressRow = 0;
-		for (int row = 0; row < RowCount; row++)
+		long nextProgressRow = (long)startRow + 100;
+		long lastProgressRow = startRow;
+		for (int row = startRow; row < (endRowExclusive ?? RowCount); row++)
 		{
 			bool emitted = false;
 			for (int channel = 0; channel < ChannelCount; channel++)
@@ -257,8 +278,9 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			}
 		}
 
-		if (lastProgressRow != RowCount)
-			yield return new RawPatternStep.Advance(RowCount);
+		int end = endRowExclusive ?? RowCount;
+		if (lastProgressRow != end)
+			yield return new RawPatternStep.Advance(end);
 	}
 
 	protected override void OnDimensionsChanged(int previousRowCount, int previousChannelCount)

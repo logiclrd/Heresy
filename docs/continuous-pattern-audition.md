@@ -120,3 +120,62 @@ No local build or physical audio test in S1. Existing tests and the new
 oracle must pass CI before proceeding; the exact cadence comparison
 must ultimately exercise the new manual-step API, not just separate
 Render calls as the S1 baseline does.
+
+
+## Owner clarification: row delivery, not automatic-row gating
+
+The owner resolved the early-press policy: accept each 4/8 row at the
+earliest practicable render-buffer boundary after the input arrives.
+Do not queue it until the normal speed/tempo-derived next-row deadline.
+If a row arrives early, terminate the previous row as if its boundary
+occurred at that instant. Row-scoped pending operations (retrigger,
+delayed notes, cut, and related tick work) are cancelled/retired using
+the normal row transition semantics. Already rendered PCM cannot be
+retroactively changed; do not globally modify tempo/speed or time-stretch
+a sounding voice to force the delivered boundary.
+
+Architectural objective: one song-state processor with two row sources.
+Ordinary playback pulls rows according to speed/tempo, sequence/order
+flow, repetition and pattern jumps. Manual playback receives authored
+rows from explicit input, with no autonomous next-root-row selection.
+Both use the same command interpretation, sequencing memory, renderer
+session, timing/effect handling, recursive children and cleanup logic.
+The ordinary transport keeps driving PCM between manual deliveries.
+Manual root row scheduling must not freeze existing voices or child
+producers. A new row ends previous row-scoped activity, not the entire
+logical channel or song. A row delivery is not an implicit NoteOff/Cut.
+Use producer-owned command processing at the next available render
+boundary; no UI-thread mutation, locking or allocation in SDL callbacks.
+The scheduling distinction applies to 4 as well as 8; the exact
+selected-channel projection and navigation/edit continuity policy remain
+to be finalized. In particular the new row's identity comes from the
+editor's actual supplied row, not an automatic advance through a Pattern.
+
+S2a: extract explicit Data Pattern row acquisition, with the original
+full-range enumeration and single-row enumeration sharing the existing
+translation loop. EnumerateRawRow reads only the requested row and ends
+with an authored-coordinate Advance marker, including empty rows. It
+does not consume any earlier source selection or future cells. No
+additional per-row iterator allocation on ordinary enumeration, and
+the existing 100-row cooperation markers remain unchanged. Tests verify
+isolated row acquisition, command ordering, selected source memory, and
+equivalent full versus delivered-row translation in both immediate and
+deferred source-resolution modes. This is a foundation, not the manual
+state processor itself.
+
+S2b must separate row lifecycle/cleanup from natural row scheduling,
+including how an externally delivered row replaces the active row's
+pending work and how the shared clock advances independently of a root
+row source. In particular the existing timeline's row-specific
+wall-deadline filter currently assumes the nominal RowEndTick;
+renderer lookahead must not commit future row state before delivery.
+The late-delivery policy should be verified for ongoing row-scoped
+tick operations (including whether retriggers continue beyond nominal
+row duration); finite delayed/cut operations must never execute twice.
+Children retain their ordinary schedules. Preserve actual F6 reference
+behavior and same-deadline ordering. Do not implement a separate
+effect interpreter or pretend the acquisition refactor implements
+manual delivery already.
+
+S1 exact-head CI #46565295870 passed. S2a changes only row acquisition,
+not transport or keyboard behavior. No desktop acceptance needed yet.
