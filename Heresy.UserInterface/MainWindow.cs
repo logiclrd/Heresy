@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -149,6 +150,10 @@ public sealed class MainWindow : Window
 	private Window? _runtimeDiagnosticsWindow;
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
+	private readonly DocumentCompilationWarmup _compilationWarmup = new();
+	private uint _observedPreparationRevision;
+	private readonly PreparationStatusIndicator _preparationIndicator = new();
+	private readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
 	private const int MaximumVisibleRuntimeDiagnostics = 500;
 	private readonly UserInterfaceConfiguration _uiConfiguration = new();
 	private readonly Dictionary<SongTreeSection, TreeView> _trees = [];
@@ -285,9 +290,16 @@ public sealed class MainWindow : Window
 			new TextBlock
 			{
 				VerticalAlignment = VerticalAlignment.Center,
+				TextTrimming = TextTrimming.CharacterEllipsis,
 			};
 
 		Content = BuildShell();
+		_preparationTimer.Tick += (_, _) => UpdatePreparationIndicator();
+		Opened += (_, _) =>
+		{
+			UpdatePreparationIndicator();
+			_preparationTimer.Start();
+		};
 		// Tree activation must run before TreeViewItem's class handlers.
 		// Script shortcuts also precede the global File menu gesture.
 		// Each command has a narrowly scoped source/selection gate.
@@ -299,6 +311,9 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			_preparationTimer.Stop();
+			_preparationIndicator.Reset();
+			_compilationWarmup.Cancel();
 			CancelTreeDrag();
 			_exportCancellation?.Cancel();
 			if (_runtimeDiagnosticsTransport is not null)
@@ -340,8 +355,10 @@ public sealed class MainWindow : Window
 				Padding = new Thickness(10, 5),
 				Child = new DockPanel
 				{
+					MinHeight = ClassicCompilationProgressBar.OuterHeight,
 					Children =
 					{
+						_preparationIndicator.StatusLabel,
 						_playbackSnapshotIndicator,
 						_underrunIndicator,
 						_diagnosticsButton,
@@ -349,13 +366,26 @@ public sealed class MainWindow : Window
 					},
 				},
 			};
+		DockPanel.SetDock(_preparationIndicator.StatusLabel, Dock.Right);
 		DockPanel.SetDock(_playbackSnapshotIndicator, Dock.Right);
 		DockPanel.SetDock(_underrunIndicator, Dock.Right);
 		DockPanel.SetDock(_diagnosticsButton, Dock.Right);
 		DockPanel.SetDock(statusBar, Dock.Bottom);
 		root.Children.Add(statusBar);
 
+		// The bar occupies its own full-window-width row above the status
+		// bar. When hidden, DockPanel gives all its space back to the host.
+		DockPanel.SetDock(_preparationIndicator, Dock.Bottom);
+		root.Children.Add(_preparationIndicator);
+
 		_documentView = BuildDocumentView();
+		_preparationIndicator.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == Visual.IsVisibleProperty
+				&& _documentView is DocumentPaneGrid panes)
+				panes.ReservedBottomHeight = _preparationIndicator.IsVisible
+					? ClassicCompilationProgressBar.OuterHeight : 0;
+		};
 		_mainContent.Content = _documentView;
 		root.Children.Add(_scopeHost);
 		return root;
@@ -363,7 +393,7 @@ public sealed class MainWindow : Window
 
 	private Control BuildDocumentView()
 	{
-		Grid body = new();
+		DocumentPaneGrid body = new();
 		// Four equal tracks accommodate two half-width top panes and
 		// four quarter-width bottom panes in a single grid.
 		for (int column = 0; column < DocumentPaneLayout.ColumnCount; column++)
@@ -2850,17 +2880,22 @@ public sealed class MainWindow : Window
 				_playbackTransport is null
 					? null
 					: schedule =>
-						_playbackTransport.PlayAdHocAsync(
-							_workspace.Document,
-							schedule),
+					{
+						_compilationWarmup.Cancel();
+						return _playbackTransport.PlayAdHocAsync(_workspace.Document, schedule);
+					},
 				_playbackTransport is null
 					? null
 					: new PatternLiveAuditionActions(
-						liveEvent => liveEvent.InputTimestamp is long timestamp
-							? _playbackTransport.SendLiveEventAsync(
-								_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
-							: _playbackTransport.SendLiveEventAsync(
-								_workspace.Document, liveEvent.Target, liveEvent.Commands)),
+						liveEvent =>
+						{
+							_compilationWarmup.Cancel();
+							return liveEvent.InputTimestamp is long timestamp
+								? _playbackTransport.SendLiveEventAsync(
+									_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
+								: _playbackTransport.SendLiveEventAsync(
+									_workspace.Document, liveEvent.Target, liveEvent.Commands);
+						}),
 				switchPattern,
 				initialState);
 		if (!TrySetEditorContent(editor))
@@ -3161,10 +3196,11 @@ public sealed class MainWindow : Window
 					? null
 					: new PatternLiveAuditionActions(
 						liveEvent =>
-							_playbackTransport.SendLiveEventAsync(
-								_workspace.Document,
-								liveEvent.Target,
-								liveEvent.Commands)),
+						{
+							_compilationWarmup.Cancel();
+							return _playbackTransport.SendLiveEventAsync(
+								_workspace.Document, liveEvent.Target, liveEvent.Commands);
+						}),
 				_playbackTransport is ILiveSynthEditTransport synthEdits
 					? () => synthEdits.PublishSynthEditAsync(
 						_workspace.Document, synth.Id)
@@ -3197,8 +3233,11 @@ public sealed class MainWindow : Window
 			_playbackTransport is null
 				? null
 				: new PatternLiveAuditionActions(liveEvent =>
-					_playbackTransport.SendLiveEventAsync(
-						_workspace.Document, liveEvent.Target, liveEvent.Commands)),
+				{
+					_compilationWarmup.Cancel();
+					return _playbackTransport.SendLiveEventAsync(
+						_workspace.Document, liveEvent.Target, liveEvent.Commands);
+				}),
 			_playbackTransport is null
 				? null : () => _playbackTransport.StopAsync());
 		await dialog.ShowDialog(this);
@@ -3942,6 +3981,8 @@ public sealed class MainWindow : Window
 
 		try
 		{
+			if (key is Key.F5 or Key.F6 or Key.F7)
+				_compilationWarmup.Cancel();
 			switch (key)
 			{
 				case Key.F5:
@@ -4218,17 +4259,24 @@ public sealed class MainWindow : Window
 	{
 		if (!e.AffectsAudio)
 			return;
-		if (Dispatcher.UIThread.CheckAccess())
+		void Update()
 		{
-			if (!_windowClosed && ReferenceEquals(sender, _workspace.Document))
-				UpdatePlaybackSnapshotIndicator();
-		}
-		else
-			Dispatcher.UIThread.Post(() =>
+			if (_windowClosed || !ReferenceEquals(sender, _workspace.Document)
+				|| !ReferenceEquals(sender, _observedDocument))
+				return;
+			UpdatePlaybackSnapshotIndicator();
+			// Fast tracker note edits do not change preparation inputs.
+			var document = _workspace.Document;
+			if (_observedPreparationRevision != document.AuditionPreparationRevision)
 			{
-				if (!_windowClosed && ReferenceEquals(sender, _workspace.Document))
-					UpdatePlaybackSnapshotIndicator();
-			});
+				_observedPreparationRevision = document.AuditionPreparationRevision;
+				_compilationWarmup.ObserveEdits(document);
+			}
+		}
+		if (Dispatcher.UIThread.CheckAccess())
+			Update();
+		else
+			Dispatcher.UIThread.Post(Update);
 	}
 
 	private void TrackWorkspaceDocument()
@@ -4239,9 +4287,25 @@ public sealed class MainWindow : Window
 			if (_observedDocument is not null)
 				_observedDocument.Changed -= OnDocumentChanged;
 			_observedDocument = document;
+			_observedPreparationRevision = document.AuditionPreparationRevision;
 			document.Changed += OnDocumentChanged;
+			_preparationIndicator.Reset();
+			_compilationWarmup.Start(document);
 		}
 		UpdatePlaybackSnapshotIndicator();
+	}
+
+	private void UpdatePreparationIndicator()
+	{
+		if (_windowClosed || !ReferenceEquals(_observedDocument, _workspace.Document))
+		{
+			_preparationIndicator.Reset();
+			return;
+		}
+		var preparation = _playbackTransport as IPlaybackPreparationTransport;
+		_preparationIndicator.Update(_workspace.Document, _compilationWarmup.State,
+			preparation?.CurrentPreparation, Stopwatch.GetTimestamp(),
+			preparation?.CompletedPreparation);
 	}
 
 	private void OnPlaybackSnapshotChanged(

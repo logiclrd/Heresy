@@ -207,6 +207,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 
 	private readonly RenderConfiguration _configuration;
 	private readonly ISampleDataProvider _samples;
+	// Set only by the realtime request factory, never retained by a plan.
+	internal Action<object>? SlotPrepared { get; init; }
+	internal Action<bool>? ExpressionPreparation { get; init; }
 
 	public PreparedIncrementalPlaybackFactory(RenderConfiguration configuration)
 		: this(configuration, new InMemorySampleDataProvider()) { }
@@ -248,7 +251,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		// Restricted Roslyn compilation happens here, before any playback.
 		// The script resolver separately owns the same frozen definitions.
 		PreparedRoslynIncrementalScriptSources scripts =
-			new(frozen, instrumentedSequenceId, instrumentedPatternId);
+			new(frozen, instrumentedSequenceId, instrumentedPatternId, SlotPrepared);
 		if (!scripts.TryResolve(root, out SongObject? selected)
 			|| selected is not (PatternDefinition or SequenceDefinition))
 			throw new ArgumentException(
@@ -265,7 +268,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 				_configuration.SampleRate);
 		// Resolve every direct sample/synth/instrument and envelope now so
 		// injected providers and codec-dependent work cannot run in Render.
-		sounds.PrepareDirectSources();
+		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation);
 
 		SequencingContext sequencingContext = new(cancellation: new SequencingCancellation(cancellationToken));
 		IncrementalRecursiveTimeline timeline =
@@ -307,11 +310,11 @@ public sealed class PreparedIncrementalPlaybackFactory
 		ArgumentNullException.ThrowIfNull(schedule);
 		SongDocumentSnapshot frozen =
 			SongDocumentSnapshot.Create(snapshot.Document);
-		PreparedRoslynIncrementalScriptSources scripts = new(frozen);
+		PreparedRoslynIncrementalScriptSources scripts = new(frozen, slotPrepared: SlotPrepared);
 		PlaybackSnapshotSoundResolver sounds = new(
 			SongDocumentSnapshot.Create(frozen.Document).Document, _samples,
 			_configuration.SampleRate, reserveSynthMultiHeadroom);
-		sounds.PrepareDirectSources();
+		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation);
 		AdHocPattern transient = new(frozen.Document.AllocateObjectId(), schedule);
 		SequencingContext context = new();
 		IncrementalRecursiveTimeline timeline =

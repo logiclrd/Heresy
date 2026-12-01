@@ -21,8 +21,26 @@ public sealed class LazySongPlaybackTransport
 		ILiveSynthEditTransport,
 		IEditorSequencePlaybackTransport,
 		IEditorPatternPlaybackTransport,
-		IEditorCallsiteTraceLifecycleTransport
+		IEditorCallsiteTraceLifecycleTransport,
+		IPlaybackPreparationTransport
 {
+	public PlaybackPreparationStatus? CompletedPreparation
+	{
+		get
+		{
+			lock (_gate)
+				return (_inner as IPlaybackPreparationTransport)?.CompletedPreparation;
+		}
+	}
+
+	public PlaybackPreparationStatus? CurrentPreparation
+	{
+		get
+		{
+			lock (_gate)
+				return (_inner as IPlaybackPreparationTransport)?.CurrentPreparation;
+		}
+	}
 	private readonly object _gate = new();
 	private readonly Func<ISongPlaybackTransport> _factory;
 	private ISongPlaybackTransport? _inner;

@@ -35,6 +35,8 @@ internal sealed class PlaybackSnapshotSoundResolver
 	private readonly Dictionary<(ObjectId, bool), ISound?> _sounds = [];
 	private readonly Dictionary<ObjectId, IEnvelopeCurve?> _envelopes = [];
 	private bool _preparingDirectSources;
+	private Action<object>? _slotPrepared;
+	private Action<bool>? _expressionPreparation;
 	private readonly Dictionary<string, Func<double, double, double>> _parametricPrograms = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<ObjectId, ISound> _preparedMixdowns = new();
 	private uint _nextPreparedId = uint.MaxValue;
@@ -93,8 +95,11 @@ internal sealed class PlaybackSnapshotSoundResolver
 	/// preload. Producer-prepared private mixdowns register their own transient
 	/// sound identities; no legacy greedy resolver remains.
 	/// </summary>
-	public void PrepareDirectSources()
+	public void PrepareDirectSources(Action<object>? slotPrepared = null,
+		Action<bool>? expressionPreparation = null)
 	{
+		_slotPrepared = slotPrepared;
+		_expressionPreparation = expressionPreparation;
 		_preparingDirectSources = true;
 		try
 		{
@@ -103,6 +108,8 @@ internal sealed class PlaybackSnapshotSoundResolver
 		finally
 		{
 			_preparingDirectSources = false;
+			_slotPrepared = null;
+			_expressionPreparation = null;
 		}
 	}
 
@@ -328,36 +335,17 @@ internal sealed class PlaybackSnapshotSoundResolver
             _ => tone.Nna,
         };
 
-	private static void PrepareInstrumentPrograms(ScriptInstrumentDefinition definition)
+	private void PrepareInstrumentPrograms(ScriptInstrumentDefinition definition)
 	{
-		PrepareScalar(definition.SelectorCompilationCache,
-			() => ScriptCompiler.CompileInstrument(definition),
-			program => program.SelectToneIndex);
+		ScriptCachePreparation.PrepareInstrumentSelector(definition);
+		_slotPrepared?.Invoke(definition.SelectorCompilationCache);
 		GetInstrumentProgram(definition);
-		PrepareScalar(definition.PitchCompilationCache,
-			() => ScriptCompiler.CompileInstrumentPitch(definition),
-			program => program.GetPitchScale);
+		ScriptCachePreparation.PrepareInstrumentPitch(definition);
+		_slotPrepared?.Invoke(definition.PitchCompilationCache);
 		GetInstrumentPitchProgram(definition);
-		PrepareScalar(definition.NnaCompilationCache,
-			() => ScriptCompiler.CompileInstrumentNna(definition),
-			program => program.SelectNna);
+		ScriptCachePreparation.PrepareInstrumentNna(definition);
+		_slotPrepared?.Invoke(definition.NnaCompilationCache);
 		GetInstrumentNnaProgram(definition);
-	}
-
-	private static void PrepareScalar<TProgram, TEvaluator>(
-		PreparedScalarScriptCache<TEvaluator> cache,
-		Func<ScriptCompilationResult<TProgram>> compile,
-		Func<TProgram, TEvaluator> bind)
-		where TProgram : class
-		where TEvaluator : Delegate
-	{
-		cache.Prepare(() =>
-		{
-			ScriptCompilationResult<TProgram> compiled = compile();
-			return compiled.Success && compiled.Program is TProgram program
-				? (bind(program), null)
-				: (null, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		});
 	}
 
 	// Only the failure branch formats a name-dependent message. The
@@ -394,22 +382,28 @@ internal sealed class PlaybackSnapshotSoundResolver
 	{
 		if (_parametricPrograms.ContainsKey(source))
 			return;
-		ScriptCompilationResult<IScriptParametricEvaluator> compiled =
-			ScriptCompiler.CompileParametric(source);
-		if (!compiled.Success || compiled.Program is null)
-			throw new InvalidOperationException(
-				"Parametric expression failed to compile: " +
-				string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		_parametricPrograms.Add(source, compiled.Program.Evaluate);
+		_expressionPreparation?.Invoke(true);
+		try
+		{
+			ScriptCompilationResult<IScriptParametricEvaluator> compiled =
+				ScriptCompiler.CompileParametric(source);
+			if (!compiled.Success || compiled.Program is null)
+				throw new InvalidOperationException(
+					"Parametric expression failed to compile: " +
+					string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+			_parametricPrograms.Add(source, compiled.Program.Evaluate);
+		}
+		finally { _expressionPreparation?.Invoke(false); }
 	}
 
 	private IEnvelopeCurve CompileScriptEnvelope(
 		ScriptEnvelopeDefinition definition)
 	{
 		if (_preparingDirectSources)
-			PrepareScalar(definition.CompilationCache,
-				() => ScriptCompiler.CompileEnvelope(definition),
-				program => program.Evaluate);
+		{
+			ScriptCachePreparation.PrepareEnvelope(definition);
+			_slotPrepared?.Invoke(definition.CompilationCache);
+		}
 		return new ScriptEnvelopeCurve(
 			GetRequired(definition.CompilationCache, definition, "Envelope"),
 			definition.ReleaseDuration);

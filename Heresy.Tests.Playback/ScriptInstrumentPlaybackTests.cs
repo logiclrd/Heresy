@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Samples;
 using Heresy.Playback;
 using Heresy.Render.Configuration;
+using Heresy.Scripting.Compilation;
 
 using NUnit.Framework;
 
@@ -857,6 +858,41 @@ public sealed class ScriptInstrumentPlaybackTests
             Assert.That(envelope.CompilationCache.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.25));
             Assert.That(selector.GetPrepared().Evaluator!(1), Is.Zero);
             Assert.That(expression.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.5));
+        });
+    }
+
+    [Test]
+    public void CompilationWarmupSharesEvaluatorsWithActualPlayback()
+    {
+        SongDocument song = new();
+        ObjectId sample = Sample(song, 16384);
+        ScriptEnvelopeDefinition envelope = new(song.AllocateObjectId(), "Scale")
+        { Source = "0.5" };
+        song.Add(envelope);
+        ScriptInstrumentDefinition instrument = new(song.AllocateObjectId(), "Instrument")
+        { Source = "0", PitchExpression = "2.0", NnaExpression = "InstrumentNnaAction.Fade" };
+        instrument.ToneSpecifications.Add(new ToneSpecification
+        { SourceId = sample, VolumeEnvelopeId = envelope.Id });
+        song.Add(instrument);
+        ObjectId root = ScriptPattern(song, $"Note(0, 0, _O({instrument.Id.Value}));");
+        ScriptCompilationWarmup.Prepare(SongDocumentSnapshot.Create(song));
+        var selector = instrument.SelectorCompilationCache.GetPrepared().Evaluator;
+        var pitch = instrument.PitchCompilationCache.GetPrepared().Evaluator;
+        var nna = instrument.NnaCompilationCache.GetPrepared().Evaluator;
+        var curve = envelope.CompilationCache.GetPrepared().Evaluator;
+        uint revision = song.DocumentRevision, audioRevision = song.AudioRevision;
+        using var plan = new PreparedIncrementalPlaybackFactory(Mono()).Create(song, root);
+        float[] pcm = new float[8];
+        plan.Source.Render(pcm.Length, pcm);
+        Assert.Multiple(() =>
+        {
+            Assert.That(pcm, Is.All.EqualTo(0.25f).Within(1e-5f));
+            Assert.That(instrument.SelectorCompilationCache.GetPrepared().Evaluator, Is.SameAs(selector));
+            Assert.That(instrument.PitchCompilationCache.GetPrepared().Evaluator, Is.SameAs(pitch));
+            Assert.That(instrument.NnaCompilationCache.GetPrepared().Evaluator, Is.SameAs(nna));
+            Assert.That(envelope.CompilationCache.GetPrepared().Evaluator, Is.SameAs(curve));
+            Assert.That(song.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(song.AudioRevision, Is.EqualTo(audioRevision));
         });
     }
 

@@ -31,6 +31,84 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class PlaybackRequestAudioSourceFactoryTests
 {
+
+	[Test]
+	public void DemandProgressCountsOnlyOutstandingSelectedCompilationSlots()
+	{
+		SongDocument document = new();
+		var pattern = new ScriptPatternDefinition(document.AllocateObjectId(), "Pattern")
+		{ Source = "Cut(0, 0);", RowCount = 1, ChannelCount = 1 };
+		document.Add(pattern);
+		var sequence = new ScriptSequenceDefinition(document.AllocateObjectId(), "Sequence")
+		{ Source = "return null;" };
+		document.Add(sequence);
+		var instrument = new ScriptInstrumentDefinition(document.AllocateObjectId(), "Instrument")
+		{ Source = "-1", PitchExpression = "2.0" };
+		document.Add(instrument);
+		var envelope = new ScriptEnvelopeDefinition(document.AllocateObjectId(), "Envelope")
+		{ Source = "0.5" };
+		document.Add(envelope);
+		AddSample(document, "Probe");
+		var provider = new PreparationProbeSampleProvider();
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(100), provider);
+		provider.Observe = () => factory.CurrentPreparation;
+		PlaybackRequest coldRequest = PatternPlaybackRequest.Create(document, pattern.Id);
+		using (var cold = (IDisposable)factory.Create(coldRequest))
+		{
+			var state = provider.Observed!;
+			state.Should().NotBeNull();
+			state.Snapshot.Should().BeSameAs(coldRequest.Snapshot);
+			state.Total.Should().Be(6);
+			state.Completed.Should().BeInRange(2, 5);
+			state.Phase.Should().Be(PlaybackPreparationPhase.CompilingScripts);
+			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation!.Total.Should().Be(6);
+			factory.CompletedPreparation!.CompletedAt.Should().NotBeNull();
+		}
+		// All ordinary slots were filled by the preceding preparation.
+		var warmRequest = PatternPlaybackRequest.Create(document, pattern.Id);
+		using (var warm = (IDisposable)factory.Create(warmRequest))
+		{
+			var state = provider.Observed!;
+			state.Total.Should().Be(0);
+			state.Completed.Should().Be(0);
+			state.Phase.Should().Be(PlaybackPreparationPhase.PreparingAudio);
+			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation.Should().BeNull();
+		}
+		// F6 needs an instrumented version even if the ordinary program is warm.
+		var editorRequest = PatternPlaybackRequest.Create(document, pattern.Id) with
+		{ EditorCallsiteSession = 1 };
+		using (var editor = (IDisposable)factory.Create(editorRequest))
+		{
+			var state = provider.Observed!;
+			state.Total.Should().Be(1);
+			state.Completed.Should().Be(1);
+			state.Phase.Should().Be(PlaybackPreparationPhase.PreparingAudio);
+			pattern.CompilationCache.IsPrepared(true).Should().BeTrue();
+			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation!.Total.Should().Be(1);
+		}
+		// An invalid expression must still fail through the normal playback path.
+		envelope.Source = "unknownScalarName";
+		Action failure = () => factory.Create(PatternPlaybackRequest.Create(document, pattern.Id));
+		failure.Should().Throw<InvalidOperationException>().WithMessage("Envelope 'Envelope' failed to compile:*");
+		factory.CurrentPreparation.Should().BeNull();
+		factory.CompletedPreparation.Should().BeNull();
+	}
+
+	private sealed class PreparationProbeSampleProvider : ISampleDataProvider
+	{
+		public Func<PlaybackPreparationState?> Observe { get; set; } = () => null;
+		public PlaybackPreparationState? Observed { get; private set; }
+
+		public ISampleData GetSampleData(SampleDefinition sample)
+		{
+			Observed = Observe();
+			return new MemorySampleData(100, 1, [0.5f]);
+		}
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void FiniteArrangementCompletesOnlyAfterItsLastSoundFinishes(bool sequence)
