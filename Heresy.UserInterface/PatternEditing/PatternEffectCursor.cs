@@ -424,10 +424,7 @@ public sealed class PatternEffectCursor
 
 		IsExpanded = true;
 		ExpandedEffectIndex = 0;
-		if (PatternEffectCodec.TryDecodeTracker(
-			cell.Effects[0],
-			out _,
-			out _))
+		if (PatternEffectCodec.IsTrackerStyle(cell.Effects[0]))
 		{
 			ExpandedField =
 				Field == PatternCellField.EffectParameter

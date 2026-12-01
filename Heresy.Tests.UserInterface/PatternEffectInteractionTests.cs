@@ -519,6 +519,23 @@ public sealed class PatternEffectInteractionTests
 		cursor.Field.Should().Be(PatternCellField.EffectCommand);
 	}
 
+	[TestCase(PatternCellField.EffectCommand, ExpandedEffectField.Command)]
+	[TestCase(PatternCellField.EffectParameter, ExpandedEffectField.Parameter)]
+	public void EmptyTrackerSlotsExpandWithTrackerCursorAndCollapseOnEnter(
+		PatternCellField field, ExpandedEffectField expected)
+	{
+		PatternCell cell = new();
+		cell.Effects.Add(new EmptyTrackerPatternEffect());
+		cell.Effects.Add(new EmptyTrackerPatternEffect());
+		PatternEffectCursor cursor = new(0, 0, field);
+		cursor.HandleEnter(cell);
+		cursor.IsExpanded.Should().BeTrue();
+		cursor.ExpandedEffectIndex.Should().Be(0);
+		cursor.ExpandedField.Should().Be(expected);
+		cursor.HandleEnter(cell);
+		cursor.IsExpanded.Should().BeFalse();
+	}
+
 	[Test]
 	public void ExpandedMixedStackHasTwoStopsForTrackerAndOneForNative()
 	{

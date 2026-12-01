@@ -4,10 +4,12 @@ using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.ViewModels;
@@ -20,6 +22,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private const double RevealWidth = 5;
 	private const double EdgeWidth = 16;
 	private const double ScrollStep = 12;
+	private const double DragThreshold = 4;
 
 	private static readonly Color[] Palette =
 	[
@@ -66,6 +69,10 @@ public sealed class PatternEffectStripControl : UserControl
 	private double _scrollOffset;
 	private int _scrollDirection;
 	private int _dragSourceIndex = -1;
+	private IPointer? _dragPointer;
+	private Point _dragStart;
+	private bool _dragActive;
+	private Rectangle? _dragOutline;
 
 	public PatternEffectStripControl(
 		double viewportWidth,
@@ -123,6 +130,15 @@ public sealed class PatternEffectStripControl : UserControl
 		VerticalAlignment = VerticalAlignment.Center;
 		ClipToBounds = true;
 		Content = _canvas;
+		PointerMoved += OnDragMoved;
+		PointerReleased += OnDragReleased;
+		PointerCaptureLost += (_, e) =>
+		{
+			// Capture transfer can raise a bubbled loss from a former
+			// child. Only loss of the stable strip's capture cancels.
+			if (ReferenceEquals(e.Source, this))
+				CancelDrag();
+		};
 
 		_scrollTimer =
 			new DispatcherTimer
@@ -138,10 +154,32 @@ public sealed class PatternEffectStripControl : UserControl
 
 	public bool IsExpanded => _expanded;
 
+	/// <summary>Called only for a moved pointer by the owning editor.
+	/// Layout-generated enter events on newly rebuilt tabs are not hover
+	/// gestures. An already-expanded strip needs no further hover rebuild.</summary>
+	internal void TryExpandFromPointer(Visual hit)
+	{
+		if (_expanded || _effects.Count == 0)
+			return;
+
+		// In compact mode the canvas's Border children are the actual
+		// effect tabs. Do not expand merely for the transparent viewport.
+		for (Visual? visual = hit; visual is not null && visual != this;
+			visual = visual.GetVisualParent())
+		{
+			if (visual is Border && ReferenceEquals(visual.GetVisualParent(), _canvas))
+			{
+				_requestExpansion();
+				return;
+			}
+		}
+	}
+
 	public void SetEffects(IReadOnlyList<PatternEffectViewModel> effects)
 	{
-		_effects =
-			effects ?? throw new ArgumentNullException(nameof(effects));
+		ArgumentNullException.ThrowIfNull(effects);
+		CancelDrag();
+		_effects = effects;
 		ContextMenu =
 			_effects.Count == 0
 				? BuildEmptyContextMenu()
@@ -162,7 +200,7 @@ public sealed class PatternEffectStripControl : UserControl
 		{
 			_scrollOffset = 0;
 			StopScrolling();
-			_dragSourceIndex = -1;
+			CancelDrag();
 		}
 
 		_expanded = expanded;
@@ -192,6 +230,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private void Rebuild()
 	{
 		_canvas.Children.Clear();
+		_dragOutline = null;
 
 		if (_effects.Count == 0)
 		{
@@ -228,6 +267,8 @@ public sealed class PatternEffectStripControl : UserControl
 			Canvas.SetTop(tab, 1);
 			_canvas.Children.Add(tab);
 		}
+
+		UpdateDragOutline();
 
 		if (_expanded
 			&& EffectStripLayout.GetMaximumExpandedScroll(
@@ -266,7 +307,6 @@ public sealed class PatternEffectStripControl : UserControl
 				: BuildNativeContent(effect);
 		outer.ContextMenu = BuildContextMenu(index, effect);
 
-		outer.PointerEntered += (_, _) => _requestExpansion();
 		outer.PointerPressed += (_, e) =>
 		{
 			PointerPointProperties properties =
@@ -318,34 +358,99 @@ public sealed class PatternEffectStripControl : UserControl
 					: ExpandedEffectField.Parameter;
 			}
 
+			// Selecting a field rebuilds the tabs. Record coordinates
+			// in the stable strip, and capture that strip, not the tab
+			// which the selection callback may already have removed.
+			Point start = e.GetPosition(this);
 			_requestSelection(index, field);
 
-			if (properties.IsLeftButtonPressed)
+			if (properties.IsLeftButtonPressed && _expanded)
 			{
+				CancelDrag();
 				_dragSourceIndex = index;
-				e.Pointer.Capture(outer);
+				_dragStart = start;
+				_dragPointer = e.Pointer;
+				e.Pointer.Capture(this);
 			}
-			e.Handled = true;
-		};
-
-		outer.PointerReleased += (_, e) =>
-		{
-			if (!_expanded || _dragSourceIndex < 0)
-				return;
-
-			int source = _dragSourceIndex;
-			_dragSourceIndex = -1;
-			Point point = e.GetPosition(_canvas);
-			int target = GetDragTargetIndex(point.X);
-			e.Pointer.Capture(null);
-
-			if (target != source)
-				_requestReorder(source, target);
 			e.Handled = true;
 		};
 
 		ToolTip.SetTip(outer, effect.CompactText);
 		return outer;
+	}
+
+	// A drag is latched once the pointer has moved four DIPs radially
+	// from MouseDown. Returning to the starting point does not cancel it.
+	private bool HasDragDisplacement(Point point)
+	{
+		Vector delta = point - _dragStart;
+		return delta.X * delta.X + delta.Y * delta.Y >= DragThreshold * DragThreshold;
+	}
+
+	private void OnDragMoved(object? sender, PointerEventArgs e)
+	{
+		if (_dragActive || !_expanded || !ReferenceEquals(_dragPointer, e.Pointer)
+			|| !HasDragDisplacement(e.GetPosition(this)))
+			return;
+
+		_dragActive = true;
+		UpdateDragOutline();
+	}
+
+	private void UpdateDragOutline()
+	{
+		if (_dragOutline is not null)
+		{
+			_canvas.Children.Remove(_dragOutline);
+			_dragOutline = null;
+		}
+
+		if (!_dragActive || !_expanded || (uint)_dragSourceIndex >= (uint)_effects.Count)
+			return;
+
+		// The first N children are the tabs in effect order. Insert the
+		// noninteractive outline above them but below the scroll edges.
+		Control tab = _canvas.Children[_dragSourceIndex];
+		_dragOutline = new Rectangle
+		{
+			Width = tab.Width,
+			Height = tab.Height,
+			Stroke = Brushes.White,
+			StrokeThickness = 2,
+			StrokeDashArray = new() { 1, 2 },
+			IsHitTestVisible = false,
+		};
+		Canvas.SetLeft(_dragOutline, Canvas.GetLeft(tab));
+		Canvas.SetTop(_dragOutline, Canvas.GetTop(tab));
+		_canvas.Children.Insert(_effects.Count, _dragOutline);
+	}
+
+	private void OnDragReleased(object? sender, PointerReleasedEventArgs e)
+	{
+		if (!ReferenceEquals(_dragPointer, e.Pointer)
+			|| e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+			return;
+
+		int source = _dragSourceIndex;
+		bool moved = _dragActive || HasDragDisplacement(e.GetPosition(this));
+		int target = GetDragTargetIndex(e.GetPosition(_canvas).X);
+		CancelDrag();
+		if (_expanded && moved && source >= 0 && target != source)
+			_requestReorder(source, target);
+		e.Handled = true;
+	}
+
+	private void CancelDrag()
+	{
+		IPointer? pointer = _dragPointer;
+		_dragPointer = null;
+		_dragSourceIndex = -1;
+		_dragActive = false;
+		UpdateDragOutline();
+		// Clear state first: releasing capture can synchronously raise
+		// PointerCaptureLost.
+		if (pointer is not null && ReferenceEquals(pointer.Captured, this))
+			pointer.Capture(null);
 	}
 
 	private ContextMenu BuildContextMenu(
@@ -516,10 +621,9 @@ public sealed class PatternEffectStripControl : UserControl
 			: Math.Max(0, _viewportWidth - contentWidth);
 		double contentX =
 			canvasX + _scrollOffset - firstX;
-		int index =
-			(int)Math.Floor(
-				(contentX + (TabWidth / 2))
-					/ TabWidth);
+		// The destination is the tab containing the drop point, not
+		// the next tab when the pointer is in a tab's right half.
+		int index = (int)Math.Floor(contentX / TabWidth);
 		return Math.Clamp(index, 0, _effects.Count - 1);
 	}
 
