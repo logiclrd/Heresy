@@ -253,6 +253,167 @@ public sealed class SongPlaybackTransportTests
 		backend.OpenCount.Should().Be(1);
 	}
 
+	private static DataPatternDefinition AddManualPattern(SongDocument document)
+	{
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual rows")
+		{ RowCount = 6, ChannelCount = 1 };
+		document.Add(pattern);
+		return pattern;
+	}
+
+	[Test]
+	public async Task ConsecutiveManualRowsReuseSnapshotAndIgnoreLayoutOnlyEdits()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		long timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: timestamp);
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		request.InitialRow.Should().Be(0);
+		request.InitialTiming!.Value.InputTimestamp.Should().Be(timestamp);
+		request.InitialTiming.Value.PreserveSpacing.Should().BeTrue();
+		document.MarkChanged(affectsAudio: false);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 2);
+		factory.Requests.Should().ContainSingle();
+		factory.Sources[0].Rows.Should().Equal(1, 2);
+		backend.OpenCount.Should().Be(1);
+		transport.CurrentPlaybackPosition.Should().BeNull();
+		transport.CurrentPlaybackSnapshot.AudioRevision.Should().Be(request.Snapshot.AudioRevision);
+		document.MarkChanged(affectsAudio: true);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
+		factory.Requests.Should().HaveCount(2);
+		((ManualPatternPlaybackRequest)factory.Requests[1]).InitialRow.Should().Be(3);
+		request.InitialTiming.Value.Cancellation.IsCancellationRequested.Should().BeTrue();
+		transport.CurrentPlaybackSnapshot.AudioRevision.Should().Be(document.AudioRevision);
+	}
+
+	[Test]
+	public async Task ManualRowJumpOccurrenceDocumentAndPlaybackModeResetContext()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
+		ObjectId sequence = (ObjectId)100U;
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 4, sequence, 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 5, sequence, 1);
+		var other = new SongDocument();
+		var otherPattern = AddManualPattern(other);
+		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 0);
+		factory.Requests.Should().HaveCount(6);
+		foreach (var old in factory.Requests.GetRange(0, 5))
+			((ManualPatternPlaybackRequest)old).InitialTiming!.Value.Cancellation
+				.IsCancellationRequested.Should().BeTrue();
+		await transport.SendLiveEventAsync(other, ChannelTarget.Physical(0), [new NoteCutCommand()]);
+		factory.Requests[6].Should().BeOfType<AdHocPlaybackRequest>();
+		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 1);
+		factory.Requests[7].Should().BeOfType<ManualPatternPlaybackRequest>();
+		await transport.PlayPatternAsync(other, otherPattern.Id);
+		factory.Requests[8].Should().BeOfType<PatternPlaybackRequest>();
+		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 2);
+		factory.Requests[9].Should().BeOfType<ManualPatternPlaybackRequest>();
+		await transport.StopAsync();
+		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 3);
+		factory.Requests.Should().HaveCount(11);
+	}
+
+	[Test]
+	public async Task StopInvalidatesManualInitialRowAndQueuedColdDeliveries()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory { BlockFirst = true };
+		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
+		Task first = transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		Task second, stop;
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			second = transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+			stop = transport.StopAsync();
+			((ManualPatternPlaybackRequest)factory.Requests[0]).InitialTiming!.Value
+				.Cancellation.IsCancellationRequested.Should().BeTrue();
+		}
+		finally { factory.Release.Set(); }
+		await Task.WhenAll(first, second, stop);
+		factory.Requests.Should().ContainSingle();
+		factory.Sources[0].Rows.Should().BeEmpty();
+		transport.CurrentPlaybackSnapshot.IsActive.Should().BeFalse();
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 2);
+		factory.Requests.Should().HaveCount(2);
+		((ManualPatternPlaybackRequest)factory.Requests[1]).InitialTiming!.Value
+			.Cancellation.IsCancellationRequested.Should().BeFalse();
+	}
+
+	[Test]
+	public async Task ColdConsecutiveManualDeliveriesShareOneRequestAndKeepTiming()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory { BlockFirst = true };
+		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
+		long origin = System.Diagnostics.Stopwatch.GetTimestamp();
+		Task first = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin);
+		Task second, third;
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			second = transport.AuditionPatternRowAsync(document, pattern.Id, 1, inputTimestamp: origin + 10);
+			third = transport.AuditionPatternRowAsync(document, pattern.Id, 2, inputTimestamp: origin + 20);
+		}
+		finally { factory.Release.Set(); }
+		await Task.WhenAll(first, second, third);
+		factory.Requests.Should().ContainSingle();
+		factory.Sources[0].Rows.Should().Equal(1, 2);
+		factory.Sources[0].Timings[0]!.Value.InputTimestamp.Should().Be(origin + 10);
+		factory.Sources[0].Timings[1]!.Value.InputTimestamp.Should().Be(origin + 20);
+		factory.Sources[0].Timings[0]!.Value.Cancellation.Should().Be(
+			((ManualPatternPlaybackRequest)factory.Requests[0]).InitialTiming!.Value.Cancellation);
+	}
+
+	private sealed class ManualFactory : IBackgroundPlaybackSourceFactory
+	{
+		public List<PlaybackRequest> Requests { get; } = [];
+		public List<ManualSource> Sources { get; } = [];
+		public bool BlockFirst { get; init; }
+		public System.Threading.ManualResetEventSlim Entered { get; } = new(false);
+		public System.Threading.ManualResetEventSlim Release { get; } = new(false);
+		public IAudioOutputSource Create(PlaybackRequest request)
+		{
+			Requests.Add(request);
+			var source = new ManualSource();
+			Sources.Add(source);
+			if (BlockFirst && Requests.Count == 1)
+			{
+				Entered.Set();
+				if (!Release.Wait(TimeSpan.FromSeconds(10)))
+					throw new TimeoutException("Test did not release preparation.");
+			}
+			return source;
+		}
+	}
+
+	private sealed class ManualSource : IManualPatternAudioOutputSource, ILiveAudioOutputSource
+	{
+		public List<int> Rows { get; } = [];
+		public List<LiveEventTiming?> Timings { get; } = [];
+		public AudioOutputFormat Format => new(48000, 2);
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null)
+		{
+			Rows.Add(row);
+			Timings.Add(timing);
+		}
+		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands) { }
+		public void Render(int frameCount, Span<float> destination) => destination.Clear();
+	}
+
 	[Test]
 	public async Task LiveAuditionStartsOneSessionAndQueuesStartThenNoteOff()
 	{

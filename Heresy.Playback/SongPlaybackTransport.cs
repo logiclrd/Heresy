@@ -9,6 +9,7 @@ using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
@@ -47,6 +48,16 @@ public interface ISongPlaybackTransport
 		=> SendLiveEventAsync(document, target, commands);
 
 	Task StopAsync();
+}
+
+/// <summary>Explicit manual Data Pattern row delivery. Sequence identity
+/// and occurrence distinguish repeated appearances of the same Pattern.
+/// A real gesture timestamp preserves input spacing across cold preparation.</summary>
+public interface IManualPatternPlaybackTransport
+{
+	Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		long? inputTimestamp = null);
 }
 
 /// <summary>Explicit opt-in for an editor-F6 Script Sequence trace.
@@ -100,7 +111,8 @@ public sealed class SongPlaybackTransport
 		IEditorSequencePlaybackTransport,
 		IEditorPatternPlaybackTransport,
 		IEditorCallsiteTraceLifecycleTransport,
-		IPlaybackPreparationTransport
+		IPlaybackPreparationTransport,
+		IManualPatternPlaybackTransport
 {
 	private sealed record PreparationOwner(SongDocument Document, SongDocumentSnapshot Snapshot,
 		PlaybackPreparationStatus? Completed = null);
@@ -159,6 +171,24 @@ public sealed class SongPlaybackTransport
 	private PlaybackPositionTimeline? _positionTimeline;
 	private PlaybackRequest? _diagnosticRequest;
 	private PlaybackPatternPosition? _currentPlaybackPosition;
+	// Owned by the serialized command gate. The linked input token
+	// also observes Stop/explicit playback invalidation before the gate
+	// becomes available, including during cold source preparation.
+	private sealed record ManualAuditionOwner(SongDocument Document,
+		ManualPatternPlaybackRequest Request, ObjectId? SequenceId,
+		int? SequenceEntryIndex, CancellationTokenSource Input,
+		int LastRow);
+	private ManualAuditionOwner? _manualAudition;
+
+	private void ResetManualAudition()
+	{
+		if (_manualAudition is not { } owner)
+			return;
+		_manualAudition = null;
+		owner.Input.Cancel();
+		owner.Input.Dispose();
+	}
+
 	private bool _liveAuditionActive;
 	private SongDocument? _liveAuditionDocument;
 	private uint _liveAuditionAudioRevision;
@@ -301,6 +331,95 @@ public sealed class SongPlaybackTransport
 		return PlayRequestAsync(request, document);
 	}
 
+	/// <summary>Keep one snapshot and musical source for consecutive
+	/// authored rows of the same occurrence. A jump, repeat, different
+	/// occurrence or audio revision establishes a fresh context. The
+	/// editor owns navigation; no automatic playback-follow is started.</summary>
+	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		long? inputTimestamp = null)
+	{
+		ArgumentNullException.ThrowIfNull(document);
+		if (!document.TryGet(patternId, out SongObject? source)
+			|| source is not DataPatternDefinition pattern)
+			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
+		if ((uint)row >= (uint)pattern.RowCount)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		if (sequenceId.HasValue != sequenceEntryIndex.HasValue
+			|| sequenceId is ObjectId sequence && sequence.IsNone
+			|| sequenceEntryIndex < 0)
+			throw new ArgumentException("Supply a valid sequence occurrence or neither occurrence field.");
+		uint revision = document.AudioRevision;
+		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
+		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (epoch.IsCancellationRequested || revision != document.AudioRevision)
+				return;
+			var health = _controller.GetAudioHealth();
+			if (_manualAudition is { } existing
+				&& ReferenceEquals(existing.Document, document)
+				&& existing.Request.PatternId == patternId
+				&& existing.Request.Snapshot.AudioRevision == revision
+				&& existing.SequenceId == sequenceId
+				&& existing.SequenceEntryIndex == sequenceEntryIndex
+				&& row == existing.LastRow + 1
+				&& !existing.Input.IsCancellationRequested
+				&& health.IsActive && health.Fault is null)
+			{
+				await _controller.SendManualRowAsync(existing.Request, row,
+					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue))
+					.ConfigureAwait(false);
+				_manualAudition = existing with { LastRow = row };
+				return;
+			}
+
+			ResetManualAudition();
+			_liveAuditionActive = false;
+			_liveAuditionDocument = null;
+			_preparedSynthRevisions.Clear();
+			InvalidatePreparation();
+			StopPositionTracking();
+			var input = CancellationTokenSource.CreateLinkedTokenSource(epoch);
+			try
+			{
+				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue));
+				_manualAudition = new(document, request, sequenceId, sequenceEntryIndex, input, row);
+				await PrepareAsync(document, request.Snapshot,
+					() => _controller.PlayAsync(request)).ConfigureAwait(false);
+				if (epoch.IsCancellationRequested)
+				{
+					ResetManualAudition();
+					return;
+				}
+				PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
+				lock (_positionGate)
+					_diagnosticRequest = request;
+				_positionTimer.Change(dueTime: 5, period: 20);
+				PollAudioHealth();
+				PollRuntimeDiagnostics();
+			}
+			catch
+			{
+				// If request construction failed the input has not yet
+				// acquired an owner. Otherwise reset owns its retirement.
+				if (_manualAudition is null)
+					input.Dispose();
+				throw;
+			}
+		}
+		catch
+		{
+			ResetManualAudition();
+			StopPositionTracking();
+			PublishPlaybackSnapshot(null, 0);
+			throw;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public Task SendLiveEventAsync(
 		SongDocument document, ChannelTarget target, IReadOnlyList<NoteCommand> commands)
 		=> SendLiveEventCoreAsync(document, target, commands, null);
@@ -327,6 +446,7 @@ public sealed class SongPlaybackTransport
 		{
 			if (timing.Cancellation.IsCancellationRequested)
 				return;
+			ResetManualAudition();
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
 				.ConfigureAwait(false);
@@ -524,6 +644,7 @@ public sealed class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			ResetManualAudition();
 			_liveAuditionActive = false;
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
@@ -549,6 +670,7 @@ public sealed class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			ResetManualAudition();
 			_liveAuditionActive = false;
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
@@ -965,6 +1087,7 @@ public sealed class SongPlaybackTransport
 		InvalidatePreparation();
 		StopPositionTracking();
 		_controller.Dispose();
+		ResetManualAudition();
 		_positionTimer.Dispose();
 		_commandGate.Dispose();
 	}

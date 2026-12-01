@@ -423,3 +423,42 @@ and replacement with a persistent backend. S3b will establish
 SongPlaybackTransport ownership, compatibility/revision and navigation
 policy, epoch invalidation and lazy transport forwarding. No 4/8
 keyboard wiring, local build, or desktop testing yet.
+
+
+## S3b — SongPlaybackTransport ownership and lazy forwarding
+
+Introduce optional IManualPatternPlaybackTransport.AuditionPatternRowAsync
+rather than imposing a new required method on every ISongPlaybackTransport
+implementation. The lazy facade forwards the full request including
+optional sequence ID and entry index, without silently falling back to
+automatic playback. The desktop integration in S4 can opt in.
+
+Conservative first compatibility rule (implementation decision pending
+owner desktop feedback): consecutive local authored rows, same authoring
+document identity, Pattern ID, sequence occurrence (or direct Pattern),
+unchanged full AudioRevision, healthy active device, same input epoch.
+Layout-only changes do not invalidate. A jump/revisit, Pattern or
+occurrence change, audio edit, different document, fault, or transition
+to another playback mode starts a new context. No earlier rows are
+primed or played on a fresh context: first delivered row uses fresh
+song-state defaults. Crossing Pattern/Sequence occurrence boundaries
+does not yet retain state; that policy can be extended separately if
+needed. A queued delivery whose captured audio revision is superseded
+before processing is dropped rather than interpreted against the wrong
+revision. Snapshot capture for a new manual context follows the existing
+live audition command-gate convention, not a new authoring lock.
+
+Reuse the live-input cancellation epoch captured before awaiting the
+command gate, and create a linked per-manual-session token. Reset
+cancels only the previous session token, so queued compatible cold
+inputs can continue. Stop and explicit Play invalidate the parent
+epoch immediately, including the initial row queued in a cold request.
+After preparation, skip publication of a cancelled owner. Transition
+to ordinary live audition cancels the manual owner before replacement.
+Monitor diagnostics/health and the frozen snapshot without automatic
+editor playback-follow; no new backend or source when continuing.
+Tests cover layout/revision changes, jumps, repeated occurrences,
+document and mode transitions, stop during cold preparation, ordered
+cold deliveries and timestamps, and lazy forwarding. No keyboard wiring
+or local/desktop run. S3a CI was still in progress at start of slice;
+verify both exact-head runs before S4.

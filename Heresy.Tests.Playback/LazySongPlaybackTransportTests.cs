@@ -36,6 +36,30 @@ public sealed class LazySongPlaybackTransportTests
 	}
 
 	[Test]
+	public async Task ManualRowsForwardOccurrenceAndTimestampThroughLazyFacade()
+	{
+		int created = 0;
+		ProbeTransport? probe = null;
+		using var lazy = new LazySongPlaybackTransport(() =>
+		{
+			created++;
+			return probe = new ProbeTransport();
+		});
+		IManualPatternPlaybackTransport manual = lazy;
+		created.Should().Be(0);
+		var document = new SongDocument();
+		await manual.AuditionPatternRowAsync(document, (ObjectId)2U, 3,
+			(ObjectId)4U, 5, 123L);
+		await manual.AuditionPatternRowAsync(document, (ObjectId)2U, 4,
+			(ObjectId)4U, 5, 456L);
+		created.Should().Be(1);
+		probe!.ManualRows.Should().Equal(
+			(document, (ObjectId)2U, 3, (ObjectId?)4U, (int?)5, (long?)123L),
+			(document, (ObjectId)2U, 4, (ObjectId?)4U, (int?)5, (long?)456L));
+		probe.PatternCalls.Should().Be(0);
+	}
+
+	[Test]
 	public async Task FirstPlayCreatesAndReusesInnerTransport()
 	{
 		int created = 0;
@@ -252,8 +276,15 @@ public sealed class LazySongPlaybackTransportTests
 			IEditorPatternPlaybackTransport, IEditorCallsiteTraceLifecycleTransport,
 			IPlaybackRuntimeDiagnosticsTransport,
 			IPlaybackAudioHealthTransport, IPlaybackSnapshotTransport,
-			ILiveSynthEditTransport
+			ILiveSynthEditTransport, IManualPatternPlaybackTransport
 	{
+		public List<(SongDocument, ObjectId, int, ObjectId?, int?, long?)> ManualRows { get; } = [];
+		public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+			ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null)
+		{
+			ManualRows.Add((document, patternId, row, sequenceId, sequenceEntryIndex, inputTimestamp));
+			return Task.CompletedTask;
+		}
 		public event EventHandler<PlaybackRuntimeDiagnosticsEventArgs>?
 			RuntimeDiagnostics;
 		public event EventHandler<PlaybackAudioHealthChangedEventArgs>?

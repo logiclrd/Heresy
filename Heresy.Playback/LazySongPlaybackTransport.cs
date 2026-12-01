@@ -22,7 +22,8 @@ public sealed class LazySongPlaybackTransport
 		IEditorSequencePlaybackTransport,
 		IEditorPatternPlaybackTransport,
 		IEditorCallsiteTraceLifecycleTransport,
-		IPlaybackPreparationTransport
+		IPlaybackPreparationTransport,
+		IManualPatternPlaybackTransport
 {
 	public PlaybackPreparationStatus? CompletedPreparation
 	{
@@ -252,6 +253,14 @@ public sealed class LazySongPlaybackTransport
 			patternId,
 			startRow,
 			repeat);
+
+	public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		long? inputTimestamp = null)
+		=> (GetInner() as IManualPatternPlaybackTransport
+			?? throw new NotSupportedException("The playback transport does not support manual Pattern audition."))
+			.AuditionPatternRowAsync(document, patternId, row, sequenceId,
+				sequenceEntryIndex, inputTimestamp);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,
