@@ -185,3 +185,23 @@ DPI acceptance still required.
 C3 exact-head CI #46557731343 passed. C4 tests exercise the real indicator
 control, tick geometry, palette, delay, priority, phase changes and
 replacement; desktop acceptance remains separate.
+
+
+## C4 layout refinement (owner feedback)
+
+Supersedes the fixed ten-tick status-bar placement above. The framed bar
+occupies its own temporary full-width 21 DIP row immediately above the
+ordinary status bar, with the bold phase/count label remaining at the
+right of the ordinary status bar. When hidden the row consumes zero space.
+The pane grid compensates for the reserved height: with visible bar,
+upper height is half of (available pane height + 21), lower panes take
+the remainder. Thus the division stays at its usual position as the
+bar appears/disappears, and recomputes on window resize. Editors and the
+scope host use the remaining content area normally. Preserve phase and
+visibility policy, exact colors, block dimensions and gaps. The frame
+stretches across the entire width and draws floor((width - 2)/13) whole
+ticks; any leftover horizontal space remains background at the right.
+Filled ticks are proportional to that current capacity. No partial blocks,
+no extra permanent space for the progress row. Tests exercise resizeable
+capacity and the shown-window upper/lower bounds before/during/after.
+Previous C4 exact-head CI #46559227229 passed before refinement.

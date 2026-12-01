@@ -26,7 +26,7 @@ public sealed class PreparationStatusIndicatorTests
 	private static long At(int milliseconds) => (long)(Stopwatch.Frequency * (milliseconds / 1000.0));
 	private static DocumentCompilationState Idle => new(0, false, null, null);
 	private static TextBlock Label(PreparationStatusIndicator indicator)
-		=> indicator.Children.OfType<TextBlock>().Single();
+		=> indicator.StatusLabel;
 	private static ClassicCompilationProgressBar Bar(PreparationStatusIndicator indicator)
 		=> indicator.Children.OfType<ClassicCompilationProgressBar>().Single();
 	private static PlaybackPreparationStatus Demand(SongDocument document, long generation,
@@ -37,9 +37,12 @@ public sealed class PreparationStatusIndicatorTests
 	public void ClassicGeometryAndExactPalette()
 	{
 		var bar = new ClassicCompilationProgressBar();
+		bar.Measure(new Size(132, 21));
+		bar.Arrange(new Rect(0, 0, 132, 21));
 		Assert.Multiple(() =>
 		{
-			Assert.That(bar.Width, Is.EqualTo(132));
+			Assert.That(bar.Bounds.Width, Is.EqualTo(132));
+			Assert.That(bar.TickCount, Is.EqualTo(10));
 			Assert.That(bar.Height, Is.EqualTo(21));
 			Assert.That(bar.IsHitTestVisible, Is.False);
 			Assert.That(bar.Focusable, Is.False);
@@ -55,7 +58,7 @@ public sealed class PreparationStatusIndicatorTests
 		{
 			Assert.That(first, Is.EqualTo(new Rect(2, 2, 11, 17)));
 			Assert.That(second.X - first.Right, Is.EqualTo(2));
-			Assert.That(last.Right, Is.EqualTo(bar.Width - 2));
+			Assert.That(last.Right, Is.EqualTo(bar.Bounds.Width - 2));
 			Assert.That(first.Bottom, Is.EqualTo(bar.Height - 2));
 		});
 		Color PaletteColor(string palette, string component)
@@ -78,6 +81,12 @@ public sealed class PreparationStatusIndicatorTests
 		Assert.That(bar.FilledTicks, Is.EqualTo(6));
 		bar.SetProgress(3, 3);
 		Assert.That(bar.FilledTicks, Is.EqualTo(10));
+		bar.Measure(new Size(147, 21));
+		bar.Arrange(new Rect(0, 0, 147, 21));
+		Assert.That(bar.TickCount, Is.EqualTo(11));
+		Assert.That(bar.FilledTicks, Is.EqualTo(11));
+		bar.Measure(new Size(132, 21));
+		bar.Arrange(new Rect(0, 0, 132, 21));
 		bar.SetProgress(20, 3);
 		Assert.That(bar.FilledTicks, Is.EqualTo(10));
 		bar.SetProgress(-1, 3);
@@ -90,6 +99,8 @@ public sealed class PreparationStatusIndicatorTests
 	public void DelayPhaseChangePriorityAndStaleDocumentIsolation()
 	{
 		var indicator = new PreparationStatusIndicator();
+		Bar(indicator).Measure(new Size(132, 21));
+		Bar(indicator).Arrange(new Rect(0, 0, 132, 21));
 		SongDocument current = new(), foreign = new();
 		DocumentCompilationState warmup = new(7, true, new ScriptWarmupProgress(3, 8), null);
 		indicator.Update(current, warmup, null, At(0));
@@ -141,7 +152,7 @@ public sealed class PreparationStatusIndicatorTests
 	}
 
 	[AvaloniaTest]
-	public void MainWindowHostsIndicatorWithoutChangingStatusOrEditorHeight()
+	public void MainWindowHostsFullWidthIndicatorAndPreservesUpperPaneDivision()
 	{
 		MainWindow window = new();
 		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -150,6 +161,9 @@ public sealed class PreparationStatusIndicatorTests
 		var workspace = Field<DocumentWorkspace>("_workspace");
 		var status = Field<TextBlock>("_status");
 		var content = Field<ContentControl>("_mainContent");
+		var panes = Field<DocumentPaneGrid>("_documentView");
+		var upper = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 0);
+		var lower = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 1);
 		var timer = Field<Avalonia.Threading.DispatcherTimer>("_preparationTimer");
 		window.Show();
 		try
@@ -157,16 +171,28 @@ public sealed class PreparationStatusIndicatorTests
 			timer.Stop(); // drive deterministic observations rather than wall time
 			window.UpdateLayout();
 			var height = content.Bounds.Height;
+			var upperBounds = upper.Bounds;
+			var lowerBounds = lower.Bounds;
 			Assert.That(height, Is.GreaterThan(0));
 			string? originalStatus = status.Text;
-			Assert.That(DockPanel.GetDock(indicator), Is.EqualTo(Dock.Right));
+			Assert.That(DockPanel.GetDock(indicator), Is.EqualTo(Dock.Bottom));
+			Assert.That(DockPanel.GetDock(indicator.StatusLabel), Is.EqualTo(Dock.Right));
 			var warmup = new DocumentCompilationState(3, true, new ScriptWarmupProgress(1, 2), null);
 			indicator.Update(workspace.Document, warmup, null, At(0));
 			indicator.Update(workspace.Document, warmup, null, At(151));
 			window.UpdateLayout();
 			Assert.That(indicator.IsVisible, Is.True);
-			Assert.That(content.Bounds.Height, Is.EqualTo(height));
-			Assert.That(status.Text, Is.EqualTo(originalStatus));
+			Assert.Multiple(() =>
+			{
+				Assert.That(content.Bounds.Height, Is.EqualTo(height - 21));
+				Assert.That(upper.Bounds, Is.EqualTo(upperBounds));
+				Assert.That(lower.Bounds.Y, Is.EqualTo(lowerBounds.Y));
+				Assert.That(lower.Bounds.Height, Is.EqualTo(lowerBounds.Height - 21));
+				Assert.That(indicator.Bounds.Width, Is.EqualTo(window.ClientSize.Width));
+				Assert.That(Bar(indicator).Bounds.Width, Is.EqualTo(indicator.Bounds.Width));
+				Assert.That(Bar(indicator).Bounds.Height, Is.EqualTo(21));
+				Assert.That(status.Text, Is.EqualTo(originalStatus));
+			});
 			window.RequestedThemeVariant = ThemeVariant.Dark;
 			window.UpdateLayout();
 			Assert.That(Bar(indicator).ActualThemeVariant, Is.EqualTo(ThemeVariant.Dark));
@@ -179,6 +205,8 @@ public sealed class PreparationStatusIndicatorTests
 			Assert.That(indicator.IsVisible, Is.False);
 			window.UpdateLayout();
 			Assert.That(content.Bounds.Height, Is.EqualTo(height));
+			Assert.That(upper.Bounds, Is.EqualTo(upperBounds));
+			Assert.That(lower.Bounds, Is.EqualTo(lowerBounds));
 		}
 		finally { window.Close(); }
 		Assert.That(timer.IsEnabled, Is.False);

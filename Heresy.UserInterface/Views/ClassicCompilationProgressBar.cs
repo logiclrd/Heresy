@@ -13,12 +13,13 @@ namespace Heresy.UserInterface.Views;
 /// frame, and round every edge to the device-pixel grid at scaled DPI.</summary>
 public sealed class ClassicCompilationProgressBar : Control
 {
-	public const int TickCount = 10;
 	public const int TickWidth = 11;
 	public const int TickHeight = 17;
 	public const int TickPitch = 13;
 	public const int OuterHeight = 21;
-	public const int OuterWidth = TickCount * TickPitch + 2;
+	private const int InnerMargin = 2;
+	private int _completed;
+	private int _total;
 
 	private sealed record Palette(IBrush Background, IBrush Block, IBrush TopLeft, IBrush BottomRight);
 	private static readonly Palette LightPalette = new(
@@ -34,8 +35,8 @@ public sealed class ClassicCompilationProgressBar : Control
 
 	public ClassicCompilationProgressBar()
 	{
-		Width = OuterWidth;
 		Height = OuterHeight;
+		HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
 		Focusable = false;
 		IsHitTestVisible = false;
 		UseLayoutRounding = true;
@@ -43,25 +44,35 @@ public sealed class ClassicCompilationProgressBar : Control
 		ActualThemeVariantChanged += (_, _) => InvalidateVisual();
 	}
 
-	public int FilledTicks { get; private set; }
+	// A complete final tick must fit inside both inner margins.
+	// Unused width (less than one pitch) stays background on the right.
+	public static int GetTickCount(double width)
+		=> Math.Max(0, (int)Math.Floor((width - 2) / TickPitch));
+
+	public int TickCount => GetTickCount(Bounds.Width);
+	public int FilledTicks => _total > 0
+		? (int)((long)_completed * TickCount / _total) : 0;
 
 	public void SetProgress(int completed, int total)
 	{
-		int ticks = total > 0
-			? (int)((long)Math.Clamp(completed, 0, total) * TickCount / total)
-			: 0;
-		if (ticks == FilledTicks)
+		total = Math.Max(total, 0);
+		completed = Math.Clamp(completed, 0, total);
+		if (_completed == completed && _total == total)
 			return;
-		FilledTicks = ticks;
+		_completed = completed;
+		_total = total;
 		InvalidateVisual();
 	}
 
 	private static Rect TickBounds(int index)
-		=> new(2 + index * TickPitch, 2, TickWidth, TickHeight);
+		=> new(InnerMargin + index * TickPitch, InnerMargin, TickWidth, TickHeight);
 
 	public override void Render(DrawingContext context)
 	{
 		base.Render(context);
+		double width = Bounds.Width, height = Bounds.Height;
+		if (width < 2 || height < 2)
+			return;
 		Palette palette = ActualThemeVariant == ThemeVariant.Dark ? DarkPalette : LightPalette;
 		double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
 		double Snap(double value) => Math.Round(value * scale, MidpointRounding.AwayFromZero) / scale;
@@ -74,11 +85,11 @@ public sealed class ClassicCompilationProgressBar : Control
 
 		// Frame corner convention: top-left is shadow, bottom-right is
 		// highlight. The full client background extends beneath all ticks.
-		Paint(palette.Background, new Rect(0, 0, OuterWidth, OuterHeight));
-		Paint(palette.TopLeft, new Rect(0, 0, OuterWidth, 1));
-		Paint(palette.TopLeft, new Rect(0, 1, 1, OuterHeight - 1));
-		Paint(palette.BottomRight, new Rect(OuterWidth - 1, 1, 1, OuterHeight - 1));
-		Paint(palette.BottomRight, new Rect(1, OuterHeight - 1, OuterWidth - 1, 1));
+		Paint(palette.Background, new Rect(0, 0, width, height));
+		Paint(palette.TopLeft, new Rect(0, 0, width, 1));
+		Paint(palette.TopLeft, new Rect(0, 1, 1, height - 1));
+		Paint(palette.BottomRight, new Rect(width - 1, 1, 1, height - 1));
+		Paint(palette.BottomRight, new Rect(1, height - 1, width - 1, 1));
 		for (int i = 0; i < FilledTicks; i++)
 			Paint(palette.Block, TickBounds(i));
 	}

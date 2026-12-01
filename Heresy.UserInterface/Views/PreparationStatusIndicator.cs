@@ -16,7 +16,7 @@ namespace Heresy.UserInterface.Views;
 /// The polling caller owns document identity and supplies a monotonic
 /// timestamp. Phase/count updates do not restart the visibility delay;
 /// replacement or completion retires the previous presentation immediately.</summary>
-public sealed class PreparationStatusIndicator : StackPanel
+public sealed class PreparationStatusIndicator : Grid
 {
 	public static readonly TimeSpan ShowDelay = TimeSpan.FromMilliseconds(150);
 
@@ -24,6 +24,9 @@ public sealed class PreparationStatusIndicator : StackPanel
 	{
 		FontWeight = FontWeight.Bold,
 		VerticalAlignment = VerticalAlignment.Center,
+		Margin = new Thickness(12, 0, 0, 0),
+		IsVisible = false,
+		IsHitTestVisible = false,
 	};
 	private readonly ClassicCompilationProgressBar _bar = new()
 	{
@@ -37,21 +40,23 @@ public sealed class PreparationStatusIndicator : StackPanel
 
 	public PreparationStatusIndicator()
 	{
-		Orientation = Orientation.Horizontal;
-		Spacing = 6;
-		Margin = new Thickness(12, 0, 0, 0);
-		VerticalAlignment = VerticalAlignment.Center;
+		Height = ClassicCompilationProgressBar.OuterHeight;
+		HorizontalAlignment = HorizontalAlignment.Stretch;
 		Focusable = false;
 		IsHitTestVisible = false;
 		IsVisible = false;
-		Children.Add(_label);
 		Children.Add(_bar);
 	}
+
+	// The label stays in the ordinary status bar so the dedicated
+	// progress row can be entirely filled by the framed bar.
+	public TextBlock StatusLabel => _label;
 
 	public void Reset()
 	{
 		_document = null;
 		IsVisible = false;
+		_label.IsVisible = false;
 		_label.Text = "";
 		_bar.SetProgress(0, 0);
 	}
@@ -114,6 +119,7 @@ public sealed class PreparationStatusIndicator : StackPanel
 		// Empty indeterminate bar is intentional, not an invented percent.
 		_label.Text = total > 0 ? $"{label} {completed}/{total}" : label;
 		_bar.SetProgress(completed, total);
+		_label.IsVisible = true;
 		IsVisible = true;
 	}
 }

@@ -357,7 +357,7 @@ public sealed class MainWindow : Window
 					MinHeight = ClassicCompilationProgressBar.OuterHeight,
 					Children =
 					{
-						_preparationIndicator,
+						_preparationIndicator.StatusLabel,
 						_playbackSnapshotIndicator,
 						_underrunIndicator,
 						_diagnosticsButton,
@@ -365,14 +365,26 @@ public sealed class MainWindow : Window
 					},
 				},
 			};
-		DockPanel.SetDock(_preparationIndicator, Dock.Right);
+		DockPanel.SetDock(_preparationIndicator.StatusLabel, Dock.Right);
 		DockPanel.SetDock(_playbackSnapshotIndicator, Dock.Right);
 		DockPanel.SetDock(_underrunIndicator, Dock.Right);
 		DockPanel.SetDock(_diagnosticsButton, Dock.Right);
 		DockPanel.SetDock(statusBar, Dock.Bottom);
 		root.Children.Add(statusBar);
 
+		// The bar occupies its own full-window-width row above the status
+		// bar. When hidden, DockPanel gives all its space back to the host.
+		DockPanel.SetDock(_preparationIndicator, Dock.Bottom);
+		root.Children.Add(_preparationIndicator);
+
 		_documentView = BuildDocumentView();
+		_preparationIndicator.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == Visual.IsVisibleProperty
+				&& _documentView is DocumentPaneGrid panes)
+				panes.ReservedBottomHeight = _preparationIndicator.IsVisible
+					? ClassicCompilationProgressBar.OuterHeight : 0;
+		};
 		_mainContent.Content = _documentView;
 		root.Children.Add(_scopeHost);
 		return root;
@@ -380,7 +392,7 @@ public sealed class MainWindow : Window
 
 	private Control BuildDocumentView()
 	{
-		Grid body = new();
+		DocumentPaneGrid body = new();
 		// Four equal tracks accommodate two half-width top panes and
 		// four quarter-width bottom panes in a single grid.
 		for (int column = 0; column < DocumentPaneLayout.ColumnCount; column++)
