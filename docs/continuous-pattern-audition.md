@@ -627,3 +627,23 @@ Added to the production PCM oracle at both rates and both delivery modes
 (including reverse authored order and skipped Cut rows). No production
 countdown change needed. Added independent Sample Editor TODO for
 selection deletion, crop-to-selection and possible Select Silence.
+
+### S4b follow-up — variable Qxy interval carries phase, not countdown
+
+Owner Case 11: A0A; start Q04; Q05; Q06; Q07; Q08.
+Expected attacks (all volume 64): 10, 14, 18, 23, 28, 34, 40, 47, 55.
+Next-row phases after Q04/Q05/Q06/Q07/Q08 are 2/2/0/3/5.
+Previous remaining-countdown model kept the old interval until the next
+attack, which fails this case. Both eager and incremental sequencers
+now share the same phase transition in SequencingChannelState:
+zero means due now, or trigger if phase >= current interval. Advance
+once per eligible tick and wrap at the current interval. A genuine start
+with Q initializes phase for the subsequent tick. Blank rows freeze phase;
+zero carries due-now across blanks and boundaries, even if the next
+interval is longer (also preserves Case 6). A shortened interval that
+is already reached triggers at its first eligible tick; this is the
+natural extension of the phase model, not an additional owner example.
+No changes to Q00 memory, renderer or manual delivery architecture.
+Case 11 added to eager timestamp and production PCM regressions at both
+rates/delivery modes, including reversed manual rows and skipped Cut traps.
+CI and desktop qualification pending; no local build.

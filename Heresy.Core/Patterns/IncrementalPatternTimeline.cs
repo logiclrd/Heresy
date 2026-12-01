@@ -353,11 +353,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					return;
 				original += offset;
 			}
-			// Qxy's countdown starts when the delayed note executes;
+			// Qxy's phase starts when the delayed note executes;
 			// its first candidate retrigger is the next tracker tick.
 			// All work is still scheduled lazily against the shared clock.
 			if (startsNew)
-				channel.RetriggerCountdown = interval;
+				channel.BeginRetriggerPhase(interval);
 			for (int tick = startsNew ? 1 : 0; original + tick < TotalRowTicks; tick++)
 				Schedule(original + tick, note, TickOperationKind.Retrigger,
 					interval, transform);
@@ -375,11 +375,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		{
 			SequencingChannelState state = Context.GetPhysicalChannelState(
 					operation.Note.Target.PhysicalChannel);
-			int countdown = state.RetriggerCountdown - 1;
-			bool trigger = countdown <= 0;
-			state.RetriggerCountdown = Math.Clamp(
-					trigger ? operation.Interval : countdown, 0, 15);
-			if (!trigger)
+			if (!state.AdvanceRetriggerPhase(operation.Interval))
 				return null;
 			return operation.Note with
 			{

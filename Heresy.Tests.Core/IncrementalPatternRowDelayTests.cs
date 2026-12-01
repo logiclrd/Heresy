@@ -538,8 +538,8 @@ public sealed class IncrementalPatternRowDelayTests
 		Assert.That(root.GetPhysicalChannelState(0).TryGetEffectParameter(
 			EffectMemorySlot.Retrigger, out byte memory), Is.True);
 		Assert.That(memory, Is.EqualTo(0x03));
-		Assert.That(root.GetPhysicalChannelState(0).RetriggerCountdown,
-			Is.EqualTo(eagerContext.GetPhysicalChannelState(0).RetriggerCountdown));
+		Assert.That(root.GetPhysicalChannelState(0).RetriggerPhase,
+			Is.EqualTo(eagerContext.GetPhysicalChannelState(0).RetriggerPhase));
 	}
 
 	private static DataPatternDefinition Pattern(int rows, int channels)

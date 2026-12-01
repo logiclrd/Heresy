@@ -57,7 +57,7 @@ public sealed class RetriggerPatternEffectTests
 	}
 
 	[Test]
-	public void RetriggerCountdownCarriesAcrossQRows()
+	public void RetriggerPhaseCarriesAcrossQRows()
 	{
 		DataPatternDefinition pattern = PatternWithRows(2);
 
@@ -86,6 +86,28 @@ public sealed class RetriggerPatternEffectTests
 		Assert.That(
 			schedule[3].Offset.TimeOffset,
 			Is.EqualTo(TimeSpan.FromMilliseconds(180)));
+	}
+
+	[Test]
+	public void ChangingIntervalsCarryElapsedPhaseAndPreserveDueBoundary()
+	{
+		DataPatternDefinition pattern = PatternWithRows(6);
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerSpeedPatternEffect(10));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote((ObjectId)10U);
+		for (int row = 1; row < 6; row++)
+			pattern.Grid.GetOrCreateCell(row, 0).Effects.Add(
+				new RetriggerPatternEffect((byte)(row + 3)));
+		NoteScheduleBuilder output = new();
+		PatternNoteProcessor.GenerateNotes(pattern, new SequencingContext(), output, out _);
+		int[] ticks = [14, 18, 23, 28, 34, 40, 47, 55];
+		var attacks = new System.Collections.Generic.List<TimeSpan>();
+		foreach (NoteEvent note in output.Freeze())
+			foreach (NoteCommand command in note.Commands)
+				if (command is RetriggerCurrentVoiceCommand)
+					attacks.Add(note.Offset.TimeOffset);
+		Assert.That(attacks, Has.Count.EqualTo(ticks.Length));
+		for (int i = 0; i < ticks.Length; i++)
+			Assert.That(attacks[i], Is.EqualTo(TimeSpan.FromMilliseconds(ticks[i] * 20)));
 	}
 
 	[Test]

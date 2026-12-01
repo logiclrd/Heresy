@@ -2919,9 +2919,8 @@ public static class PatternNoteProcessor
 			(byte)(request.Parameter >> 4);
 		int intervalTicks =
 			request.Parameter & 0x0F;
-		int countdown = request.HasNewNote
-			? intervalTicks
-			: request.ChannelState.RetriggerCountdown;
+		if (request.HasNewNote)
+			request.ChannelState.BeginRetriggerPhase(intervalTicks);
 		int firstTick =
 			request.HasNewNote ? 1 : 0;
 
@@ -2945,8 +2944,7 @@ public static class PatternNoteProcessor
 			if (retriggerTimeSeconds >= rowEndSeconds)
 				break;
 
-			countdown--;
-			if (countdown > 0)
+			if (!request.ChannelState.AdvanceRetriggerPhase(intervalTicks))
 				continue;
 
 			resolved.Add(
@@ -2965,11 +2963,7 @@ public static class PatternNoteProcessor
 						sourceEvent.EmissionOrder,
 						3)));
 
-			countdown = intervalTicks;
 		}
-
-		request.ChannelState.RetriggerCountdown =
-			Math.Clamp(countdown, 0, 15);
 	}
 
 	private static bool HasStartNote(IReadOnlyList<NoteCommand> commands)

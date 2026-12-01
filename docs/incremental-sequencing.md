@@ -956,20 +956,24 @@ times nor confused with an ordinary positive fixed-wall offset.
   rerun for every copy.
 - **Qxy retrigger:** its whole-byte `Q00` memory resolves through the
   existing mapped `SequencingChannelState` at the source event. Each
-  tracker tick decrements the live `RetriggerCountdown`, emitting
+  active tracker tick advances the live `RetriggerPhase`, emitting
   `RetriggerCurrentVoiceCommand` only when due and preserving the volume
-  transform nibble. A newly started note initializes the countdown and
-  begins checking on the following tick; a Qxy row without a new note
-  continues from the previous countdown, including across Pattern
+  transform nibble. A newly started note initializes the phase for the
+  following tick; a Qxy row without a new note
+  continues from the previous phase, including across Pattern
   invocations sharing the mapped physical channel. In particular, adjacent
   Qxy rows preserve the current phase rather than resetting at a row
   boundary. At A06, a new note with Q05 followed by four Q05-only rows
   attacks on ticks 0, 5, 10, 15, 20, 25, not at per-row five-tick offsets.
-  Changing Qxy parameters uses the new transform at the next due retrigger
-  and the new interval when reloading the countdown. Rows without Qxy do
-  not advance the countdown. Zero interval
+  Changing Qxy parameters uses the new transform and interval immediately.
+  Phase zero means due now (including if the old interval completed exactly
+  at the row boundary); otherwise a phase at or above the incoming interval
+  is due now. After the tick, advance and wrap to zero at the current
+  interval. Rows without Qxy freeze phase. At A0A, a speed-only row, then
+  a new note with Q04 followed by Q05/Q06/Q07/Q08 rows yields attacks on
+  ticks 10, 14, 18, 23, 28, 34, 40, 47, 55. Zero interval
   retriggers at each eligible active tick. S6x adds eligible ticks,
-  and SEy continues the countdown through repeated spans.
+  and SEy continues phase through repeated spans.
 - **Shared time and cancellation:** these operations retain tracker-tick
   deadlines, so a concurrent child's instantaneous or continuous Tempo
   changes retime their wall timestamps correctly. Cancelling a cursor

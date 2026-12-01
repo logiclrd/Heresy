@@ -14,7 +14,6 @@ namespace Heresy.Core.Sequencing;
 public sealed class SequencingChannelState
 {
 	private readonly Dictionary<EffectMemorySlot, byte> _effectMemory = [];
-	private int _retriggerCountdown;
 	private byte _sampleOffsetHigh;
 	private TrackerWaveform _vibratoWaveform;
 	private double _vibratoDepthScale = 1.0;
@@ -171,21 +170,34 @@ public sealed class SequencingChannelState
 		set => _glissandoEnabled = value;
 	}
 
-	public int RetriggerCountdown
+	/// <summary>
+	/// Phase of the next active Qxy tick. Zero is due immediately; a
+	/// positive value counts active ticks since the previous attack.
+	/// It is retained across rows, including rows without Qxy.
+	/// </summary>
+	public int RetriggerPhase { get; private set; }
+
+	// A real note start supplies the attack for its own tick. Advance
+	// the phase for the first subsequent candidate without emitting Q.
+	internal void BeginRetriggerPhase(int interval)
+		=> RetriggerPhase = interval > 1 ? 1 : 0;
+
+	// Phase zero remains due even when a newly selected interval is
+	// longer. A shorter interval may also make a positive phase due.
+	// Advance using the current interval so a boundary exactly at
+	// completion carries phase zero rather than the old interval.
+	internal bool AdvanceRetriggerPhase(int interval)
 	{
-		get => _retriggerCountdown;
-		set
-		{
-			if (value < 0 || value > 15)
-				throw new ArgumentOutOfRangeException(nameof(value));
-			_retriggerCountdown = value;
-		}
+		bool trigger = RetriggerPhase == 0 || RetriggerPhase >= interval;
+		int next = trigger ? 1 : RetriggerPhase + 1;
+		RetriggerPhase = next >= interval ? 0 : next;
+		return trigger;
 	}
 
 	public void ClearEffectMemory()
 	{
 		_effectMemory.Clear();
-		_retriggerCountdown = 0;
+		RetriggerPhase = 0;
 		_sampleOffsetHigh = 0;
 		_vibratoWaveform = TrackerWaveform.Sine;
 		_vibratoDepthScale = 1.0;

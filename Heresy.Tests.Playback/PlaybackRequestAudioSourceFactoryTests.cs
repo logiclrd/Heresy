@@ -220,6 +220,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	[TestCase(8, 1000)]
 	[TestCase(9, 1000)]
 	[TestCase(10, 1000)]
+	[TestCase(11, 1000)]
 	[TestCase(1, 44100)]
 	[TestCase(2, 44100)]
 	[TestCase(3, 44100)]
@@ -230,6 +231,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	[TestCase(8, 44100)]
 	[TestCase(9, 44100)]
 	[TestCase(10, 44100)]
+	[TestCase(11, 44100)]
 	public void QxyOwnerCasesHaveExactAttacksAndIndependentInitializationVolume(int example, int rate)
 	{
 		// Each row is (new note, explicit volume in tracker units, Q byte).
@@ -248,6 +250,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			9 => [(true, null, 0x22), (true, null, 0x22)],
 			10 => [(true, null, 0x05), (false, null, 0x05), (false, null, 0x05),
 				(false, null, 0x05), (false, null, 0x05)],
+			11 => [(false, null, null), (true, null, 0x04), (false, null, 0x05),
+				(false, null, 0x06), (false, null, 0x07), (false, null, 0x08)],
 			_ => throw new ArgumentOutOfRangeException(nameof(example)),
 		};
 		(int Tick, int Volume)[] attacks = example switch
@@ -263,6 +267,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			8 => [(0, 32), (2, 36), (4, 40), (6, 32)],
 			9 => [(0, 64), (2, 62), (4, 60), (6, 64), (8, 62), (10, 60)],
 			10 => [(0, 64), (5, 64), (10, 64), (15, 64), (20, 64), (25, 64)],
+			11 => [(10, 64), (14, 64), (18, 64), (23, 64), (28, 64),
+				(34, 64), (40, 64), (47, 64), (55, 64)],
 			_ => throw new ArgumentOutOfRangeException(nameof(example)),
 		};
 		SongDocument document = new();
@@ -293,6 +299,12 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			if (example != 9 || row == 0)
 				Populate(authored, ManualRow(row), rows[row]);
 		}
+		int speed = example == 11 ? 10 : 6;
+		if (example == 11)
+		{
+			ordinary.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerSpeedPatternEffect(10));
+			authored.Grid.GetOrCreateCell(ManualRow(0), 0).Effects.Add(new TrackerSpeedPatternEffect(10));
+		}
 		for (int row = 1; row < authored.RowCount; row += 2)
 			authored.Grid.GetOrCreateCell(row, 0).Note = new PatternNoteCut();
 		document.Add(ordinary);
@@ -308,7 +320,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		IAudioOutputSource manual = factory.Create(ManualPatternPlaybackRequest.Create(document, authored.Id, ManualRow(0)));
 		using var manualCleanup = (IDisposable)manual;
 		var delivery = (IManualPatternAudioOutputSource)manual;
-		int rowFrames = At(120);
+		int rowFrames = At(20 * speed);
 		float[] regular = new float[rows.Length * rowFrames], stepped = new float[regular.Length];
 		automatic.Render(regular.Length, regular);
 		for (int row = 0; row < rows.Length; row++)
@@ -325,7 +337,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		stepped.Should().Equal(regular);
 		int attackIndex = 0;
 		int volume = 0;
-		for (int tick = 0; tick < rows.Length * 6; tick++)
+		for (int tick = 0; tick < rows.Length * speed; tick++)
 		{
 			bool attack = attackIndex < attacks.Length && attacks[attackIndex].Tick == tick;
 			if (attack)
