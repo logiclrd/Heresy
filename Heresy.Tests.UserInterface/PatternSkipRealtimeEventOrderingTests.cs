@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -92,6 +93,80 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         }
         cursor.Row.Should().Be(1);
         cursor.Field.Should().Be(PatternCellField.Note);
+    }
+
+    [AvaloniaTest]
+    public async Task ContinuousEightCapturesConsecutiveRowsBeforeColdAcknowledgement()
+    {
+        DocumentWorkspace workspace = new();
+        DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
+            workspace, "Manual Test", rowCount: 8, channelCount: 1);
+        TaskCompletionSource playback = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<(PatternEditorPlaybackCursor Cursor, long Timestamp)> requests = [];
+        int legacy = 0;
+        PatternEditorControl editor = new(
+            new Window(), workspace, pattern, () => { }, _ => { },
+            audition: _ => { legacy++; return Task.CompletedTask; },
+            manualRowAudition: (cursor, timestamp) =>
+            {
+                requests.Add((cursor, timestamp));
+                return playback.Task;
+            });
+        var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+        Field<PatternNoteInputState>(editor, "_noteInputState").SkipRows = 3;
+        KeyEventArgs Eight() => new()
+        { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8, KeyModifiers = KeyModifiers.None };
+        long before = Stopwatch.GetTimestamp();
+        KeyEventArgs first = Eight(), second = Eight();
+        Task one = InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, first);
+        Task two = Task.CompletedTask;
+        try
+        {
+            one.IsCompleted.Should().BeFalse();
+            first.Handled.Should().BeTrue();
+            cursor.Row.Should().Be(1, "row audition advances one row regardless of note-entry skip");
+            TextInputEventArgs trailing = new() { Text = "8" };
+            Invoke(editor, "OnCellTextInput", 0, 0, trailing);
+            trailing.Handled.Should().BeTrue();
+            cursor.Row.Should().Be(1);
+            two = InvokeAsync(editor, "OnCellKeyDownAsync", 1, 0, second);
+            second.Handled.Should().BeTrue();
+            two.IsCompleted.Should().BeFalse();
+            cursor.Row.Should().Be(2);
+            requests.Should().HaveCount(2);
+            requests[0].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 0, null, null));
+            requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 1, null, null));
+            Assert.That(requests[0].Timestamp, Is.InRange(before, requests[1].Timestamp));
+            Assert.That(requests[1].Timestamp, Is.LessThanOrEqualTo(Stopwatch.GetTimestamp()));
+            legacy.Should().Be(0);
+        }
+        finally
+        {
+            playback.TrySetResult();
+            await Task.WhenAll(one, two);
+        }
+        cursor.Row.Should().Be(2, "late acknowledgements cannot move the cursor");
+        var four = new KeyEventArgs { Key = Key.D4, PhysicalKey = PhysicalKey.Digit4 };
+        await InvokeAsync(editor, "OnCellKeyDownAsync", 2, 0, four);
+        four.Handled.Should().BeTrue();
+        legacy.Should().Be(1, "4 retains its isolated note audition until S5");
+        requests.Should().HaveCount(2);
+        cursor.Row.Should().Be(3);
+    }
+
+    [AvaloniaTest]
+    public async Task FailedContinuousEightAdvancesExactlyOnce()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Failure", 3, 1);
+        var editor = new PatternEditorControl(new Window(), workspace, pattern,
+            () => { }, _ => { }, manualRowAudition: (_, _) =>
+                Task.FromException(new InvalidOperationException("Preparation failed")));
+        var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
+        await InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, key);
+        key.Handled.Should().BeTrue();
+        Field<PatternEffectCursor>(editor, "_cursor").Row.Should().Be(1);
+        Field<TextBlock>(editor, "_message").Text.Should().Contain("Preparation failed");
     }
 
     [AvaloniaTest]

@@ -462,3 +462,54 @@ document and mode transitions, stop during cold preparation, ordered
 cold deliveries and timestamps, and lazy forwarding. No keyboard wiring
 or local/desktop run. S3a CI was still in progress at start of slice;
 verify both exact-head runs before S4.
+
+
+## S4 — desktop 8-key integration
+
+MainWindow opts into the manual transport when supported, cancels
+speculative compilation warmup as for other playback commands, and
+forwards actual local Pattern row, sequence identity/entry index and
+the timestamp captured at physical keydown. The existing optional
+ad-hoc callback remains available for 4 and older hosts. Manual 8
+does not invoke PatternAuditionCompiler or perform playback-follow.
+The existing Note-field/physical-key/modifier rules still apply.
+
+Advance the editor cursor one display row synchronously before awaiting
+manual audio, independent of note-entry Skip; mark KeyDown handled and
+suppress its trailing TextInput before navigation. Cold input bursts
+must capture distinct rows while the first preparation is pending.
+Late acknowledgements never move the cursor or restore focus. On a
+playback error the cursor remains advanced once and the existing
+audition error message is shown. The 4 path is unchanged musically.
+
+Headless tests cover pending input, timestamps, old-row trailing text,
+one-row advance with Skip 3, failure, 4 fallback, and MainWindow
+forwarding across a repeated sequence occurrence. S3b compatibility
+rules remain unchanged: fresh state for a jump/revisit, revision or
+occurrence change; no previous-row priming, no cross-pattern continuity.
+
+Desktop acceptance (S4):
+A. Start a long Sample on row 0, leave rows 1 and 2 empty, start a
+different note/channel on row 3. F8, focus row 0 Note, press 8 four
+times with pauses. The original Sample must continue through blank
+rows and independent channels; cursor moves one row per key.
+B. Compare F6 and 8 at approximate normal cadence on a Script
+Instrument with NNA Continue/Fade (long sources, repeated note
+starts). The displaced voices should behave alike. F8 between runs.
+C. Use Qxx retrigger, delayed cut/entry and a Txx slide. Wait longer
+than the natural row: transient work expires; next row does not start.
+Repeat with a faster 8 before the delayed operation: pending work is
+cancelled, tempo reaches target; existing unrelated notes continue.
+D. Nested Pattern/Sequence with a delayed later note; audition the
+parent row only. Child continues after the parent row expires, in
+flattened and mixed-down modes.
+E. Cold script-heavy document: rapidly press 8 across distinct rows
+before compilation completes. Cursor advances immediately, queued
+notes sound in order; F8 during another cold burst prevents old
+rows sounding afterwards. Warmup/progress still work.
+F. Navigate backward, revisit row, edit an audio field, switch
+occurrence, or change playback mode. New context per S3b; ordinary
+4, note entry, F6/F7 and held preview remain usable. Last row stays
+selected; another 8 is a fresh audition per repeat policy. F8 stops.
+No local build/desktop testing by assistant; verify CI and owner
+acceptance before proceeding to S5.

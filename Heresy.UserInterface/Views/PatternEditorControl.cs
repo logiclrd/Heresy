@@ -89,6 +89,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly Func<NoteSchedule, Task>? _audition;
+	private readonly Func<PatternEditorPlaybackCursor, long, Task>? _manualRowAudition;
 	private readonly PatternLiveAuditionActions? _liveAudition;
 	private readonly Action<PatternEditorSwitchRequest>? _switchPattern;
 	private readonly HeldNotePreviewKeyState _heldPreviewKeys = new();
@@ -249,7 +250,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Func<NoteSchedule, Task>? audition = null,
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
-		PatternEditorOpenState? initialState = null)
+		PatternEditorOpenState? initialState = null,
+		Func<PatternEditorPlaybackCursor, long, Task>? manualRowAudition = null)
 		: this(
 			owner,
 			workspace,
@@ -261,7 +263,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			audition,
 			liveAudition,
 			switchPattern,
-			initialState)
+			initialState,
+			manualRowAudition)
 	{
 	}
 
@@ -276,7 +279,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Func<NoteSchedule, Task>? audition = null,
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
-		PatternEditorOpenState? initialState = null)
+		PatternEditorOpenState? initialState = null,
+		Func<PatternEditorPlaybackCursor, long, Task>? manualRowAudition = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -284,6 +288,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_close = close ?? throw new ArgumentNullException(nameof(close));
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		_audition = audition;
+		_manualRowAudition = manualRowAudition;
 		_liveAudition = liveAudition;
 		_previewRepeatKeys = new HeldPhysicalKeyRepeatFilter(
 			key => _ = OnConfirmedPreviewKeyUpAsync(key));
@@ -2131,11 +2136,20 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				e.PhysicalKey,
 				out PatternAuditionKind auditionKind))
 		{
-			await AuditionCurrentAsync(
-				auditionKind,
-				editorRow,
-				channel);
 			e.Handled = true;
+			_suppressHandledTrackerKeyTextInput = true;
+			if (auditionKind == PatternAuditionKind.Row && _manualRowAudition is not null)
+			{
+				// Capture the occurrence and local row before changing the
+				// cursor. The next keydown must target the next displayed
+				// row even while cold preparation of this row is pending.
+				var playbackCursor = _context.GetPlaybackCursor(row);
+				await AuditionManualRowAsync(playbackCursor, inputTimestamp);
+			}
+			else
+			{
+				await AuditionCurrentAsync(auditionKind, editorRow, channel);
+			}
 			return;
 		}
 		if ((_cursor.Field == PatternCellField.Note || lifecyclePitchEntry)
@@ -2487,6 +2501,27 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			_message.Text =
 				$"Entered-note playback failed: {ex.Message}";
+		}
+	}
+
+	private async Task AuditionManualRowAsync(
+		PatternEditorPlaybackCursor playbackCursor, long inputTimestamp)
+	{
+		// Like note entry, navigation belongs to the physical keydown,
+		// not to its asynchronous playback acknowledgement. Never move
+		// or restore focus from a late continuation.
+		PatternEditorContextCursor.MoveDown(_context, _cursor);
+		UpdateCurrentPatternControls();
+		RefreshCursorVisuals();
+		FocusCursorCell();
+		try
+		{
+			await _manualRowAudition!(playbackCursor, inputTimestamp);
+			_message.Text = "Auditioned current row.";
+		}
+		catch (Exception ex)
+		{
+			_message.Text = $"Audition failed: {ex.Message}";
 		}
 	}
 

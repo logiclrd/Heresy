@@ -18,6 +18,7 @@ using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -192,6 +193,51 @@ public sealed class DataSequencePlaybackShortcutsTests
         }
     }
 
+    [AvaloniaTest]
+    public async Task EightInMainWindowForwardsActualSequenceOccurrenceAndLocalRow()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport);
+        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Repeated", 3, 1);
+            var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Sequence");
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, pattern.Id);
+            var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
+                .Single(m => m.Name == "ShowPatternEditor"
+                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
+            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
+            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            MethodInfo keydown = typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", PrivateInstance)!;
+            for (int display = 0; display < 4; display++)
+            {
+                var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
+                await (Task)keydown.Invoke(editor, [display, 0, key])!;
+                Assert.That(key.Handled, Is.True);
+            }
+            Assert.That(transport.ManualRows.Select(x => x.Cursor), Is.EqualTo(new[]
+            {
+                new PatternEditorPlaybackCursor(pattern.Id, 0, sequence.Id, 0),
+                new PatternEditorPlaybackCursor(pattern.Id, 1, sequence.Id, 0),
+                new PatternEditorPlaybackCursor(pattern.Id, 2, sequence.Id, 0),
+                new PatternEditorPlaybackCursor(pattern.Id, 0, sequence.Id, 1),
+            }));
+            Assert.That(transport.ManualRows.All(x => ReferenceEquals(x.Document, workspace.Document)
+                && x.Timestamp.HasValue), Is.True);
+            Assert.That(transport.AdHocCalls, Is.Zero);
+            Assert.That(Field<PatternEffectCursor>(editor, "_cursor").Row, Is.EqualTo(4));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
     private static SequenceEditorControl Open(
         MainWindow window, DataSequenceDefinition sequence)
     {
@@ -206,8 +252,16 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     private sealed class RecordingTransport :
-        ISongPlaybackTransport, IPlaybackPositionTransport
+        ISongPlaybackTransport, IPlaybackPositionTransport, IManualPatternPlaybackTransport
     {
+        public List<(SongDocument Document, PatternEditorPlaybackCursor Cursor, long? Timestamp)> ManualRows { get; } = [];
+        public int AdHocCalls { get; private set; }
+        public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+            ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null)
+        {
+            ManualRows.Add((document, new(patternId, row, sequenceId, sequenceEntryIndex), inputTimestamp));
+            return Task.CompletedTask;
+        }
         public ObjectId? PlaySequenceId { get; private set; }
         public SequencePlaybackPosition? PlaySequencePosition { get; private set; }
         public ObjectId? PlayPatternId { get; private set; }
@@ -241,7 +295,10 @@ public sealed class DataSequencePlaybackShortcutsTests
         }
 
         public Task PlayAdHocAsync(SongDocument document, NoteSchedule schedule)
-            => Task.CompletedTask;
+        {
+            AdHocCalls++;
+            return Task.CompletedTask;
+        }
 
         public Task SendLiveEventAsync(SongDocument document,
             ChannelTarget target, IReadOnlyList<NoteCommand> commands)
