@@ -330,34 +330,12 @@ internal sealed class PlaybackSnapshotSoundResolver
 
 	private static void PrepareInstrumentPrograms(ScriptInstrumentDefinition definition)
 	{
-		PrepareScalar(definition.SelectorCompilationCache,
-			() => ScriptCompiler.CompileInstrument(definition),
-			program => program.SelectToneIndex);
+		ScriptCachePreparation.PrepareInstrumentSelector(definition);
 		GetInstrumentProgram(definition);
-		PrepareScalar(definition.PitchCompilationCache,
-			() => ScriptCompiler.CompileInstrumentPitch(definition),
-			program => program.GetPitchScale);
+		ScriptCachePreparation.PrepareInstrumentPitch(definition);
 		GetInstrumentPitchProgram(definition);
-		PrepareScalar(definition.NnaCompilationCache,
-			() => ScriptCompiler.CompileInstrumentNna(definition),
-			program => program.SelectNna);
+		ScriptCachePreparation.PrepareInstrumentNna(definition);
 		GetInstrumentNnaProgram(definition);
-	}
-
-	private static void PrepareScalar<TProgram, TEvaluator>(
-		PreparedScalarScriptCache<TEvaluator> cache,
-		Func<ScriptCompilationResult<TProgram>> compile,
-		Func<TProgram, TEvaluator> bind)
-		where TProgram : class
-		where TEvaluator : Delegate
-	{
-		cache.Prepare(() =>
-		{
-			ScriptCompilationResult<TProgram> compiled = compile();
-			return compiled.Success && compiled.Program is TProgram program
-				? (bind(program), null)
-				: (null, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-		});
 	}
 
 	// Only the failure branch formats a name-dependent message. The
@@ -407,9 +385,7 @@ internal sealed class PlaybackSnapshotSoundResolver
 		ScriptEnvelopeDefinition definition)
 	{
 		if (_preparingDirectSources)
-			PrepareScalar(definition.CompilationCache,
-				() => ScriptCompiler.CompileEnvelope(definition),
-				program => program.Evaluate);
+			ScriptCachePreparation.PrepareEnvelope(definition);
 		return new ScriptEnvelopeCurve(
 			GetRequired(definition.CompilationCache, definition, "Envelope"),
 			definition.ReleaseDuration);

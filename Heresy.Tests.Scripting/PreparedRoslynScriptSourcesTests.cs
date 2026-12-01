@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 
 using AwesomeAssertions;
 
+using Heresy.Core.Envelopes;
+using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Persistence;
@@ -20,6 +22,96 @@ namespace Heresy.Tests.Scripting;
 [TestFixture]
 public sealed class PreparedRoslynScriptSourcesTests
 {
+	[Test]
+	public void WarmupPreparesAllOrdinarySlotsWithoutChangingTheDocument()
+	{
+		SongDocument document = new();
+		var pattern = new ScriptPatternDefinition((ObjectId)1U, "Pattern")
+		{ Source = "Cut(0, 0);" };
+		var sequence = new ScriptSequenceDefinition((ObjectId)2U, "Sequence")
+		{ Source = "return null;" };
+		var instrument = new ScriptInstrumentDefinition((ObjectId)3U, "Instrument")
+		{ Source = "-1", PitchExpression = "2.0", NnaExpression = "InstrumentNnaAction.Fade" };
+		var envelope = new ScriptEnvelopeDefinition((ObjectId)4U, "Envelope")
+		{ Source = "0.5" };
+		var invalid = new ScriptEnvelopeDefinition((ObjectId)5U, "Invalid")
+		{ Source = "unknownScalarName" };
+		var invalidPattern = new ScriptPatternDefinition((ObjectId)6U, "Invalid pattern")
+		{ Source = "System.IO.File.ReadAllText(\"forbidden\");" };
+		document.Add(pattern);
+		document.Add(sequence);
+		document.Add(instrument);
+		document.Add(envelope);
+		document.Add(invalid);
+		document.Add(invalidPattern);
+		uint revision = document.DocumentRevision, audioRevision = document.AudioRevision;
+		var snapshot = SongDocumentSnapshot.Create(document);
+		List<ScriptWarmupProgress> progress = [];
+		ScriptCompilationWarmup.Prepare(snapshot, progress: progress.Add);
+		progress.Should().Equal(Enumerable.Range(0, 8).Select(n => new ScriptWarmupProgress(n, 8)));
+		pattern.CompilationCache.IsPrepared(false).Should().BeTrue();
+		pattern.CompilationCache.IsPrepared(true).Should().BeFalse();
+		sequence.CompilationCache.IsPrepared(false).Should().BeTrue();
+		sequence.CompilationCache.IsPrepared(true).Should().BeFalse();
+		instrument.SelectorCompilationCache.GetPrepared().Evaluator!(1).Should().Be(-1);
+		instrument.PitchCompilationCache.GetPrepared().Evaluator!(1).Should().Be(2.0);
+		instrument.NnaCompilationCache.IsPrepared.Should().BeTrue();
+		envelope.CompilationCache.GetPrepared().Evaluator!(0, -1).Should().Be(0.5);
+		invalid.CompilationCache.GetPrepared().Failure.Should().NotBeNullOrEmpty();
+		Action read = () => invalidPattern.CompilationCache.GetPrepared(false);
+		read.Should().Throw<NotSupportedException>();
+		var prepared = new PreparedRoslynIncrementalScriptSources(snapshot);
+		prepared.TryResolve(pattern.Id, out var resolved).Should().BeTrue();
+		prepared.CompilePattern((ScriptPatternDefinition)resolved!).Should()
+			.BeSameAs(pattern.CompilationCache.GetPrepared(false));
+		progress.Clear();
+		ScriptCompilationWarmup.Prepare(SongDocumentSnapshot.Create(document), progress: progress.Add);
+		progress.Should().Equal(new ScriptWarmupProgress(0, 0));
+		document.DocumentRevision.Should().Be(revision);
+		document.AudioRevision.Should().Be(audioRevision);
+	}
+
+	[Test]
+	public void WarmupCancellationAndEditsKeepCompletedVersionsReusable()
+	{
+		SongDocument document = new();
+		var pattern = new ScriptPatternDefinition((ObjectId)1U, "Pattern")
+		{ Source = "Cut(0, 0);" };
+		var envelope = new ScriptEnvelopeDefinition((ObjectId)2U, "Envelope")
+		{ Source = "0.5" };
+		document.Add(pattern);
+		document.Add(envelope);
+		var snapshot = SongDocumentSnapshot.Create(document);
+		var oldPattern = pattern.CompilationCache;
+		var oldEnvelope = envelope.CompilationCache;
+		pattern.Source = "Off(0, 0);";
+		using CancellationTokenSource cancellation = new();
+		List<ScriptWarmupProgress> progress = [];
+		Action run = () => ScriptCompilationWarmup.Prepare(snapshot, cancellation.Token, p =>
+		{
+			progress.Add(p);
+			if (p.Completed == 1)
+				cancellation.Cancel();
+		});
+		run.Should().Throw<OperationCanceledException>();
+		progress.Should().Equal(new ScriptWarmupProgress(0, 2), new ScriptWarmupProgress(1, 2));
+		// Whichever slot completed first is reusable, and the changed
+		// Pattern cannot receive the old snapshot's compilation.
+		(oldPattern.IsPrepared(false) ^ oldEnvelope.IsPrepared).Should().BeTrue();
+		pattern.CompilationCache.IsPrepared(false).Should().BeFalse();
+		progress.Clear();
+		ScriptCompilationWarmup.Prepare(snapshot, progress: progress.Add);
+		progress.Should().Equal(new ScriptWarmupProgress(0, 1), new ScriptWarmupProgress(1, 1));
+		oldPattern.IsPrepared(false).Should().BeTrue();
+		oldEnvelope.IsPrepared.Should().BeTrue();
+		pattern.CompilationCache.IsPrepared(false).Should().BeFalse();
+		progress.Clear();
+		ScriptCompilationWarmup.Prepare(SongDocumentSnapshot.Create(document), progress: progress.Add);
+		progress.Should().Equal(new ScriptWarmupProgress(0, 1), new ScriptWarmupProgress(1, 1));
+		pattern.CompilationCache.IsPrepared(false).Should().BeTrue();
+		pattern.CompilationCache.GetPrepared(false).Should().NotBeSameAs(oldPattern.GetPrepared(false));
+	}
+
 	[Test]
 	public void PreparationCapturesSnapshotAndReusesCompiledCodeAcrossInvocations()
 	{

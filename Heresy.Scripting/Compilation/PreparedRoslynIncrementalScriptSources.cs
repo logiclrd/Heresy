@@ -44,19 +44,13 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 				case ScriptPatternDefinition pattern:
 				{
 					bool instrumented = _editorPatternCallsites == pattern.Id;
-					var cache = pattern.CompilationCache;
-					if (!cache.IsPrepared(instrumented))
-						cache.Prepare(instrumented,
-							() => compiler.CompilePattern(pattern, instrumented));
+					ScriptCachePreparation.PreparePattern(pattern, instrumented, compiler);
 					break;
 				}
 				case ScriptSequenceDefinition sequence:
 				{
 					bool instrumented = _editorSequenceCallsites == sequence.Id;
-					var cache = sequence.CompilationCache;
-					if (!cache.IsPrepared(instrumented))
-						cache.Prepare(instrumented,
-							() => compiler.CompileSequence(sequence, instrumented));
+					ScriptCachePreparation.PrepareSequence(sequence, instrumented, compiler);
 					break;
 				}
 			}
