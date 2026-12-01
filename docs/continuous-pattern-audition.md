@@ -169,9 +169,11 @@ pending work and how the shared clock advances independently of a root
 row source. In particular the existing timeline's row-specific
 wall-deadline filter currently assumes the nominal RowEndTick;
 renderer lookahead must not commit future row state before delivery.
-The late-delivery policy should be verified for ongoing row-scoped
-tick operations (including whether retriggers continue beyond nominal
-row duration); finite delayed/cut operations must never execute twice.
+The late-delivery policy is now settled: row-scoped activity expires
+at its normal row end (including ordinary speed/tempo and row-delay
+semantics), or at an earlier manual delivery, whichever comes first.
+Manual delivery never extends row-scoped activity beyond that endpoint.
+Finite delayed/cut operations must never execute twice.
 Children retain their ordinary schedules. Preserve actual F6 reference
 behavior and same-deadline ordering. Do not implement a separate
 effect interpreter or pretend the acquisition refactor implements
@@ -179,3 +181,38 @@ manual delivery already.
 
 S1 exact-head CI #46565295870 passed. S2a changes only row acquisition,
 not transport or keyboard behavior. No desktop acceptance needed yet.
+
+## Owner clarification: natural effect expiry during manual audition
+
+Separate row delivery from row lifetime. Speed and tempo remain live
+song-state inputs in both automatic and manual modes, including timing
+changes, fine delay and pattern delay according to the ordinary engine.
+They determine the nominal row end even though manual mode does not
+use that end to schedule the next root row. The actual end of the
+row-scoped work is the earlier of natural row expiry and the next
+manual 4/8 delivery. Early delivery truncates pending row-scoped work;
+late delivery does not extend retriggers, slides or other row-scoped
+operations indefinitely. Execute normal row-end cleanup exactly once
+at the applicable boundary, and park only the root row acquisition
+when the natural endpoint arrives without another delivered row.
+
+While waiting, preserve channel/effect memory, active/displaced voices,
+release tails, ongoing non-row-scoped effects and independent nested
+producers; continue rendering and tracking the shared musical clock.
+A later delivery begins a fresh row at the actual producer boundary,
+with the current song-state timing inputs. Do not confuse expiry of
+row-scoped effects with termination of the playback source, scope,
+notes or transport, or apply row-end cleanup a second time on delivery.
+Automatic playback retains its ordinary next-row scheduling, including
+flow/repetition. This supersedes the earlier open question about
+retriggers extending across a late manual delivery.
+
+S2b qualification must compare early, exactly on-time, and late
+manual delivery: early retriggers/delayed cuts are truncated at the
+actual boundary; natural expiry stops row-scoped effects even if no
+further input arrives; waiting preserves sounding voices and nested
+sources; a subsequent row uses the current speed/tempo and starts
+without duplicate cleanup. Include speed/tempo changes and row delays,
+with unchanged automatic F6 PCM reference behavior.
+
+S2a exact-head CI #46566601723 passed. This clarification is design-only.
