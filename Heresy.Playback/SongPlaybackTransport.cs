@@ -102,7 +102,8 @@ public sealed class SongPlaybackTransport
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport
 {
-	private sealed record PreparationOwner(SongDocument Document, SongDocumentSnapshot Snapshot);
+	private sealed record PreparationOwner(SongDocument Document, SongDocumentSnapshot Snapshot,
+		PlaybackPreparationStatus? Completed = null);
 	private PreparationOwner? _preparationOwner;
 
 	public PlaybackPreparationStatus? CurrentPreparation
@@ -118,6 +119,9 @@ public sealed class SongPlaybackTransport
 		}
 	}
 
+	public PlaybackPreparationStatus? CompletedPreparation
+		=> Volatile.Read(ref _preparationOwner)?.Completed;
+
 	private void InvalidatePreparation() => Volatile.Write(ref _preparationOwner, null);
 
 	private async Task PrepareAsync(SongDocument document, SongDocumentSnapshot snapshot,
@@ -125,8 +129,15 @@ public sealed class SongPlaybackTransport
 	{
 		PreparationOwner owner = new(document, snapshot);
 		Volatile.Write(ref _preparationOwner, owner);
-		try { await prepare().ConfigureAwait(false); }
-		finally { Interlocked.CompareExchange(ref _preparationOwner, null, owner); }
+		PreparationOwner? terminal = null;
+		try
+		{
+			await prepare().ConfigureAwait(false);
+			var completed = (_sourceFactory as IPlaybackPreparationSource)?.CompletedPreparation;
+			if (completed is not null && ReferenceEquals(completed.Snapshot, snapshot))
+				terminal = owner with { Completed = new(document, completed) };
+		}
+		finally { Interlocked.CompareExchange(ref _preparationOwner, terminal, owner); }
 	}
 	private readonly BackgroundPlaybackController _controller;
 	private readonly IBackgroundPlaybackSourceFactory _sourceFactory;

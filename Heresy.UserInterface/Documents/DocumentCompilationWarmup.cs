@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,7 +17,10 @@ namespace Heresy.UserInterface.Documents;
 /// <summary>A coherent progress snapshot, readable without dispatching
 /// callbacks from the compilation worker. Not part of document history.</summary>
 public sealed record DocumentCompilationState(long Generation, bool Running,
-	ScriptWarmupProgress? Progress, string? Error);
+	ScriptWarmupProgress? Progress, string? Error)
+{
+	public long? CompletedAt { get; init; }
+}
 
 /// <summary>One speculative worker per window. Start and Cancel are called
 /// on the document-owning thread. The snapshot is captured there; the worker
@@ -28,6 +33,7 @@ public sealed class DocumentCompilationWarmup
 		Action<ScriptWarmupProgress>> _prepare;
 	private CancellationTokenSource? _current;
 	private Task _tail = Task.CompletedTask;
+	private HashSet<object> _observedHolders = new(ReferenceEqualityComparer.Instance);
 	private DocumentCompilationState _state = new(0, false, null, null);
 
 	public DocumentCompilationWarmup()
@@ -53,6 +59,45 @@ public sealed class DocumentCompilationWarmup
 	public void Start(SongDocument document)
 	{
 		ArgumentNullException.ThrowIfNull(document);
+		_observedHolders = CaptureHolders(document);
+		StartCore(document);
+	}
+
+	/// <summary>Only a newly introduced compilation version triggers
+	/// speculative work, not note edits, renames or non-code settings.</summary>
+	public void ObserveEdits(SongDocument document)
+	{
+		var current = CaptureHolders(document);
+		bool introduced = current.Any(holder => !_observedHolders.Contains(holder));
+		_observedHolders = current;
+		if (introduced)
+			StartCore(document);
+	}
+
+	private static HashSet<object> CaptureHolders(SongDocument document)
+	{
+		HashSet<object> result = new(ReferenceEqualityComparer.Instance);
+		foreach (SongObject source in document.Objects.Values)
+		{
+			switch (source)
+			{
+				case ScriptPatternDefinition pattern:
+					result.Add(pattern.CompilationCache); break;
+				case ScriptSequenceDefinition sequence:
+					result.Add(sequence.CompilationCache); break;
+				case ScriptInstrumentDefinition instrument:
+					result.Add(instrument.SelectorCompilationCache);
+					result.Add(instrument.PitchCompilationCache);
+					result.Add(instrument.NnaCompilationCache); break;
+				case ScriptEnvelopeDefinition envelope:
+					result.Add(envelope.CompilationCache); break;
+			}
+		}
+		return result;
+	}
+
+	private void StartCore(SongDocument document)
+	{
 		Invalidate();
 		// Do not clone empty/non-script songs, or entirely warm documents.
 		if (!document.Objects.Values.Any(NeedsPreparation))
@@ -99,7 +144,12 @@ public sealed class DocumentCompilationWarmup
 						if (ReferenceEquals(_current, source))
 						{
 							_current = null;
-							_state = _state with { Running = false, Error = error };
+							_state = _state with
+							{
+								Running = false, Error = error,
+								CompletedAt = error is null && _state.Progress is { Total: > 0 } p
+									&& p.Completed == p.Total ? Stopwatch.GetTimestamp() : null,
+							};
 						}
 						source.Dispose();
 					}

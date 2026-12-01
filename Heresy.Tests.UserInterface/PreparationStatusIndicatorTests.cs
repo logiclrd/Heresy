@@ -152,6 +152,38 @@ public sealed class PreparationStatusIndicatorTests
 	}
 
 	[AvaloniaTest]
+	public void FastSuccessfulCompilationStillShowsFullBarForOneSecond()
+	{
+		var indicator = new PreparationStatusIndicator();
+		var bar = Bar(indicator);
+		bar.Measure(new Size(132, 21));
+		bar.Arrange(new Rect(0, 0, 132, 21));
+		SongDocument document = new(), foreign = new();
+		var done = new DocumentCompilationState(8, false, new ScriptWarmupProgress(1, 1), null)
+		{ CompletedAt = At(20) };
+		indicator.Update(document, done, null, At(50));
+		Assert.That(indicator.IsVisible, Is.True, "completed between polls");
+		Assert.That(bar.FilledTicks, Is.EqualTo(bar.TickCount));
+		Assert.That(Label(indicator).Text, Is.EqualTo("Compilation complete"));
+		indicator.Update(document, done, null, At(1019));
+		Assert.That(indicator.IsVisible, Is.True);
+		indicator.Update(document, done, null, At(1021));
+		Assert.That(indicator.IsVisible, Is.False);
+		indicator.Update(document, Idle, null, At(1100));
+		Assert.That(indicator.IsVisible, Is.False);
+		var demand = Demand(document, 4, PlaybackPreparationPhase.CompilingScripts, 1, 1);
+		demand = demand with { State = demand.State with { CompletedAt = At(1150) } };
+		indicator.Update(document, Idle, null, At(1200), demand);
+		Assert.That(indicator.IsVisible, Is.True);
+		Assert.That(bar.FilledTicks, Is.EqualTo(bar.TickCount));
+		indicator.Update(foreign, Idle, null, At(1250), demand);
+		Assert.That(indicator.IsVisible, Is.False);
+		indicator.Update(document, new(9, false, new ScriptWarmupProgress(1, 2), "failure"),
+			null, At(1300));
+		Assert.That(indicator.IsVisible, Is.False);
+	}
+
+	[AvaloniaTest]
 	public void MainWindowHostsFullWidthIndicatorAndPreservesUpperPaneDivision()
 	{
 		MainWindow window = new();

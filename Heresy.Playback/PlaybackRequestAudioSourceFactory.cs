@@ -46,15 +46,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	IPlaybackPreparationSource
 {
 	private PlaybackPreparationState? _preparation;
+	private PlaybackPreparationState? _completedPreparation;
+	public PlaybackPreparationState? CompletedPreparation => Volatile.Read(ref _completedPreparation);
 	private long _preparationGeneration;
 	public PlaybackPreparationState? CurrentPreparation => Volatile.Read(ref _preparation);
 
 	private PlaybackPreparationReporter BeginPreparation(SongDocumentSnapshot snapshot,
 		bool includeSequencing, ObjectId? instrumentedSequence = null,
 		ObjectId? instrumentedPattern = null)
-		=> new(snapshot, Interlocked.Increment(ref _preparationGeneration),
+	{
+		Volatile.Write(ref _completedPreparation, null);
+		return new(snapshot, Interlocked.Increment(ref _preparationGeneration),
 			includeSequencing, instrumentedSequence, instrumentedPattern,
-			state => Volatile.Write(ref _preparation, state));
+			state => Volatile.Write(ref _preparation, state),
+			state => Volatile.Write(ref _completedPreparation, state));
+	}
 	// F6-only presentation metadata. Enqueue values, not per-row/per-call
 	// closures, while the incremental cursor is looking ahead.
 	private readonly record struct QueuedEditorPatternPosition(
@@ -124,6 +130,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			|| result is not FmSynthSound)
 			throw new InvalidOperationException(
 				"Could not prepare the requested Synth revision.");
+		progress.Complete();
 		return result;
 	}
 
@@ -405,6 +412,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			if (positions is not null)
 				_positions[request] = positions;
 		}
+		progress.Complete();
 		return live;
 	}
 

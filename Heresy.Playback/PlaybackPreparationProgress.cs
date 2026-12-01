@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.Instruments;
@@ -22,7 +23,10 @@ public enum PlaybackPreparationPhase
 /// indeterminate. No producer or callback publishes these records.</summary>
 public sealed record PlaybackPreparationState(
 	long Generation, SongDocumentSnapshot Snapshot, PlaybackPreparationPhase Phase,
-	int Completed, int Total);
+	int Completed, int Total)
+{
+	public long? CompletedAt { get; init; }
+}
 
 public sealed record PlaybackPreparationStatus(SongDocument Document, PlaybackPreparationState State);
 
@@ -30,11 +34,13 @@ public sealed record PlaybackPreparationStatus(SongDocument Document, PlaybackPr
 public interface IPlaybackPreparationTransport
 {
 	PlaybackPreparationStatus? CurrentPreparation { get; }
+	PlaybackPreparationStatus? CompletedPreparation => null;
 }
 
 public interface IPlaybackPreparationSource
 {
 	PlaybackPreparationState? CurrentPreparation { get; }
+	PlaybackPreparationState? CompletedPreparation => null;
 }
 
 /// <summary>One source preparation worker owns this reporter. Track the
@@ -48,14 +54,18 @@ internal sealed class PlaybackPreparationReporter : IDisposable
 	private readonly long _generation;
 	private readonly int _total;
 	private readonly Action<PlaybackPreparationState?> _publish;
+	private readonly Action<PlaybackPreparationState> _complete;
+	private bool _compiledExpressions;
 
 	public PlaybackPreparationReporter(SongDocumentSnapshot snapshot, long generation,
 		bool includeSequencing, ObjectId? instrumentedSequence, ObjectId? instrumentedPattern,
-		Action<PlaybackPreparationState?> publish)
+		Action<PlaybackPreparationState?> publish,
+		Action<PlaybackPreparationState> complete)
 	{
 		_snapshot = snapshot;
 		_generation = generation;
 		_publish = publish;
+		_complete = complete;
 		foreach (SongObject source in snapshot.Document.Objects.Values)
 		{
 			switch (source)
@@ -94,7 +104,11 @@ internal sealed class PlaybackPreparationReporter : IDisposable
 
 	public void ExpressionPreparation(bool compiling)
 	{
-		if (compiling) Publish(PlaybackPreparationPhase.CompilingExpressions);
+		if (compiling)
+		{
+			_compiledExpressions = true;
+			Publish(PlaybackPreparationPhase.CompilingExpressions);
+		}
 		else PublishCurrent();
 	}
 
@@ -104,6 +118,15 @@ internal sealed class PlaybackPreparationReporter : IDisposable
 
 	private void Publish(PlaybackPreparationPhase phase)
 		=> _publish(new(_generation, _snapshot, phase, _total - _pending.Count, _total));
+
+	// Called only on successful source construction. A failed/cancelled
+	// request cannot manufacture a completed progress record.
+	public void Complete()
+	{
+		if (_pending.Count == 0 && (_total > 0 || _compiledExpressions))
+			_complete(new(_generation, _snapshot, PlaybackPreparationPhase.CompilingScripts,
+				_total, _total) { CompletedAt = Stopwatch.GetTimestamp() });
+	}
 
 	public void Dispose() => _publish(null);
 }

@@ -37,7 +37,7 @@ public sealed class DocumentCompilationWarmupTests
 	}
 
 	[AvaloniaTest]
-	public async Task MainWindowStartsWarmupOnOpenButNotSameDocumentRefresh()
+	public async Task MainWindowStartsWarmupOnOpenAndCommittedScriptEditButNotRefresh()
 	{
 		using TempDir temp = new();
 		var author = new DocumentWorkspace();
@@ -66,6 +66,21 @@ public sealed class DocumentCompilationWarmupTests
 			long generation = warmup.State.Generation;
 			Refresh();
 			Assert.That(warmup.State.Generation, Is.EqualTo(generation));
+			var originalHolder = envelope.CompilationCache;
+			envelope.Source = "0.25";
+			workspace.Document.MarkChanged(affectsAudio: true);
+			await warmup.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+			Assert.That(warmup.State.Generation, Is.GreaterThan(generation));
+			Assert.That(warmup.State.Progress, Is.EqualTo(new ScriptWarmupProgress(1, 1)));
+			Assert.That(warmup.State.CompletedAt, Is.Not.Null);
+			Assert.That(envelope.CompilationCache.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.25));
+			Assert.That(originalHolder.GetPrepared().Evaluator!(0, -1), Is.EqualTo(0.5));
+			generation = warmup.State.Generation;
+			envelope.ReleaseDuration = TimeSpan.FromSeconds(1);
+			workspace.Document.MarkChanged(affectsAudio: true);
+			Assert.That(warmup.State.Generation, Is.EqualTo(generation));
+			workspace.Document.MarkPatternNoteFieldsChanged();
+			Assert.That(warmup.State.Generation, Is.EqualTo(generation));
 			workspace.Open(path);
 			var reopened = (ScriptEnvelopeDefinition)workspace.Document.Objects[original.Id];
 			Assert.That(reopened.CompilationCache, Is.Not.SameAs(envelope.CompilationCache));
@@ -80,6 +95,36 @@ public sealed class DocumentCompilationWarmupTests
 			workspace.New();
 			window.Close();
 		}
+	}
+
+	[Test]
+	public async Task EditedInstrumentExpressionOnlyPreparesNewSlot()
+	{
+		var (document, envelope) = Song("0.5");
+		var instrument = new Heresy.Core.Instruments.ScriptInstrumentDefinition(
+			document.AllocateObjectId(), "Instrument") { Source = "-1" };
+		document.Add(instrument);
+		DocumentCompilationWarmup warmup = new();
+		try
+		{
+			warmup.Start(document);
+			await warmup.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+			var envelopeHolder = envelope.CompilationCache;
+			var selector = instrument.SelectorCompilationCache;
+			var nna = instrument.NnaCompilationCache;
+			var pitch = instrument.PitchCompilationCache;
+			instrument.PitchExpression = "2.0";
+			warmup.ObserveEdits(document);
+			await warmup.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+			Assert.That(warmup.State.Progress, Is.EqualTo(new ScriptWarmupProgress(1, 1)));
+			Assert.That(warmup.State.CompletedAt, Is.Not.Null);
+			Assert.That(envelope.CompilationCache, Is.SameAs(envelopeHolder));
+			Assert.That(instrument.SelectorCompilationCache, Is.SameAs(selector));
+			Assert.That(instrument.NnaCompilationCache, Is.SameAs(nna));
+			Assert.That(instrument.PitchCompilationCache, Is.Not.SameAs(pitch));
+			Assert.That(instrument.PitchCompilationCache.GetPrepared().Evaluator!(1), Is.EqualTo(2.0));
+		}
+		finally { warmup.Cancel(); }
 	}
 
 	[Test]

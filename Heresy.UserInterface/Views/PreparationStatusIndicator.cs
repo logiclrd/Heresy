@@ -19,6 +19,7 @@ namespace Heresy.UserInterface.Views;
 public sealed class PreparationStatusIndicator : Grid
 {
 	public static readonly TimeSpan ShowDelay = TimeSpan.FromMilliseconds(150);
+	public static readonly TimeSpan CompletionHold = TimeSpan.FromSeconds(1);
 
 	private readonly TextBlock _label = new()
 	{
@@ -62,7 +63,8 @@ public sealed class PreparationStatusIndicator : Grid
 	}
 
 	public void Update(SongDocument document, DocumentCompilationState warmup,
-		PlaybackPreparationStatus? demand, long now)
+		PlaybackPreparationStatus? demand, long now,
+		PlaybackPreparationStatus? completedDemand = null)
 	{
 		bool isDemand = demand is not null && ReferenceEquals(demand.Document, document);
 		long generation;
@@ -100,7 +102,26 @@ public sealed class PreparationStatusIndicator : Grid
 		}
 		else
 		{
-			Reset();
+			// Fast compilation can begin and finish between polls. Use
+			// explicit successful terminal records, never disappearance
+			// of an active request as evidence of completion.
+			var finished = ReferenceEquals(completedDemand?.Document, document)
+				? completedDemand?.State : null;
+			long? warmupAt = warmup.CompletedAt;
+			long? demandAt = finished?.CompletedAt;
+			long? completedAt = demandAt.HasValue
+				&& (!warmupAt.HasValue || demandAt.Value >= warmupAt.Value)
+				? demandAt : warmupAt;
+			if (completedAt is long at
+				&& Stopwatch.GetElapsedTime(at, now) < CompletionHold)
+			{
+				_label.Text = "Compilation complete";
+				_bar.SetProgress(1, 1);
+				_label.IsVisible = true;
+				IsVisible = true;
+			}
+			else
+				Reset();
 			return;
 		}
 

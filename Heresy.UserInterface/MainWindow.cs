@@ -151,6 +151,7 @@ public sealed class MainWindow : Window
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
 	private readonly DocumentCompilationWarmup _compilationWarmup = new();
+	private uint _observedPreparationRevision;
 	private readonly PreparationStatusIndicator _preparationIndicator = new();
 	private readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
 	private const int MaximumVisibleRuntimeDiagnostics = 500;
@@ -4258,17 +4259,24 @@ public sealed class MainWindow : Window
 	{
 		if (!e.AffectsAudio)
 			return;
-		if (Dispatcher.UIThread.CheckAccess())
+		void Update()
 		{
-			if (!_windowClosed && ReferenceEquals(sender, _workspace.Document))
-				UpdatePlaybackSnapshotIndicator();
-		}
-		else
-			Dispatcher.UIThread.Post(() =>
+			if (_windowClosed || !ReferenceEquals(sender, _workspace.Document)
+				|| !ReferenceEquals(sender, _observedDocument))
+				return;
+			UpdatePlaybackSnapshotIndicator();
+			// Fast tracker note edits do not change preparation inputs.
+			var document = _workspace.Document;
+			if (_observedPreparationRevision != document.AuditionPreparationRevision)
 			{
-				if (!_windowClosed && ReferenceEquals(sender, _workspace.Document))
-					UpdatePlaybackSnapshotIndicator();
-			});
+				_observedPreparationRevision = document.AuditionPreparationRevision;
+				_compilationWarmup.ObserveEdits(document);
+			}
+		}
+		if (Dispatcher.UIThread.CheckAccess())
+			Update();
+		else
+			Dispatcher.UIThread.Post(Update);
 	}
 
 	private void TrackWorkspaceDocument()
@@ -4279,6 +4287,7 @@ public sealed class MainWindow : Window
 			if (_observedDocument is not null)
 				_observedDocument.Changed -= OnDocumentChanged;
 			_observedDocument = document;
+			_observedPreparationRevision = document.AuditionPreparationRevision;
 			document.Changed += OnDocumentChanged;
 			_preparationIndicator.Reset();
 			_compilationWarmup.Start(document);
@@ -4293,9 +4302,10 @@ public sealed class MainWindow : Window
 			_preparationIndicator.Reset();
 			return;
 		}
+		var preparation = _playbackTransport as IPlaybackPreparationTransport;
 		_preparationIndicator.Update(_workspace.Document, _compilationWarmup.State,
-			(_playbackTransport as IPlaybackPreparationTransport)?.CurrentPreparation,
-			Stopwatch.GetTimestamp());
+			preparation?.CurrentPreparation, Stopwatch.GetTimestamp(),
+			preparation?.CompletedPreparation);
 	}
 
 	private void OnPlaybackSnapshotChanged(

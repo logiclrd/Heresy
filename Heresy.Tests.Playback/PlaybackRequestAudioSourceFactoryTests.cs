@@ -62,6 +62,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			state.Completed.Should().BeInRange(2, 5);
 			state.Phase.Should().Be(PlaybackPreparationPhase.CompilingScripts);
 			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation!.Total.Should().Be(6);
+			factory.CompletedPreparation!.CompletedAt.Should().NotBeNull();
 		}
 		// All ordinary slots were filled by the preceding preparation.
 		var warmRequest = PatternPlaybackRequest.Create(document, pattern.Id);
@@ -72,6 +74,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			state.Completed.Should().Be(0);
 			state.Phase.Should().Be(PlaybackPreparationPhase.PreparingAudio);
 			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation.Should().BeNull();
 		}
 		// F6 needs an instrumented version even if the ordinary program is warm.
 		var editorRequest = PatternPlaybackRequest.Create(document, pattern.Id) with
@@ -84,12 +87,14 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			state.Phase.Should().Be(PlaybackPreparationPhase.PreparingAudio);
 			pattern.CompilationCache.IsPrepared(true).Should().BeTrue();
 			factory.CurrentPreparation.Should().BeNull();
+			factory.CompletedPreparation!.Total.Should().Be(1);
 		}
 		// An invalid expression must still fail through the normal playback path.
 		envelope.Source = "unknownScalarName";
 		Action failure = () => factory.Create(PatternPlaybackRequest.Create(document, pattern.Id));
 		failure.Should().Throw<InvalidOperationException>().WithMessage("Envelope 'Envelope' failed to compile:*");
 		factory.CurrentPreparation.Should().BeNull();
+		factory.CompletedPreparation.Should().BeNull();
 	}
 
 	private sealed class PreparationProbeSampleProvider : ISampleDataProvider

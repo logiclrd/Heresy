@@ -205,3 +205,32 @@ Filled ticks are proportional to that current capacity. No partial blocks,
 no extra permanent space for the progress row. Tests exercise resizeable
 capacity and the shown-window upper/lower bounds before/during/after.
 Previous C4 exact-head CI #46559227229 passed before refinement.
+
+
+## C5: proactive compilation after committed edits and completion hold
+
+Owner accepted initial full-width bar on load; single-item compilation
+was not visible after editing. Earlier deferred edit warmup is now in
+scope. On audio-affecting committed changes, MainWindow observes
+AuditionPreparationRevision (excluding ordinary tracker note-field
+changes) and checks reusable compilation holder identities. A new holder
+starts/replaces the speculative snapshot job; unchanged versions, names,
+non-code settings and unchanged refreshes do not trigger work. Only
+unprepared slots compile. Draft text is not automatically committed or
+compiled by this scheduler. Explicit playback can still cancel speculative
+work and compile required misses itself. Ordinary slots warm proactively;
+instrumented editor slots remain demand-prepared.
+
+A successful nonempty warmup or demand compilation publishes an explicit
+monotonic completion timestamp. A full bar and "Compilation complete"
+remain for one second after completion, including fast compilations which
+complete between polls and never crossed the original 150 ms show delay.
+The 150 ms delay still suppresses fast cache-only/audio preparation.
+Deterministic compiler diagnostics are completed slots (not a claim that
+the module is valid); existing diagnostics behavior remains. Unexpected
+failure, cancellation or empty work does not fabricate completion. Demand
+completion is only retained after successful transport preparation, and
+is owned by its authoring document and request; replacement/stop invalidates
+it. Active preparation takes precedence over terminal records, and expired
+completion records are not shown. No new callbacks from audio paths.
+Timing is UI-polled, so display duration is quantized by the 50 ms poll.
