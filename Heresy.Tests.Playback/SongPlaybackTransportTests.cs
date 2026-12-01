@@ -27,6 +27,62 @@ namespace Heresy.Tests.Playback;
 public sealed class SongPlaybackTransportTests
 {
 	[Test]
+	public async Task DemandProgressIsBoundToAuthoringDocumentAndClearedOnStop()
+	{
+		SongDocument document = new();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(new DataPatternDefinition(id, "Test"));
+		using var factory = new BlockingPreparationFactory();
+		using SongPlaybackTransport transport = new(new TestBackend(), factory);
+		Task play = transport.PlayPatternAsync(document, id);
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			var progress = transport.CurrentPreparation;
+			Assert.That(progress, Is.Not.Null);
+			Assert.That(progress!.Document, Is.SameAs(document));
+			Assert.That(progress.State.Phase, Is.EqualTo(PlaybackPreparationPhase.CompilingScripts));
+			Task stop = transport.StopAsync();
+			Assert.That(transport.CurrentPreparation, Is.Null, "stopped request no longer owns progress");
+			Assert.That(play.IsCompleted, Is.False, "existing compiler invocation is not interrupted");
+			factory.Release.Set();
+			await Task.WhenAll(play, stop).WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(transport.CurrentPreparation, Is.Null);
+		}
+		finally { factory.Release.Set(); }
+	}
+
+	private sealed class BlockingPreparationFactory : IBackgroundPlaybackSourceFactory,
+		IPlaybackPreparationSource, IDisposable
+	{
+		public System.Threading.ManualResetEventSlim Entered { get; } = new(false);
+		public System.Threading.ManualResetEventSlim Release { get; } = new(false);
+		private PlaybackPreparationState? _state;
+		public PlaybackPreparationState? CurrentPreparation
+			=> System.Threading.Volatile.Read(ref _state);
+
+		public IAudioOutputSource Create(PlaybackRequest request)
+		{
+			System.Threading.Volatile.Write(ref _state,
+				new PlaybackPreparationState(1, request.Snapshot, PlaybackPreparationPhase.CompilingScripts, 0, 1));
+			Entered.Set();
+			try
+			{
+				if (!Release.Wait(TimeSpan.FromSeconds(10)))
+					throw new TimeoutException("Test did not release compiler.");
+				return new SilentSource();
+			}
+			finally { System.Threading.Volatile.Write(ref _state, null); }
+		}
+
+		public void Dispose()
+		{
+			Entered.Dispose();
+			Release.Dispose();
+		}
+	}
+
+	[Test]
 	public async Task FaultyDiagnosticsSubscriberCannotInterruptPlaybackOrOtherSubscribers()
 	{
 		SongDocument document = new();

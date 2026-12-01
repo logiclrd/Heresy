@@ -29,6 +29,7 @@ public sealed class LazySongPlaybackTransportTests
 					return new ProbeTransport();
 				});
 
+		transport.CurrentPreparation.Should().BeNull("polling progress must not initialize audio");
 		await transport.StopAsync();
 
 		created.Should().Be(0);

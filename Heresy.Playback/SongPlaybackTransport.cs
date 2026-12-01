@@ -99,8 +99,35 @@ public sealed class SongPlaybackTransport
 		ILiveSynthEditTransport,
 		IEditorSequencePlaybackTransport,
 		IEditorPatternPlaybackTransport,
-		IEditorCallsiteTraceLifecycleTransport
+		IEditorCallsiteTraceLifecycleTransport,
+		IPlaybackPreparationTransport
 {
+	private sealed record PreparationOwner(SongDocument Document, SongDocumentSnapshot Snapshot);
+	private PreparationOwner? _preparationOwner;
+
+	public PlaybackPreparationStatus? CurrentPreparation
+	{
+		get
+		{
+			var owner = Volatile.Read(ref _preparationOwner);
+			var state = (_sourceFactory as IPlaybackPreparationSource)?.CurrentPreparation;
+			return owner is not null && state is not null
+				&& ReferenceEquals(owner.Snapshot, state.Snapshot)
+				&& ReferenceEquals(owner, Volatile.Read(ref _preparationOwner))
+				? new(owner.Document, state) : null;
+		}
+	}
+
+	private void InvalidatePreparation() => Volatile.Write(ref _preparationOwner, null);
+
+	private async Task PrepareAsync(SongDocument document, SongDocumentSnapshot snapshot,
+		Func<Task> prepare)
+	{
+		PreparationOwner owner = new(document, snapshot);
+		Volatile.Write(ref _preparationOwner, owner);
+		try { await prepare().ConfigureAwait(false); }
+		finally { Interlocked.CompareExchange(ref _preparationOwner, null, owner); }
+	}
 	private readonly BackgroundPlaybackController _controller;
 	private readonly IBackgroundPlaybackSourceFactory _sourceFactory;
 	private readonly SemaphoreSlim _commandGate = new(1, 1);
@@ -358,8 +385,10 @@ public sealed class SongPlaybackTransport
 				{
 					snapshot = SongDocumentSnapshot.Create(document);
 				}
-				await _controller.PublishLiveSynthParametersAsync(
-						snapshot, affectedId).ConfigureAwait(false);
+				var preparedSnapshot = snapshot;
+				await PrepareAsync(document, preparedSnapshot,
+					() => _controller.PublishLiveSynthParametersAsync(preparedSnapshot, affectedId))
+					.ConfigureAwait(false);
 				_preparedSynthRevisions[affectedId] = snapshot.AudioRevision;
 			}
 		}
@@ -480,6 +509,7 @@ public sealed class SongPlaybackTransport
 	public async Task StopAsync()
 	{
 		InvalidateLiveInput();
+		InvalidatePreparation();
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
@@ -503,6 +533,7 @@ public sealed class SongPlaybackTransport
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		InvalidateLiveInput();
+		InvalidatePreparation();
 
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
@@ -511,7 +542,8 @@ public sealed class SongPlaybackTransport
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
 			StopPositionTracking();
-			await _controller.PlayAsync(request).ConfigureAwait(false);
+			await PrepareAsync(sourceDocument, request.Snapshot,
+				() => _controller.PlayAsync(request)).ConfigureAwait(false);
 			PublishPlaybackSnapshot(sourceDocument, request.Snapshot.AudioRevision);
 			PollAudioHealth();
 
@@ -602,7 +634,9 @@ public sealed class SongPlaybackTransport
 				{
 					snapshot = SongDocumentSnapshot.Create(document);
 				}
-				await _controller.PublishLiveSynthAsync(snapshot, sourceId)
+				var preparedSnapshot = snapshot;
+				await PrepareAsync(document, preparedSnapshot,
+					() => _controller.PublishLiveSynthAsync(preparedSnapshot, sourceId))
 					.ConfigureAwait(false);
 				_preparedSynthRevisions[sourceId] = snapshot.AudioRevision;
 			}
@@ -614,7 +648,8 @@ public sealed class SongPlaybackTransport
 			PlaybackRequest request = AdHocPlaybackRequest.Create(
 				document, new NoteScheduleBuilder().Freeze(),
 				reserveSynthMultiHeadroom: true);
-			await _controller.PlayAsync(request).ConfigureAwait(false);
+			await PrepareAsync(document, request.Snapshot,
+				() => _controller.PlayAsync(request)).ConfigureAwait(false);
 			PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
 			lock (_positionGate)
 				_diagnosticRequest = request;
@@ -916,6 +951,7 @@ public sealed class SongPlaybackTransport
 	public void Dispose()
 	{
 		InvalidateLiveInput();
+		InvalidatePreparation();
 		StopPositionTracking();
 		_controller.Dispose();
 		_positionTimer.Dispose();

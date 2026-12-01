@@ -42,8 +42,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	IPlaybackPositionTimelineProvider,
 	IPlaybackRuntimeDiagnosticReportProvider,
 	IPlaybackOlderAudioReportProvider,
-	ILiveSynthSourcePreparationFactory
+	ILiveSynthSourcePreparationFactory,
+	IPlaybackPreparationSource
 {
+	private PlaybackPreparationState? _preparation;
+	private long _preparationGeneration;
+	public PlaybackPreparationState? CurrentPreparation => Volatile.Read(ref _preparation);
+
+	private PlaybackPreparationReporter BeginPreparation(SongDocumentSnapshot snapshot,
+		bool includeSequencing, ObjectId? instrumentedSequence = null,
+		ObjectId? instrumentedPattern = null)
+		=> new(snapshot, Interlocked.Increment(ref _preparationGeneration),
+			includeSequencing, instrumentedSequence, instrumentedPattern,
+			state => Volatile.Write(ref _preparation, state));
 	// F6-only presentation metadata. Enqueue values, not per-row/per-call
 	// closures, while the incremental cursor is looking ahead.
 	private readonly record struct QueuedEditorPatternPosition(
@@ -93,6 +104,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		SongDocumentSnapshot snapshot, ObjectId sourceId)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
+		using var progress = BeginPreparation(snapshot, includeSequencing: false);
 		if (!snapshot.Document.TryGet(sourceId, out SongObject? node)
 			|| node is not FmSynthDefinition)
 			throw new ArgumentException(
@@ -107,7 +119,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			SongDocumentSnapshot.Create(snapshot.Document).Document,
 			_samples, configuration.SampleRate,
 			reserveSynthMultiHeadroom: true);
-		sounds.PrepareDirectSources();
+		sounds.PrepareDirectSources(progress.SlotPrepared, progress.ExpressionPreparation);
 		if (!sounds.TryResolve(sourceId, mixdown: false, out ISound? result)
 			|| result is not FmSynthSound)
 			throw new InvalidOperationException(
@@ -118,10 +130,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	public IAudioOutputSource Create(PlaybackRequest request)
 	{
 		ArgumentNullException.ThrowIfNull(request);
+		using var progress = BeginPreparation(request.Snapshot, includeSequencing: true,
+			request is SequencePlaybackRequest sequenceRequest && sequenceRequest.EditorCallsiteSession.HasValue
+				? sequenceRequest.SequenceId : null,
+			request is PatternPlaybackRequest patternRequest && patternRequest.EditorCallsiteSession.HasValue
+				? patternRequest.PatternId : null);
 		RenderConfiguration configuration = _configurationSource()
 			?? throw new InvalidOperationException(
 				"The playback output configuration source returned null.");
-		PreparedIncrementalPlaybackFactory factory = new(configuration, _samples);
+		PreparedIncrementalPlaybackFactory factory = new(configuration, _samples)
+		{
+			SlotPrepared = progress.SlotPrepared,
+			ExpressionPreparation = progress.ExpressionPreparation,
+		};
 		PreparedIncrementalPlaybackPlan plan;
 		try
 		{

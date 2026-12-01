@@ -117,3 +117,36 @@ the speculative queue; the requested audio must still wait for its required
 cache entries and other preparation. Do not bypass those requirements or
 imply audio is available before compilation completes. C2-A/B owner checks
 were marked passed; remaining desktop checks are not yet confirmed.
+
+
+## C3 implementation: demand preparation progress
+
+C2 desktop acceptance: owner confirms all six tests passed, including
+responsive editing, switching modules, clean saved state and prompt shutdown.
+C3 observes the original preparation order rather than eagerly compiling a
+second plan. A worker-owned reporter inventories initially missing reusable
+holders (including the selected instrumented Pattern/Sequence variant for F6).
+Actual compiler completion satisfies each planned holder once, including
+deterministic failed slots and slots concurrently prepared elsewhere.
+Cached ordinary slots do not count as pending work. Counts are monotonic for
+one operation. The CompilingScripts phase denotes outstanding planned
+compilation, not necessarily continuous Roslyn activity: intervening direct
+sound preparation may occur. Resolver-local parametric compilation is
+explicitly indeterminate (CompilingExpressions), rather than assigned a false
+percentage; other source construction is PreparingAudio (indeterminate).
+Direct Synth republication counts only scalar slots, as before.
+
+PlaybackRequestAudioSourceFactory publishes immutable snapshots only while
+Create/PrepareLiveSynthSource is active, and clears them on success/failure
+via scope disposal. Preparation callbacks are detached from the sound resolver
+before it reaches the PCM worker. SongPlaybackTransport binds the progress to
+the actual authoring document and request snapshot; explicit replacement,
+stop and disposal invalidate the old presentation. This does not interrupt
+existing noninterruptible preparation or change audio cancellation semantics.
+The lazy facade forwards polling without constructing an audio backend.
+The main-window UI in C4 must ignore progress for a different document,
+poll/coalesce this state alongside DocumentCompilationWarmup.State, and hide
+fast cached preparation. No UI dispatch or progress reports during PCM/SDL.
+The C3 scope reports source/plan creation, not native device startup or
+authoring snapshot capture. Automated checks cover cold/ordinary warm/F6
+counts, failure/stop clearing, and lazy initialization. No UI indicator yet.

@@ -30,7 +30,8 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 
 	public PreparedRoslynIncrementalScriptSources(
 		SongDocumentSnapshot snapshot, ObjectId? editorSequenceCallsites = null,
-		ObjectId? editorPatternCallsites = null)
+		ObjectId? editorPatternCallsites = null,
+		Action<object>? slotPrepared = null)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		_document = SongDocumentSnapshot.Create(snapshot.Document).Document;
@@ -45,12 +46,14 @@ public sealed class PreparedRoslynIncrementalScriptSources :
 				{
 					bool instrumented = _editorPatternCallsites == pattern.Id;
 					ScriptCachePreparation.PreparePattern(pattern, instrumented, compiler);
+					slotPrepared?.Invoke(pattern.CompilationCache);
 					break;
 				}
 				case ScriptSequenceDefinition sequence:
 				{
 					bool instrumented = _editorSequenceCallsites == sequence.Id;
 					ScriptCachePreparation.PrepareSequence(sequence, instrumented, compiler);
+					slotPrepared?.Invoke(sequence.CompilationCache);
 					break;
 				}
 			}
