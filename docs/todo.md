@@ -93,6 +93,17 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage and song tree UX
 
+- [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
+  region of sample frames and provide Delete Selection (remove that region)
+  and Crop to Selection (retain only that region). Consider an automatic
+  Select Silence operation to locate silence boundaries, particularly silent
+  lead-in or trailing silence, so trimming attacks is straightforward.
+  Motivation: a bell Sample had about 66 ms of leading silence, masking
+  Q22 retriggers at 40 ms intervals with A06/T125. Define silence threshold
+  and multichannel selection behavior, loop-boundary remapping, empty
+  selections, Undo/Redo and embedded/filesystem PCM storage semantics
+  before implementation; avoid silently overwriting external source files.
+
 - [ ] **Move Sample Relink and file acceptance into the storage section.**
   Move both buttons out of the Close-button area and place them immediately
   beneath the textbox labelled Storage in the main Sample editor. Rename

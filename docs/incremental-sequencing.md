@@ -961,7 +961,13 @@ times nor confused with an ordinary positive fixed-wall offset.
   transform nibble. A newly started note initializes the countdown and
   begins checking on the following tick; a Qxy row without a new note
   continues from the previous countdown, including across Pattern
-  invocations sharing the mapped physical channel. Zero interval
+  invocations sharing the mapped physical channel. In particular, adjacent
+  Qxy rows preserve the current phase rather than resetting at a row
+  boundary. At A06, a new note with Q05 followed by four Q05-only rows
+  attacks on ticks 0, 5, 10, 15, 20, 25, not at per-row five-tick offsets.
+  Changing Qxy parameters uses the new transform at the next due retrigger
+  and the new interval when reloading the countdown. Rows without Qxy do
+  not advance the countdown. Zero interval
   retriggers at each eligible active tick. S6x adds eligible ticks,
   and SEy continues the countdown through repeated spans.
 - **Shared time and cancellation:** these operations retain tracker-tick

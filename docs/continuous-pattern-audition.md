@@ -608,3 +608,22 @@ all eight cases plus repeat same start row, at 1k/44.1k Hz;
 manual authored rows reverse order with skipped Cut traps, and
 every tick is independently checked for attack/absence and tail.
 No local build or desktop test; CI and owner qualification pending.
+
+### S4b follow-up — confirmed Sample attack and continuous Q phase
+
+Owner identified approximately 66 ms of leading silence in the original
+bell Sample. Q22 at A06/T125 restarts at 40 ms and 80 ms, so its first two
+attempts never reach the attack. After trimming the leading silence in
+Audacity, owner confirmed actual retriggering is happening as expected.
+This resolves the outstanding audible-attack reproduction, not the separate
+desktop qualification of the new initialization-volume correction.
+Exact-head CI for edcb62650de0 (#46770997184) passed.
+
+Owner additionally specified continuous phase across adjacent Qxy rows
+where the interval does not divide the row duration. Existing countdown
+logic already provides this. Case 10: A06, a new note with Q05 followed by
+four Q05-only rows, attacks at 0:64 5:64 10:64 15:64 20:64 25:64.
+Added to the production PCM oracle at both rates and both delivery modes
+(including reverse authored order and skipped Cut rows). No production
+countdown change needed. Added independent Sample Editor TODO for
+selection deletion, crop-to-selection and possible Select Silence.

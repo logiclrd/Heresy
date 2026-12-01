@@ -219,6 +219,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	[TestCase(7, 1000)]
 	[TestCase(8, 1000)]
 	[TestCase(9, 1000)]
+	[TestCase(10, 1000)]
 	[TestCase(1, 44100)]
 	[TestCase(2, 44100)]
 	[TestCase(3, 44100)]
@@ -228,6 +229,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	[TestCase(7, 44100)]
 	[TestCase(8, 44100)]
 	[TestCase(9, 44100)]
+	[TestCase(10, 44100)]
 	public void QxyOwnerCasesHaveExactAttacksAndIndependentInitializationVolume(int example, int rate)
 	{
 		// Each row is (new note, explicit volume in tracker units, Q byte).
@@ -244,6 +246,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			7 => [(true, null, 0x71), (true, null, null)],
 			8 => [(true, 32, 0xB2), (true, null, null)],
 			9 => [(true, null, 0x22), (true, null, 0x22)],
+			10 => [(true, null, 0x05), (false, null, 0x05), (false, null, 0x05),
+				(false, null, 0x05), (false, null, 0x05)],
 			_ => throw new ArgumentOutOfRangeException(nameof(example)),
 		};
 		(int Tick, int Volume)[] attacks = example switch
@@ -258,6 +262,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			7 => [(0, 64), (1, 32), (2, 16), (3, 8), (4, 4), (5, 2), (6, 64)],
 			8 => [(0, 32), (2, 36), (4, 40), (6, 32)],
 			9 => [(0, 64), (2, 62), (4, 60), (6, 64), (8, 62), (10, 60)],
+			10 => [(0, 64), (5, 64), (10, 64), (15, 64), (20, 64), (25, 64)],
 			_ => throw new ArgumentOutOfRangeException(nameof(example)),
 		};
 		SongDocument document = new();
