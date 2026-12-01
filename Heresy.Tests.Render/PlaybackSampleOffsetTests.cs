@@ -90,6 +90,21 @@ public sealed class PlaybackSampleOffsetTests
 		Assert.That(current, Is.SameAs(original));
 		Assert.That(state.SourceFrameOffset, Is.EqualTo(0));
 		Assert.That(state.PlaybackOriginFrame, Is.EqualTo(3));
+
+		// Inspect terminal PCM independently of the channel's anti-click
+		// residue. A changed origin field alone does not prove a restart.
+		RenderContext context = Context(1000);
+		float[] pcm = new float[3];
+		sound.Render(context, state, 3, pcm.Length, pcm);
+		Assert.That(pcm, Is.EqualTo(new float[] { 0, 1, 2 }));
+		Assert.That(sound.GetEndFrameExclusive(context, state), Is.EqualTo(603));
+
+		// Relative seeks must start from the restarted playhead, not the
+		// original note's elapsed position.
+		sound.SeekFrame(context, state, 5, 10, true);
+		float[] sought = new float[1];
+		sound.Render(context, state, 5, 1, sought);
+		Assert.That(sought[0], Is.EqualTo(12.0f));
 	}
 
 	[Test]

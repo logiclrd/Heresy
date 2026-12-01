@@ -78,7 +78,7 @@ public abstract class SoundState
 
 	public long? NaturalEndFrameExclusive => _naturalEndFrameExclusive;
 
-	internal void RestartPlaybackAt(long frame)
+	internal virtual void RestartPlaybackAt(long frame)
 	{
 		if (frame < 0)
 			throw new ArgumentOutOfRangeException(nameof(frame));

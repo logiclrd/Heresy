@@ -536,3 +536,29 @@ source, NNA Continue, blank row, past-note Cut and skipped Cut trap.
 S4 exact-head CI #46577603277 passed, including S3b tests (the separate
 S3b run was cancelled). Desktop refinement: repeat S4-F navigation
 and listen for preserved notes, effect memory and NNA on repeated rows.
+
+## S4a follow-up — Qxy direct Sample playhead
+
+Owner reported Q22 on a bell Sample did not audibly retrigger in
+either F6 or 8. Default A06/T125 should produce attacks at 0, 40,
+80 ms and volume 64, 62, 60 for an initial full-volume note.
+Source inspection showed the shared timeline schedules Qxy and
+PlaybackVoice.Retrigger clears offsets and restarts the playback
+origin, but SampleSound ignored the new origin in its integrated
+pitch coordinate. The same problem affected natural-end projection
+and relative seeking. This defect predates manual row delivery.
+
+Capture the integrated pitch position once in SampleSoundState at
+RestartPlaybackAt; use it as the default pitch anchor for Render,
+GetEndFrameExclusive and SeekCore. Explicit seek anchors still
+override it; legacy offsets remain relative to the playback origin.
+Do not reset the note's pitch trajectory, envelopes, NNA or voice
+identity. No per-sample work or allocation added by this change.
+
+Extend PlaybackSampleOffsetTests to assert terminal PCM, extended
+natural end and relative seek after Qxy, not only state fields.
+Add independent attack/tail PCM and volume assertions for actual
+automatic and manual requests at 1000/44100 Hz, with different
+render partitions and a late wait past natural row expiry. Parity
+alone cannot catch a shared renderer defect. No local build or
+physical test; exact-head CI and owner retest required before S5.

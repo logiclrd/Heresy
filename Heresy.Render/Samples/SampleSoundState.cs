@@ -13,6 +13,18 @@ public sealed class SampleSoundState : SoundState
 	internal readonly record struct PlayheadAnchor(double Target, long Frame, double PitchPosition);
 	internal PlayheadAnchor? SeekAnchor { get; set; }
 
+	// A retrigger resets the source, not the note's pitch trajectory. Capture
+	// its integrated position once at that boundary, rather than repeatedly
+	// integrating an earlier (potentially nonconstant) curve while rendering.
+	internal double PlaybackOriginPitchPosition { get; private set; }
+
+	internal override void RestartPlaybackAt(long frame)
+	{
+		base.RestartPlaybackAt(frame);
+		PlaybackOriginPitchPosition = PitchTrajectory.GetPosition(frame);
+		SeekAnchor = null;
+	}
+
 	protected override void OnPlaybackOffsetChanged() => SeekAnchor = null;
 
 	public long SourceFrameOffset

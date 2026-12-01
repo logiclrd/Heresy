@@ -165,6 +165,51 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 
 	[TestCase(1000)]
 	[TestCase(44100)]
+	public void Q22RestartsSampleAttackAndReducesVolumeInAutomaticAndManualPlayback(int rate)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Attack and tail");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Q22")
+		{ RowCount = 2, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.SourceId = sample;
+		cell.Note = new StartPatternNote();
+		cell.Volume = 1.0;
+		cell.Effects.Add(new RetriggerPatternEffect(0x22));
+		document.Add(pattern);
+
+		int At(int ms) => checked((int)FrameTime.Ceiling(TimeSpan.FromMilliseconds(ms), rate));
+		float[] pcm = Enumerable.Range(0, At(200))
+			.Select(i => i < At(10) ? 0.5f : 0.125f).ToArray();
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, pcm)));
+		IAudioOutputSource automatic = factory.Create(PatternPlaybackRequest.Create(document, pattern.Id, repeat: true));
+		using var automaticCleanup = (IDisposable)automatic;
+		IAudioOutputSource manual = factory.Create(ManualPatternPlaybackRequest.Create(document, pattern.Id, 0));
+		using var manualCleanup = (IDisposable)manual;
+		float[] regular = new float[At(180)], stepped = new float[regular.Length];
+		automatic.Render(regular.Length, regular);
+		for (int offset = 0; offset < stepped.Length;)
+		{
+			int count = Math.Min(37, stepped.Length - offset);
+			manual.Render(count, stepped.AsSpan(offset, count));
+			offset += count;
+		}
+		stepped.Should().Equal(regular);
+		// Independent PCM oracle, after the existing anti-click residue has
+		// decayed but while the restarted attack plateau is still present.
+		// Default A06/T125: initial start at 0 ms, retriggers at 40 and 80.
+		regular[At(6)].Should().BeApproximately(0.5f, 1e-6f);
+		regular[At(26)].Should().BeApproximately(0.125f, 1e-6f);
+		regular[At(46)].Should().BeApproximately(0.5f * 62 / 64, 1e-6f);
+		regular[At(66)].Should().BeApproximately(0.125f * 62 / 64, 1e-6f);
+		regular[At(86)].Should().BeApproximately(0.5f * 60 / 64, 1e-6f);
+		regular[At(126)].Should().BeApproximately(0.125f * 60 / 64, 1e-6f);
+		regular[At(166)].Should().BeApproximately(0.125f * 60 / 64, 1e-6f);
+	}
+
+	[TestCase(1000)]
+	[TestCase(44100)]
 	public void ManuallyDeliveredPatternRowsMatchOrdinaryPlaybackAtExactCadence(int rate)
 	{
 		SongDocument document = new();
