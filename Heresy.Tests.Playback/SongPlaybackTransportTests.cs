@@ -292,36 +292,56 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
-	public async Task ManualRowJumpOccurrenceDocumentAndPlaybackModeResetContext()
+	public async Task ArbitraryAndRepeatedManualRowsRetainOneRequestAndInputEpoch()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		long generation = transport.CurrentPlaybackSnapshot.Generation;
+		foreach (int row in new[] { 4, 1, 1, 5, 5, 0 })
+			await transport.AuditionPatternRowAsync(document, pattern.Id, row);
+		factory.Requests.Should().ContainSingle();
+		factory.Sources[0].Rows.Should().Equal(4, 1, 1, 5, 5, 0);
+		backend.OpenCount.Should().Be(1);
+		transport.CurrentPlaybackSnapshot.Generation.Should().Be(generation);
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeFalse();
+		foreach (var timing in factory.Sources[0].Timings)
+			timing!.Value.Cancellation.Should().Be(request.InitialTiming.Value.Cancellation);
+	}
+
+	[Test]
+	public async Task ManualRowOccurrenceDocumentAndPlaybackModeResetContext()
 	{
 		var document = new SongDocument();
 		var pattern = AddManualPattern(document);
 		var factory = new ManualFactory();
 		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
 		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
-		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
-		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
 		ObjectId sequence = (ObjectId)100U;
 		await transport.AuditionPatternRowAsync(document, pattern.Id, 4, sequence, 0);
 		await transport.AuditionPatternRowAsync(document, pattern.Id, 5, sequence, 1);
 		var other = new SongDocument();
 		var otherPattern = AddManualPattern(other);
 		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 0);
-		factory.Requests.Should().HaveCount(6);
-		foreach (var old in factory.Requests.GetRange(0, 5))
+		factory.Requests.Should().HaveCount(4);
+		foreach (var old in factory.Requests.GetRange(0, 3))
 			((ManualPatternPlaybackRequest)old).InitialTiming!.Value.Cancellation
 				.IsCancellationRequested.Should().BeTrue();
 		await transport.SendLiveEventAsync(other, ChannelTarget.Physical(0), [new NoteCutCommand()]);
-		factory.Requests[6].Should().BeOfType<AdHocPlaybackRequest>();
+		factory.Requests[4].Should().BeOfType<AdHocPlaybackRequest>();
 		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 1);
-		factory.Requests[7].Should().BeOfType<ManualPatternPlaybackRequest>();
+		factory.Requests[5].Should().BeOfType<ManualPatternPlaybackRequest>();
 		await transport.PlayPatternAsync(other, otherPattern.Id);
-		factory.Requests[8].Should().BeOfType<PatternPlaybackRequest>();
+		factory.Requests[6].Should().BeOfType<PatternPlaybackRequest>();
 		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 2);
-		factory.Requests[9].Should().BeOfType<ManualPatternPlaybackRequest>();
+		factory.Requests[7].Should().BeOfType<ManualPatternPlaybackRequest>();
 		await transport.StopAsync();
 		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 3);
-		factory.Requests.Should().HaveCount(11);
+		factory.Requests.Should().HaveCount(9);
 	}
 
 	[Test]

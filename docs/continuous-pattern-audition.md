@@ -484,9 +484,10 @@ audition error message is shown. The 4 path is unchanged musically.
 
 Headless tests cover pending input, timestamps, old-row trailing text,
 one-row advance with Skip 3, failure, 4 fallback, and MainWindow
-forwarding across a repeated sequence occurrence. S3b compatibility
-rules remain unchanged: fresh state for a jump/revisit, revision or
-occurrence change; no previous-row priming, no cross-pattern continuity.
+forwarding across a repeated sequence occurrence. Owner S4 feedback
+supersedes S3b's initial restriction on jumps/revisits: arbitrary rows
+within the same occurrence retain state. Revision and occurrence
+changes still reset; no previous-row priming or cross-pattern continuity.
 
 Desktop acceptance (S4):
 A. Start a long Sample on row 0, leave rows 1 and 2 empty, start a
@@ -507,9 +508,31 @@ E. Cold script-heavy document: rapidly press 8 across distinct rows
 before compilation completes. Cursor advances immediately, queued
 notes sound in order; F8 during another cold burst prevents old
 rows sounding afterwards. Warmup/progress still work.
-F. Navigate backward, revisit row, edit an audio field, switch
-occurrence, or change playback mode. New context per S3b; ordinary
-4, note entry, F6/F7 and held preview remain usable. Last row stays
-selected; another 8 is a fresh audition per repeat policy. F8 stops.
+F. Navigate backward or forward and revisit rows: retain playback as
+if the delivered rows had been authored adjacently, with no skipped
+row processing. Repeated 8 on the final row behaves as repeated copies
+of that row. Edit an audio field, switch occurrence, or change playback
+mode: fresh context. Ordinary 4, note entry, F6/F7 and held preview
+remain usable. Last row stays selected. F8 stops.
 No local build/desktop testing by assistant; verify CI and owner
 acceptance before proceeding to S5.
+
+## S4a — arbitrary row delivery continuity (owner refinement)
+
+Owner verified S4-A and S4-B. Owner explicitly rejected the earlier
+consecutive-row restriction: audition selected rows in any order, even
+repeatedly, as if authored adjacently in the pattern. Navigation is
+input selection, not seek/reconstruction or session replacement.
+Remove LastRow and its compatibility check; the core cursor already
+supports arbitrary authored-row delivery. No implicit skipped rows,
+no re-priming, no voice reset. Retain document, Pattern occurrence,
+audio revision, health and epoch checks. Cross-occurrence continuity
+is unchanged and remains a separate policy decision.
+
+Tests verify exact request/epoch reuse for forward/backward jumps,
+repeated rows and repeated final row. PCM test compares deliveries
+0,4,4,1,2 with an equivalent authored consecutive pattern: remembered
+source, NNA Continue, blank row, past-note Cut and skipped Cut trap.
+S4 exact-head CI #46577603277 passed, including S3b tests (the separate
+S3b run was cancelled). Desktop refinement: repeat S4-F navigation
+and listen for preserved notes, effect memory and NNA on repeated rows.

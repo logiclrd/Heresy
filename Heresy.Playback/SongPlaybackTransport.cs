@@ -176,8 +176,7 @@ public sealed class SongPlaybackTransport
 	// becomes available, including during cold source preparation.
 	private sealed record ManualAuditionOwner(SongDocument Document,
 		ManualPatternPlaybackRequest Request, ObjectId? SequenceId,
-		int? SequenceEntryIndex, CancellationTokenSource Input,
-		int LastRow);
+		int? SequenceEntryIndex, CancellationTokenSource Input);
 	private ManualAuditionOwner? _manualAudition;
 
 	private void ResetManualAudition()
@@ -331,10 +330,11 @@ public sealed class SongPlaybackTransport
 		return PlayRequestAsync(request, document);
 	}
 
-	/// <summary>Keep one snapshot and musical source for consecutive
-	/// authored rows of the same occurrence. A jump, repeat, different
-	/// occurrence or audio revision establishes a fresh context. The
-	/// editor owns navigation; no automatic playback-follow is started.</summary>
+	/// <summary>Keep one snapshot and musical source for arbitrary
+	/// authored row deliveries within the same occurrence. Navigation,
+	/// including repeats, selects input; it never resets musical state.
+	/// A different occurrence or audio revision establishes a fresh
+	/// context. No automatic playback-follow is started.</summary>
 	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 		long? inputTimestamp = null)
@@ -364,14 +364,12 @@ public sealed class SongPlaybackTransport
 				&& existing.Request.Snapshot.AudioRevision == revision
 				&& existing.SequenceId == sequenceId
 				&& existing.SequenceEntryIndex == sequenceEntryIndex
-				&& row == existing.LastRow + 1
 				&& !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
 				await _controller.SendManualRowAsync(existing.Request, row,
 					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue))
 					.ConfigureAwait(false);
-				_manualAudition = existing with { LastRow = row };
 				return;
 			}
 
@@ -386,7 +384,7 @@ public sealed class SongPlaybackTransport
 			{
 				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
 					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue));
-				_manualAudition = new(document, request, sequenceId, sequenceEntryIndex, input, row);
+				_manualAudition = new(document, request, sequenceId, sequenceEntryIndex, input);
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);
 				if (epoch.IsCancellationRequested)

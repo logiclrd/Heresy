@@ -559,6 +559,62 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void ArbitraryManualRowOrderMatchesAnAuthoredPatternWithRowsInThatOrder()
+	{
+		const int rate = 1000, rowFrames = 120;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var authored = new DataPatternDefinition(document.AllocateObjectId(), "Selectable rows")
+		{ RowCount = 5, ChannelCount = 1 };
+		var reference = new DataPatternDefinition(document.AllocateObjectId(), "Authored delivery order")
+		{ RowCount = 5, ChannelCount = 1 };
+		void Start(DataPatternDefinition pattern, int row, bool selectSource)
+		{
+			var cell = pattern.Grid.GetOrCreateCell(row, 0);
+			if (selectSource)
+				cell.SourceId = sample;
+			cell.Note = new StartPatternNote();
+			cell.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Continue));
+		}
+		Start(authored, 0, true);
+		Start(authored, 4, false);
+		// A skipped row must not cut, prime memory, or otherwise execute.
+		authored.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+		authored.Grid.GetOrCreateCell(2, 0).Effects.Add(
+			new TrackerPastNoteActionPatternEffect(TrackerPastNoteAction.Cut));
+		Start(reference, 0, true);
+		Start(reference, 1, false);
+		Start(reference, 2, false);
+		reference.Grid.GetOrCreateCell(4, 0).Effects.Add(
+			new TrackerPastNoteActionPatternEffect(TrackerPastNoteAction.Cut));
+		document.Add(authored);
+		document.Add(reference);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		IAudioOutputSource automatic = factory.Create(PatternPlaybackRequest.Create(document, reference.Id));
+		using var automaticCleanup = (IDisposable)automatic;
+		float[] expected = new float[5 * rowFrames], actual = new float[expected.Length];
+		automatic.Render(expected.Length, expected);
+		IAudioOutputSource manual = factory.Create(ManualPatternPlaybackRequest.Create(document, authored.Id, 0));
+		using var manualCleanup = (IDisposable)manual;
+		var rows = (IManualPatternAudioOutputSource)manual;
+		manual.Render(rowFrames, actual.AsSpan(0, rowFrames));
+		int[] deliveries = [4, 4, 1, 2];
+		for (int i = 0; i < deliveries.Length; i++)
+		{
+			rows.EnqueueManualRow(deliveries[i]);
+			manual.Render(rowFrames, actual.AsSpan((i + 1) * rowFrames, rowFrames));
+		}
+		actual.Should().Equal(expected);
+		actual[100].Should().BeApproximately(0.25f, 1e-6f);
+		actual[200].Should().BeApproximately(0.5f, 1e-6f);
+		actual[340].Should().BeApproximately(0.75f, 1e-6f);
+		actual[460].Should().BeApproximately(0.75f, 1e-6f);
+		actual[580].Should().BeApproximately(0.25f, 1e-6f);
+	}
+
+	[Test]
 	public void ManualRequestReplaysColdInputSpacingAndSkipsCancelledRows()
 	{
 		const int rate = 1000;
