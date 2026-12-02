@@ -173,14 +173,18 @@ public sealed class SequencingChannelState
 	/// <summary>
 	/// Phase of the next active Qxy tick. Zero is due immediately; a
 	/// positive value counts active ticks since the previous attack.
-	/// It is retained across rows, including rows without Qxy.
+	/// Consecutive Qxy rows retain phase; an inactive row resets it.
 	/// </summary>
 	public int RetriggerPhase { get; private set; }
+	private bool _retriggerActiveInRow;
 
 	// A real note start supplies the attack for its own tick. Advance
 	// the phase for the first subsequent candidate without emitting Q.
 	internal void BeginRetriggerPhase(int interval)
-		=> RetriggerPhase = interval > 1 ? 1 : 0;
+	{
+		_retriggerActiveInRow = true;
+		RetriggerPhase = interval > 1 ? 1 : 0;
+	}
 
 	// Phase zero remains due even when a newly selected interval is
 	// longer. A shorter interval may also make a positive phase due.
@@ -188,16 +192,25 @@ public sealed class SequencingChannelState
 	// completion carries phase zero rather than the old interval.
 	internal bool AdvanceRetriggerPhase(int interval)
 	{
+		_retriggerActiveInRow = true;
 		bool trigger = RetriggerPhase == 0 || RetriggerPhase >= interval;
 		int next = trigger ? 1 : RetriggerPhase + 1;
 		RetriggerPhase = next >= interval ? 0 : next;
 		return trigger;
 	}
 
+	internal void FinishRetriggerRow()
+	{
+		if (!_retriggerActiveInRow)
+			RetriggerPhase = 0;
+		_retriggerActiveInRow = false;
+	}
+
 	public void ClearEffectMemory()
 	{
 		_effectMemory.Clear();
 		RetriggerPhase = 0;
+		_retriggerActiveInRow = false;
 		_sampleOffsetHigh = 0;
 		_vibratoWaveform = TrackerWaveform.Sine;
 		_vibratoDepthScale = 1.0;

@@ -35,6 +35,14 @@ public sealed class SequencingChannelStateMap
 		return _physicalChannels.TryGetValue(channel, out state);
 	}
 
+	// Only existing logical channel states participate. A blank row
+	// must not materialize new channels or clear any effect parameters.
+	internal void FinishRetriggerRow()
+	{
+		foreach (SequencingChannelState state in _physicalChannels.Values)
+			state.FinishRetriggerRow();
+	}
+
 	public void Clear()
 		=> _physicalChannels.Clear();
 }

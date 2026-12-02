@@ -140,6 +140,26 @@ public static class PatternNoteProcessor
 		out TimeSpan duration,
 		out PatternFlowControl flowControl,
 		Action<int, TimeSpan>? rowStarted)
+		=> GenerateNotes(generator, context, output, startRow, out duration,
+			out flowControl, rowStarted, completeRetriggerRows: true);
+
+	// The incremental cursor uses the eager command resolver for one
+	// event, but owns its actual row boundary independently.
+	internal static void ResolveEventSlice(
+		IRawPatternNoteGenerator generator, SequencingContext context,
+		INoteReceiver output, out TimeSpan duration)
+		=> GenerateNotes(generator, context, output, 0, out duration,
+			out _, null, completeRetriggerRows: false);
+
+	private static void GenerateNotes(
+		IRawPatternNoteGenerator generator,
+		SequencingContext context,
+		INoteReceiver output,
+		int startRow,
+		out TimeSpan duration,
+		out PatternFlowControl flowControl,
+		Action<int, TimeSpan>? rowStarted,
+		bool completeRetriggerRows)
 	{
 		ArgumentNullException.ThrowIfNull(generator);
 		ArgumentNullException.ThrowIfNull(context);
@@ -711,6 +731,8 @@ public static class PatternNoteProcessor
 						0.0),
 				});
 			}
+			if (completeRetriggerRows)
+				context.ChannelStates.FinishRetriggerRow();
 			rowStartSeconds = rowEndSeconds;
 		}
 

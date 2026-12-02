@@ -638,12 +638,36 @@ attack, which fails this case. Both eager and incremental sequencers
 now share the same phase transition in SequencingChannelState:
 zero means due now, or trigger if phase >= current interval. Advance
 once per eligible tick and wrap at the current interval. A genuine start
-with Q initializes phase for the subsequent tick. Blank rows freeze phase;
-zero carries due-now across blanks and boundaries, even if the next
-interval is longer (also preserves Case 6). A shortened interval that
+with Q initializes phase for the subsequent tick. Zero carries due-now
+across adjacent boundaries, even if the next interval is longer.
+The initial blank-row freeze assumption was superseded by Case 12 below. A shortened interval that
 is already reached triggers at its first eligible tick; this is the
 natural extension of the phase model, not an additional owner example.
 No changes to Q00 memory, renderer or manual delivery architecture.
 Case 11 added to eager timestamp and production PCM regressions at both
 rates/delivery modes, including reversed manual rows and skipped Cut traps.
 CI and desktop qualification pending; no local build.
+
+### S4b follow-up — inactive rows reset Qxy phase
+
+Owner Case 12: A06; start Q05; blank; Q05; Q05; Q05; blank;
+Q05; Q05; Q05. Attacks 0, 5, 12, 17, 22, 27, 36, 41, 46, 51
+(all volume 64). Only consecutive eligible Q rows carry phase;
+a completed row without active Q resets phase to zero, but retains
+whole-byte Q00 parameter memory and the sounding voice's base volume.
+A fresh Q group without a new note attacks immediately. Derived
+Case 13 replaces every subsequent Q05 with Q00 and expects the same
+attacks. Eager two-channel regression additionally proves a Q-active
+neighbor does not prevent another channel from resetting phase.
+
+Actual row retirement in both sequencers resets inactive logical
+channels using existing sparse state, with no new per-tick allocation.
+Incremental single-event eager resolution explicitly bypasses actual
+row retirement; otherwise unrelated events would spuriously break
+the group. Manual parked time is not an authored/delivered blank row.
+Only processed rows count; skipped authored Cut/blank rows are ignored.
+For suppressed/delayed Q that never executes any eligible phase tick
+or note-start initialization, the row is considered inactive; this
+is an implementation choice pending any further owner specification.
+No renderer changes. Case 11 exact-head CI #46772413150 passed.
+Case 12/13 CI and desktop acceptance pending.

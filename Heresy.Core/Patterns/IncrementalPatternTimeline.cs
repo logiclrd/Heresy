@@ -884,6 +884,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		// the lifetime of a physical channel/voice is part of this step.
 		private void FinishRowWork()
 		{
+			Context.ChannelStates.FinishRetriggerRow();
 			_inRow = false;
 			_earlyEndTick = null;
 			_rowEvents = [];
@@ -1648,7 +1649,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				else
 				{
 					NoteScheduleBuilder wall = new();
-					PatternNoteProcessor.GenerateNotes(
+					PatternNoteProcessor.ResolveEventSlice(
 						new SingleEventSlice(nextWall.Raw),
 						nextWall.Owner.Context, wall, out _);
 					NoteEvent[] generated = wall.Freeze().ToArray();
@@ -2416,7 +2417,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				try
 				{
 					current.Context.State.Speed = checked((int)current.RowSpeed);
-					PatternNoteProcessor.GenerateNotes(
+					PatternNoteProcessor.ResolveEventSlice(
 						new SingleEventSlice(timing with { Offset = MusicalTime.Zero }),
 						current.Context, resolvedTiming, out _);
 				}
@@ -2428,7 +2429,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			}
 			else
 			{
-				PatternNoteProcessor.GenerateNotes(
+				PatternNoteProcessor.ResolveEventSlice(
 					new SingleEventSlice(timing with { Offset = MusicalTime.Zero }),
 					current.Context, resolvedTiming, out _);
 			}
@@ -2536,7 +2537,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			}
 
 			NoteScheduleBuilder resolved = new();
-			PatternNoteProcessor.GenerateNotes(
+			PatternNoteProcessor.ResolveEventSlice(
 				new SingleEventSlice(raw), current.Context, resolved,
 				out TimeSpan nominalDuration);
 			current.ConsumeEvent();
@@ -2634,7 +2635,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				// actual delayed tick. Later SEy copies reuse those resolved
 				// commands, without replaying tracker command memory.
 				NoteScheduleBuilder builder = new();
-				PatternNoteProcessor.GenerateNotes(
+				PatternNoteProcessor.ResolveEventSlice(
 					new SingleEventSlice(scheduled.Note), current.Context, builder,
 					out TimeSpan nominal);
 				List<NoteEvent> resolved = [];

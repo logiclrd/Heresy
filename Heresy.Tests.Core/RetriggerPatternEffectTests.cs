@@ -110,6 +110,41 @@ public sealed class RetriggerPatternEffectTests
 			Assert.That(attacks[i], Is.EqualTo(TimeSpan.FromMilliseconds(ticks[i] * 20)));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void GapResetsOnlyRetriggerPhaseAndPreservesQ00Memory(bool recall)
+	{
+		DataPatternDefinition pattern = PatternWithRows(9);
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote((ObjectId)10U);
+		for (int row = 0; row < 9; row++)
+			if (row != 1 && row != 5)
+				pattern.Grid.GetOrCreateCell(row, 0).Effects.Add(
+					new RetriggerPatternEffect((byte)(recall && row != 0 ? 0 : 5)));
+		// Exercise a second logical channel during the first channel's gap.
+		pattern.ChannelCount = 2;
+		for (int row = 0; row < 9; row++)
+			pattern.Grid.GetOrCreateCell(row, 1).Effects.Add(new RetriggerPatternEffect(0x03));
+		SequencingContext context = new();
+		NoteScheduleBuilder output = new();
+		PatternNoteProcessor.GenerateNotes(pattern, context, output, out _);
+		int[] ticks = [5, 12, 17, 22, 27, 36, 41, 46, 51];
+		var attacks = new System.Collections.Generic.List<TimeSpan>();
+		var other = new System.Collections.Generic.List<TimeSpan>();
+		foreach (NoteEvent note in output.Freeze())
+			foreach (NoteCommand command in note.Commands)
+				if (command is RetriggerCurrentVoiceCommand)
+					(note.Target.PhysicalChannel == 0 ? attacks : other).Add(note.Offset.TimeOffset);
+		Assert.That(attacks, Has.Count.EqualTo(ticks.Length));
+		for (int i = 0; i < ticks.Length; i++)
+			Assert.That(attacks[i], Is.EqualTo(TimeSpan.FromMilliseconds(ticks[i] * 20)));
+		Assert.That(other, Has.Count.EqualTo(18));
+		for (int i = 0; i < other.Count; i++)
+			Assert.That(other[i], Is.EqualTo(TimeSpan.FromMilliseconds(i * 60)));
+		Assert.That(context.GetPhysicalChannelState(0).TryGetEffectParameter(
+			EffectMemorySlot.Retrigger, out byte remembered), Is.True);
+		Assert.That(remembered, Is.EqualTo(0x05));
+	}
+
 	[Test]
 	public void ZeroIntervalRetriggersEveryActiveTick()
 	{

@@ -969,7 +969,13 @@ times nor confused with an ordinary positive fixed-wall offset.
   Phase zero means due now (including if the old interval completed exactly
   at the row boundary); otherwise a phase at or above the incoming interval
   is due now. After the tick, advance and wrap to zero at the current
-  interval. Rows without Qxy freeze phase. At A0A, a speed-only row, then
+  interval. A row without eligible Qxy resets phase to zero at its end,
+  independently on each logical channel, but preserves whole-byte Q00
+  parameter memory and the sounding note's volume. Adjacent delivered
+  rows carry phase even across Pattern invocations or a parked manual
+  cursor; authored rows not delivered do not count as gaps. At A06,
+  start Q05; blank; Q05 x3; blank; Q05 x3 attacks at
+  0, 5, 12, 17, 22, 27, 36, 41, 46, 51. At A0A, a speed-only row, then
   a new note with Q04 followed by Q05/Q06/Q07/Q08 rows yields attacks on
   ticks 10, 14, 18, 23, 28, 34, 40, 47, 55. Zero interval
   retriggers at each eligible active tick. S6x adds eligible ticks,
