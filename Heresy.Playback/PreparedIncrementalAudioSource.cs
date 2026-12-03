@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Heresy.Core.Patterns;
+using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Playback;
@@ -171,12 +172,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// No future command is prefetched. The incoming row is interpreted
 	/// before rendering another sample. Owner thread
 	/// only; this is not a UI or device-callback entry point.</summary>
-	public void DeliverManualRow(int row, int? selectedChannel = null)
+	public void DeliverManualRow(int row, int? selectedChannel = null,
+		ObjectId? patternId = null, int? sequenceEntryIndex = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_manualRoot is not long root || _inputStopped || _complete
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
+		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex);
 		long frame = _session.NextFrame;
 		// If the natural boundary falls in this frame's ceiling interval,
 		// accept the delivery at that exact musical timestamp. Rounding
@@ -185,7 +188,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// next row participates in the normal shared-clock arbitration.
 		bool offered = frame > 0 && _timeline.OfferManualRowAtBoundary(root, row,
 			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
-			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel);
+			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel, patternId, sequenceEntryIndex);
 		if (offered)
 		{
 			bool unused;
@@ -195,7 +198,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				return;
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
-		_timeline.DeliverManualRow(root, row, selectedChannel);
+		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 

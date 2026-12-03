@@ -592,6 +592,80 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		manual.Source.IsComplete.Should().BeFalse();
 	}
 
+	[TestCase(1000)]
+	[TestCase(44100)]
+	public void ManualSequencePreservesWideVoicesAndReportsRepeatedOccurrenceIdentity(int rate)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var wide = new DataPatternDefinition(document.AllocateObjectId(), "Wide")
+		{ RowCount = 1, ChannelCount = 3 };
+		wide.Grid.GetOrCreateCell(0, 2).Note = new StartPatternNote(sample);
+		var narrow = new DataPatternDefinition(document.AllocateObjectId(), "Narrow")
+		{ RowCount = 1, ChannelCount = 1 };
+		narrow.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		var again = new DataPatternDefinition(document.AllocateObjectId(), "Again")
+		{ RowCount = 2, ChannelCount = 3 };
+		again.Grid.GetOrCreateCell(0, 2).Volume = 0.5;
+		again.Grid.GetOrCreateCell(1, 2).Note = new PatternNoteCut();
+		document.Add(wide);
+		document.Add(narrow);
+		document.Add(again);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Wide narrow wide");
+		sequence.Entries.AddRange([new(wide.Id), new(narrow.Id), new(again.Id), new(again.Id, 1)]);
+		document.Add(sequence);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		using var automatic = factory.Create(document, sequence.Id);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			manualPattern: true, manualSequenceEntryIndex: 0);
+		var positions = new System.Collections.Generic.List<(ObjectId Pattern, int Row, ObjectId? Sequence, int? Order, TimeSpan Time)>();
+		manual.Timeline.RowBegan += (p, r, seq, o, t) => positions.Add((p, r, seq, o, t));
+		(ObjectId Pattern, int Row, int Order, int? Channel)[] deliveries =
+			[(wide.Id, 0, 0, null), (narrow.Id, 0, 1, 0), (again.Id, 0, 2, 2),
+			 (again.Id, 1, 2, null), (again.Id, 1, 3, 2)];
+		int At(int ms) => checked((int)FrameTime.Ceiling(TimeSpan.FromMilliseconds(ms), rate));
+		float[] expected = new float[At(600)], actual = new float[expected.Length];
+		automatic.Source.Render(expected.Length, expected);
+		for (int i = 0; i < deliveries.Length; i++)
+		{
+			var d = deliveries[i];
+			if (i == 1)
+			{
+				Action wrongPattern = () => manual.Source.DeliverManualRow(0, null, wide.Id, 1);
+				wrongPattern.Should().Throw<ArgumentException>();
+				Action wrongChannel = () => manual.Source.DeliverManualRow(0, 2, narrow.Id, 1);
+				wrongChannel.Should().Throw<ArgumentOutOfRangeException>();
+				Action skippedRow = () => manual.Source.DeliverManualRow(0, null, again.Id, 3);
+				skippedRow.Should().Throw<ArgumentOutOfRangeException>();
+			}
+			manual.Source.DeliverManualRow(d.Row, d.Channel, d.Pattern, d.Order);
+			for (int at = At(i * 120); at < At((i + 1) * 120);)
+			{
+				int n = Math.Min(37, At((i + 1) * 120) - at);
+				manual.Source.Render(n, actual.AsSpan(at, n));
+				at += n;
+			}
+		}
+		actual.Should().Equal(expected);
+		positions.Should().Equal(deliveries.Select((d, i) =>
+			(d.Pattern, d.Row, (ObjectId?)sequence.Id, (int?)d.Order, TimeSpan.FromMilliseconds(i * 120))));
+		actual[At(60)].Should().BeApproximately(0.25f, 1e-6f);
+		actual[At(180)].Should().BeApproximately(0.5f, 1e-6f);
+		actual[At(300)].Should().BeApproximately(0.375f, 1e-6f);
+		actual[At(420)].Should().BeApproximately(0.25f, 1e-6f);
+		actual[At(540)].Should().BeApproximately(0.25f, 1e-6f);
+		manual.Source.IsComplete.Should().BeFalse();
+		// Backward arbitrary occurrence delivery continues without resetting
+		// channel zero. Revisit the first wide Pattern, then park again.
+		manual.Source.DeliverManualRow(0, 2, wide.Id, 0);
+		float[] resumed = new float[At(60)];
+		manual.Source.Render(resumed.Length, resumed);
+		resumed[^1].Should().BeApproximately(0.375f, 1e-6f);
+		positions[^1].Should().Be((wide.Id, 0, (ObjectId?)sequence.Id, (int?)0, TimeSpan.FromMilliseconds(600)));
+	}
+
 	// Drive actual manual delivery from the automatic source's authored
 	// row timestamps, including cumulative row delays and tempo changes.
 	private static float[] CompareManualPcm(PreparedIncrementalPlaybackFactory factory,

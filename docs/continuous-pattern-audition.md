@@ -957,3 +957,25 @@ This is core-only: recursive owner metadata and frozen Sequence
 occurrence validation, prepared source and FIFO, transport
 compatibility and PCM acceptance remain next. Do not expose cross-
 Pattern delivery through the UI until the whole path is integrated.
+
+### S5d2 — frozen Sequence occurrence identity and prepared PCM
+
+S5d1 exact-head CI #47019579438 passed. A manual Data Sequence is
+one persistent parked root cursor with the Sequence as stable recursive
+owner. Initialize from a specified occurrence but do not enter or prime
+automatic orders. Each delivery carries Pattern ID and actual order;
+resolve against the frozen Data Sequence, validate membership,
+StartRow, incoming row and channel before interrupting or advancing.
+Direct Pattern callers still default to the original Pattern. Carry
+order metadata through pending early/boundary delivery, publish the
+acquired (Pattern, row, Sequence, order) at RowBegan, never the
+offered-but-unconsumed occurrence. Preserve cursor identity, shared
+context and descendant ownership; recursive cycle detection also
+checks the current manual Pattern. Factory accepts an explicit manual
+Sequence initial order; existing direct Pattern requests unchanged.
+PCM oracle compares wide/narrow/wide and repeated occurrence with
+StartRow against automatic Sequence at 1000/44100 Hz, including
+continuing high-channel voice, selected-channel volume and Cut,
+backward revisit, exact row positions and invalid deliveries.
+No local build. S5d3 still needs request/FIFO and transport wiring;
+UI behavior unchanged. Script Sequence not enabled for manual rows.

@@ -237,9 +237,11 @@ public sealed class PreparedIncrementalPlaybackFactory
 		ObjectId? instrumentedSequenceId = null,
 		ObjectId? instrumentedPatternId = null,
 		CancellationToken cancellationToken = default,
-		bool manualPattern = false)
+		bool manualPattern = false, int? manualSequenceEntryIndex = null)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
+		if (manualSequenceEntryIndex.HasValue && !manualPattern)
+			throw new ArgumentException("An explicit occurrence requires manual playback.", nameof(manualSequenceEntryIndex));
 		if (manualPattern && (repeatPattern || startOrder != 0 || startRow.HasValue
 			|| shouldFollowOrderJump is not null))
 			throw new ArgumentException("A manual Pattern receives rows explicitly.", nameof(manualPattern));
@@ -280,7 +282,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 		try
 		{
 			long invocationId = manualPattern
-				? timeline.AddManualRoot(root)
+				? manualSequenceEntryIndex is int order
+					? timeline.AddManualSequenceRoot(root, order)
+					: timeline.AddManualRoot(root)
 				: timeline.AddRoot(root, startOrder, startRow, shouldFollowOrderJump);
 			PlaybackSession session = new(
 				new RenderContext(_configuration),
