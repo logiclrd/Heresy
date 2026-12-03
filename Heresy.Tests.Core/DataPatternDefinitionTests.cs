@@ -50,7 +50,7 @@ public sealed class DataPatternDefinitionTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void NoteOnlyAcquisitionMasksEffectsBeforeTranslation(bool deferred)
+	public void SelectedChannelAcquisitionMatchesFullRowWithOtherCellsAbsent(bool deferred)
 	{
 		var pattern = new DataPatternDefinition((ObjectId)1U, "Projection")
 		{ RowCount = 2, ChannelCount = 2 };
@@ -69,20 +69,35 @@ public sealed class DataPatternDefinitionTests
 		blank.SourceId = (ObjectId)99U;
 		blank.Volume = 0.25;
 		blank.Effects.Add(new RetriggerPatternEffect(0x22));
+		var reference = new DataPatternDefinition((ObjectId)2U, "Filtered reference")
+		{ RowCount = 2, ChannelCount = 2 };
+		for (int row = 0; row < 2; row++)
+		{
+			var source = pattern.Grid[row, 1]!;
+			var target = reference.Grid.GetOrCreateCell(row, 1);
+			target.SourceId = source.SourceId;
+			target.Note = source.Note;
+			target.Volume = source.Volume;
+			target.Effects.AddRange(source.Effects);
+		}
 		SequencingContext context = new() { ResolvePatternSourcesAtRowTime = deferred };
-		var events = pattern.EnumerateRawNote(context, 0, 1).OfType<RawPatternStep.Emit>().ToArray();
-		Assert.That(events, Has.Length.EqualTo(1));
-		Assert.That(events[0].Note.Target, Is.EqualTo(ChannelTarget.Physical(1)));
-		var commands = events[0].Note.Commands;
-		Assert.That(commands.Count, Is.EqualTo(deferred ? 2 : 1));
-		Assert.That(commands.OfType<StartNoteCommand>().Single(),
-			Is.EqualTo(new StartNoteCommand((ObjectId)42U, PitchMultiplier: 1.5, Volume: 0.5)));
+		SequencingContext expectedContext = new() { ResolvePatternSourcesAtRowTime = deferred };
+		for (int row = 0; row < 2; row++)
+		{
+			var actual = pattern.EnumerateRawChannel(context, row, 1)
+				.OfType<RawPatternStep.Emit>().Select(e => e.Note).ToArray();
+			var expected = reference.EnumerateRawRow(expectedContext, row)
+				.OfType<RawPatternStep.Emit>().Select(e => e.Note).ToArray();
+			Assert.That(actual, Is.EqualTo(expected).Using<NoteEvent>(
+				(left, right) => left.Offset == right.Offset
+					&& left.Target == right.Target
+					&& left.Commands.SequenceEqual(right.Commands)));
+			Assert.That(actual, Is.Not.Empty);
+		}
 		Assert.That(context.GetPhysicalChannelState(0).CurrentSourceId, Is.EqualTo(ObjectId.None));
-		Assert.That(pattern.EnumerateRawNote(context, 1, 1).ToArray(),
-			Is.EqualTo(new RawPatternStep[] { new RawPatternStep.Advance(2) }));
 		Assert.That(context.GetPhysicalChannelState(1).CurrentSourceId,
-			Is.EqualTo(deferred ? ObjectId.None : (ObjectId)42U));
-		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.EnumerateRawNote(context, 0, 2));
+			Is.EqualTo(deferred ? ObjectId.None : (ObjectId)99U));
+		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.EnumerateRawChannel(context, 0, 2));
 	}
 
 	[TestCase(false)]

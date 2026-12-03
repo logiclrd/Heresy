@@ -705,3 +705,46 @@ No changes to prepared source, controller, transport, UI or live entry.
 No local build or desktop run; exact-head CI pending. Next S5b carries
 the projection through recursive/PCM/request FIFO with independent
 audio parity; S5c transport and keyboard, then desktop qualification.
+
+### S5a refinement — complete selected-channel cells and Sequence continuity
+
+Owner explicitly chose 4 = 8 restricted to the cursor channel, with
+full effect parity. This supersedes the note-only proposal above.
+Selected cells retain Note/Source/Volume and every effect, including
+effect-only, Source-only and Volume-only cells. Global effects retain
+their normal scope. Unselected cells are absent, not muted audio.
+No separate raw-note shortcut requested. Existing held/entry preview
+paths remain untouched. Channel acquisition now calls the same
+translation loop without any effect mask. Renamed the projection
+parameter to selectedChannel; core tests compare exact raw events with
+a physically filtered reference and verify selected delay/global timing,
+unselected Cut suppression and early/exact/late mixed delivery.
+Previous S5a exact-head CI #47004055510 passed before refinement.
+
+Owner also asked about wider/narrower Pattern boundaries in the Sequence
+editor. Inspection: normal automatic Sequence EnterNextOrder passes
+the same sequence.Context into each Pattern invocation, and renderer
+channels are keyed by (owner, host) in a sparse map, independent of
+Pattern.ChannelCount. Narrower orders issue no commands on absent
+channels, not a cut or state deletion; row-scoped effects expire as
+usual. Root owner zero remains live. Current manual transport instead
+requires same PatternId AND SequenceEntryIndex; crossing an occurrence
+replaces the musical source even when widths agree. Current manual root
+cursor also binds one detached Data Pattern. This is a real gap.
+
+Proposed follow-up S5d (before final desktop qualification): allow manual
+deliveries from any displayed occurrence in the same Sequence and
+document/revision/epoch, with identity carried per row. Keep one prepared
+renderer, sequencing context and shared clock; acquire each requested
+frozen Pattern/row, including arbitrary navigation. A narrow Pattern
+must not resize the musical channel-state map; absent channels act
+like blank cells, preserving voices, memory, children and ongoing
+non-row-scoped state. Row-scoped effects end normally and Q phase
+resets on absent cells. Widening restores control of the same channels
+and recalled sources/volume. Different Sequence or direct Pattern editor
+remains a context reset unless owner requests otherwise. Test wide ->
+narrow -> wide against equivalent padded automatic PCM, mixed 4/8,
+same Pattern repeated occurrence, skipped rows, cold input, and nested
+voices. This cross-occurrence change is not implemented in S5a refinement.
+No local build or desktop run. Next S5b recursive/PCM and FIFO projection;
+S5c transport/UI, S5d cross-occurrence continuity, then desktop tests.

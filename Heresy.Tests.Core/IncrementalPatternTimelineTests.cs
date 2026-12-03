@@ -98,7 +98,7 @@ public sealed class IncrementalPatternTimelineTests
 	[TestCase(45)]
 	[TestCase(120)]
 	[TestCase(200)]
-	public void MixedManualRowAndNoteDeliveryKeepsContextAndMasksUnselectedCommands(int delivery)
+	public void MixedManualRowAndChannelDeliveryKeepsContextAndSelectedEffects(int delivery)
 	{
 		var pattern = new DataPatternDefinition((ObjectId)1U, "Mixed delivery")
 		{ RowCount = 4, ChannelCount = 2 };
@@ -108,8 +108,8 @@ public sealed class IncrementalPatternTimelineTests
 		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
 		var chosen = pattern.Grid.GetOrCreateCell(1, 1);
 		chosen.Note = new StartPatternNote((ObjectId)43U);
-		chosen.Effects.Add(new TrackerNoteDelayPatternEffect(5));
-		chosen.Effects.Add(new SetSpeedPatternEffect(3));
+		chosen.Effects.Add(new TrackerNoteDelayPatternEffect(2));
+		chosen.Effects.Add(new SetSpeedPatternEffect(4));
 		chosen.Effects.Add(new SetTempoPatternEffect(250));
 		pattern.Grid.GetOrCreateCell(2, 0).Effects.Add(new RetriggerPatternEffect(0));
 		pattern.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote();
@@ -131,17 +131,21 @@ public sealed class IncrementalPatternTimelineTests
 			timeline.DeliverManualRow(manual, 1, 1);
 		}
 		var selected = Through(timeline, delivery);
-		Assert.That(selected, Has.Length.EqualTo(1));
-		Assert.That(selected[0].Target, Is.EqualTo(ChannelTarget.Physical(1)));
-		Assert.That(selected[0].Commands.Single(), Is.EqualTo(new StartNoteCommand((ObjectId)43U)));
-		Assert.That(root.State.Speed, Is.EqualTo(6));
-		Assert.That(root.State.Tempo, Is.EqualTo(125));
-		Assert.That(Through(timeline, delivery + 120), Is.Empty);
+		Assert.That(selected.SelectMany(n => n.Commands).OfType<StartNoteCommand>(), Is.Empty);
+		Assert.That(selected.SelectMany(n => n.Commands).OfType<NoteCutCommand>(), Is.Empty);
+		Assert.That(root.State.Speed, Is.EqualTo(4));
+		Assert.That(root.State.Tempo, Is.EqualTo(250));
+		Assert.That(Through(timeline, delivery + 19), Is.Empty);
+		var delayed = Through(timeline, delivery + 20);
+		Assert.That(delayed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single(),
+			Is.EqualTo(new StartNoteCommand((ObjectId)43U)));
+		Assert.That(delayed.All(n => n.Target == ChannelTarget.Physical(1)), Is.True);
+		Assert.That(Through(timeline, delivery + 40), Is.Empty);
 		// Blank selected cell: other channel's Cut must not execute.
 		timeline.DeliverManualRow(manual, 3, 1);
-		Assert.That(Through(timeline, delivery + 240), Is.Empty);
+		Assert.That(Through(timeline, delivery + 80), Is.Empty);
 		timeline.DeliverManualRow(manual, 2);
-		var resumed = Through(timeline, delivery + 240);
+		var resumed = Through(timeline, delivery + 80);
 		Assert.That(resumed.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(), Is.EqualTo(1));
 		Assert.That(resumed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
 			Is.EqualTo((ObjectId)43U));
