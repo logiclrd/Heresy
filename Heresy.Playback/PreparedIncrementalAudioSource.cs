@@ -173,13 +173,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// before rendering another sample. Owner thread
 	/// only; this is not a UI or device-callback entry point.</summary>
 	public void DeliverManualRow(int row, int? selectedChannel = null,
-		ObjectId? patternId = null, int? sequenceEntryIndex = null)
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_manualRoot is not long root || _inputStopped || _complete
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
-		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex);
+		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture);
 		long frame = _session.NextFrame;
 		// If the natural boundary falls in this frame's ceiling interval,
 		// accept the delivery at that exact musical timestamp. Rounding
@@ -188,7 +189,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// next row participates in the normal shared-clock arbitration.
 		bool offered = frame > 0 && _timeline.OfferManualRowAtBoundary(root, row,
 			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
-			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel, patternId, sequenceEntryIndex);
+			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel, patternId, sequenceEntryIndex, capture);
 		if (offered)
 		{
 			bool unused;
@@ -198,7 +199,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				return;
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
-		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex);
+		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 

@@ -240,10 +240,12 @@ public sealed class BackgroundPlaybackControllerTests
 		var source = factory.Sources[0];
 		var session = backend.Sessions.Should().ContainSingle().Subject;
 		await controller.SendManualRowAsync(first, 1);
-		await controller.SendManualRowAsync(first, 2, selectedChannel: 0, patternId: pattern.Id, sequenceEntryIndex: 7);
+		var capture = pattern.CaptureRow(2, 0);
+		await controller.SendManualRowAsync(first, 2, selectedChannel: 0, patternId: pattern.Id, sequenceEntryIndex: 7, capture: capture);
 		source.Rows.Should().Equal(1, 2);
 		source.SelectedChannels.Should().Equal(new int?[] { null, 0 });
 		source.Occurrences.Should().Equal((null, null), ((ObjectId?)pattern.Id, (int?)7));
+		source.Captures.Should().Equal(null, capture);
 		factory.Sources.Should().ContainSingle();
 		session.Source.Should().BeSameAs(source);
 		using var cancelled = new CancellationTokenSource();
@@ -388,12 +390,15 @@ public sealed class BackgroundPlaybackControllerTests
 		public List<int> Rows { get; } = [];
 		public List<int?> SelectedChannels { get; } = [];
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
+		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
-			ObjectId? patternId = null, int? sequenceEntryIndex = null)
+			ObjectId? patternId = null, int? sequenceEntryIndex = null,
+			DataPatternDefinition.CapturedRow? capture = null)
 		{
 			Rows.Add(row);
 			SelectedChannels.Add(selectedChannel);
 			Occurrences.Add((patternId, sequenceEntryIndex));
+			Captures.Add(capture);
 		}
 		private int _complete;
 		public bool CanCompleteNaturally => canComplete;

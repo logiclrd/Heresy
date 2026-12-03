@@ -117,32 +117,40 @@ public sealed record ManualPatternPlaybackRequest(
 	int InitialRow,
 	LiveEventTiming? InitialTiming = null,
 	int? InitialSelectedChannel = null,
-	ObjectId? SequenceId = null, int? InitialSequenceEntryIndex = null)
+	ObjectId? SequenceId = null, int? InitialSequenceEntryIndex = null,
+	DataPatternDefinition.CapturedRow? InitialCapture = null)
 	: PlaybackRequest(Snapshot)
 {
 	public static ManualPatternPlaybackRequest Create(SongDocument document,
 		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null,
-		int? selectedChannel = null, ObjectId? sequenceId = null, int? sequenceEntryIndex = null)
+		int? selectedChannel = null, ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 	{
-		ValidateDelivery(document, patternId, initialRow, selectedChannel, sequenceId, sequenceEntryIndex);
+		ValidateDelivery(document, patternId, initialRow, selectedChannel, sequenceId, sequenceEntryIndex, capture);
 		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming,
-			selectedChannel, sequenceId, sequenceEntryIndex);
+			selectedChannel, sequenceId, sequenceEntryIndex, capture);
 	}
 
 	/// <summary>Validate a delivered row against its actual authored occurrence.
 	/// May be called against authoring state before accepting input or against
 	/// a detached frozen catalog before enqueueing. Does not advance playback.</summary>
 	public static void ValidateDelivery(SongDocument document, ObjectId patternId, int row,
-		int? selectedChannel, ObjectId? sequenceId, int? sequenceEntryIndex)
+		int? selectedChannel, ObjectId? sequenceId, int? sequenceEntryIndex,
+		DataPatternDefinition.CapturedRow? capture = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		if (!document.Objects.TryGetValue(patternId, out var source)
 			|| source is not DataPatternDefinition pattern)
 			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
-		if ((uint)row >= (uint)pattern.RowCount)
-			throw new ArgumentOutOfRangeException(nameof(row));
-		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
-			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+		if (capture is not null)
+			capture.ValidateIdentity(patternId, row, selectedChannel);
+		else
+		{
+			if ((uint)row >= (uint)pattern.RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
+				throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+		}
 		if (sequenceId.HasValue != sequenceEntryIndex.HasValue)
 			throw new ArgumentException("Supply both Sequence and occurrence identity, or neither.");
 		if (sequenceId is ObjectId id)

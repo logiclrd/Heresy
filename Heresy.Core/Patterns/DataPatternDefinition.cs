@@ -127,6 +127,12 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 		public int ChannelCount { get; }
 		public int? SelectedChannel { get; }
 
+		public void ValidateIdentity(ObjectId patternId, int row, int? selectedChannel)
+		{
+			if (PatternId != patternId || Row != row || SelectedChannel != selectedChannel)
+				throw new ArgumentException("Captured row does not match delivery identity.");
+		}
+
 		/// <summary>Translate only when delivered, with the producer's
 		/// current sequencing context and effect/Source memory.</summary>
 		public IEnumerable<RawPatternStep> EnumerateRawSteps(SequencingContext context)

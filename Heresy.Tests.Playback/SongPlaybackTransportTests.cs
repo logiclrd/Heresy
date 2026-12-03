@@ -518,7 +518,8 @@ public sealed class SongPlaybackTransportTests
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
 		public AudioOutputFormat Format => new(48000, 2);
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
-			ObjectId? patternId = null, int? sequenceEntryIndex = null)
+			ObjectId? patternId = null, int? sequenceEntryIndex = null,
+			DataPatternDefinition.CapturedRow? capture = null)
 		{
 			Rows.Add(row);
 			Timings.Add(timing);

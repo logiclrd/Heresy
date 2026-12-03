@@ -214,7 +214,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	private DataPatternDefinition ResolveManualRow(long invocationId, int row,
-		int? selectedChannel, ObjectId? patternId, int? sequenceEntryIndex)
+		int? selectedChannel, ObjectId? patternId, int? sequenceEntryIndex,
+		DataPatternDefinition.CapturedRow? capture)
 	{
 		RequireRootPatternCursor(invocationId);
 		Invocation frame = _frames[invocationId];
@@ -235,6 +236,11 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				throw new ArgumentException("Delivery must belong to the original Data Pattern.", nameof(patternId));
 			pattern = direct;
 		}
+		if (capture is not null)
+		{
+			capture.ValidateIdentity(pattern.Id, row, selectedChannel);
+			return pattern;
+		}
 		if ((uint)row >= (uint)pattern.RowCount)
 			throw new ArgumentOutOfRangeException(nameof(row));
 		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
@@ -243,8 +249,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	public void ValidateManualRow(long invocationId, int row, int? selectedChannel,
-		ObjectId? patternId, int? sequenceEntryIndex)
-		=> ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex);
+		ObjectId? patternId, int? sequenceEntryIndex, DataPatternDefinition.CapturedRow? capture = null)
+		=> ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture);
 
 	private long RequireRootPatternCursor(long invocationId)
 	{
@@ -257,20 +263,22 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through, int? selectedChannel = null,
-		ObjectId? patternId = null, int? sequenceEntryIndex = null)
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 		=> _timeline.OfferManualRowAtBoundary(RequireRootPatternCursor(invocationId),
 			row, after, through, selectedChannel,
-			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex),
-			sequenceEntryIndex);
+			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture),
+			sequenceEntryIndex, capture);
 
 	public bool WithdrawManualRowOffer(long invocationId)
 		=> _timeline.WithdrawManualRowOffer(RequireRootPatternCursor(invocationId));
 
 	public void DeliverManualRow(long invocationId, int row, int? selectedChannel = null,
-		ObjectId? patternId = null, int? sequenceEntryIndex = null)
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 		=> _timeline.DeliverManualRow(RequireRootPatternCursor(invocationId), row, selectedChannel,
-			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex),
-			sequenceEntryIndex);
+			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture),
+			sequenceEntryIndex, capture);
 
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);

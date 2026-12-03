@@ -413,7 +413,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			if (request is ManualPatternPlaybackRequest initial)
 				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
-					initial.PatternId, initial.InitialSequenceEntryIndex);
+					initial.PatternId, initial.InitialSequenceEntryIndex, initial.InitialCapture);
 		}
 		catch
 		{
@@ -481,7 +481,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
 		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel,
-			ObjectId PatternId, int? SequenceEntryIndex) : LiveAction;
+			ObjectId PatternId, int? SequenceEntryIndex, DataPatternDefinition.CapturedRow? Capture) : LiveAction;
 
 		private static LiveEventTiming? InputTiming(LiveAction action) => action switch
 		{
@@ -535,7 +535,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				timing));
 		}
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
-			ObjectId? patternId = null, int? sequenceEntryIndex = null)
+			ObjectId? patternId = null, int? sequenceEntryIndex = null,
+			DataPatternDefinition.CapturedRow? capture = null)
 		{
 			if (manualRequest is not { } request)
 				throw new InvalidOperationException("The playback request is not a manual Pattern.");
@@ -547,8 +548,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			// This detached catalog is private to the live source. Do not
 			// consult the producer's mutable cursor from the enqueue thread.
 			ManualPatternPlaybackRequest.ValidateDelivery(plan.Snapshot.Document, pattern, row,
-				selectedChannel, request.SequenceId, sequenceEntryIndex);
-			_commands.Enqueue(new RowAction(row, timing, selectedChannel, pattern, sequenceEntryIndex));
+				selectedChannel, request.SequenceId, sequenceEntryIndex, capture);
+			_commands.Enqueue(new RowAction(row, timing, selectedChannel, pattern, sequenceEntryIndex, capture));
 		}
 
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
@@ -631,7 +632,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex);
+						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
 						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,

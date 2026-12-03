@@ -1005,6 +1005,62 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		actual[At(580)].Should().Be(0);
 	}
 
+	[TestCase(45)]
+	[TestCase(120)]
+	[TestCase(200)]
+	public void CapturedRowsUseEditedBoundsAndDoNotReplaceSoundingContext(int delivery)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Editing")
+		{ RowCount = 2, ChannelCount = 2 };
+		pattern.Grid.GetOrCreateCell(0, 1).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new(pattern.Id));
+		document.Add(sequence);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		var initial = pattern.CaptureRow(0, 1);
+		var request = ManualPatternPlaybackRequest.Create(document, pattern.Id, 0,
+			selectedChannel: 1, sequenceId: sequence.Id, sequenceEntryIndex: 0, capture: initial);
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IManualPatternAudioOutputSource)source;
+		// Expand beyond the prepared dimensions. Two different edits of
+		// the same cell are queued before either is executed.
+		pattern.RowCount = 5;
+		pattern.ChannelCount = 3;
+		var cell = pattern.Grid.GetOrCreateCell(4, 2);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = 0.5;
+		var first = pattern.CaptureRow(4, 2);
+		cell.Note = null;
+		cell.Volume = 1;
+		var second = pattern.CaptureRow(4, 2);
+		pattern.RowCount = 1;
+		pattern.ChannelCount = 1;
+		float[] before = new float[delivery];
+		source.Render(before.Length, before);
+		before[^1].Should().BeApproximately(0.25f, 1e-6f);
+		Action invalid = () => rows.EnqueueManualRow(4, selectedChannel: 1,
+			patternId: pattern.Id, sequenceEntryIndex: 0, capture: first);
+		invalid.Should().Throw<ArgumentException>();
+		rows.EnqueueManualRow(4, selectedChannel: 2, patternId: pattern.Id,
+			sequenceEntryIndex: 0, capture: first);
+		float[] middle = new float[60];
+		source.Render(middle.Length, middle);
+		middle[^1].Should().BeApproximately(0.375f, 1e-6f);
+		rows.EnqueueManualRow(4, selectedChannel: 2, patternId: pattern.Id,
+			sequenceEntryIndex: 0, capture: second);
+		float[] after = new float[160];
+		source.Render(after.Length, after);
+		after[^1].Should().BeApproximately(0.5f, 1e-6f);
+		((INaturalPlaybackCompletion)source).CanCompleteNaturally.Should().BeFalse();
+	}
+
 	[Test]
 	public void SequenceRequestReplaysColdOccurrencesWithFrozenBoundsAndCancellation()
 	{

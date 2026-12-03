@@ -4,6 +4,7 @@ using System.Threading;
 
 using Heresy.Core.Sequencing;
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Render.Filters;
 using Heresy.Render.Playback;
 
@@ -107,7 +108,8 @@ public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
 public interface IManualPatternAudioOutputSource : IAudioOutputSource
 {
 	void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
-		ObjectId? patternId = null, int? sequenceEntryIndex = null);
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>

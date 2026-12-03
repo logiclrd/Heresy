@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 
 namespace Heresy.Render.Realtime;
@@ -35,7 +36,7 @@ public sealed class BackgroundPlaybackController
 	private sealed record ManualRowCommand(
 		ManualPatternPlaybackRequest Request, int Row, LiveEventTiming? Timing,
 		int? SelectedChannel, ObjectId? PatternId, int? SequenceEntryIndex,
-		TaskCompletionSource Completion) : Command(Completion);
+		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion) : Command(Completion);
 
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
@@ -142,7 +143,8 @@ public sealed class BackgroundPlaybackController
 	/// row to a different source or rebuild a plan to process it.</summary>
 	public Task SendManualRowAsync(ManualPatternPlaybackRequest request,
 		int row, LiveEventTiming? timing = null, int? selectedChannel = null,
-		ObjectId? patternId = null, int? sequenceEntryIndex = null)
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		if (row < 0)
@@ -150,7 +152,7 @@ public sealed class BackgroundPlaybackController
 		TaskCompletionSource completion = NewCompletion();
 		if (selectedChannel is < 0)
 			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
-		Enqueue(new ManualRowCommand(request, row, timing, selectedChannel, patternId, sequenceEntryIndex, completion));
+		Enqueue(new ManualRowCommand(request, row, timing, selectedChannel, patternId, sequenceEntryIndex, capture, completion));
 		return completion.Task;
 	}
 
@@ -261,7 +263,7 @@ public sealed class BackgroundPlaybackController
 						{
 							if (_source is not IManualPatternAudioOutputSource manual)
 								throw new InvalidOperationException("The active source does not accept manual rows.");
-							manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex);
+							manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
 						}
 						command.Completion.SetResult();
 						break;

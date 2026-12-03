@@ -1044,3 +1044,23 @@ gesture in the queue can therefore apply immediately. Test incorrectly
 expected its old delayed deadline. Correct test to check canceled
 Cut has no effect, then issue a new untimed Cut at frame 300. No
 production timing change. No local build; exact-head CI pending.
+
+### S5f2 — captured-row payload through the manual producer
+
+Carry optional CapturedRow through initial request, exact-request
+controller and PCM FIFO, prepared source boundary offer, recursive
+occurrence resolution, and pending early/exact manual cursor delivery.
+Capture identity must match the supplied Pattern/local row/channel.
+For captured input, its validated dimensions supersede frozen Pattern
+dimensions; frozen Pattern identity, Sequence membership and StartRow
+still apply. Legacy callers without a capture retain frozen row input.
+Acquisition uses the capture's shared raw translator after outgoing
+cleanup. No mutable authoring grid on the producer and no additional
+per-tick work. Added controller payload forwarding and PCM coverage
+at early/exact/parked boundaries, two versions of one edited cell,
+expanded dimensions beyond prepared bounds, subsequent shrink, invalid
+capture identity, continued unrelated channel audio and volume edit.
+No transport compatibility or UI change yet. Next S5f3 must capture
+before the async gate, classify Pattern edits and handle recursive
+definition refresh separately. S5f1 CI was in progress when starting
+this slice; exact-head CI and local build not yet verified.
