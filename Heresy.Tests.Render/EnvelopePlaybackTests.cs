@@ -204,7 +204,8 @@ public sealed class EnvelopePlaybackTests
 		Assert.That(voice.SoundState.NoteOffTime, Is.Not.Null);
 		double oldPitch = voice.SoundState.PitchTrajectory.GetMultiplier(30);
 		double oldPosition = voice.SoundState.PitchTrajectory.GetPosition(30);
-		session.Render(39, 1, new float[1]);
+		// Render through the event frame, not merely up to its exclusive boundary.
+		session.Render(39, 2, new float[2]);
 		Assert.That(session.GetChannelState(0).CurrentVoice, Is.SameAs(voice));
 		Assert.That(voice.SoundState.NoteOffTime, Is.Null);
 		Assert.That(voice.GetVolumeEnvelopeValue(40), Is.EqualTo(1));
@@ -213,7 +214,7 @@ public sealed class EnvelopePlaybackTests
 		Assert.That(voice.SoundState.PitchTrajectory.GetPosition(30), Is.EqualTo(oldPosition).Within(1e-12));
 		voice.SynchronizePanningEnvelope(40);
 		Assert.That(voice.SoundState.Position.X, Is.Zero);
-		session.Render(40, 30, new float[30]);
+		session.Render(41, 30, new float[30]);
 		Assert.That(voice.SoundState.NoteOffTime, Is.EqualTo(Frame(70, 1000)));
 	}
 

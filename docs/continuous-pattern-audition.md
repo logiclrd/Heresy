@@ -825,3 +825,15 @@ internal FM graph/source state or resurrection of retired voices.
 Added historical release/pause and local voice regression, plus actual
 Instrument PCM regression for automatic/manual and seek contrast.
 No local build; CI/desktop pending. S5d remains next after qualification.
+
+S5c focused mixed 4/8 desktop acceptance and envelope R1/R2 passed
+as reported by owner. R3 clarification: tracker Oxx without a new note
+updates effect memory only (existing EffectOnlyOxxUpdatesMemoryWithoutSeekingCurrentVoice
+regression). Use the native Playback offset effect (Alt+N in effect field,
+seconds) on an effect-only row instead. It changes source playback offset
+without resetting the envelope; a nonconstant looping waveform makes the
+position change audible. R3 pending. CI #47009622889 failed only the new
+released-voice renderer test: it rendered to frame 40 exclusive, then
+asserted that the event at 40 had already executed. Render through frame
+40 and through the second Off at frame 70 before checking state. No
+production change in this correction.
