@@ -1830,6 +1830,18 @@ public sealed class PlaybackVoice
 		_retriggerInitializationVolume = null;
 	}
 
+	internal double GetRetriggerBasePitch(long absoluteFrame)
+	{
+		SynchronizeNativeParametric(absoluteFrame);
+		return GetBasePitchMultiplier(absoluteFrame - StartFrame);
+	}
+
+	internal void RestoreRetriggerBaseVolume(double volume)
+	{
+		_retriggerInitializationVolume = NoteVolume;
+		NoteVolume = volume;
+	}
+
 	internal void ApplyRetriggerVolume(long absoluteFrame, byte transform)
 	{
 		double volume = TrackerRetrigger.ApplyVolumeTransform(

@@ -208,6 +208,46 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		regular[At(166)].Should().BeApproximately(0.125f * 60 / 64, 1e-6f);
 	}
 
+	[TestCase(1000)]
+	[TestCase(44100)]
+	public void ShortSampleRetriggersAcrossSilentGapsInAutomaticAndMixedManualPlayback(int rate)
+	{
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Short attack");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Short Q")
+		{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		for (int row = 0; row < 2; row++)
+			pattern.Grid.GetOrCreateCell(row, 0).Effects.Add(new RetriggerPatternEffect(0x22));
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
+		document.Add(pattern);
+		int At(int ms) => checked((int)FrameTime.Ceiling(TimeSpan.FromMilliseconds(ms), rate));
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, At(15)).ToArray())));
+		using var automatic = factory.Create(document, pattern.Id);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		float[] expected = new float[At(360)], actual = new float[expected.Length];
+		automatic.Source.Render(expected.Length, expected);
+		for (int row = 0; row < 3; row++)
+		{
+			manual.Source.DeliverManualRow(row, row == 1 ? 0 : null);
+			for (int at = At(row * 120); at < At((row + 1) * 120);)
+			{
+				int n = Math.Min(37, At((row + 1) * 120) - at);
+				manual.Source.Render(n, actual.AsSpan(at, n));
+				at += n;
+			}
+		}
+		actual.Should().Equal(expected);
+		for (int attack = 0; attack < 6; attack++)
+		{
+			expected[At(attack * 40 + 6)].Should().BeApproximately(0.5f * (64 - 2 * attack) / 64, 1e-6f);
+			expected[At(attack * 40 + 26)].Should().Be(0);
+		}
+		expected[At(246)].Should().BeApproximately(0.5f, 1e-6f);
+	}
+
 	// Owner's Schism reference cases, with independently enumerated attack
 	// ticks and tracker volumes. Case 9 repeats the same authored start row.
 	[TestCase(1, 1000)]

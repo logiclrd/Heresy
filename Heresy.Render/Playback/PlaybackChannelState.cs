@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Filters;
 using Heresy.Core.Timing;
 
 using Heresy.Render.Filters;
@@ -80,6 +81,30 @@ public sealed class PlaybackChannelState
 		_panbrelloRandomSeed = panbrelloRandomSeed;
 	}
 
+	// Only immutable onset data and scalar memory survive a finished voice.
+	// No SoundState, PlaybackVoice, streaming DSP or displaced voice reference.
+	internal readonly record struct RetriggerMemory(
+		StartNoteCommand Start, ISound Sound,
+		NoteConfigurationSnapshot Configuration, FilterChain? ToneFilters,
+		double BoundPitch, double Speed, double BaseVolume, long? CursorId);
+
+	internal RetriggerMemory? LastNote { get; set; }
+
+	internal void RememberEndedVoice(PlaybackVoice voice, long absoluteFrame)
+	{
+		if (!ReferenceEquals(CurrentVoice, voice) || LastNote is not { } note)
+			return;
+		double pitch = voice.GetRetriggerBasePitch(absoluteFrame);
+		LastNote = note with
+		{
+			Start = note.Start with { PitchMultiplier = note.Start.PitchMultiplier * pitch },
+			Sound = voice.Sound,
+			BoundPitch = note.BoundPitch * pitch,
+			BaseVolume = voice.GetBaseNoteVolume(absoluteFrame),
+		};
+		CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(absoluteFrame));
+	}
+
 	public PlaybackVoice? CurrentVoice { get; internal set; }
 
 	/// <summary>The currently instigated flattened source on this logical
@@ -140,6 +165,8 @@ public sealed class PlaybackChannelState
 	{
 		NoteVolume = volume;
 		CurrentVoice?.SetNoteVolume(volume);
+		if (CurrentVoice is null && LastNote is { } note)
+			LastNote = note with { BaseVolume = volume };
 	}
 
 	internal void CaptureCurrentNoteVolume(double volume)
@@ -916,8 +943,10 @@ public sealed class PlaybackChannelState
 			GetEffectivePosition(absoluteFrame));
 	}
 
-	internal void CutCurrentVoice()
+	internal void CutCurrentVoice(long? absoluteFrame = null)
 	{
+		if (absoluteFrame is long frame && CurrentVoice is { } current)
+			RememberEndedVoice(current, frame);
 		PlaybackVoice? voice = DetachCurrentVoice();
 		voice?.AddCutTo(AntiClickTail);
 		voice?.CancelPendingLivePreparation();

@@ -885,3 +885,30 @@ it checked the legacy additive PlaybackOffset field instead of the
 absolute seek anchor. Update test to assert zero legacy offset, target
 200 native frames at invocation frame zero, and no seek anchor on
 the older displaced voice. No production change. Exact-head CI pending.
+
+### S5c follow-up — terminal voice recall after completion
+
+Preceding seek CI #47014888715 passed. Implement bounded last-note
+recall for physical logical channels with a reusable terminal sound
+definition (including an Instrument's already selected terminal tone).
+Store immutable onset/configuration data and scalar pitch/base volume,
+not retired DSP. A new authored start (including a failed start) or a
+new flattened producer supersedes recall. CUT and natural/Off completion
+capture the persistent pitch and note-local volume at the actual end
+boundary. Recalled voices start fresh at the remembered pitch with the
+same resolved tone and apply Q transform exactly once; independent
+initialization volume remains intact. Explicit volume assignment while
+silent updates the remembered base; displaced voices are not targets.
+Canceling an originating cursor clears its recall; missing/cut enclosing
+scopes and retired physical owners cannot be resurrected. Existing live
+retrigger path unchanged. No per-sample allocation added; a new voice
+does require normal onset allocation.
+
+Scope: recall is for reusable terminal sound definitions. A retired
+recursive mixdown/flattened Pattern or Sequence requires a separate
+sequencer-side restart contract; do not revive its disposed producer.
+New retired voice restarts its captured tone configuration; transient
+note-local filter assignments/one-shot effects are not reconstructed.
+Tests cover EOF/CUT/OFF, no prior note, cumulative volume, ordinary
+new-note reset, short-sample automatic vs mixed manual PCM at both rates.
+No local build; exact-head CI and desktop qualification pending.
