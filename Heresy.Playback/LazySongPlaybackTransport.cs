@@ -256,11 +256,11 @@ public sealed class LazySongPlaybackTransport
 
 	public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null)
+		long? inputTimestamp = null, int? selectedChannel = null)
 		=> (GetInner() as IManualPatternPlaybackTransport
 			?? throw new NotSupportedException("The playback transport does not support manual Pattern audition."))
 			.AuditionPatternRowAsync(document, patternId, row, sequenceId,
-				sequenceEntryIndex, inputTimestamp);
+				sequenceEntryIndex, inputTimestamp, selectedChannel);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

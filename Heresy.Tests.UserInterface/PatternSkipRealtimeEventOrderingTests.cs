@@ -96,20 +96,20 @@ public sealed class PatternSkipRealtimeEventOrderingTests
     }
 
     [AvaloniaTest]
-    public async Task ContinuousEightCapturesConsecutiveRowsBeforeColdAcknowledgement()
+    public async Task ContinuousFourAndEightCaptureRowsAndChannelsBeforeColdAcknowledgement()
     {
         DocumentWorkspace workspace = new();
         DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
-            workspace, "Manual Test", rowCount: 8, channelCount: 1);
+            workspace, "Manual Test", rowCount: 8, channelCount: 2);
         TaskCompletionSource playback = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        List<(PatternEditorPlaybackCursor Cursor, long Timestamp)> requests = [];
+        List<(PatternEditorPlaybackCursor Cursor, long Timestamp, int? SelectedChannel)> requests = [];
         int legacy = 0;
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { },
             audition: _ => { legacy++; return Task.CompletedTask; },
-            manualRowAudition: (cursor, timestamp) =>
+            manualRowAudition: (cursor, timestamp, selectedChannel) =>
             {
-                requests.Add((cursor, timestamp));
+                requests.Add((cursor, timestamp, selectedChannel));
                 return playback.Task;
             });
         var cursor = Field<PatternEffectCursor>(editor, "_cursor");
@@ -117,7 +117,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         KeyEventArgs Eight() => new()
         { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8, KeyModifiers = KeyModifiers.None };
         long before = Stopwatch.GetTimestamp();
-        KeyEventArgs first = Eight(), second = Eight();
+        KeyEventArgs first = Eight(), second = new() { Key = Key.D4, PhysicalKey = PhysicalKey.Digit4 };
         Task one = InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, first);
         Task two = Task.CompletedTask;
         try
@@ -129,13 +129,19 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             Invoke(editor, "OnCellTextInput", 0, 0, trailing);
             trailing.Handled.Should().BeTrue();
             cursor.Row.Should().Be(1);
-            two = InvokeAsync(editor, "OnCellKeyDownAsync", 1, 0, second);
+            two = InvokeAsync(editor, "OnCellKeyDownAsync", 1, 1, second);
             second.Handled.Should().BeTrue();
             two.IsCompleted.Should().BeFalse();
             cursor.Row.Should().Be(2);
             requests.Should().HaveCount(2);
             requests[0].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 0, null, null));
             requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 1, null, null));
+            requests[0].SelectedChannel.Should().BeNull();
+            requests[1].SelectedChannel.Should().Be(1);
+            TextInputEventArgs fourTrailing = new() { Text = "4" };
+            Invoke(editor, "OnCellTextInput", 1, 1, fourTrailing);
+            fourTrailing.Handled.Should().BeTrue();
+            cursor.Row.Should().Be(2);
             Assert.That(requests[0].Timestamp, Is.InRange(before, requests[1].Timestamp));
             Assert.That(requests[1].Timestamp, Is.LessThanOrEqualTo(Stopwatch.GetTimestamp()));
             legacy.Should().Be(0);
@@ -149,8 +155,9 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         var four = new KeyEventArgs { Key = Key.D4, PhysicalKey = PhysicalKey.Digit4 };
         await InvokeAsync(editor, "OnCellKeyDownAsync", 2, 0, four);
         four.Handled.Should().BeTrue();
-        legacy.Should().Be(1, "4 retains its isolated note audition until S5");
-        requests.Should().HaveCount(2);
+        legacy.Should().Be(0, "both keys use the continuous path");
+        requests.Should().HaveCount(3);
+        requests[2].SelectedChannel.Should().Be(0);
         cursor.Row.Should().Be(3);
     }
 
@@ -160,7 +167,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         DocumentWorkspace workspace = new();
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Failure", 3, 1);
         var editor = new PatternEditorControl(new Window(), workspace, pattern,
-            () => { }, _ => { }, manualRowAudition: (_, _) =>
+            () => { }, _ => { }, manualRowAudition: (_, _, _) =>
                 Task.FromException(new InvalidOperationException("Preparation failed")));
         var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
         await InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, key);

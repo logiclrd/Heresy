@@ -194,7 +194,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     [AvaloniaTest]
-    public async Task EightInMainWindowForwardsActualSequenceOccurrenceAndLocalRow()
+    public async Task FourAndEightInMainWindowForwardActualSequenceOccurrenceRowAndChannel()
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
@@ -202,7 +202,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         window.Show();
         try
         {
-            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Repeated", 3, 1);
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Repeated", 3, 2);
             var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Sequence");
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, pattern.Id);
@@ -215,8 +215,10 @@ public sealed class DataSequencePlaybackShortcutsTests
             MethodInfo keydown = typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", PrivateInstance)!;
             for (int display = 0; display < 4; display++)
             {
-                var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
-                await (Task)keydown.Invoke(editor, [display, 0, key])!;
+                bool selected = display % 2 == 0;
+                var key = new KeyEventArgs { Key = selected ? Key.D4 : Key.D8,
+                    PhysicalKey = selected ? PhysicalKey.Digit4 : PhysicalKey.Digit8 };
+                await (Task)keydown.Invoke(editor, [display, 1, key])!;
                 Assert.That(key.Handled, Is.True);
             }
             Assert.That(transport.ManualRows.Select(x => x.Cursor), Is.EqualTo(new[]
@@ -228,6 +230,8 @@ public sealed class DataSequencePlaybackShortcutsTests
             }));
             Assert.That(transport.ManualRows.All(x => ReferenceEquals(x.Document, workspace.Document)
                 && x.Timestamp.HasValue), Is.True);
+            Assert.That(transport.ManualRows.Select(x => x.SelectedChannel),
+                Is.EqualTo(new int?[] { 1, null, 1, null }));
             Assert.That(transport.AdHocCalls, Is.Zero);
             Assert.That(Field<PatternEffectCursor>(editor, "_cursor").Row, Is.EqualTo(4));
         }
@@ -254,12 +258,13 @@ public sealed class DataSequencePlaybackShortcutsTests
     private sealed class RecordingTransport :
         ISongPlaybackTransport, IPlaybackPositionTransport, IManualPatternPlaybackTransport
     {
-        public List<(SongDocument Document, PatternEditorPlaybackCursor Cursor, long? Timestamp)> ManualRows { get; } = [];
+        public List<(SongDocument Document, PatternEditorPlaybackCursor Cursor, long? Timestamp, int? SelectedChannel)> ManualRows { get; } = [];
         public int AdHocCalls { get; private set; }
         public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
-            ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null)
+            ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null,
+            int? selectedChannel = null)
         {
-            ManualRows.Add((document, new(patternId, row, sequenceId, sequenceEntryIndex), inputTimestamp));
+            ManualRows.Add((document, new(patternId, row, sequenceId, sequenceEntryIndex), inputTimestamp, selectedChannel));
             return Task.CompletedTask;
         }
         public ObjectId? PlaySequenceId { get; private set; }

@@ -773,3 +773,33 @@ timestamp replay with wrong-channel traps and cancelled row, and
 controller exact-request selected channel forwarding are covered.
 No local build or desktop test. Next S5c transport and keyboard;
 S5d Sequence occurrence continuity remains outstanding.
+
+### S5c — common continuous 4/8 keyboard and transport path
+
+S5b exact-head CI #47006146997 passed. Add optional selectedChannel to
+IManualPatternPlaybackTransport and lazy forwarding. Validate channel
+before acquiring the command gate, forward through the initial request
+and subsequent controller deliveries; do not include channel or key
+in the compatibility/ownership check. Existing revision, occurrence,
+health and epoch rules remain. Cold input captures each row/channel
+and timestamp independently; cancellation stays shared.
+
+MainWindow's manual callback and PatternEditorControl route both 4
+and 8 into the same continuous path. Capture selected channel from
+the physical keydown before moving the editor cursor, preserve the
+one-row advance irrespective of Skip and suppress trailing TextInput.
+4 sends selected channel, 8 sends null. Full effects including
+Source/Volume-only and effect-only cells use S5a/b. No re-prime or
+extra note cut. Held/entered notes and the legacy ad-hoc fallback for
+hosts without manual capability are unchanged (fallback still uses
+historical isolated note audition, not a second continuous path).
+
+Tests cover mixed cold keydowns with different channels before
+acknowledgement, trailing text suppression, MainWindow sequence
+occurrence/local row/channel forwarding, lazy forwarding, mixed
+transport requests without generation/epoch/source replacement,
+invalid channel rejection and cold FIFO timing. No local build.
+S5d remains: cross-occurrence continuity in Sequence editor, including
+different Pattern widths. Until S5d, switching occurrence still resets
+the musical session. Final full desktop qualification is S5e; focused
+within-Pattern 4/8 checks can now be performed after CI.

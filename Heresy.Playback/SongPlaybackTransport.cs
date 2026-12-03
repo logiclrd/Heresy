@@ -52,12 +52,14 @@ public interface ISongPlaybackTransport
 
 /// <summary>Explicit manual Data Pattern row delivery. Sequence identity
 /// and occurrence distinguish repeated appearances of the same Pattern.
-/// A real gesture timestamp preserves input spacing across cold preparation.</summary>
+/// A real gesture timestamp preserves input spacing across cold preparation.
+/// A null selected channel means all channels; a selected channel retains
+/// its complete cell, including effects, without replacing the session.</summary>
 public interface IManualPatternPlaybackTransport
 {
 	Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null);
+		long? inputTimestamp = null, int? selectedChannel = null);
 }
 
 /// <summary>Explicit opt-in for an editor-F6 Script Sequence trace.
@@ -337,7 +339,7 @@ public sealed class SongPlaybackTransport
 	/// context. No automatic playback-follow is started.</summary>
 	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null)
+		long? inputTimestamp = null, int? selectedChannel = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		if (!document.TryGet(patternId, out SongObject? source)
@@ -345,6 +347,8 @@ public sealed class SongPlaybackTransport
 			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
 		if ((uint)row >= (uint)pattern.RowCount)
 			throw new ArgumentOutOfRangeException(nameof(row));
+		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
+			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
 		if (sequenceId.HasValue != sequenceEntryIndex.HasValue
 			|| sequenceId is ObjectId sequence && sequence.IsNone
 			|| sequenceEntryIndex < 0)
@@ -368,7 +372,7 @@ public sealed class SongPlaybackTransport
 				&& health.IsActive && health.Fault is null)
 			{
 				await _controller.SendManualRowAsync(existing.Request, row,
-					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue))
+					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue), selectedChannel)
 					.ConfigureAwait(false);
 				return;
 			}
@@ -383,7 +387,7 @@ public sealed class SongPlaybackTransport
 			try
 			{
 				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue));
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue), selectedChannel);
 				_manualAudition = new(document, request, sequenceId, sequenceEntryIndex, input);
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);

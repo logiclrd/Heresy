@@ -2899,12 +2899,12 @@ public sealed class MainWindow : Window
 				switchPattern,
 				initialState,
 				manualRowAudition: _playbackTransport is IManualPatternPlaybackTransport manual
-					? (cursor, timestamp) =>
+					? (cursor, timestamp, selectedChannel) =>
 					{
 						_compilationWarmup.Cancel();
 						return manual.AuditionPatternRowAsync(
 							_workspace.Document, cursor.PatternId, cursor.PatternRow,
-							cursor.SequenceId, cursor.SequenceEntryIndex, timestamp);
+							cursor.SequenceId, cursor.SequenceEntryIndex, timestamp, selectedChannel);
 					}
 					: null);
 		if (!TrySetEditorContent(editor))

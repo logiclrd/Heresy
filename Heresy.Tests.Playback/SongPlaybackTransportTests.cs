@@ -314,6 +314,32 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
+	public async Task MixedManualChannelSelectionDoesNotResetContextAndInvalidInputIsRejected()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		pattern.ChannelCount = 2;
+		var factory = new ManualFactory();
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0, selectedChannel: 1);
+		long generation = transport.CurrentPlaybackSnapshot.Generation;
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 3);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1, selectedChannel: 0);
+		Func<Task> invalid = () => transport.AuditionPatternRowAsync(document, pattern.Id, 2, selectedChannel: 2);
+		await invalid.Should().ThrowAsync<ArgumentOutOfRangeException>();
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1, selectedChannel: 1);
+		factory.Requests.Should().ContainSingle();
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		request.InitialSelectedChannel.Should().Be(1);
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeFalse();
+		factory.Sources[0].Rows.Should().Equal(3, 1, 1);
+		factory.Sources[0].SelectedChannels.Should().Equal(new int?[] { null, 0, 1 });
+		transport.CurrentPlaybackSnapshot.Generation.Should().Be(generation);
+		backend.OpenCount.Should().Be(1);
+	}
+
+	[Test]
 	public async Task ManualRowOccurrenceDocumentAndPlaybackModeResetContext()
 	{
 		var document = new SongDocument();
@@ -373,25 +399,28 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
-	public async Task ColdConsecutiveManualDeliveriesShareOneRequestAndKeepTiming()
+	public async Task ColdMixedManualDeliveriesShareOneRequestAndKeepTiming()
 	{
 		var document = new SongDocument();
 		var pattern = AddManualPattern(document);
+		pattern.ChannelCount = 2;
 		var factory = new ManualFactory { BlockFirst = true };
 		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
 		long origin = System.Diagnostics.Stopwatch.GetTimestamp();
-		Task first = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin);
+		Task first = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin, selectedChannel: 1);
 		Task second, third;
 		try
 		{
 			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
 			second = transport.AuditionPatternRowAsync(document, pattern.Id, 1, inputTimestamp: origin + 10);
-			third = transport.AuditionPatternRowAsync(document, pattern.Id, 2, inputTimestamp: origin + 20);
+			third = transport.AuditionPatternRowAsync(document, pattern.Id, 2, inputTimestamp: origin + 20, selectedChannel: 0);
 		}
 		finally { factory.Release.Set(); }
 		await Task.WhenAll(first, second, third);
 		factory.Requests.Should().ContainSingle();
 		factory.Sources[0].Rows.Should().Equal(1, 2);
+		((ManualPatternPlaybackRequest)factory.Requests[0]).InitialSelectedChannel.Should().Be(1);
+		factory.Sources[0].SelectedChannels.Should().Equal(new int?[] { null, 0 });
 		factory.Sources[0].Timings[0]!.Value.InputTimestamp.Should().Be(origin + 10);
 		factory.Sources[0].Timings[1]!.Value.InputTimestamp.Should().Be(origin + 20);
 		factory.Sources[0].Timings[0]!.Value.Cancellation.Should().Be(
@@ -424,11 +453,13 @@ public sealed class SongPlaybackTransportTests
 	{
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
+		public List<int?> SelectedChannels { get; } = [];
 		public AudioOutputFormat Format => new(48000, 2);
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
 		{
 			Rows.Add(row);
 			Timings.Add(timing);
+			SelectedChannels.Add(selectedChannel);
 		}
 		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands) { }
 		public void Render(int frameCount, Span<float> destination) => destination.Clear();

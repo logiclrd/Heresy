@@ -89,7 +89,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly Func<NoteSchedule, Task>? _audition;
-	private readonly Func<PatternEditorPlaybackCursor, long, Task>? _manualRowAudition;
+	private readonly Func<PatternEditorPlaybackCursor, long, int?, Task>? _manualRowAudition;
 	private readonly PatternLiveAuditionActions? _liveAudition;
 	private readonly Action<PatternEditorSwitchRequest>? _switchPattern;
 	private readonly HeldNotePreviewKeyState _heldPreviewKeys = new();
@@ -251,7 +251,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, Task>? manualRowAudition = null)
 		: this(
 			owner,
 			workspace,
@@ -280,7 +280,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, Task>? manualRowAudition = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -2138,13 +2138,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			e.Handled = true;
 			_suppressHandledTrackerKeyTextInput = true;
-			if (auditionKind == PatternAuditionKind.Row && _manualRowAudition is not null)
+			if (_manualRowAudition is not null)
 			{
-				// Capture the occurrence and local row before changing the
+				// Capture occurrence, local row and channel before changing the
 				// cursor. The next keydown must target the next displayed
 				// row even while cold preparation of this row is pending.
 				var playbackCursor = _context.GetPlaybackCursor(row);
-				await AuditionManualRowAsync(playbackCursor, inputTimestamp);
+				await AuditionManualRowAsync(playbackCursor, inputTimestamp,
+					auditionKind == PatternAuditionKind.Note ? channel : null);
 			}
 			else
 			{
@@ -2505,7 +2506,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private async Task AuditionManualRowAsync(
-		PatternEditorPlaybackCursor playbackCursor, long inputTimestamp)
+		PatternEditorPlaybackCursor playbackCursor, long inputTimestamp, int? selectedChannel)
 	{
 		// Like note entry, navigation belongs to the physical keydown,
 		// not to its asynchronous playback acknowledgement. Never move
@@ -2516,8 +2517,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		FocusCursorCell();
 		try
 		{
-			await _manualRowAudition!(playbackCursor, inputTimestamp);
-			_message.Text = "Auditioned current row.";
+			await _manualRowAudition!(playbackCursor, inputTimestamp, selectedChannel);
+			_message.Text = selectedChannel.HasValue
+				? "Auditioned current channel."
+				: "Auditioned current row.";
 		}
 		catch (Exception ex)
 		{
