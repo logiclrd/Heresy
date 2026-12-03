@@ -169,7 +169,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					instrumentedPatternId: pattern.EditorCallsiteSession.HasValue
 						? pattern.PatternId : null),
 				ManualPatternPlaybackRequest manual => factory.Create(
-					manual.Snapshot, manual.PatternId, manualPattern: true),
+					manual.Snapshot, manual.SequenceId ?? manual.PatternId, manualPattern: true,
+					manualSequenceEntryIndex: manual.InitialSequenceEntryIndex),
 				AdHocPlaybackRequest adHoc =>
 					factory.CreateAdHoc(adHoc.Snapshot, adHoc.Schedule,
 						reserveSynthMultiHeadroom: adHoc.ReserveSynthMultiHeadroom),
@@ -406,15 +407,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
 			_ => false,
 		};
-		DataPatternDefinition? manualPattern = request is ManualPatternPlaybackRequest manualRequest
-			? (DataPatternDefinition)plan.Snapshot.Document.Objects[manualRequest.PatternId]
-			: null;
 		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally,
-			manualPattern?.RowCount, manualPattern?.ChannelCount);
+			request as ManualPatternPlaybackRequest);
 		try
 		{
 			if (request is ManualPatternPlaybackRequest initial)
-				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel);
+				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
+					initial.PatternId, initial.InitialSequenceEntryIndex);
 		}
 		catch
 		{
@@ -474,14 +473,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
-		int? manualRowCount, int? manualChannelCount) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		ManualPatternPlaybackRequest? manualRequest) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
-		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel) : LiveAction;
+		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel,
+			ObjectId PatternId, int? SequenceEntryIndex) : LiveAction;
 
 		private static LiveEventTiming? InputTiming(LiveAction action) => action switch
 		{
@@ -534,15 +534,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				new LivePlaybackEvent(target, commands.ToArray()),
 				timing));
 		}
-		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
+			ObjectId? patternId = null, int? sequenceEntryIndex = null)
 		{
-			if (manualRowCount is not int count)
+			if (manualRequest is not { } request)
 				throw new InvalidOperationException("The playback request is not a manual Pattern.");
-			if ((uint)row >= (uint)count)
-				throw new ArgumentOutOfRangeException(nameof(row));
-			if (selectedChannel is int channel && (uint)channel >= (uint)manualChannelCount!.Value)
-				throw new ArgumentOutOfRangeException(nameof(selectedChannel));
-			_commands.Enqueue(new RowAction(row, timing, selectedChannel));
+			if (request.SequenceId.HasValue && !patternId.HasValue)
+				throw new ArgumentException("A Sequence delivery requires explicit Pattern identity.", nameof(patternId));
+			ObjectId pattern = patternId ?? request.PatternId;
+			if (!request.SequenceId.HasValue && pattern != request.PatternId)
+				throw new ArgumentException("Delivery must belong to the original Pattern.", nameof(patternId));
+			// This detached catalog is private to the live source. Do not
+			// consult the producer's mutable cursor from the enqueue thread.
+			ManualPatternPlaybackRequest.ValidateDelivery(plan.Snapshot.Document, pattern, row,
+				selectedChannel, request.SequenceId, sequenceEntryIndex);
+			_commands.Enqueue(new RowAction(row, timing, selectedChannel, pattern, sequenceEntryIndex));
 		}
 
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
@@ -625,7 +631,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel);
+						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex);
 						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,

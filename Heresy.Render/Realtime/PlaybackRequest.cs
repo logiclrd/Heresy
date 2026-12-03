@@ -3,6 +3,7 @@ using System.Threading;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 
 namespace Heresy.Render.Realtime;
@@ -107,7 +108,7 @@ public sealed record PatternPlaybackRequest(
 	}
 }
 
-/// <summary>One snapshot-isolated, open-ended manual Pattern session.
+/// <summary>One snapshot-isolated, open-ended manual Pattern or Data Sequence session.
 	/// The first row is queued before device attachment; later deliveries
 	/// target this exact request instance, not merely its Pattern ID.</summary>
 public sealed record ManualPatternPlaybackRequest(
@@ -115,22 +116,49 @@ public sealed record ManualPatternPlaybackRequest(
 	ObjectId PatternId,
 	int InitialRow,
 	LiveEventTiming? InitialTiming = null,
-	int? InitialSelectedChannel = null)
+	int? InitialSelectedChannel = null,
+	ObjectId? SequenceId = null, int? InitialSequenceEntryIndex = null)
 	: PlaybackRequest(Snapshot)
 {
 	public static ManualPatternPlaybackRequest Create(SongDocument document,
 		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null,
-		int? selectedChannel = null)
+		int? selectedChannel = null, ObjectId? sequenceId = null, int? sequenceEntryIndex = null)
+	{
+		ValidateDelivery(document, patternId, initialRow, selectedChannel, sequenceId, sequenceEntryIndex);
+		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming,
+			selectedChannel, sequenceId, sequenceEntryIndex);
+	}
+
+	/// <summary>Validate a delivered row against its actual authored occurrence.
+	/// May be called against authoring state before accepting input or against
+	/// a detached frozen catalog before enqueueing. Does not advance playback.</summary>
+	public static void ValidateDelivery(SongDocument document, ObjectId patternId, int row,
+		int? selectedChannel, ObjectId? sequenceId, int? sequenceEntryIndex)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		if (!document.Objects.TryGetValue(patternId, out var source)
 			|| source is not DataPatternDefinition pattern)
 			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
-		if ((uint)initialRow >= (uint)pattern.RowCount)
-			throw new ArgumentOutOfRangeException(nameof(initialRow));
+		if ((uint)row >= (uint)pattern.RowCount)
+			throw new ArgumentOutOfRangeException(nameof(row));
 		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
 			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
-		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming, selectedChannel);
+		if (sequenceId.HasValue != sequenceEntryIndex.HasValue)
+			throw new ArgumentException("Supply both Sequence and occurrence identity, or neither.");
+		if (sequenceId is ObjectId id)
+		{
+			if (!document.Objects.TryGetValue(id, out var sequenceSource)
+				|| sequenceSource is not DataSequenceDefinition sequence)
+				throw new ArgumentException("Manual Sequence playback requires a Data Sequence.", nameof(sequenceId));
+			int order = sequenceEntryIndex!.Value;
+			if ((uint)order >= (uint)sequence.Entries.Count)
+				throw new ArgumentOutOfRangeException(nameof(sequenceEntryIndex));
+			SequenceEntry entry = sequence.Entries[order];
+			if (entry.PatternId != patternId)
+				throw new ArgumentException("Pattern does not match the Sequence occurrence.", nameof(patternId));
+			if (row < entry.StartRow)
+				throw new ArgumentOutOfRangeException(nameof(row));
+		}
 	}
 }
 

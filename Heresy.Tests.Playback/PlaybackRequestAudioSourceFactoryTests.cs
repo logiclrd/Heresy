@@ -1006,6 +1006,60 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void SequenceRequestReplaysColdOccurrencesWithFrozenBoundsAndCancellation()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var wide = new DataPatternDefinition(document.AllocateObjectId(), "Wide")
+		{ RowCount = 2, ChannelCount = 3 };
+		wide.Grid.GetOrCreateCell(0, 2).Note = new StartPatternNote(sample);
+		wide.Grid.GetOrCreateCell(1, 2).Note = new PatternNoteCut();
+		var narrow = new DataPatternDefinition(document.AllocateObjectId(), "Narrow")
+		{ RowCount = 4, ChannelCount = 1 };
+		narrow.Grid.GetOrCreateCell(3, 0).Note = new StartPatternNote(sample);
+		document.Add(wide);
+		document.Add(narrow);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.AddRange([new(wide.Id), new(narrow.Id), new(wide.Id, 1)]);
+		document.Add(sequence);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		long origin = Stopwatch.GetTimestamp() - Stopwatch.Frequency;
+		var request = ManualPatternPlaybackRequest.Create(document, wide.Id, 0,
+			new LiveEventTiming(origin, default), selectedChannel: 2,
+			sequenceId: sequence.Id, sequenceEntryIndex: 0);
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IManualPatternAudioOutputSource)source;
+		// Mutate authoring after preparation; the queued targets are
+		// checked against the original immutable playback catalog.
+		narrow.RowCount = 1;
+		sequence.Entries.Clear();
+		Action invalid = () => rows.EnqueueManualRow(3, selectedChannel: 2, patternId: narrow.Id, sequenceEntryIndex: 1);
+		invalid.Should().Throw<ArgumentOutOfRangeException>();
+		Action wrong = () => rows.EnqueueManualRow(0, patternId: wide.Id, sequenceEntryIndex: 1);
+		wrong.Should().Throw<ArgumentException>();
+		using var cancelled = new CancellationTokenSource();
+		rows.EnqueueManualRow(3, new LiveEventTiming(origin + Stopwatch.Frequency / 10, default),
+			patternId: narrow.Id, sequenceEntryIndex: 1);
+		rows.EnqueueManualRow(1, new LiveEventTiming(origin + Stopwatch.Frequency / 5, cancelled.Token),
+			selectedChannel: 2, patternId: wide.Id, sequenceEntryIndex: 2);
+		rows.EnqueueManualRow(1, new LiveEventTiming(origin + Stopwatch.Frequency * 3 / 10, default),
+			selectedChannel: 2, patternId: wide.Id, sequenceEntryIndex: 2);
+		float[] pcm = new float[400];
+		source.Render(50, pcm.AsSpan(0, 50));
+		cancelled.Cancel();
+		source.Render(350, pcm.AsSpan(50));
+		pcm[60].Should().BeApproximately(0.25f, 1e-6f);
+		pcm[160].Should().BeApproximately(0.5f, 1e-6f);
+		pcm[260].Should().BeApproximately(0.5f, 1e-6f);
+		pcm[360].Should().BeApproximately(0.25f, 1e-6f);
+		((INaturalPlaybackCompletion)source).CanCompleteNaturally.Should().BeFalse();
+	}
+
+	[Test]
 	public void ManualRequestReplaysColdInputSpacingAndSkipsCancelledRows()
 	{
 		const int rate = 1000;

@@ -15,6 +15,7 @@ using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
+using Heresy.Core.Sequences;
 using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.Render.Sounds;
@@ -340,16 +341,24 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
-	public async Task ManualRowOccurrenceDocumentAndPlaybackModeResetContext()
+	public async Task ManualSequenceOwnerDocumentAndPlaybackModeResetContext()
 	{
 		var document = new SongDocument();
 		var pattern = AddManualPattern(document);
 		var factory = new ManualFactory();
 		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
 		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
-		ObjectId sequence = (ObjectId)100U;
-		await transport.AuditionPatternRowAsync(document, pattern.Id, 4, sequence, 0);
-		await transport.AuditionPatternRowAsync(document, pattern.Id, 5, sequence, 1);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.AddRange([new(pattern.Id), new(pattern.Id)]);
+		document.Add(sequence);
+		var otherSequence = new DataSequenceDefinition(document.AllocateObjectId(), "Other Sequence");
+		otherSequence.Entries.Add(new(pattern.Id));
+		document.Add(otherSequence);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 4, sequence.Id, 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 5, sequence.Id, 1);
+		factory.Requests.Should().HaveCount(2);
+		factory.Sources[1].Occurrences.Should().Equal((pattern.Id, (int?)1));
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0, otherSequence.Id, 0);
 		var other = new SongDocument();
 		var otherPattern = AddManualPattern(other);
 		await transport.AuditionPatternRowAsync(other, otherPattern.Id, 0);
@@ -396,6 +405,58 @@ public sealed class SongPlaybackTransportTests
 		factory.Requests.Should().HaveCount(2);
 		((ManualPatternPlaybackRequest)factory.Requests[1]).InitialTiming!.Value
 			.Cancellation.IsCancellationRequested.Should().BeFalse();
+	}
+
+	[Test]
+	public async Task ColdSequenceDeliveriesRetainOneOwnerAndExactOccurrenceAndTiming()
+	{
+		var document = new SongDocument();
+		var wide = AddManualPattern(document);
+		wide.ChannelCount = 3;
+		var narrow = new DataPatternDefinition(document.AllocateObjectId(), "Narrow")
+		{ RowCount = 2, ChannelCount = 1 };
+		document.Add(narrow);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.AddRange([new(wide.Id), new(narrow.Id), new(wide.Id, 1)]);
+		document.Add(sequence);
+		var factory = new ManualFactory { BlockFirst = true };
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		long origin = System.Diagnostics.Stopwatch.GetTimestamp();
+		Task first = transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 0, origin, 2);
+		Task second, third;
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			second = transport.AuditionPatternRowAsync(document, narrow.Id, 1, sequence.Id, 1, origin + 10);
+			third = transport.AuditionPatternRowAsync(document, wide.Id, 1, sequence.Id, 2, origin + 20, 2);
+		}
+		finally { factory.Release.Set(); }
+		await Task.WhenAll(first, second, third);
+		long generation = transport.CurrentPlaybackSnapshot.Generation;
+		Func<Task> wrong = () => transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 1);
+		await wrong.Should().ThrowAsync<ArgumentException>();
+		Func<Task> skipped = () => transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 2);
+		await skipped.Should().ThrowAsync<ArgumentOutOfRangeException>();
+		await transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 0);
+		factory.Requests.Should().ContainSingle();
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		request.SequenceId.Should().Be(sequence.Id);
+		request.InitialSequenceEntryIndex.Should().Be(0);
+		request.InitialSelectedChannel.Should().Be(2);
+		factory.Sources[0].Rows.Should().Equal(1, 1, 0);
+		factory.Sources[0].Occurrences.Should().Equal(
+			((ObjectId?)narrow.Id, (int?)1), ((ObjectId?)wide.Id, (int?)2), ((ObjectId?)wide.Id, (int?)0));
+		factory.Sources[0].SelectedChannels.Should().Equal(new int?[] { null, 2, null });
+		factory.Sources[0].Timings[0]!.Value.InputTimestamp.Should().Be(origin + 10);
+		factory.Sources[0].Timings[1]!.Value.InputTimestamp.Should().Be(origin + 20);
+		factory.Sources[0].Timings[1]!.Value.Cancellation.Should().Be(request.InitialTiming!.Value.Cancellation);
+		backend.OpenCount.Should().Be(1);
+		transport.CurrentPlaybackSnapshot.Generation.Should().Be(generation);
+		document.MarkChanged(affectsAudio: true);
+		await transport.AuditionPatternRowAsync(document, narrow.Id, 0, sequence.Id, 1);
+		factory.Requests.Should().HaveCount(2);
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeTrue();
 	}
 
 	[Test]
@@ -454,12 +515,15 @@ public sealed class SongPlaybackTransportTests
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
 		public List<int?> SelectedChannels { get; } = [];
+		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
 		public AudioOutputFormat Format => new(48000, 2);
-		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
+			ObjectId? patternId = null, int? sequenceEntryIndex = null)
 		{
 			Rows.Add(row);
 			Timings.Add(timing);
 			SelectedChannels.Add(selectedChannel);
+			Occurrences.Add((patternId, sequenceEntryIndex));
 		}
 		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands) { }
 		public void Render(int frameCount, Span<float> destination) => destination.Clear();

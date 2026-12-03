@@ -979,3 +979,22 @@ continuing high-channel voice, selected-channel volume and Cut,
 backward revisit, exact row positions and invalid deliveries.
 No local build. S5d3 still needs request/FIFO and transport wiring;
 UI behavior unchanged. Script Sequence not enabled for manual rows.
+
+### S5d3 — request FIFO and Sequence-compatible transport
+
+S5d2 exact-head CI #47023136752 passed. Manual request carries
+Sequence ID and initial occurrence; row actions carry Pattern ID,
+local row, channel, occurrence and timestamp independently. Factory
+selects prepared manual Sequence root; enqueue validates against the
+detached catalog without reading the live cursor. Controller still
+routes only the exact active request and uncanceled input. Transport
+validates authored membership/StartRow before entering its gate; same
+document, Sequence identity, audio revision, healthy request and epoch
+reuse one owner irrespective of occurrence, Pattern ID or width.
+Direct Pattern editors retain Pattern-specific ownership. Switching
+Sequence, direct/Sequence mode, document or audio revision resets.
+MainWindow already supplies occurrence identity; no keyboard changes.
+Tests cover cold mixed deliveries across widths, backward/repeated
+occurrences, invalid identity, revision reset, controller forwarding,
+frozen PCM with canceled occurrence and actual playback-time spacing.
+No local build; exact-head CI and S5e desktop qualification pending.

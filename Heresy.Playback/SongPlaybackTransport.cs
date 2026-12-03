@@ -177,8 +177,7 @@ public sealed class SongPlaybackTransport
 	// also observes Stop/explicit playback invalidation before the gate
 	// becomes available, including during cold source preparation.
 	private sealed record ManualAuditionOwner(SongDocument Document,
-		ManualPatternPlaybackRequest Request, ObjectId? SequenceId,
-		int? SequenceEntryIndex, CancellationTokenSource Input);
+		ManualPatternPlaybackRequest Request, CancellationTokenSource Input);
 	private ManualAuditionOwner? _manualAudition;
 
 	private void ResetManualAudition()
@@ -333,26 +332,16 @@ public sealed class SongPlaybackTransport
 	}
 
 	/// <summary>Keep one snapshot and musical source for arbitrary
-	/// authored row deliveries within the same occurrence. Navigation,
-	/// including repeats, selects input; it never resets musical state.
-	/// A different occurrence or audio revision establishes a fresh
+	/// authored row deliveries within one direct Pattern or Data Sequence.
+	/// Navigation, including occurrence changes and repeats, selects input.
+	/// A different editor source or audio revision establishes a fresh
 	/// context. No automatic playback-follow is started.</summary>
 	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 		long? inputTimestamp = null, int? selectedChannel = null)
 	{
-		ArgumentNullException.ThrowIfNull(document);
-		if (!document.TryGet(patternId, out SongObject? source)
-			|| source is not DataPatternDefinition pattern)
-			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
-		if ((uint)row >= (uint)pattern.RowCount)
-			throw new ArgumentOutOfRangeException(nameof(row));
-		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
-			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
-		if (sequenceId.HasValue != sequenceEntryIndex.HasValue
-			|| sequenceId is ObjectId sequence && sequence.IsNone
-			|| sequenceEntryIndex < 0)
-			throw new ArgumentException("Supply a valid sequence occurrence or neither occurrence field.");
+		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
+			sequenceId, sequenceEntryIndex);
 		uint revision = document.AudioRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
@@ -364,15 +353,15 @@ public sealed class SongPlaybackTransport
 			var health = _controller.GetAudioHealth();
 			if (_manualAudition is { } existing
 				&& ReferenceEquals(existing.Document, document)
-				&& existing.Request.PatternId == patternId
+				&& existing.Request.SequenceId == sequenceId
+				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
 				&& existing.Request.Snapshot.AudioRevision == revision
-				&& existing.SequenceId == sequenceId
-				&& existing.SequenceEntryIndex == sequenceEntryIndex
 				&& !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
 				await _controller.SendManualRowAsync(existing.Request, row,
-					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue), selectedChannel)
+					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue), selectedChannel,
+					patternId, sequenceEntryIndex)
 					.ConfigureAwait(false);
 				return;
 			}
@@ -387,8 +376,9 @@ public sealed class SongPlaybackTransport
 			try
 			{
 				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue), selectedChannel);
-				_manualAudition = new(document, request, sequenceId, sequenceEntryIndex, input);
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue), selectedChannel,
+					sequenceId, sequenceEntryIndex);
+				_manualAudition = new(document, request, input);
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);
 				if (epoch.IsCancellationRequested)
