@@ -895,6 +895,8 @@ public sealed class PlaybackVoice
 		if (_pitchEnvelope is not null)
 			RecomposePitchTrajectory(relativeFrame);
 		SoundState.RestartPlaybackAt(relativeFrame);
+		if (Sound is FmSynthSound synth)
+			synth.RestartGraph(SoundState);
 		ToneFilterState?.Reset();
 		EventFilterState?.Reset();
 		EnclosingEventFilterState?.Reset();

@@ -25,6 +25,69 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class FmSynthPlaybackIntegrationTests
 {
+	[TestCase(false, 2)]
+	[TestCase(false, 8)]
+	[TestCase(true, 2)]
+	[TestCase(true, 8)]
+	public void QRetriggersInternalSynthEnvelopeAtShortAndLongIntervals(bool nested, int interval)
+	{
+		SongDocument document = new();
+		ObjectId envelopeId = document.AllocateObjectId();
+		NodeEnvelopeDefinition envelope = new(envelopeId, "Short graph attack");
+		envelope.ReplaceCurve([
+			new(TimeSpan.Zero, 0.5),
+			new(TimeSpan.FromMilliseconds(10), 0.5),
+			new(TimeSpan.FromMilliseconds(110), 0),
+		], 2, 2, EnvelopeSustainLoopMode.Forward);
+		document.Add(envelope);
+		ObjectId source = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(source, "Graph envelope",
+			new FmSynthGraph([new FmEnvelopeNode(0, envelopeId)], 0)));
+		if (nested)
+		{
+			ObjectId parent = document.AllocateObjectId();
+			document.Add(new FmSynthDefinition(parent, "Nested envelope",
+				new FmSynthGraph([new FmSoundSourceNode(0, source,
+					440.0 * Math.Pow(2, -9.0 / 12.0))], 0)));
+			source = parent;
+		}
+		ObjectId patternId = document.AllocateObjectId();
+		DataPatternDefinition pattern = new(patternId, "A30/Q")
+		{ RowCount = 3, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.SourceId = source;
+		cell.Note = new StartPatternNote();
+		cell.Effects.Add(new TrackerSpeedPatternEffect(0x30));
+		cell.Effects.Add(new RetriggerPatternEffect((byte)(0x20 | interval)));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		pattern.Grid.GetOrCreateCell(2, 0).Effects.Add(new RetriggerPatternEffect(0x08));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(1000));
+		using var automatic = factory.Create(document, patternId);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), patternId, manualPattern: true);
+		float[] expected = new float[2880], actual = new float[2880];
+		automatic.Source.Render(expected.Length, expected);
+		for (int row = 0; row < 3; row++)
+		{
+			manual.Source.DeliverManualRow(row, row == 2 ? 0 : null);
+			for (int at = row * 960; at < (row + 1) * 960;)
+			{
+				int n = Math.Min(37, (row + 1) * 960 - at);
+				manual.Source.Render(n, actual.AsSpan(at, n));
+				at += n;
+			}
+		}
+		actual.Should().Equal(expected);
+		for (int tick = 0; tick < 48; tick += interval)
+			expected[tick * 20 + 6].Should().BeApproximately(
+				0.5f * Math.Max(0, 64 - 2 * (tick / interval)) / 64, 1e-6f);
+		if (interval == 8)
+			expected[126].Should().Be(0);
+		expected[1200].Should().Be(0);
+		expected[1926].Should().BeApproximately(
+			0.5f * (64 - 2 * (47 / interval)) / 64, 1e-6f);
+	}
+
 	[Test]
 	public void PatternPlaybackResolvesPersistentFmSynthFromSnapshot()
 	{

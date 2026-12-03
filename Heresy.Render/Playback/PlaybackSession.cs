@@ -12,6 +12,7 @@ using Heresy.Core.Filters;
 using Heresy.Render.Configuration;
 using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
+using Heresy.Render.FmSynthesis;
 using Heresy.Render.Sounds;
 using Heresy.Render.Timing;
 
@@ -3400,7 +3401,8 @@ public sealed class PlaybackSession
 		channel.AttachVoice(voice, eventFrame);
 		// A private recursive source owns a producer, not a reusable
 		// terminal definition. Its recall requires sequencer-side support.
-		if (!start.Mixdown && invocation.Sound is not IStreamingFiniteSound)
+		if (!start.Mixdown && (invocation.Sound is not IStreamingFiniteSound
+			|| invocation.Sound is FmSynthSound))
 			channel.LastNote = new(start, invocation.Sound,
 				invocation.Configuration, invocation.ToneFilters,
 				invocation.State.PitchMultiplier / (inheritedPitch * enclosingPitch),

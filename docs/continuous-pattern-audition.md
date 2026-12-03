@@ -912,3 +912,27 @@ note-local filter assignments/one-shot effects are not reconstructed.
 Tests cover EOF/CUT/OFF, no prior note, cumulative volume, ordinary
 new-note reset, short-sample automatic vs mixed manual PCM at both rates.
 No local build; exact-head CI and desktop qualification pending.
+
+### S5c follow-up — Synth internal graph rearticulation
+
+Owner reports R4/R5/R6 pass for Sample; Synth with internal fade to
+zero under 120 ms fails at various Q intervals with A30. Prior
+finished-note recall CI #47015654329 passed. Diagnosis: FmSynthSound
+does not consume PlaybackOriginFrame, and graph Envelope, oscillator
+and child histories remain on the original invocation clock. Also
+FmSynthSound implements IStreamingFiniteSound, so the previous
+terminal recall guard accidentally excludes reusable Synths.
+At the Q boundary reset the graph using existing replay history
+machinery, rebuild nested source/Multi states when required, retain
+the voice's monotonic pitch trajectory and map graph frames to it
+with the new playback origin. Map graph release times and finite
+end projection accordingly. Allow reusable FmSynthSound terminal
+recall; still exclude recursive mixdown producers. No change to
+natural-end inference for graphs without Sources. Simple graph
+reset reuses state; nested graph restart constructs fresh child
+invocations at the original bound pitch (nested selector may run
+again; preserving arbitrary nested live-edited child selection is
+not proven). No change to Sample seek or tracker effect memory.
+Add automatic/manual PCM tests for A30, Q22/Q28, direct/nested
+graph envelope, exact attack volumes, silence, and Q after CUT.
+No local build or desktop run; CI and Synth qualification pending.

@@ -812,7 +812,17 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		public double BoundSpeed { get; }
 		public RenderContext? MonoContext { get; set; }
 		public RenderContext? StereoChildContext { get; set; }
+		// Graph coordinates restart with each articulation. The containing
+		// PlaybackVoice's pitch trajectory and Note Off still use its
+		// monotonic invocation coordinate.
 		public long NextFrame { get; set; }
+		public double GraphPitchAt(long frame)
+			=> PitchTrajectory.GetMultiplier(checked(PlaybackOriginFrame + frame));
+		public TimeSpan? GraphNoteOffTime(int sampleRate)
+			=> NoteOffTime is TimeSpan off && PlaybackOriginFrame != 0
+				? FrameTime.FrameStartTime(Math.Max(0,
+					FrameTime.Ceiling(off, sampleRate) - PlaybackOriginFrame), sampleRate)
+				: NoteOffTime;
 		public int SampleRate { get; set; }
 
 		// An audition-only stateless graph parameter change uses one
@@ -1697,7 +1707,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				// arithmetic as normal note onset before checking each
 				// preallocated Source/Filter destination.
 				double pitch = live.PitchMultiplier * voice.RatioAt(live.NextFrame)
-					* live.PitchTrajectory.GetMultiplier(live.NextFrame);
+					* live.GraphPitchAt(live.NextFrame);
 				next.InitializeMultiOnset(layout, live.NoiseSeed, index,
 					replacement, pitch, live.PlaybackSpeedMultiplier, live.SampleRate);
 				long local = live.NextFrame - voice.StartFrame;
@@ -2274,7 +2284,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 
 		created.PitchMultiplier = parent.PitchMultiplier
 			* outgoing.RatioAt(frame)
-			* parent.PitchTrajectory.GetMultiplier(frame);
+			* parent.GraphPitchAt(frame);
 		created.PlaybackSpeedMultiplier = parent.PlaybackSpeedMultiplier;
 		created.Position = previous.Position;
 		// Reuse the parent's immutable preprepared mono bus. Generic
@@ -3346,7 +3356,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			}
 		// Deliberately do all potentially expensive replay/warm-up work at
 		// the boundary. The next Render(targetFrame, ...) stays sequential.
-		EnsureFrame(context, current, targetFrame);
+		EnsureFrame(context, current, Math.Max(0, targetFrame - current.PlaybackOriginFrame));
 	}
 
 	/// <summary>
@@ -3422,6 +3432,21 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
     }
 
 
+	/// <summary>At an ordered note-event boundary, discard graph history
+	/// and restart excitation. Reuse the existing replay reset machinery;
+	/// the containing voice's timeline and pitch trajectory are not reset.</summary>
+	internal void RestartGraph(SoundState state)
+	{
+		FmSynthState current = ValidateState(state);
+		if (_hasSources)
+		{
+			FmSynthState rebuilt = CreateBoundState(current.BoundPitch, current.BoundSpeed);
+			current.ReplaceForReplay(rebuilt, current.SampleRate);
+		}
+		else
+			current.Reset(current.SampleRate);
+	}
+
 	public long? GetEndFrameExclusive(
 		RenderContext context, SoundState state)
 	{
@@ -3431,7 +3456,11 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			PrepareChildRender(context, synthState);
 		long? baseEnd = GetBaseEndFrameExclusive(
 			context.Configuration.SampleRate, synthState);
-		return AddAuthoredTailFrames(baseEnd, context.Configuration.SampleRate);
+		long? end = AddAuthoredTailFrames(baseEnd, context.Configuration.SampleRate);
+		return end is long finite
+			? finite > long.MaxValue - synthState.PlaybackOriginFrame
+				? long.MaxValue : finite + synthState.PlaybackOriginFrame
+			: null;
 	}
 
 	/// <summary>Source excitation stops at the graph's known finite base
@@ -3516,7 +3545,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 	private long? GetBaseEndFrameExclusive(
 		int sampleRate, FmSynthState state)
 	{
-		TimeSpan? noteOffTime = state.NoteOffTime;
+		TimeSpan? noteOffTime = state.GraphNoteOffTime(sampleRate);
 		if (noteOffTime.HasValue)
 		{
 			long releaseFrame = FrameTime.Ceiling(noteOffTime.Value, sampleRate);
@@ -3752,6 +3781,9 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		}
 		if (frameCount == 0)
 			return;
+		if (startFrame < synthState.PlaybackOriginFrame)
+			throw new ArgumentOutOfRangeException(nameof(startFrame));
+		startFrame -= synthState.PlaybackOriginFrame;
 
 		int sampleRate =
 			context.Configuration.SampleRate;
@@ -3782,12 +3814,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 						outputChannel]);
 		}
 
-		long? noteOffFrame =
-			synthState.NoteOffTime.HasValue
-				? FrameTime.Ceiling(
-					synthState.NoteOffTime.Value,
-					sampleRate)
-				: null;
+		long? noteOffFrame = synthState.GraphNoteOffTime(sampleRate) is TimeSpan off
+			? FrameTime.Ceiling(off, sampleRate) : null;
 		long? baseEnd = GetBaseEndFrameExclusive(
 			sampleRate, synthState);
 		long? finalEnd = AddAuthoredTailFrames(baseEnd, sampleRate);
@@ -3930,12 +3958,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			state.Reset(context.Configuration.SampleRate);
 		}
 
-		long? noteOffFrame =
-			state.NoteOffTime.HasValue
-				? FrameTime.Ceiling(
-					state.NoteOffTime.Value,
-					context.Configuration.SampleRate)
-				: null;
+		long? noteOffFrame = state.GraphNoteOffTime(context.Configuration.SampleRate) is TimeSpan off
+			? FrameTime.Ceiling(off, context.Configuration.SampleRate) : null;
 		long? baseEnd = GetBaseEndFrameExclusive(
 			context.Configuration.SampleRate, state);
 		long? finalEnd = AddAuthoredTailFrames(
@@ -3968,7 +3992,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// The same authored pitch segment is shared by all Multi children
 		// at this outer frame. Reuse the fetched value when retuning each
 		// constituent, retaining the original multiplication order.
-		double trajectoryMultiplier = state.PitchTrajectory.GetMultiplier(frame);
+		double trajectoryMultiplier = state.GraphPitchAt(frame);
 		double pitchMultiplier =
 			state.PitchMultiplier
 				* state.PlaybackSpeedMultiplier
@@ -4184,7 +4208,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			return 0.0;
 		int sampleRate = context.Configuration.SampleRate;
 		long? externalEnd = null;
-		if (state.NoteOffTime is TimeSpan releasedTime)
+		if (state.GraphNoteOffTime(sampleRate) is TimeSpan releasedTime)
 		{
 			long releaseFrame = FrameTime.Ceiling(releasedTime, sampleRate);
 			externalEnd = GetIndependentAudioReleaseEnd(index,
@@ -4262,7 +4286,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		child.NoteOffDisposition = state.NoteOffDisposition == NoteOffDisposition.Indefinite
 			|| HasSustainRelease(state)
 			? NoteOffDisposition.Indefinite : NoteOffDisposition.Definite;
-		child.NoteOffTime = state.NoteOffTime is TimeSpan off
+		child.NoteOffTime = state.GraphNoteOffTime(sampleRate) is TimeSpan off
 			? off - TimeSpan.FromSeconds((double)voice.StartFrame / sampleRate)
 				+ TimeSpan.FromSeconds((double)voice.SkipFrames / sampleRate)
 			: null;
@@ -4410,7 +4434,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// subsequent frames of the forward-integrated pitch curve.
 		double outer = node.Constant ? 1.0
 			: state.PitchMultiplier * state.PlaybackSpeedMultiplier
-				* state.PitchTrajectory.GetMultiplier(frame);
+				* state.GraphPitchAt(frame);
 		outer *= (node.FrequencyHz / voice.OriginalFrequencyHz)
 			/ voice.OriginalOuterFactor;
 		long envelopeFrame = checked(localFrame + voice.EnvelopeFrameOffset);
@@ -4582,7 +4606,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 	{
 		voice.Invocation.State.NoteOffDisposition = forwardIndefinite
 			? NoteOffDisposition.Indefinite : NoteOffDisposition.Definite;
-		TimeSpan? childNoteOff = state.NoteOffTime is TimeSpan noteRelease
+		TimeSpan? childNoteOff = state.GraphNoteOffTime(context.Configuration.SampleRate) is TimeSpan noteRelease
 			? noteRelease - TimeSpan.FromSeconds(
 				(double)voice.StartFrame / context.Configuration.SampleRate)
 			: null;
