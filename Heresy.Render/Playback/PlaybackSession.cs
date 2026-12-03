@@ -1940,12 +1940,8 @@ public sealed class PlaybackSession
 
 				case SeekPlaybackTimeCommand:
 				case SeekSourceFrameCommand:
+				case SetPlaybackOffsetCommand:
 					ApplyScriptSeek(channel, command, eventFrame);
-					break;
-
-				case SetPlaybackOffsetCommand offsetSeconds:
-					if (channel.CurrentVoice is not null)
-						channel.CurrentVoice.SoundState.PlaybackOffset = offsetSeconds.Offset;
 					break;
 
 				case SetSpatialPositionCommand position:
@@ -2015,6 +2011,9 @@ public sealed class PlaybackSession
 			voice.SynchronizeNativeParametric(eventFrame);
 			switch (command)
 			{
+				case SetPlaybackOffsetCommand offset:
+					seekable.SeekTime(_context, voice.SoundState, frame, offset.Offset, relative: false);
+					break;
 				case SeekPlaybackTimeCommand time:
 					seekable.SeekTime(_context, voice.SoundState, frame, time.Time, time.Relative);
 					break;
@@ -2022,6 +2021,11 @@ public sealed class PlaybackSession
 					seekable.SeekFrame(_context, voice.SoundState, frame, source.Frame, source.Relative);
 					break;
 			}
+		}
+		else if (command is SetPlaybackOffsetCommand legacy)
+		{
+			// Preserve existing behavior for sounds without a seek capability.
+			voice.SoundState.PlaybackOffset = legacy.Offset;
 		}
 	}
 
@@ -2366,12 +2370,8 @@ public sealed class PlaybackSession
 
 			case SeekPlaybackTimeCommand:
 			case SeekSourceFrameCommand:
+			case SetPlaybackOffsetCommand:
 				ApplyScriptSeek(channel, command, eventFrame);
-				break;
-
-			case SetPlaybackOffsetCommand playbackOffset:
-				if (channel.CurrentVoice is not null)
-					channel.CurrentVoice.SoundState.PlaybackOffset = playbackOffset.Offset;
 				break;
 
 			case SetSourceFrameOffsetCommand sourceFrameOffset:

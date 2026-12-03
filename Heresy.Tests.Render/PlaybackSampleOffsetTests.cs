@@ -44,6 +44,38 @@ public sealed class PlaybackSampleOffsetTests
 			Is.EqualTo(256));
 	}
 
+	[TestCase(1.0)]
+	[TestCase(2.0)]
+	public void NativePlaybackOffsetSeeksAbsolutelyAtEveryEvent(double pitch)
+	{
+		ObjectId sourceId = (ObjectId)10U;
+		float[] data = new float[400];
+		for (int i = 0; i < data.Length; i++) data[i] = i;
+		SampleDefinition definition = new((ObjectId)1U, "Loop", new ExternalAssetReference("loop.raw"));
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 100, 400);
+		SampleSound sound = new(definition, new MemorySampleData(1000, 1, data));
+		TimeSpan target = TimeSpan.FromMilliseconds(25);
+		var session = Session(1000, Schedule(
+			Event(TimeSpan.Zero, new StartNoteCommand(sourceId, PitchMultiplier: pitch)),
+			Event(Frame(210, 1000), new SetPlaybackOffsetCommand(target)),
+			Event(Frame(270, 1000), new SetPlaybackOffsetCommand(target)),
+			Event(Frame(330, 1000), new SetPlaybackOffsetCommand(TimeSpan.Zero))),
+			new TestResolver((sourceId, false, sound)));
+		session.Render(0, 210, new float[210]);
+		PlaybackVoice voice = session.GetChannelState(0).CurrentVoice!;
+		foreach (int frame in new[] { 210, 270, 330 })
+		{
+			float[] pcm = new float[60];
+			session.Render(frame, pcm.Length, pcm);
+			double expected = frame == 330 ? 0 : 25 * pitch;
+			Assert.That(pcm[0], Is.EqualTo(expected).Within(1e-6));
+			Assert.That(pcm[1], Is.EqualTo(expected + pitch).Within(1e-6));
+			Assert.That(session.GetChannelState(0).CurrentVoice, Is.SameAs(voice));
+			Assert.That(voice.StartFrame, Is.Zero);
+			Assert.That(voice.SoundState.PlaybackOriginFrame, Is.Zero);
+		}
+	}
+
 	[Test]
 	public void SampleOffsetChangesNaturalEndFrame()
 	{

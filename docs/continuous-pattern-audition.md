@@ -837,3 +837,18 @@ released-voice renderer test: it rendered to frame 40 exclusive, then
 asserted that the event at 40 had already executed. Render through frame
 40 and through the second Off at frame 70 before checking state. No
 production change in this correction.
+
+### S5c follow-up — native Playback offset absolute seek
+
+Owner R3 found the native Playback offset effect still uses the legacy
+additive onset offset. Route SetPlaybackOffsetCommand through existing
+event-deadline SeekTime(relative: false) for physical and virtual voices.
+Uses instantaneous pitch rate for Samples and native child clock for
+private mixdown, as Script Seek does. Repeated offsets revisit the same
+position; zero seeks to the beginning. No envelope or note lifetime reset.
+Oxx memory and raw SoundState onset-offset properties unchanged.
+Non-seekable sound types retain legacy behavior pending a dedicated
+capability. Renderer regression exercises a looping ramp at two pitches,
+repeated seeks and zero. Instrument PCM regression checks held-envelope
+gain and repeated absolute positions, automatic vs selected/full manual.
+No local build; CI and R3 desktop recheck pending.
