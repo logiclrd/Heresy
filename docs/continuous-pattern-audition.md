@@ -936,3 +936,24 @@ not proven). No change to Sample seek or tracker effect memory.
 Add automatic/manual PCM tests for A30, Q22/Q28, direct/nested
 graph envelope, exact attack volumes, silence, and Q after CUT.
 No local build or desktop run; CI and Synth qualification pending.
+
+### S5d1 — acquire rows of different Patterns in one manual cursor
+
+Owner reports all latest desktop tests passed (including Synth
+retrigger). Exact-head Synth CI #47018434825 passed. Begin S5d with
+the scheduler boundary: keep the existing manual cursor, sequencing
+context and logical channel map. Each delivered row can supply a
+different DataPatternDefinition; early pending delivery and exact
+boundary offer retain that specific Pattern along with row/channel.
+Validate incoming dimensions before mutating outgoing work; update
+RowCount only after outgoing cleanup, before acquiring the new row.
+Default delivery still uses the initial Pattern, so existing direct
+Pattern callers are unchanged. No new audio command or channel
+resize on width change. Tests cover wide -> narrow -> wider with
+different row counts at early/exact/late deadlines, invalid row/channel
+rejection, Q phase reset/parameter recall and remembered high-channel
+Source, arbitrary backward delivery. No local build/desktop run.
+This is core-only: recursive owner metadata and frozen Sequence
+occurrence validation, prepared source and FIFO, transport
+compatibility and PCM acceptance remain next. Do not expose cross-
+Pattern delivery through the UI until the whole path is integrated.

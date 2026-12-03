@@ -151,6 +151,73 @@ public sealed class IncrementalPatternTimelineTests
 			Is.EqualTo((ObjectId)43U));
 	}
 
+	[TestCase(45)]
+	[TestCase(120)]
+	[TestCase(200)]
+	public void ManualCursorPreservesWideChannelMemoryAcrossNarrowPatternAndWidening(int delivery)
+	{
+		var wide = new DataPatternDefinition((ObjectId)1U, "Wide")
+		{ RowCount = 2, ChannelCount = 4 };
+		var start = wide.Grid.GetOrCreateCell(0, 3);
+		start.Note = new StartPatternNote((ObjectId)42U);
+		start.Effects.Add(new RetriggerPatternEffect(0x05));
+		start.Effects.Add(new TrackerNoteCutPatternEffect(5));
+		wide.Grid.GetOrCreateCell(1, 3).Note = new PatternNoteCut();
+		var narrow = new DataPatternDefinition((ObjectId)2U, "Narrow")
+		{ RowCount = 5, ChannelCount = 1 };
+		narrow.Grid.GetOrCreateCell(4, 0).Note = new StartPatternNote((ObjectId)43U);
+		var wider = new DataPatternDefinition((ObjectId)3U, "Wider")
+		{ RowCount = 3, ChannelCount = 4 };
+		wider.Grid.GetOrCreateCell(2, 3).Effects.Add(new RetriggerPatternEffect(0));
+		wider.Grid.GetOrCreateCell(1, 3).Note = new StartPatternNote();
+
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(wide, root);
+		var began = new List<int>();
+		timeline.RowBegan += (_, row, _) => began.Add(row);
+		timeline.DeliverManualRow(manual, 0);
+		Assert.That(Through(timeline, 0).SelectMany(n => n.Commands)
+			.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		// Reject using the old width or an out-of-range incoming row before
+		// interrupting or offering anything to the outgoing row.
+		Assert.Throws<ArgumentOutOfRangeException>(() =>
+			timeline.DeliverManualRow(manual, 4, 3, narrow));
+		Assert.Throws<ArgumentOutOfRangeException>(() =>
+			timeline.DeliverManualRow(manual, 5, null, narrow));
+		if (delivery == 120)
+		{
+			Through(timeline, 119);
+			Assert.That(timeline.OfferManualRowAtBoundary(manual, 4,
+				TimeSpan.FromMilliseconds(119), TimeSpan.FromMilliseconds(120), 0, narrow), Is.True);
+		}
+		else
+		{
+			Through(timeline, delivery);
+			timeline.DeliverManualRow(manual, 4, 0, narrow);
+		}
+		var switched = Through(timeline, delivery);
+		Assert.That(switched.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
+			Is.EqualTo((ObjectId)43U));
+		Assert.That(switched.SelectMany(n => n.Commands).OfType<NoteCutCommand>(), Is.Empty);
+		Assert.That(Through(timeline, delivery + 120), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		timeline.DeliverManualRow(manual, 2, 3, wider);
+		var recalled = Through(timeline, delivery + 120);
+		Assert.That(recalled.Single().Target, Is.EqualTo(ChannelTarget.Physical(3)));
+		Assert.That(recalled.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Single().VolumeTransform,
+			Is.Zero);
+		Assert.That(Through(timeline, delivery + 219), Is.Empty);
+		Assert.That(Through(timeline, delivery + 220).SelectMany(n => n.Commands)
+			.OfType<RetriggerCurrentVoiceCommand>().Count(), Is.EqualTo(1));
+		Through(timeline, delivery + 240);
+		timeline.DeliverManualRow(manual, 1, 3, wider);
+		Assert.That(Through(timeline, delivery + 240).SelectMany(n => n.Commands)
+			.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		Assert.That(began, Is.EqualTo(new[] { 0, 4, 2, 1 }));
+		Assert.That(timeline.IsComplete, Is.False);
+	}
+
 	[Test]
 	public void EarlyManualDeliveryCancelsPendingTickWorkAndCleansUpBeforeNewRow()
 	{

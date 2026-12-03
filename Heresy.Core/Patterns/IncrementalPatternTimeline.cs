@@ -107,9 +107,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 		private readonly IIncrementalRawPatternNoteGenerator _generator;
 		private readonly DataPatternDefinition? _manualPattern;
-		private (int Row, int? SelectedChannel)? _nextManualRow;
+		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel)? _nextManualRow;
 		private double? _earlyEndTick;
-		private (int Row, int? SelectedChannel, TimeSpan After, TimeSpan Through)? _boundaryOffer;
+		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, TimeSpan After, TimeSpan Through)? _boundaryOffer;
 		private IEnumerator<RawPatternStep> _source;
 		private readonly Action<long, VirtualChannelIdentity> _finalUse;
 		private VirtualChannelRetirementTracker? _virtualRetirement;
@@ -172,7 +172,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		}
 
 		public SequencingContext Context { get; }
-		public int RowCount { get; }
+		public int RowCount { get; private set; }
 		public int Row { get; private set; }
 		public double DueTick { get; private set; }
 		public long Sequence { get; }
@@ -185,18 +185,17 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		// consumed by the usual TryOperate row-end path, before acquiring
 		// the incoming row. Data Patterns do not own generated virtual
 		// leases, so discarding unvisited raw events needs no lease replay.
-		public void EndEarlyForDelivery(int row, double tick, int? selectedChannel)
+		public void EndEarlyForDelivery(int row, double tick, int? selectedChannel,
+			DataPatternDefinition? suppliedPattern)
 		{
 			if (!IsManual || !_inRow || _nextManualRow.HasValue)
 				throw new InvalidOperationException("Drain the previous manual row delivery before replacing it.");
-			if ((uint)row >= (uint)RowCount)
-				throw new ArgumentOutOfRangeException(nameof(row));
+			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel);
 			if (tick < _rowStartTick - TickTolerance || tick > RowEndTick + TickTolerance)
 				throw new InvalidOperationException("Manual boundary lies outside the current row.");
 			if (_readyTiming.Count != 0)
 				throw new InvalidOperationException("Resolve the current row's initial timing before replacing it.");
-			ValidateSelectedChannel(selectedChannel);
-			_nextManualRow = (row, selectedChannel);
+			_nextManualRow = (pattern, row, selectedChannel);
 			_earlyEndTick = tick;
 			_eventIndex = _rowEvents.Count;
 			_repeated.Clear();
@@ -208,18 +207,15 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		// The producer can offer a delivery for the natural endpoint
 		// if that endpoint belongs to its current PCM frame. Do not
 		// predict the endpoint through not-yet-processed tempo changes.
-		public bool OfferBoundaryRow(int row, TimeSpan after, TimeSpan through, int? selectedChannel)
+		public bool OfferBoundaryRow(int row, TimeSpan after, TimeSpan through, int? selectedChannel,
+			DataPatternDefinition? suppliedPattern)
 		{
-			if (!IsManual)
-				throw new InvalidOperationException("This cursor has an automatic row source.");
-			if ((uint)row >= (uint)RowCount)
-				throw new ArgumentOutOfRangeException(nameof(row));
+			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel);
 			if (_boundaryOffer.HasValue || _nextManualRow.HasValue)
 				throw new InvalidOperationException("A manual row delivery is already pending.");
 			if (!_inRow)
 				return false;
-			ValidateSelectedChannel(selectedChannel);
-			_boundaryOffer = (row, selectedChannel, after, through);
+			_boundaryOffer = (pattern, row, selectedChannel, after, through);
 			return true;
 		}
 
@@ -230,16 +226,16 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			return pending;
 		}
 
-		public void DeliverRow(int row, double tick, int? selectedChannel)
+		public void DeliverRow(int row, double tick, int? selectedChannel,
+			DataPatternDefinition? suppliedPattern)
 		{
-			if (_manualPattern is not { } pattern)
-				throw new InvalidOperationException("This cursor has an automatic row source.");
+			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel);
 			if (!Parked)
 				throw new InvalidOperationException("The previous delivered row has not ended.");
-			if ((uint)row >= (uint)RowCount)
-				throw new ArgumentOutOfRangeException(nameof(row));
-			ValidateSelectedChannel(selectedChannel);
 			_source.Dispose();
+			// The outgoing row has already completed its cleanup using its
+			// own dimensions. Only now adopt the incoming row's bounds.
+			RowCount = pattern.RowCount;
 			_source = (selectedChannel is int channel
 				? pattern.EnumerateRawChannel(Context, row, channel)
 				: pattern.EnumerateRawRow(Context, row)).GetEnumerator();
@@ -250,11 +246,17 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			DueTick = tick;
 			Parked = false;
 		}
-		private void ValidateSelectedChannel(int? channel)
+		private DataPatternDefinition ValidateManualDelivery(DataPatternDefinition? suppliedPattern,
+			int row, int? channel)
 		{
-			if (channel is int selected && (_manualPattern is not { } pattern
-				|| (uint)selected >= (uint)pattern.ChannelCount))
+			if (_manualPattern is null)
+				throw new InvalidOperationException("This cursor has an automatic row source.");
+			DataPatternDefinition pattern = suppliedPattern ?? _manualPattern;
+			if ((uint)row >= (uint)pattern.RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (channel is int selected && (uint)selected >= (uint)pattern.ChannelCount)
 				throw new ArgumentOutOfRangeException(nameof(channel));
+			return pattern;
 		}
 
 		public double RowSpeed => _rowSpeed;
@@ -789,13 +791,13 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				if (_nextManualRow is { } next)
 				{
 					_nextManualRow = null;
-					DeliverRow(next.Row, DueTick, next.SelectedChannel);
+					DeliverRow(next.Row, DueTick, next.SelectedChannel, next.Pattern);
 				}
 				else if (_boundaryOffer is { } offer
 					&& elapsed > offer.After && elapsed <= offer.Through)
 				{
 					_boundaryOffer = null;
-					DeliverRow(offer.Row, DueTick, offer.SelectedChannel);
+					DeliverRow(offer.Row, DueTick, offer.SelectedChannel, offer.Pattern);
 				}
 				return PatternFlowControl.None;
 			}
@@ -1350,14 +1352,15 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		=> OfferManualRowAtBoundary(invocationId, row, after, through, null);
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
-		TimeSpan after, TimeSpan through, int? selectedChannel)
+		TimeSpan after, TimeSpan through, int? selectedChannel,
+		DataPatternDefinition? pattern = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (through < after || through < Elapsed)
 			throw new ArgumentOutOfRangeException(nameof(through));
 		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
-		return cursor.OfferBoundaryRow(row, after, through, selectedChannel);
+		return cursor.OfferBoundaryRow(row, after, through, selectedChannel, pattern);
 	}
 
 	public bool WithdrawManualRowOffer(long invocationId)
@@ -1371,17 +1374,18 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	public void DeliverManualRow(long invocationId, int row)
 		=> DeliverManualRow(invocationId, row, null);
 
-	public void DeliverManualRow(long invocationId, int row, int? selectedChannel)
+	public void DeliverManualRow(long invocationId, int row, int? selectedChannel,
+		DataPatternDefinition? pattern = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
 		if (cursor.Parked)
 		{
-			cursor.DeliverRow(row, _tick, selectedChannel);
+			cursor.DeliverRow(row, _tick, selectedChannel, pattern);
 			return;
 		}
-		cursor.EndEarlyForDelivery(row, _tick, selectedChannel);
+		cursor.EndEarlyForDelivery(row, _tick, selectedChannel, pattern);
 		// Synthetic tracker wall deadlines are row-scoped. Independently
 		// authored fixed-wall events have the ordinary persistence rule.
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
