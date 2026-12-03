@@ -671,3 +671,37 @@ or note-start initialization, the row is considered inactive; this
 is an implementation choice pending any further owner specification.
 No renderer changes. Case 11 exact-head CI #46772413150 passed.
 Case 12/13 CI and desktop acceptance pending.
+
+## S4 acceptance and S5a — selected-channel row acquisition
+
+Owner reports all S4 desktop tests passed as specified, slowing tempo
+for audible tick discrimination where necessary. Exact-head CI
+#46775432366 passed on 86f5eb163483. S4 (including S4a/b) is accepted.
+
+Proposed S5 note-only projection preserves the old CompileNote contract:
+selected channel only; Note (including Off/Cut), Source and explicit
+Volume, without any cell effects. Suppress effects before translation
+so a note with Gxx/SDx becomes an immediate start, and Axx/Txx or
+commands on another channel do not execute. A selected cell without
+a Note is a blank delivered row, even if it contains Source, Volume
+or effects; it advances the cursor and ends the outgoing row's scoped
+work without cutting voices. This latter boundary behavior is the
+continuous delivery interpretation of the old no-note no-audio result.
+Use the live remembered Source/volume, not a scan of earlier authored
+rows, exactly as for 8. Both projections share the existing context;
+neither resets the device, renderer or song-state. A projected note row
+does not carry Q phase across the absent effect, but retains Q00 memory.
+The keyboard/mode transitions are not wired in this slice; refine if
+owner wants a different projection contract.
+
+S5a adds selected-channel acquisition to the existing Data Pattern
+translation loop and carries its nullable channel through the core
+cursor's parked, early and natural-boundary delivery paths. Existing
+full-row entry points remain. Tests exercise masking before translation,
+both source resolution modes, blank/source-only cell, invalid channel,
+and 8-like -> note-only -> full-row transitions at early, exact and late
+cadences, including masked global timing and retained Q00/source memory.
+No changes to prepared source, controller, transport, UI or live entry.
+No local build or desktop run; exact-head CI pending. Next S5b carries
+the projection through recursive/PCM/request FIFO with independent
+audio parity; S5c transport and keyboard, then desktop qualification.

@@ -65,8 +65,25 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 		return EnumerateRawRange(context, row, row + 1);
 	}
 
+	/// <summary>
+	/// Acquire the selected channel's Note, Source and explicit Volume only.
+	/// A cell without a Note yields only the authored row's Advance marker.
+	/// Suppress effects before translation (including portamento and timing).
+	/// </summary>
+	public IEnumerable<RawPatternStep> EnumerateRawNote(
+		SequencingContext context, int row, int channel)
+	{
+		ArgumentNullException.ThrowIfNull(context);
+		if ((uint)row >= (uint)RowCount)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		if ((uint)channel >= (uint)ChannelCount)
+			throw new ArgumentOutOfRangeException(nameof(channel));
+		return EnumerateRawRange(context, row, row + 1, channel);
+	}
+
 	private IEnumerable<RawPatternStep> EnumerateRawRange(
-		SequencingContext context, int startRow, int? endRowExclusive)
+		SequencingContext context, int startRow, int? endRowExclusive,
+		int? noteOnlyChannel = null)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
@@ -75,10 +92,12 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 		for (int row = startRow; row < (endRowExclusive ?? RowCount); row++)
 		{
 			bool emitted = false;
-			for (int channel = 0; channel < ChannelCount; channel++)
+			int firstChannel = noteOnlyChannel ?? 0;
+			int endChannel = noteOnlyChannel is int selected ? selected + 1 : ChannelCount;
+			for (int channel = firstChannel; channel < endChannel; channel++)
 			{
 				PatternCell? cell = Grid[row, channel];
-				if (cell is null || cell.IsEmpty)
+				if (cell is null || cell.IsEmpty || (noteOnlyChannel.HasValue && cell.Note is null))
 					continue;
 				List<NoteCommand> channelCommands = [];
 			List<NoteCommand> globalCommands = [];
@@ -117,6 +136,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 						: channelState.CurrentSourceId) == true;
 			StartNoteCommand? tonePortamentoTarget = null;
 			bool hasTonePortamento = false;
+			if (!noteOnlyChannel.HasValue)
 			foreach (PatternEffect effect in cell.Effects)
 			{
 				if (flatteningStart &&
@@ -176,6 +196,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 					new SetNoteVolumeCommand(cell.Volume.Value));
 			}
 
+			if (!noteOnlyChannel.HasValue)
 			foreach (PatternEffect effect in cell.Effects)
 			{
 				if (effect is EmptyTrackerPatternEffect

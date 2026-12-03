@@ -95,6 +95,58 @@ public sealed class IncrementalPatternTimelineTests
 		Assert.That(timeline.IsComplete, Is.True);
 	}
 
+	[TestCase(45)]
+	[TestCase(120)]
+	[TestCase(200)]
+	public void MixedManualRowAndNoteDeliveryKeepsContextAndMasksUnselectedCommands(int delivery)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Mixed delivery")
+		{ RowCount = 4, ChannelCount = 2 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote((ObjectId)42U);
+		first.Effects.Add(new RetriggerPatternEffect(0x01));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		var chosen = pattern.Grid.GetOrCreateCell(1, 1);
+		chosen.Note = new StartPatternNote((ObjectId)43U);
+		chosen.Effects.Add(new TrackerNoteDelayPatternEffect(5));
+		chosen.Effects.Add(new SetSpeedPatternEffect(3));
+		chosen.Effects.Add(new SetTempoPatternEffect(250));
+		pattern.Grid.GetOrCreateCell(2, 0).Effects.Add(new RetriggerPatternEffect(0));
+		pattern.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote();
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		if (delivery == 120)
+		{
+			Through(timeline, 119);
+			Assert.That(timeline.OfferManualRowAtBoundary(manual, 1,
+				TimeSpan.FromMilliseconds(119), TimeSpan.FromMilliseconds(120), 1), Is.True);
+		}
+		else
+		{
+			Through(timeline, delivery);
+			timeline.DeliverManualRow(manual, 1, 1);
+		}
+		var selected = Through(timeline, delivery);
+		Assert.That(selected, Has.Length.EqualTo(1));
+		Assert.That(selected[0].Target, Is.EqualTo(ChannelTarget.Physical(1)));
+		Assert.That(selected[0].Commands.Single(), Is.EqualTo(new StartNoteCommand((ObjectId)43U)));
+		Assert.That(root.State.Speed, Is.EqualTo(6));
+		Assert.That(root.State.Tempo, Is.EqualTo(125));
+		Assert.That(Through(timeline, delivery + 120), Is.Empty);
+		// Blank selected cell: other channel's Cut must not execute.
+		timeline.DeliverManualRow(manual, 3, 1);
+		Assert.That(Through(timeline, delivery + 240), Is.Empty);
+		timeline.DeliverManualRow(manual, 2);
+		var resumed = Through(timeline, delivery + 240);
+		Assert.That(resumed.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(), Is.EqualTo(1));
+		Assert.That(resumed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
+			Is.EqualTo((ObjectId)43U));
+	}
+
 	[Test]
 	public void EarlyManualDeliveryCancelsPendingTickWorkAndCleansUpBeforeNewRow()
 	{

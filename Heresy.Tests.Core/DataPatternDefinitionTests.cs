@@ -50,6 +50,43 @@ public sealed class DataPatternDefinitionTests
 
 	[TestCase(false)]
 	[TestCase(true)]
+	public void NoteOnlyAcquisitionMasksEffectsBeforeTranslation(bool deferred)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Projection")
+		{ RowCount = 2, ChannelCount = 2 };
+		var ignored = pattern.Grid.GetOrCreateCell(0, 0);
+		ignored.SourceId = (ObjectId)11U;
+		ignored.Note = new PatternNoteCut();
+		ignored.Effects.Add(new SetSpeedPatternEffect(3));
+		var chosen = pattern.Grid.GetOrCreateCell(0, 1);
+		chosen.SourceId = (ObjectId)42U;
+		chosen.Note = new StartPatternNote(pitchMultiplier: 1.5);
+		chosen.Volume = 0.5;
+		chosen.Effects.Add(new TonePortamentoPatternEffect(0x12));
+		chosen.Effects.Add(new TrackerNoteDelayPatternEffect(3));
+		chosen.Effects.Add(new SetTempoPatternEffect(200));
+		var blank = pattern.Grid.GetOrCreateCell(1, 1);
+		blank.SourceId = (ObjectId)99U;
+		blank.Volume = 0.25;
+		blank.Effects.Add(new RetriggerPatternEffect(0x22));
+		SequencingContext context = new() { ResolvePatternSourcesAtRowTime = deferred };
+		var events = pattern.EnumerateRawNote(context, 0, 1).OfType<RawPatternStep.Emit>().ToArray();
+		Assert.That(events, Has.Length.EqualTo(1));
+		Assert.That(events[0].Note.Target, Is.EqualTo(ChannelTarget.Physical(1)));
+		var commands = events[0].Note.Commands;
+		Assert.That(commands.Count, Is.EqualTo(deferred ? 2 : 1));
+		Assert.That(commands.OfType<StartNoteCommand>().Single(),
+			Is.EqualTo(new StartNoteCommand((ObjectId)42U, PitchMultiplier: 1.5, Volume: 0.5)));
+		Assert.That(context.GetPhysicalChannelState(0).CurrentSourceId, Is.EqualTo(ObjectId.None));
+		Assert.That(pattern.EnumerateRawNote(context, 1, 1).ToArray(),
+			Is.EqualTo(new RawPatternStep[] { new RawPatternStep.Advance(2) }));
+		Assert.That(context.GetPhysicalChannelState(1).CurrentSourceId,
+			Is.EqualTo(deferred ? ObjectId.None : (ObjectId)42U));
+		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.EnumerateRawNote(context, 0, 2));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
 	public void DeliveredRowsUseSameTranslationAsSequentialEnumeration(bool deferred)
 	{
 		DataPatternDefinition pattern = new((ObjectId)1U, "Same raw commands")
