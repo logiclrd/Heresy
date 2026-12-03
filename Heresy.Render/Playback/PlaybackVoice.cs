@@ -877,6 +877,23 @@ public sealed class PlaybackVoice
 				0);
 		}
 
+		// Rearticulate this voice, not its channel or enclosing producers.
+		// Preserve historical pitch-envelope values for trajectory integration.
+		_volumeEnvelope?.Restart(absoluteFrame);
+		_pitchEnvelope?.Restart(absoluteFrame);
+		_panningEnvelope?.Restart(absoluteFrame);
+		_filterEnvelope?.Restart(absoluteFrame);
+		foreach (EnvelopePlaybackState envelope in _eventFilterParameterEnvelopes.Values)
+			envelope.Restart(absoluteFrame);
+		SoundState.NoteOffTime = null;
+		SoundState.NoteOffDisposition = NoteOffDisposition.Definite;
+		_fadeStartFrame = null;
+		_fadeElapsedFramesAtStart = 0;
+		_fadeEndFrameExclusive = null;
+		_fadeDuration = null;
+		_noteFadeRequested = false;
+		if (_pitchEnvelope is not null)
+			RecomposePitchTrajectory(relativeFrame);
 		SoundState.RestartPlaybackAt(relativeFrame);
 		ToneFilterState?.Reset();
 		EventFilterState?.Reset();

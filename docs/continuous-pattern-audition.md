@@ -803,3 +803,25 @@ S5d remains: cross-occurrence continuity in Sequence editor, including
 different Pattern widths. Until S5d, switching occurrence still resets
 the musical session. Final full desktop qualification is S5e; focused
 within-Pattern 4/8 checks can now be performed after CI.
+
+### S5c follow-up — retrigger note-local envelopes
+
+S5c exact-head CI #47007114397 passed. Owner observed Instrument
+Volume Envelope attack does not recur on Qxy; confirmed shared
+PlaybackVoice.Retrigger only reset source origin and filter history.
+Owner approved rearticulation of the existing note: reset local Volume,
+Pitch, Panning, Filter and note-filter parameter envelope phases;
+cancel local release/fade; preserve voice identity, tone selection,
+base pitch/effect trajectory, channel memory and Q volume semantics.
+Set Sample Offset remains a seek and does not restart envelopes.
+Preserve explicit envelope pause state; reset its phase even while
+paused. Keep release history in envelope timeline segments so past
+pitch integrations remain stable. Recompose pitch at the new boundary
+before capturing source restart anchor. No change to enclosing envelope
+or host controller clocks. Already consumed one-shot note-filter
+completion actions are not rearmed; active bindings retain their actions.
+This slice addresses PlaybackVoice-owned envelopes, not arbitrary
+internal FM graph/source state or resurrection of retired voices.
+Added historical release/pause and local voice regression, plus actual
+Instrument PCM regression for automatic/manual and seek contrast.
+No local build; CI/desktop pending. S5d remains next after qualification.

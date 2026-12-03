@@ -20,6 +20,56 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class NodeEnvelopePlaybackTests
 {
+	[TestCase(false)]
+	[TestCase(true)]
+	public void InstrumentRetriggerRepeatsEnvelopeAttackInAutomaticAndManualPlayback(bool retrigger)
+	{
+		SongDocument song = new();
+		ObjectId envelopeId = song.AllocateObjectId();
+		NodeEnvelopeDefinition envelope = new(envelopeId, "Attack");
+		envelope.ReplaceCurve([
+			new(TimeSpan.Zero, 1),
+			new(TimeSpan.FromMilliseconds(10), 0.25),
+			new(TimeSpan.FromMilliseconds(200), 0),
+		], 1, 1, EnvelopeSustainLoopMode.Forward);
+		song.Add(envelope);
+		ObjectId sampleId = song.AllocateObjectId();
+		song.Add(SampleDefinition.CreateImported(sampleId, "Constant", "held.wav", ConstantSample()));
+		ObjectId instrumentId = song.AllocateObjectId();
+		InstrumentDefinition instrument = new(instrumentId, "Articulation");
+		instrument.ToneSpecifications.Add(new ToneSpecification
+		{
+			SourceId = sampleId, VolumeEnvelopeId = envelopeId,
+		});
+		instrument.ToneTable.Add(0);
+		song.Add(instrument);
+		ObjectId root = song.AllocateObjectId();
+		var pattern = new DataPatternDefinition(root, "Q vs offset")
+		{ RowCount = 2, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(instrumentId);
+		if (retrigger)
+			cell.Effects.Add(new RetriggerPatternEffect(0x04));
+		else
+			pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(
+				new SetPlaybackOffsetPatternEffect(TimeSpan.Zero));
+		song.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(new RenderConfiguration(1000,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		using var automatic = factory.Create(song, root);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(song), root, manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		float[] expected = new float[240], actual = new float[240];
+		automatic.Source.Render(expected.Length, expected);
+		manual.Source.Render(120, actual.AsSpan(0, 120));
+		manual.Source.DeliverManualRow(1);
+		manual.Source.Render(120, actual.AsSpan(120));
+		Assert.That(actual, Is.EqualTo(expected).Within(1e-6f));
+		Assert.That(expected[20], Is.GreaterThan(0));
+		Assert.That(expected[86], Is.EqualTo(expected[6] * (retrigger ? 1 : 0.25 / 0.55)).Within(1e-5));
+		Assert.That(expected[140], Is.EqualTo(expected[20]).Within(1e-5));
+	}
+
 	[TestCase(EnvelopeSustainLoopMode.Forward, false)]
 	[TestCase(EnvelopeSustainLoopMode.PingPong, false)]
 	[TestCase(EnvelopeSustainLoopMode.Forward, true)]
