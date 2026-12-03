@@ -114,11 +114,13 @@ public sealed record ManualPatternPlaybackRequest(
 	SongDocumentSnapshot Snapshot,
 	ObjectId PatternId,
 	int InitialRow,
-	LiveEventTiming? InitialTiming = null)
+	LiveEventTiming? InitialTiming = null,
+	int? InitialSelectedChannel = null)
 	: PlaybackRequest(Snapshot)
 {
 	public static ManualPatternPlaybackRequest Create(SongDocument document,
-		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null)
+		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null,
+		int? selectedChannel = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		if (!document.Objects.TryGetValue(patternId, out var source)
@@ -126,7 +128,9 @@ public sealed record ManualPatternPlaybackRequest(
 			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
 		if ((uint)initialRow >= (uint)pattern.RowCount)
 			throw new ArgumentOutOfRangeException(nameof(initialRow));
-		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming);
+		if (selectedChannel is int channel && (uint)channel >= (uint)pattern.ChannelCount)
+			throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+		return new(SongDocumentSnapshot.Create(document), patternId, initialRow, initialTiming, selectedChannel);
 	}
 }
 

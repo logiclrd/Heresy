@@ -240,8 +240,9 @@ public sealed class BackgroundPlaybackControllerTests
 		var source = factory.Sources[0];
 		var session = backend.Sessions.Should().ContainSingle().Subject;
 		await controller.SendManualRowAsync(first, 1);
-		await controller.SendManualRowAsync(first, 2);
+		await controller.SendManualRowAsync(first, 2, selectedChannel: 0);
 		source.Rows.Should().Equal(1, 2);
+		source.SelectedChannels.Should().Equal(new int?[] { null, 0 });
 		factory.Sources.Should().ContainSingle();
 		session.Source.Should().BeSameAs(source);
 		using var cancelled = new CancellationTokenSource();
@@ -384,7 +385,12 @@ public sealed class BackgroundPlaybackControllerTests
 	private sealed class DisposableSource(AudioOutputFormat format, bool canComplete) : IManualPatternAudioOutputSource, INaturalPlaybackCompletion, IDisposable
 	{
 		public List<int> Rows { get; } = [];
-		public void EnqueueManualRow(int row, LiveEventTiming? timing = null) => Rows.Add(row);
+		public List<int?> SelectedChannels { get; } = [];
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
+		{
+			Rows.Add(row);
+			SelectedChannels.Add(selectedChannel);
+		}
 		private int _complete;
 		public bool CanCompleteNaturally => canComplete;
 		public bool IsPlaybackComplete => Volatile.Read(ref _complete) != 0;

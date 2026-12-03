@@ -748,3 +748,28 @@ same Pattern repeated occurrence, skipped rows, cold input, and nested
 voices. This cross-occurrence change is not implemented in S5a refinement.
 No local build or desktop run. Next S5b recursive/PCM and FIFO projection;
 S5c transport/UI, S5d cross-occurrence continuity, then desktop tests.
+
+### S5b — selected-channel projection through the prepared source
+
+S5a refinement exact-head CI #47005356700 passed. Carry the optional
+selected channel per delivery through the recursive timeline's direct
+and natural-boundary offer paths, PreparedIncrementalAudioSource,
+initial ManualPatternPlaybackRequest, immutable producer RowAction,
+and serialized BackgroundPlaybackController command. Null continues
+to mean a full row; channel zero is a valid projection, not a sentinel.
+Validate against the frozen Pattern dimensions before queueing. The
+initial request factory also rejects an invalid selected channel.
+Existing callers default to full row; no change to clock/cancellation
+policy, plan or device ownership. No channel changes in SDL callback.
+Transport/UI still send full rows until S5c.
+
+Production PCM oracle compares mixed selected/full deliveries to
+automatic playback of a physically filtered Pattern at 1000/44100 Hz,
+with selected delayed start, unselected start/Cut traps, selected Q22
+without Note, selected volume-only cell, full-row cut and independent
+amplitude checkpoints. Different render partitions exercise natural
+boundary offers. Initial and queued channel range validation, cold
+timestamp replay with wrong-channel traps and cancelled row, and
+controller exact-request selected channel forwarding are covered.
+No local build or desktop test. Next S5c transport and keyboard;
+S5d Sequence occurrence continuity remains outstanding.

@@ -406,14 +406,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
 			_ => false,
 		};
-		int? manualRows = request is ManualPatternPlaybackRequest manualRequest
-			? ((DataPatternDefinition)plan.Snapshot.Document.Objects[manualRequest.PatternId]).RowCount
+		DataPatternDefinition? manualPattern = request is ManualPatternPlaybackRequest manualRequest
+			? (DataPatternDefinition)plan.Snapshot.Document.Objects[manualRequest.PatternId]
 			: null;
-		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, manualRows);
+		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally,
+			manualPattern?.RowCount, manualPattern?.ChannelCount);
 		try
 		{
 			if (request is ManualPatternPlaybackRequest initial)
-				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming);
+				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel);
 		}
 		catch
 		{
@@ -473,14 +474,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
-		int? manualRowCount) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		int? manualRowCount, int? manualChannelCount) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
-		private sealed record RowAction(int Row, LiveEventTiming? Timing) : LiveAction;
+		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel) : LiveAction;
 
 		private static LiveEventTiming? InputTiming(LiveAction action) => action switch
 		{
@@ -533,13 +534,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				new LivePlaybackEvent(target, commands.ToArray()),
 				timing));
 		}
-		public void EnqueueManualRow(int row, LiveEventTiming? timing = null)
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
 		{
 			if (manualRowCount is not int count)
 				throw new InvalidOperationException("The playback request is not a manual Pattern.");
 			if ((uint)row >= (uint)count)
 				throw new ArgumentOutOfRangeException(nameof(row));
-			_commands.Enqueue(new RowAction(row, timing));
+			if (selectedChannel is int channel && (uint)channel >= (uint)manualChannelCount!.Value)
+				throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+			_commands.Enqueue(new RowAction(row, timing, selectedChannel));
 		}
 
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
@@ -622,7 +625,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						plan.Source.DeliverManualRow(row.Row);
+						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel);
 						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,

@@ -425,7 +425,7 @@ public sealed class SongPlaybackTransportTests
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
 		public AudioOutputFormat Format => new(48000, 2);
-		public void EnqueueManualRow(int row, LiveEventTiming? timing = null)
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null)
 		{
 			Rows.Add(row);
 			Timings.Add(timing);

@@ -105,7 +105,7 @@ public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
 	/// input can preserve spacing within a queued input cohort.</summary>
 public interface IManualPatternAudioOutputSource : IAudioOutputSource
 {
-	void EnqueueManualRow(int row, LiveEventTiming? timing = null);
+	void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>

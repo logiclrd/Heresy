@@ -171,7 +171,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// No future command is prefetched. The incoming row is interpreted
 	/// before rendering another sample. Owner thread
 	/// only; this is not a UI or device-callback entry point.</summary>
-	public void DeliverManualRow(int row)
+	public void DeliverManualRow(int row, int? selectedChannel = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_manualRoot is not long root || _inputStopped || _complete
@@ -185,7 +185,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// next row participates in the normal shared-clock arbitration.
 		bool offered = frame > 0 && _timeline.OfferManualRowAtBoundary(root, row,
 			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
-			FrameTime.FrameStartTime(frame, Format.SampleRate));
+			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel);
 		if (offered)
 		{
 			bool unused;
@@ -195,7 +195,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				return;
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
-		_timeline.DeliverManualRow(root, row);
+		_timeline.DeliverManualRow(root, row, selectedChannel);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 

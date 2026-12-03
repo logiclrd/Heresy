@@ -189,15 +189,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
-		TimeSpan after, TimeSpan through)
+		TimeSpan after, TimeSpan through, int? selectedChannel = null)
 		=> _timeline.OfferManualRowAtBoundary(RequireRootPatternCursor(invocationId),
-			row, after, through);
+			row, after, through, selectedChannel);
 
 	public bool WithdrawManualRowOffer(long invocationId)
 		=> _timeline.WithdrawManualRowOffer(RequireRootPatternCursor(invocationId));
 
-	public void DeliverManualRow(long invocationId, int row)
-		=> _timeline.DeliverManualRow(RequireRootPatternCursor(invocationId), row);
+	public void DeliverManualRow(long invocationId, int row, int? selectedChannel = null)
+		=> _timeline.DeliverManualRow(RequireRootPatternCursor(invocationId), row, selectedChannel);
 
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);
