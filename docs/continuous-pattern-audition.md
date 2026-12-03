@@ -852,3 +852,36 @@ capability. Renderer regression exercises a looping ramp at two pitches,
 repeated seeks and zero. Instrument PCM regression checks held-envelope
 gain and repeated absolute positions, automatic vs selected/full manual.
 No local build; CI and R3 desktop recheck pending.
+
+### S5c follow-up — Qxy after the previous voice has ended (design)
+
+Owner observed Schism Tracker rearticulates the last note even after
+natural completion, CUT or OFF; wants that behavior in Heresy.
+Current RetriggerCurrentVoiceCommand only acts on CurrentVoice, so
+detachment loses the target. Treat last-note memory separately from
+the lifetime of a DSP voice. Keep bounded per-logical-channel restart
+information rather than retaining retired DSP objects or resurrecting
+displaced NNA voices. No previous successful note means no sound;
+new authored note replaces the memory; empty rows and lifecycle
+commands do not erase it. Reset on actual context/owner retirement.
+Suggested policy: the retrigger-local base volume survives EOF/CUT/OFF
+and receives Q's transform once per attack, independently of remembered
+initialization volume; do not revert to the original volume every time
+a short note ends. Recreate the last note's articulation at zero when
+there is no current voice; live retrigger stays in-place. Preserve the
+previous resolved source/selected tone rather than following a later
+Source-only cell. Resolve exact persistent pitch/volume updates and
+recursive producer ownership before implementation; never replay a
+retired parent scope or accidentally recall an unrelated earlier leaf.
+This is a proposed design, not implemented. Tests should include short
+sample shorter than Q interval, completed CUT/OFF, Q-only before any
+note, successive Q transforms across silent periods, new note volume
+restoration, independent channels and displaced NNA voices, and
+automatic/manual parity across irregular delivery.
+
+Offset correction CI #47011800569 reported a stale assertion in
+VirtualSpatialFilterMemoryAndSeekStayWithCurrentGenerationNotPastVoice:
+it checked the legacy additive PlaybackOffset field instead of the
+absolute seek anchor. Update test to assert zero legacy offset, target
+200 native frames at invocation frame zero, and no seek anchor on
+the older displaced voice. No production change. Exact-head CI pending.
