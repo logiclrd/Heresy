@@ -998,3 +998,49 @@ Tests cover cold mixed deliveries across widths, backward/repeated
 occurrences, invalid identity, revision reset, controller forwarding,
 frozen PCM with canceled occurrence and actual playback-time spacing.
 No local build; exact-head CI and S5e desktop qualification pending.
+
+### S5d follow-up — editing must not replace manual playback (design and row capture)
+
+Owner observed note entry stops the whole session; asks for exactly
+the musical semantics of 4 on the newly edited cell, and for Pattern
+edits generally not to reset the next audition. Current entry compiler
+uses the legacy ad-hoc live event transport, which resets manual
+ownership and injects Off/Cut. Simply routing entry to manual row
+delivery is insufficient: full AudioRevision equality rejects edits,
+and existing rows are read from the frozen preparation catalog.
+
+Separate prepared sound/script assets from authored row input. Capture
+the edited cell(s) at each keypress, on the authoring thread before any
+async gate. Queue immutable payload with original Pattern/row/width,
+occurrence, selection and gesture timestamp. Do not resolve Source,
+effect memory, speed or NNA during capture; use the normal row
+translator on the existing producer. Subsequent edits (including rapid
+entry, undo/redo, effect edits, row insertion/deletion and resizing)
+must not mutate already queued/active rows; only the next delivery
+sees the new authored data. Row duration, early cleanup, global effects
+and voice ownership follow ordinary 4. Note entry uses existing Skip
+navigation, not an extra MoveDown. No synthetic Off/Cut; NNA as for 4.
+Chord entry needs one atomic delivery masking exactly the entered
+channels, not a chain of separate rows at the same timestamp.
+
+This first slice adds bounded captured-row acquisition to Core,
+reusing normal raw translation with no full-grid copy and no
+stateful interpretation at capture. Tests cover edit/resize isolation,
+full/selected channel masking and deferred-to-delivery Source recall.
+Transport, cursor payload delivery, revision policy and note-entry
+routing remain next. Need classify Data Pattern edits separately
+from preparation-changing asset/script edits; existing
+AuditionPreparationRevision only exempts note/source/volume fields,
+not all Pattern edits, and recursive Pattern sources still use frozen
+definitions. Specify how edits to a Pattern used as a sounding
+recursive Source affect future invocations vs already running ones;
+do not silently extend snapshot mutation to ordinary playback.
+Keep F8, distinct document/editor owners and fault recovery reset.
+No change yet to editor-visible behavior.
+
+S5d3 CI #47034594728 failed one new cold occurrence PCM test:
+cancellation resets LiveEventFrameClock's cohort; a subsequent
+gesture in the queue can therefore apply immediately. Test incorrectly
+expected its old delayed deadline. Correct test to check canceled
+Cut has no effect, then issue a new untimed Cut at frame 300. No
+production timing change. No local build; exact-head CI pending.

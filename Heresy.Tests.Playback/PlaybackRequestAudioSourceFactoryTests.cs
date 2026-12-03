@@ -1046,12 +1046,15 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			patternId: narrow.Id, sequenceEntryIndex: 1);
 		rows.EnqueueManualRow(1, new LiveEventTiming(origin + Stopwatch.Frequency / 5, cancelled.Token),
 			selectedChannel: 2, patternId: wide.Id, sequenceEntryIndex: 2);
-		rows.EnqueueManualRow(1, new LiveEventTiming(origin + Stopwatch.Frequency * 3 / 10, default),
-			selectedChannel: 2, patternId: wide.Id, sequenceEntryIndex: 2);
+		// Canceling a pending gesture intentionally ends its timing cohort.
+		// Check survival through the canceled deadline before issuing a new
+		// untimed Cut, rather than assuming the next cohort retains its delay.
 		float[] pcm = new float[400];
 		source.Render(50, pcm.AsSpan(0, 50));
 		cancelled.Cancel();
-		source.Render(350, pcm.AsSpan(50));
+		source.Render(250, pcm.AsSpan(50, 250));
+		rows.EnqueueManualRow(1, selectedChannel: 2, patternId: wide.Id, sequenceEntryIndex: 2);
+		source.Render(100, pcm.AsSpan(300));
 		pcm[60].Should().BeApproximately(0.25f, 1e-6f);
 		pcm[160].Should().BeApproximately(0.5f, 1e-6f);
 		pcm[260].Should().BeApproximately(0.5f, 1e-6f);

@@ -81,22 +81,81 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 		return EnumerateRawRange(context, row, row + 1, channel);
 	}
 
+	/// <summary>Capture authored input at the gesture boundary. No channel
+	/// memory is resolved here, and no mutable grid or effect list is shared
+	/// with the authoring document. Cost is proportional to the selected
+	/// cells, independent of Pattern length.</summary>
+	public CapturedRow CaptureRow(int row, int? selectedChannel = null)
+		=> new(this, row, selectedChannel);
+
+	public sealed class CapturedRow
+	{
+		private readonly PatternCell?[] _cells;
+
+		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel)
+		{
+			if ((uint)row >= (uint)pattern.RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (selectedChannel is int selected && (uint)selected >= (uint)pattern.ChannelCount)
+				throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+			PatternId = pattern.Id;
+			Row = row;
+			RowCount = pattern.RowCount;
+			ChannelCount = pattern.ChannelCount;
+			SelectedChannel = selectedChannel;
+			_cells = new PatternCell?[selectedChannel.HasValue ? 1 : ChannelCount];
+			int first = selectedChannel ?? 0;
+			for (int i = 0; i < _cells.Length; i++)
+			{
+				if (pattern.Grid[row, first + i] is not { IsEmpty: false } cell)
+					continue;
+				var copy = new PatternCell
+				{
+					Note = cell.Note,
+					SourceId = cell.SourceId,
+					Volume = cell.Volume,
+				};
+				// Note and effect records are immutable authored values.
+				copy.Effects.AddRange(cell.Effects);
+				_cells[i] = copy;
+			}
+		}
+
+		public ObjectId PatternId { get; }
+		public int Row { get; }
+		public int RowCount { get; }
+		public int ChannelCount { get; }
+		public int? SelectedChannel { get; }
+
+		/// <summary>Translate only when delivered, with the producer's
+		/// current sequencing context and effect/Source memory.</summary>
+		public IEnumerable<RawPatternStep> EnumerateRawSteps(SequencingContext context)
+			=> EnumerateRawRange(context, Row, Row + 1, SelectedChannel, null, _cells);
+	}
+
 	private IEnumerable<RawPatternStep> EnumerateRawRange(
 		SequencingContext context, int startRow, int? endRowExclusive,
 		int? selectedChannel = null)
+		=> EnumerateRawRange(context, startRow, endRowExclusive, selectedChannel, this, null);
+
+	private static IEnumerable<RawPatternStep> EnumerateRawRange(
+		SequencingContext context, int startRow, int? endRowExclusive,
+		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
 		long nextProgressRow = (long)startRow + 100;
 		long lastProgressRow = startRow;
-		for (int row = startRow; row < (endRowExclusive ?? RowCount); row++)
+		for (int row = startRow; row < (endRowExclusive ?? pattern!.RowCount); row++)
 		{
 			bool emitted = false;
 			int firstChannel = selectedChannel ?? 0;
-			int endChannel = selectedChannel is int selected ? selected + 1 : ChannelCount;
+			int endChannel = selectedChannel is int selected ? selected + 1
+				: pattern?.ChannelCount ?? capturedCells!.Length;
 			for (int channel = firstChannel; channel < endChannel; channel++)
 			{
-				PatternCell? cell = Grid[row, channel];
+				PatternCell? cell = capturedCells is not null
+					? capturedCells[channel - firstChannel] : pattern!.Grid[row, channel];
 				if (cell is null || cell.IsEmpty)
 					continue;
 				List<NoteCommand> channelCommands = [];
@@ -297,7 +356,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			}
 		}
 
-		int end = endRowExclusive ?? RowCount;
+		int end = endRowExclusive ?? pattern!.RowCount;
 		if (lastProgressRow != end)
 			yield return new RawPatternStep.Advance(end);
 	}

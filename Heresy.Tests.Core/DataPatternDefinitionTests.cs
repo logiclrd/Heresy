@@ -50,6 +50,55 @@ public sealed class DataPatternDefinitionTests
 
 	[TestCase(false)]
 	[TestCase(true)]
+	public void CapturedRowIsIndependentOfLaterEditsAndUsesDeliveryContext(bool selected)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Edited input")
+		{ RowCount = 8, ChannelCount = 3 };
+		var cell = pattern.Grid.GetOrCreateCell(6, 2);
+		cell.Note = new StartPatternNote(pitchMultiplier: 1.5);
+		cell.Volume = 0.5;
+		cell.Effects.Add(new RetriggerPatternEffect(0x22));
+		cell.Effects.Add(new SetTempoPatternEffect(200));
+		pattern.Grid.GetOrCreateCell(6, 0).Note = new PatternNoteCut();
+		var captured = pattern.CaptureRow(6, selected ? 2 : null);
+
+		cell.Note = new StartPatternNote(pitchMultiplier: 2);
+		cell.Volume = 0.25;
+		cell.Effects.Clear();
+		cell.Effects.Add(new RetriggerPatternEffect(0x04));
+		var edited = pattern.CaptureRow(6, selected ? 2 : null);
+		pattern.RowCount = 1;
+		pattern.ChannelCount = 1;
+
+		SequencingContext context = new();
+		context.GetPhysicalChannelState(2).CurrentSourceId = (ObjectId)42U;
+		var first = captured.EnumerateRawSteps(context).OfType<RawPatternStep.Emit>()
+			.Select(e => e.Note).ToArray();
+		var start = first.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single();
+		Assert.That(start.SourceId, Is.EqualTo((ObjectId)42U));
+		Assert.That(start.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(start.Volume, Is.EqualTo(0.5));
+		Assert.That(first.SelectMany(n => n.Commands).OfType<ApplyRetriggerCommand>().Count(), Is.EqualTo(1));
+		Assert.That(first.SelectMany(n => n.Commands).OfType<SetTempoCommand>().Single(),
+			Is.EqualTo(new SetTempoCommand(200)));
+		Assert.That(first.SelectMany(n => n.Commands).OfType<NoteCutCommand>().Count(), Is.EqualTo(selected ? 0 : 1));
+		Assert.That(first.All(n => n.Offset.RowOffset == 6), Is.True);
+		Assert.That(captured.RowCount, Is.EqualTo(8));
+		Assert.That(captured.ChannelCount, Is.EqualTo(3));
+
+		context.GetPhysicalChannelState(2).CurrentSourceId = (ObjectId)43U;
+		var second = edited.EnumerateRawSteps(context).OfType<RawPatternStep.Emit>()
+			.Select(e => e.Note).ToArray();
+		var updated = second.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single();
+		Assert.That(updated.SourceId, Is.EqualTo((ObjectId)43U));
+		Assert.That(updated.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(updated.Volume, Is.EqualTo(0.25));
+		Assert.That(second.SelectMany(n => n.Commands).OfType<SetTempoCommand>(), Is.Empty);
+		Assert.Throws<ArgumentOutOfRangeException>(() => pattern.CaptureRow(6));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
 	public void SelectedChannelAcquisitionMatchesFullRowWithOtherCellsAbsent(bool deferred)
 	{
 		var pattern = new DataPatternDefinition((ObjectId)1U, "Projection")
