@@ -1,0 +1,105 @@
+# Independent Instrument Fade — issue #93
+
+Status: **R0 — audit and baseline regression only**. No production behavior
+changed in this slice. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
+and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
+
+## Accepted behavior
+
+- Fade duration and label always visible, before/above NNA action, in both
+  Data and Script Instrument editors and their tone controls.
+- Explicit Note Off and NNA Off enter normal release. No volume envelope:
+  fade immediately. Volume envelope: allow release to finish; if terminal
+  value is nonzero, apply a secondary fade from that value without a jump.
+  A completed zero envelope requires no extra fade.
+- NNA Fade displaces the voice without sending Note Off. Varying/looping
+  sustain continues normally, multiplied by an immediately decreasing
+  independent gain. Cut remains a cut, Continue remains Continue.
+- One shared playback path for normal playback, offline export,
+  continuous 4/8/note/chord audition and applicable previews.
+
+## Current implementation audit
+
+| Location | Current behavior / implication |
+|---|---|
+| `InstrumentNnaSetting` | Only Fade action may hold a duration, and it must be strictly positive. Other tone settings cannot currently retain an independently edited value. |
+| `InstrumentDefinition`, `ScriptInstrumentDefinition` | Persist a positive `NnaFadeDuration` (default 100 ms); resolver attaches it only to a blanket/script Fade action. Tone inheritance and explicit action resolution are separate layers. |
+| `SongDocumentJson` | Existing top-level `nnaFadeDuration` field, legacy default 100 ms, tone NNA record. Keep old keys readable, and audit copy/import/history/snapshot equality before changing model. |
+| `InstrumentNnaEditorValues`, both editor controls | Tone parser ignores numeric input for non-Fade action; Data Instrument top and tone controls hide Fade conditionally, Script Instrument tone input hides conditionally. Editor commit/history and draft source-less row semantics must stay intact. |
+| `InstrumentSound.CreateInvocation` | Resolves tone/child first, overlays envelopes, then resolves NNA at incoming pitch. Selected Fade duration currently participates only in new-note displacement; explicit past-note fade inherits child `NoteFadeDuration`. `FrozenToneMap` equality includes NNA data. |
+| `NoteConfigurationSnapshot` | Already has two distinct optional durations: `NoteFadeDuration` (past-note fade) and `NewNoteFadeDuration` (S76 override/displacement). Neither is an automatic Note Off release property. Preserve their separate meanings while adding an independent release binding. |
+| `PlaybackVoice.ApplyNoteOff` | One-shot Off updates source state and all envelope clocks. Indefinite source Off is selected only for active local sustain release. Retrigger resets Off and fade clocks, restarts note-local envelopes. |
+| `SampleSound.GetEndFrameExclusive` | Definite Off is an immediate end; a gain ramp by itself cannot extend this source's audio. Indefinite Off permits continued source PCM, subject to natural EOF. |
+| `PlaybackSession.GetEffectiveVoiceEndFrameExclusive` | Combines natural EOF, filter tails, child release, latest local sustain completion, fade deadline and permanent-zero volume completion. Currently a nonzero local release endpoint can retire the voice before a proposed secondary fade. |
+| `NodeEnvelopeCurve` / `EnvelopePlaybackState` | Completion is sample-addressable, with exclusive end including the terminal node sample; pause/resume uses active time. Nonzero node endpoints hold their final value. |
+| `ScriptEnvelopeCurve` | Finite declared release duration enforces zero, not an inferred nonzero endpoint. Unbounded scripts have no provable completion; cannot infer it by observing an instantaneous zero. |
+| `PlaybackSession.DisplaceCurrentVoice` | NNA Fade already invokes the immediate fade ramp without sending Off; Off invokes ApplyNoteOff. S72/past Fade and S76/new-note Fade intentionally select different duration slots. |
+| `PreparedRecursiveMixdownSound` | Inherited Off and Fade stop future producer work, retain separate elapsed ages and ordering during seek/reconstruction. Do not restart clocks or accidentally double-fade descendants. |
+| `FlattenedSourceVolume`, displaced flattened-scope routes | Lifecycle is scoped to the instigating logical note rather than only the current physical host. Must check outer Instrument configuration, controller and descendant ownership before claiming recursive parity. |
+
+R0 adds renderer-level baseline PCM tests for both a PingPong node envelope
+and a scripted envelope with an observably different release expression.
+A displaced Fade voice must continue varying its sustain, not freeze or
+release; its separate fade reaches zero and retires at the exact boundary.
+These are preservation tests, not proof of the new Off behavior or both
+Instrument authoring paths.
+
+## Proposed implementation rules requiring explicit treatment
+
+These are implementation proposals, not additional owner-approved semantics.
+
+- Keep existing positive-duration validation initially. Decide whether zero
+  is a legitimate immediate fade or an explicit disabled/inherited setting
+  before relaxing validation. Do not silently coerce invalid text.
+- Resolve duration independently from action; document the hierarchy of
+  instrument-wide, tone and child values, including the meaning of existing
+  UseToneNna/Inherit. The legacy top-level duration is already persisted even
+  when inactive; legacy non-Fade tones have no stored duration. Decide
+  explicit defaults/inheritance and backward playback compatibility before
+  assigning a new duration to old non-Fade tones. Do not equate missing data
+  with an authored zero. Prefer existing names as compatibility aliases,
+  and keep v1 unless a genuine format incompatibility is established.
+- Bind the release duration immutably at note creation, including tone
+  selection and recursive sound preparation. Do not change an already
+  sounding voice's configuration via later authoring edits. No allocation
+  or script compilation on per-sample paths.
+- Keep release-fade and NNA/past-fade semantics distinct. Do not turn
+  Note Off into NNA Fade or trigger recursive Fade commands just to make
+  an outer post-release gain ramp. Explicit past-note Fade behavior
+  remains unchanged unless a specific contract is agreed.
+- When an automatic release fade is configured, keep the terminal source
+  capable of supplying PCM throughout the applicable volume release and
+  fade; allow genuine natural source exhaustion. Preserve independent
+  Synth/child release clocks. Account for local volume envelopes without
+  sustain loops as well as those with sustain, and filter tails.
+- Use the real finite release completion boundary. For a nonzero node
+  endpoint, the secondary ramp begins with gain 1 at the exclusive
+  completion frame, reaching zero after the configured duration; no
+  duration consumed earlier. If the envelope completed while held,
+  determine the exact Off boundary without artificially replaying release.
+  Handle suspended envelopes and elapsed inherited release reconstruction
+  without advancing historical clocks or restarting a completed stage.
+  An unbounded script does not have an invented completion time.
+- Preserve negative/non-normalized terminal values, multiplicative gain,
+  one-shot Off, current note volume edits, Cut, cancellation and
+  retrigger. A later explicit Fade on a releasing voice must not restart
+  release or cause an upward gain discontinuity. Decide the interaction
+  before implementing it. Natural EOF and filter-tail retirement remain
+  bounded; no artificial PCM synthesis or infinite-tail regression.
+
+## Incremental implementation and qualification
+
+| Slice | Scope | Qualification |
+|---|---|---|
+| R0 | Audit, design index and existing NNA Fade oracle | Node and script varying-sustain PCM; CI |
+| R1 | Independent authoring/binding model, duration precedence, compatibility | Roundtrip legacy/new, both Instrument kinds, tone-grid copy-on-write/drafts, history, imports/duplication, immutable selection |
+| R2 | Shared terminal voice Off and fade lifetime | Actual looping Sample and Synth, no envelope; finite zero/nonzero node endpoints; no-sustain node; finite/unbounded script; source EOF; exact frame, arbitrary block size, repeated Off and retrigger |
+| R3 | NNA Off/Fade, explicit past Fade, S76 and recursive lifecycle parity | Both Instrument types, displaced voice, varying sustain, virtual/scoped, nested flatten and private mixdown, inherited release age/seek, export and manual-row PCM parity |
+| R4 | Always-visible Fade controls before NNA, independent commit | Header and tone layouts, every NNA action, invalid draft, Undo/Redo, save/reopen, stale-editor checks, desktop listening |
+| R5 | Final documentation and complete qualification | CI exact head, owner desktop acceptance, issue/PR reconciliation, explicit merge approval |
+
+The slice ordering can be refined as dependencies become clear. Keep #86
+(friend assemblies) and #94 (recursive definition generations) separate.
+No new production behavior, new file schema or desktop acceptance claimed
+by R0.
