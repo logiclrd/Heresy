@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R3a — independent displacement duration and NNA distinction**.
+Status: **R3b — Instrument-bound Synth Source release**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -149,6 +149,28 @@ the note-off marker and exact retirement. Real compiled script/recursive
 producer parity and Synth-internal Instrument source handling remain R3
 follow-ups. The R2b retrigger oracle now includes the existing outgoing
 waveform anti-click tail without altering retrigger production behavior.
+
+## R3b — Instrument as a Synth Source
+
+The FM graph's SourceVoice does not use PlaybackVoice. Its bound
+Instrument release duration now participates in the graph's release
+lifetime, forwarding Indefinite Off to the underlying source and
+applying independent fade gain after tone Filters and the existing
+Volume curve. The post-gain silence bound caps the branch even if
+other Instrument envelope clocks remain active; natural source EOF
+still wins. A child with no volume curve fades immediately, a
+nonzero finite release fades after the exclusive completion frame,
+and a permanent-zero endpoint retains the existing retirement path.
+An unbounded release gets no invented deadline. Projection uses
+the local child envelope offset and inherited elapsed release age,
+without shifting the native Sample or oscillator readhead.
+
+Tests compare the direct Instrument and a single Source-node Synth
+wrapping that Instrument, using compiled Data/Script configurations,
+with/without a nonzero release envelope, and partitioned renders.
+Live volume-edit transition overlap, nested Multi replay, recursive
+Pattern/Sequence producer ownership, and seek parity remain to be
+qualified. No claim of complete recursive release parity yet.
 
 ## Proposed implementation rules requiring explicit treatment
 

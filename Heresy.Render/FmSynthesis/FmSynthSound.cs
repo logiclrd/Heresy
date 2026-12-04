@@ -112,6 +112,21 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// Volume envelope may silence this branch before other releases end.
 		public long? PostGainSilenceEnd { get; set; }
 
+		// Independent release fade in the owning graph's frame coordinates.
+		// A SourceVoice has no mutable envelope pause clock: its invocation
+		// and the retained envelope offset are the authoritative coordinates.
+		public long? ReleaseFadeStart { get; set; }
+
+		public double ReleaseFadeGain(long frame, int sampleRate)
+		{
+			if (ReleaseFadeStart is not long start || frame < start
+				|| Invocation.Configuration.ReleaseFadeDuration is not TimeSpan duration)
+				return 1.0;
+			Int128 elapsed = ((Int128)frame - start) * TimeSpan.TicksPerSecond;
+			Int128 length = (Int128)duration.Ticks * sampleRate;
+			return elapsed >= length ? 0.0 : 1.0 - (double)elapsed / (double)length;
+		}
+
 		// The Instrument invocation's Sample/PitchTrajectory remain physically
 		// owned by the original note. Only an independently frozen node Volume
 		// function can be replaced in the first bounded live-edit case.
@@ -3082,7 +3097,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 	private static bool HasSourceSustainRelease(SourceVoice source)
 	{
 		EnvelopeConfigurationSnapshot curves = source.Invocation.Configuration.Envelopes;
-		return source.ActiveVolumeEnvelope?.HasSustainLoop == true
+		return source.Invocation.Configuration.ReleaseFadeDuration.HasValue
+			|| source.ActiveVolumeEnvelope?.HasSustainLoop == true
 			|| curves.Pitch?.HasSustainLoop == true
 			|| curves.Panning?.HasSustainLoop == true
 			|| curves.Filter?.HasSustainLoop == true;
@@ -3119,6 +3135,13 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 					offFrame, sampleRate), offFrame, state.ElapsedReleaseFrames));
 			if (state.Sources[i] is { } source)
 			{
+				if (source.Invocation.Configuration.ReleaseFadeDuration.HasValue)
+				{
+					// The Instrument branch has its own post-gain deadline;
+					// non-volume releases cannot extend a silent branch.
+					Include(GetChildSourceSilenceEnd(state, i));
+					continue;
+				}
 				EnvelopeConfigurationSnapshot curves =
 					source.Invocation.Configuration.Envelopes;
 				long envelopeOff = checked(offFrame + source.EnvelopeFrameOffset);
@@ -4542,7 +4565,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		if (voice.ActiveVolumeEnvelope is not null)
 			mono[0] *= (float)voice.EvaluateVolume(
 				frame, volumeFrame, sampleRate, released);
-		return mono[0];
+		return mono[0] * voice.ReleaseFadeGain(frame, sampleRate);
 	}
 
 	private void PrepareChildRender(
@@ -4631,7 +4654,37 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// source is provably silent even if Pitch/Filter envelopes are
 		// still releasing. A nonzero terminal gain must not cut it.
 		voice.PostGainSilenceEnd = null;
-		if (state.NoteOffTime.HasValue
+		voice.ReleaseFadeStart = null;
+		if (childNoteOff.HasValue
+			&& voice.Invocation.Configuration.ReleaseFadeDuration is TimeSpan duration
+			&& voice.ActiveVolumeEnvelope?.IsZeroAfterCompletion != true)
+		{
+			int rate = context.Configuration.SampleRate;
+			long off = checked(FrameTime.Ceiling(childNoteOff.Value, rate)
+				+ voice.EnvelopeFrameOffset);
+			IEnvelopeCurve? volume = voice.ActiveVolumeEnvelope;
+			long? end;
+			if (volume is null)
+				end = off;
+			else
+			{
+				long? heldEnd = volume.GetEndActiveFrameExclusiveWithoutNoteOff(rate);
+				end = heldEnd.HasValue && off >= heldEnd.Value
+					? off : volume.GetEndActiveFrameExclusiveAfterNoteOff(off, rate);
+			}
+			if (end is long completion)
+			{
+				// Do not clamp elapsed release to the present Off boundary:
+				// a reconstructed child may already be midway through Fade.
+				long start = checked(completion - voice.EnvelopeFrameOffset
+					+ voice.StartFrame - state.ElapsedReleaseFrames);
+				if (voice.GetOutgoingVolumeReleaseEnd(off, rate) is long outgoingEnd)
+					start = Math.Max(start, outgoingEnd);
+				voice.ReleaseFadeStart = start;
+				voice.PostGainSilenceEnd = checked(start + FrameTime.Ceiling(duration, rate));
+			}
+		}
+		else if (childNoteOff.HasValue
 			&& voice.ActiveVolumeEnvelope?.IsZeroAfterCompletion == true)
 		{
 			long off = checked(FrameTime.Ceiling(childNoteOff!.Value,
