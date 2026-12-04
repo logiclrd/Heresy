@@ -1109,3 +1109,16 @@ and simultaneous selected-channel PCM while unrelated voice survives.
 No local build; exact-head CI and combined desktop acceptance pending.
 Recursive Pattern source refresh remains separate, as previously
 recorded. No merge.
+
+### S5e — partial desktop qualification
+
+S5f4 exact-head CI #47244227768 passed. Owner reports E1–E7
+passed, covering cross-occurrence/width continuity, mixed 4/8,
+arbitrary navigation, cold FIFO/cancellation, note entry/NNA,
+effects on entry, and editing without session reset. E8 chord
+entry and E9 cold same-cell note entry remain unqualified.
+Provided chord keyboard reminder (Ctrl+Alt+Z selects Major,
+ordinary piano key enters chord, Ctrl+Alt+Esc exits).
+Owner separately requests initial current Source from first
+note event in first occupied row when opening a Pattern Editor;
+recorded in docs/todo.md, no implementation in this slice.

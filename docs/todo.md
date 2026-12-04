@@ -373,6 +373,18 @@ Do not reintroduce completed-task checklists here.
   and Undo/Redo ordering. **Separate future work; accepted PR #38 D6-G
   must not be reopened solely for this known issue.**
 
+## Pattern editor UX
+
+- [ ] **Initialize the current Source when opening a Pattern Editor.**
+  Select the Source of the first note event in the first row containing
+  any note event, scanning channels from left to right within that row.
+  Do not change the authored Pattern or insert a Source selection into it.
+  Test leading empty rows and multiple note events in the first occupied
+  row. Clarify the fallback for an empty Pattern, a first event of CUT/OFF,
+  or a note without an explicit Source before implementation.
+  Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
+  desktop qualification; separate TODO, not part of the current slice.
+
 ## Playback preparation feedback
 
 - [ ] **Show script compilation activity at the far right of the main
