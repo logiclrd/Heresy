@@ -84,7 +84,7 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
-## Sample storage and song tree UX
+## Sample storage
 
 - [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
   region of sample frames and provide Delete Selection (remove that region)
@@ -96,17 +96,6 @@ Do not reintroduce completed-task checklists here.
   and multichannel selection behavior, loop-boundary remapping, empty
   selections, Undo/Redo and embedded/filesystem PCM storage semantics
   before implementation; avoid silently overwriting external source files.
-
-- [ ] **Move Sample Relink and file acceptance into the storage section.**
-  Move both buttons out of the Close-button area and place them immediately
-  beneath the textbox labelled Storage in the main Sample editor. Rename
-  **Accept Current File** to **Check & Accept Updated File**. Disable
-  **Relink...** during initial import. Enable **Check & Accept Updated File**
-  only for a Filesystem asset with a changed encoding at Full path (hash
-  mismatch). Keep the existing read-only path and validation; recheck on
-  activation and before acceptance. Confirm this interpretation during
-  desktop acceptance. Verify initial import, embedded/filesystem samples,
-  external file edits and reversion, and Undo/Redo/commit behavior.
 
 - [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
   a single generic `pcm` directory, derive the directory name from the
@@ -149,18 +138,7 @@ Do not reintroduce completed-task checklists here.
   initial directory and cancellation, original files inside/outside the
   owned directory, successful move without rewrite, stale externally
   edited source bytes requiring truncation/rewrite, move failure with
-  write/delete fallback, and failure/collision cases. No implementation
-  in the small editor UX cleanup PR #95.
-
-- [ ] **Route Delete on the song object tree to Delete Object...** Use the
-  same command, eligibility, confirmation and reference/dependency handling
-  as the existing **Delete Object...** context-menu action. Also support
-  **Delete Folder** from keyboard and context menu: no prompt for a subtree
-  with no live objects; otherwise confirm the distinct live-object count
-  and warn about surviving references. Delete the entire subtree and
-  represented definitions in one document change and Undo step, retaining
-  tombstones and protecting fixed section roots. Do not invoke deletion
-  from an unrelated text field or editor.
+  write/delete fallback, and failure/collision cases.
 
 ## Node Envelope and Synth graph editor improvements
 
@@ -188,14 +166,6 @@ Do not reintroduce completed-task checklists here.
   same behavior in standalone and Synth-hosted editors. Mode conversion
   itself must not transform the Envelope.
 
-- [ ] **Move Node Envelope Loop mode above Sustain start/end.** Place
-  the existing Loop mode row immediately before both sustain-boundary
-  controls, consistent with the Sample editor, retaining its current
-  semantics and focus/commit behavior. Also prevent graph-to-text node
-  highlighting from scrolling the enclosing editor, including while a
-  node drag is beginning; retain the inactive text selection and ordinary
-  focused text navigation.
-
 - [ ] **Re-evaluate a rejected Vmin/Vmax edit when the other bound changes.**
   When editing both bounds sequentially, the first edit can temporarily
   make Vmin equal Vmax and be rejected. Retain that pending input and
@@ -218,16 +188,6 @@ Do not reintroduce completed-task checklists here.
   already-ordered input list should be a no-op.
 
 ## Script objects and editor UX
-
-- [ ] **Make the Script Sequence Song Root controls consistent with the
-  Data Sequence editor.** Replace the minimal root-assignment presentation
-  with the same persistent current-root status ("● Song root" /
-  "○ Not song root") and "Set as Song Root" button behavior used by Data
-  Sequences, including disabling the button when the edited Sequence is
-  already the root. Show the correct status immediately on opening or
-  reopening, refresh after root assignment and relevant Undo/Redo, and
-  verify switching the root between Data and Script Sequences. Keep this
-  as a separate UI consistency item from the tiered Undo/Redo project.
 
 - [ ] **Revisit Instrument model, common tone editor, and procedural
   Script Instrument authoring (exploratory design; no implementation yet).**
@@ -331,20 +291,6 @@ Do not reintroduce completed-task checklists here.
   must not be reopened solely for this known issue.**
 
 ## Pattern editor UX
-
-- [ ] **Initialize the current Source when opening a Pattern Editor.**
-  Scan all rows, left to right within each row, for the first Start note
-  with a resolvable explicit Source. Skip empty cells, CUT/OFF, source-only
-  cells, and notes without a resolvable explicit Source. Retain the previous
-  default only if none qualifies. Do not change the authored Pattern or
-  insert a Source selection into it. Preserve restored editor state on
-  internal Pattern navigation. CUT/OFF must also suppress the visible
-  Source field and playback Source-memory update without clearing the
-  stored ID; a note-only replacement reveals it again. Source-only rows
-  retain their existing selection semantics. Qualify in F6 and manual
-  row audition, including tint, Enter and save/reload.
-  Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
-  desktop qualification; separate TODO, not part of the current slice.
 
 - [ ] **Version edited Data Pattern definitions for recursive audition Sources.**
   Manual 4/8/note/chord input captures the latest authored root row
