@@ -36,8 +36,8 @@ public sealed class ScriptInstrumentDefinition : InstrumentDefinitionBase
     [JsonIgnore]
     public PreparedScalarScriptCache<Func<double, InstrumentNnaAction>> NnaCompilationCache { get; private set; } = new();
 
-    /// <summary>Positive duration used if the scripted NNA returns Fade.</summary>
-    public TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
+    /// <summary>Independent Instrument-wide default; scripted NNA Fade also uses it.</summary>
+    public override TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public override InstrumentNnaSetting ResolveNna(
         double pitchMultiplier, ToneSpecification selectedTone,

@@ -14,7 +14,8 @@ public sealed record NoteConfigurationSnapshot
 		NewNotePolicy newNotePolicy,
 		TimeSpan? noteFadeDuration = null,
 		TimeSpan? newNoteFadeDuration = null,
-		EnvelopeConfigurationSnapshot? envelopes = null)
+		EnvelopeConfigurationSnapshot? envelopes = null,
+		TimeSpan? releaseFadeDuration = null)
 	{
 		ValidateOptionalDuration(
 			noteFadeDuration,
@@ -23,7 +24,10 @@ public sealed record NoteConfigurationSnapshot
 			newNoteFadeDuration,
 			nameof(newNoteFadeDuration));
 
+		ValidateOptionalDuration(releaseFadeDuration, nameof(releaseFadeDuration));
+
 		NewNotePolicy = newNotePolicy;
+		ReleaseFadeDuration = releaseFadeDuration;
 		NoteFadeDuration = noteFadeDuration;
 		NewNoteFadeDuration =
 			newNoteFadeDuration
@@ -46,6 +50,11 @@ public sealed record NoteConfigurationSnapshot
 	/// requested. This is intentionally independent of the NNA fade duration.
 	/// </summary>
 	public TimeSpan? NoteFadeDuration { get; }
+
+	/// <summary>Independent automatic Note Off release duration. Captured
+	/// at binding; null preserves source-specific legacy Off behavior.
+	/// The voice renderer will consume this in the release lifecycle slice.</summary>
+	public TimeSpan? ReleaseFadeDuration { get; }
 
 	/// <summary>
 	/// Optional duration available when the current voice's NNA is overridden

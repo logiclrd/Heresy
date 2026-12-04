@@ -421,9 +421,56 @@ public sealed class InstrumentSoundTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new InstrumentNnaSetting(InstrumentNnaAction.Fade,
                 TimeSpan.Zero).Validate());
-        Assert.Throws<ArgumentException>(() =>
+        Assert.DoesNotThrow(() =>
             new InstrumentNnaSetting(InstrumentNnaAction.Off,
                 TimeSpan.FromSeconds(1)).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new InstrumentNnaSetting(InstrumentNnaAction.Off,
+                TimeSpan.Zero).Validate());
+    }
+
+    [Test]
+    public void ReleaseFadeIsResolvedIndependentlyOfNnaAndCapturedAtBinding()
+    {
+        ObjectId source = (ObjectId)520U;
+        var sounds = new TestSoundResolver((source, new ProbeSound(NewNotePolicy.Cut)));
+        var definition = Instrument((ObjectId)521U);
+        definition.NnaFadeDuration = TimeSpan.FromMilliseconds(120);
+        definition.ToneSpecifications.Add(new ToneSpecification { SourceId = source });
+        definition.ToneTable.Add(0);
+        var sound = new InstrumentSound(definition, sounds, new TestEnvelopeResolver());
+        foreach (InstrumentNnaOverride action in Enum.GetValues<InstrumentNnaOverride>())
+        {
+            definition.NnaOverride = action;
+            Assert.That(sound.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
+                Is.EqualTo(TimeSpan.FromMilliseconds(120)));
+        }
+
+        definition.ToneSpecifications[0] = new ToneSpecification
+        {
+            SourceId = source,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Continue, TimeSpan.FromMilliseconds(37)),
+        };
+        var frozen = sound.CreateInvocation(1, 1)!.Configuration;
+        Assert.That(frozen.ReleaseFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(37)));
+        definition.NnaOverride = InstrumentNnaOverride.Off;
+        definition.NnaFadeDuration = TimeSpan.FromMilliseconds(200);
+        definition.ToneSpecifications[0] = new ToneSpecification { SourceId = source };
+        Assert.That(sound.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
+            Is.EqualTo(TimeSpan.FromMilliseconds(200)));
+        Assert.That(frozen.ReleaseFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(37)));
+
+        var script = new ScriptInstrumentDefinition((ObjectId)522U, "Script")
+        { NnaFadeDuration = TimeSpan.FromMilliseconds(80) };
+        var tone = new ToneSpecification { SourceId = source,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Inherit, TimeSpan.FromMilliseconds(21)) };
+        var scripted = new InstrumentSound(_ => tone, sounds, new TestEnvelopeResolver(),
+            (pitch, selected) => script.ResolveNna(pitch, selected, _ => InstrumentNnaAction.Off),
+            selected => script.ResolveReleaseFadeDuration(selected));
+        Assert.That(scripted.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
+            Is.EqualTo(TimeSpan.FromMilliseconds(21)));
+        Assert.That(script.ResolveReleaseFadeDuration(new ToneSpecification { SourceId = source }),
+            Is.EqualTo(TimeSpan.FromMilliseconds(80)));
     }
 
 	private static InstrumentDefinition Instrument(ObjectId id)

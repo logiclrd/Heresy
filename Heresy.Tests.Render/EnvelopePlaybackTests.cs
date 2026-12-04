@@ -374,16 +374,16 @@ public sealed class EnvelopePlaybackTests
 			Event(Frame(2, rate), new StartNoteCommand(newId))),
 			new TestResolver((oldId, old), (newId, silent)));
 
-		float[] first = new float[6];
+		float[] first = new float[5];
 		session.Render(0, first.Length, first);
 		Assert.That(first, Is.EqualTo(new[] { 0.25f, 0.4375f, 0.625f,
-			0.8125f * 0.75f, 1.0f * 0.5f, 0.8125f * 0.25f }).Within(1e-6));
+			0.8125f * 0.75f, 1.0f * 0.5f }).Within(1e-6));
 		Assert.That(session.VirtualVoices, Has.Count.EqualTo(1));
 		Assert.That(session.VirtualVoices[0].SoundState.NoteOffTime, Is.Null);
 		Assert.That(session.VirtualVoices[0].FadeEndFrameExclusive, Is.EqualTo(6));
-		float[] last = new float[2];
-		session.Render(6, last.Length, last);
-		Assert.That(last, Is.EqualTo(new float[2]));
+		float[] last = new float[3];
+		session.Render(5, last.Length, last);
+		Assert.That(last, Is.EqualTo(new[] { 0.8125f * 0.25f, 0f, 0f }).Within(1e-6));
 		Assert.That(session.VirtualVoices, Is.Empty);
 	}
 

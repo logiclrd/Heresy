@@ -14,8 +14,8 @@ public sealed class InstrumentDefinition : InstrumentDefinitionBase
     public InstrumentNnaOverride NnaOverride { get; set; } =
         InstrumentNnaOverride.UseToneNna;
 
-    /// <summary>Duration used only if the blanket NNA is Fade.</summary>
-    public TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
+    /// <summary>Independent Instrument-wide default; existing NNA Fade also uses it.</summary>
+    public override TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public override InstrumentNnaSetting ResolveNna(
         double pitchMultiplier, ToneSpecification selectedTone,

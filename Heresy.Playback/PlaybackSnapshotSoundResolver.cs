@@ -212,7 +212,8 @@ internal sealed class PlaybackSnapshotSoundResolver
 				GetInstrumentNnaProgram(scripted);
                 sound = new InstrumentSound(
                     pitch => SelectTone(scripted, pitch), this, this,
-                    (pitch, tone) => SelectNna(scripted, pitch, tone));
+                    (pitch, tone) => SelectNna(scripted, pitch, tone),
+                    tone => scripted.ResolveReleaseFadeDuration(tone));
 				break;
 
 			case FmSynthDefinition fmSynth:

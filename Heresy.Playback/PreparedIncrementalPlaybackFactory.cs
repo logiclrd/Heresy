@@ -793,7 +793,8 @@ public sealed class PreparedIncrementalPlaybackFactory
                             ResolveTone(child, nextPath, target, owner, playbackOwner,
                                 frame, enclosingSourceScopes)),
                         sounds,
-                        (pitch, tone) => sounds.SelectNna(definition, pitch, tone));
+                        (pitch, tone) => sounds.SelectNna(definition, pitch, tone),
+                        tone => (definition as InstrumentDefinitionBase)?.ResolveReleaseFadeDuration(tone));
 				}
 			}
 			return sounds.TryResolve(id, mixdown: false, out ISound? direct)

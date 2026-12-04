@@ -1392,7 +1392,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			return true;
 		if (previous.NewNotePolicy != revised.NewNotePolicy
 			|| previous.NoteFadeDuration != revised.NoteFadeDuration
-			|| previous.NewNoteFadeDuration != revised.NewNoteFadeDuration)
+			|| previous.NewNoteFadeDuration != revised.NewNoteFadeDuration
+			|| previous.ReleaseFadeDuration != revised.ReleaseFadeDuration)
 			return false;
 		EnvelopeConfigurationSnapshot a = previous.Envelopes;
 		EnvelopeConfigurationSnapshot b = revised.Envelopes;

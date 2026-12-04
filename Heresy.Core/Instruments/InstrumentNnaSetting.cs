@@ -24,7 +24,8 @@ public enum InstrumentNnaOverride
     Fade = 4,
 }
 
-/// <summary>Validated, immutable action with optional positive Fade duration.
+/// <summary>Validated, immutable action with an optional independent positive
+/// Fade duration. A missing tone duration delegates to the Instrument default.
 /// The default struct and old song documents mean Inherit.</summary>
 public readonly record struct InstrumentNnaSetting(
     InstrumentNnaAction Action = InstrumentNnaAction.Inherit,
@@ -40,9 +41,9 @@ public readonly record struct InstrumentNnaSetting(
                 throw new ArgumentOutOfRangeException(nameof(FadeDuration),
                     "NNA Fade requires a positive duration.");
         }
-        else if (FadeDuration is not null)
-            throw new ArgumentException(
-                "Only an explicit Fade NNA may specify its duration.", nameof(FadeDuration));
+        else if (FadeDuration is TimeSpan independent && independent <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(FadeDuration),
+                "Fade duration must be positive when specified.");
     }
 
     public static InstrumentNnaSetting Fade(TimeSpan duration)

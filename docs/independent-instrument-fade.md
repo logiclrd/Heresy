@@ -1,7 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R0 — audit and baseline regression only**. No production behavior
-changed in this slice. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+Status: **R1a — independent release configuration and note binding**.
+R0 baseline PCM assertions passed, but the test incorrectly expected a live
+voice at its exclusive retirement boundary; R1a corrects the observation
+boundary without changing the PCM oracle. No new release audio behavior yet. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -44,6 +46,32 @@ A displaced Fade voice must continue varying its sustain, not freeze or
 release; its separate fade reaches zero and retires at the exact boundary.
 These are preservation tests, not proof of the new Off behavior or both
 Instrument authoring paths.
+
+## R1a — independent binding (provisional hierarchy)
+
+The existing v1 `nnaFadeDuration` instrument property and nullable
+`Nna.FadeDuration` tone field remain the stored values. A positive tone
+duration is now valid with every NNA action; null delegates to the
+Instrument default (100 ms for legacy missing top-level fields). The
+selected tone's explicit duration takes priority for the independent
+release binding regardless of action; otherwise the outer Instrument's
+default wins. A generic InstrumentSound adapter without a default uses
+the selected tone duration or inherits the child's release configuration.
+Bare sources remain unchanged. Zero remains invalid, not a hidden
+disable setting. This is a provisional hierarchy, not a new owner decision.
+
+`NoteConfigurationSnapshot.ReleaseFadeDuration` captures that result in
+both ordinary and recursive Instrument binding; changes to it cannot
+qualify as a gain-only compatible FM child replacement. The existing
+NNA policy and S72/S76 durations are intentionally unchanged in R1a
+(including historical blanket Fade precedence). Resolve their interaction
+with the independent duration in R3; do not silently change displacement
+behavior in a binding-only slice. Editor exposure and preservation of the
+duration while changing NNA selection are still R4 work. No new persistence
+keys or migration required; the existing tone NNA record is copied through
+snapshot/history/import/duplication. Tests cover positive non-Fade values,
+roundtrip, both Instrument types, legacy null/default, and frozen binding.
+Actual Note Off release behavior is deferred to R2.
 
 ## Proposed implementation rules requiring explicit treatment
 
