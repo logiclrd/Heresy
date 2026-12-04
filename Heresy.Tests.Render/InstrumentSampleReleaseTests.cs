@@ -352,8 +352,82 @@ public sealed class InstrumentSampleReleaseTests
             Event(6, 0, new NoteOffCommand())), sounds);
         float[] pcm = new float[12];
         session.Render(0, pcm.Length, pcm);
-        Assert.That(pcm, Is.EqualTo(new float[]
-        { 1, 1, 1, .75f, 1, 1, 1, .75f, .5f, .25f, 0, 0 }).Within(1e-6));
+        float[] expected = [1, 1, 1, .75f, 1, 1, 1, .75f, .5f, .25f, 0, 0];
+        // Retrigger preserves the renderer's ordinary cut anti-click tail:
+        // the outgoing release waveform's final two frames were 1 and .75.
+        var tail = new AntiClickTail(1, 1000);
+        tail.AddCut([1f], [.75f], havePrevious: true);
+        for (int i = 4; i < expected.Length; i++)
+            tail.RenderFrame(expected.AsSpan(i, 1));
+        Assert.That(pcm, Is.EqualTo(expected).Within(1e-6));
+    }
+
+    [TestCase(false, InstrumentNnaAction.Off, false)]
+    [TestCase(true, InstrumentNnaAction.Off, false)]
+    [TestCase(false, InstrumentNnaAction.Fade, false)]
+    [TestCase(true, InstrumentNnaAction.Fade, false)]
+    [TestCase(false, InstrumentNnaAction.Continue, true)]
+    [TestCase(true, InstrumentNnaAction.Continue, true)]
+    public void DisplacementUsesIndependentFadeButOnlyOffReleasesEnvelope(
+        bool scripted, InstrumentNnaAction action, bool s76)
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        var silent = new SampleDefinition(InnerId, "Silent", new ExternalAssetReference("silent.raw"))
+        { Loop = new SampleLoop(SampleLoopMode.Forward, 0, 4) };
+        sounds.Add(InnerId, new SampleSound(silent, new MemorySampleData(1000, 1, [0f, 0f, 0f, 0f])));
+
+        var node = new NodeEnvelopeDefinition(EnvelopeId, "Varying sustain");
+        node.ReplaceCurve([new(TimeSpan.Zero, .25), new(TimeSpan.FromMilliseconds(4), 1),
+            new(TimeSpan.FromMilliseconds(8), .5)], 0, 1, EnvelopeSustainLoopMode.PingPong);
+        var envelopes = new TestEnvelopeResolver();
+        envelopes.Add(EnvelopeId, new NodeEnvelopeCurve(node));
+        var tone = new ToneSpecification
+        {
+            SourceId = SampleId, VolumeEnvelopeId = EnvelopeId,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Continue, TimeSpan.FromMilliseconds(4)),
+        };
+        InstrumentSound instrument;
+        if (scripted)
+        {
+            var definition = new ScriptInstrumentDefinition(OuterId, "Script")
+            { NnaFadeDuration = TimeSpan.FromMilliseconds(40) };
+            definition.ToneSpecifications.Add(tone);
+            instrument = new InstrumentSound(_ => tone, sounds, envelopes,
+                (pitch, selected) => definition.ResolveNna(pitch, selected, _ => action),
+                selected => definition.ResolveReleaseFadeDuration(selected));
+        }
+        else
+        {
+            var definition = new InstrumentDefinition(OuterId, "Data")
+            { NnaFadeDuration = TimeSpan.FromMilliseconds(40), NnaOverride = (InstrumentNnaOverride)action };
+            definition.ToneSpecifications.Add(tone);
+            definition.ToneTable.Add(0);
+            instrument = new InstrumentSound(definition, sounds, envelopes);
+        }
+        sounds.Add(OuterId, instrument);
+
+        PlaybackSession session = Session(Schedule(), sounds);
+        var target = ChannelTarget.Physical(0);
+        session.ApplyLiveEvent(target, [new StartNoteCommand(OuterId)]);
+        float[] pcm = new float[15];
+        session.Render(0, 2, pcm.AsSpan(0, 2));
+        if (s76)
+            session.ApplyLiveEvent(target, [new SetCurrentVoiceDisplacementActionCommand(NoteDisplacementAction.Fade)]);
+        session.ApplyLiveEvent(target, [new StartNoteCommand(InnerId)]);
+        Assert.That(session.VirtualVoices, Has.Count.EqualTo(1));
+        var old = session.VirtualVoices[0];
+        bool off = action == InstrumentNnaAction.Off;
+        Assert.That(old.SoundState.NoteOffTime.HasValue, Is.EqualTo(off));
+        if (!off)
+            Assert.That(old.FadeEndFrameExclusive, Is.EqualTo(6));
+        session.Render(2, pcm.Length - 2, pcm.AsSpan(2));
+
+        float[] expected = off
+            ? [.25f, .4375f, .625f, .8125f, 1, .875f, .75f, .625f, .5f, .5f, .375f, .25f, .125f, 0, 0]
+            : [.25f, .4375f, .625f, .8125f * .75f, .5f, .8125f * .25f, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        Assert.That(pcm, Is.EqualTo(expected).Within(1e-6));
+        Assert.That(session.VirtualVoices, Is.Empty);
     }
 
     private static SampleSound LoopingSample(NewNotePolicy? policy = null)

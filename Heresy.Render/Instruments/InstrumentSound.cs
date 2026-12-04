@@ -410,16 +410,23 @@ public sealed class InstrumentSound : ISound
                 selectedNna.FadeDuration!.Value),
             _ => throw new ArgumentOutOfRangeException(nameof(selectedNna)),
         };
-        TimeSpan? selectedFadeDuration = selectedNna.Action == InstrumentNnaAction.Fade
-            ? selectedNna.FadeDuration
-            : childInvocation.Configuration.NewNoteFadeDuration;
+        // Action inheritance and duration resolution are separate. Even
+        // when the selected action is inherited, an outer authored duration
+        // is the effective Instrument fade for Off and NNA/S76 displacement.
+        TimeSpan? releaseFadeDuration = _selectReleaseFade(tone)
+            ?? childInvocation.Configuration.ReleaseFadeDuration;
+        TimeSpan? selectedFadeDuration = releaseFadeDuration
+            ?? (selectedNna.Action == InstrumentNnaAction.Fade
+                ? selectedNna.FadeDuration
+                : childInvocation.Configuration.NewNoteFadeDuration);
+        if (resolvedPolicy.Action == NewNoteAction.Fade && selectedFadeDuration is TimeSpan fade)
+            resolvedPolicy = NewNotePolicy.Fade(fade);
         NoteConfigurationSnapshot configuration =
             new(resolvedPolicy,
                 childInvocation.Configuration.NoteFadeDuration,
                 selectedFadeDuration,
                 envelopes,
-                releaseFadeDuration: _selectReleaseFade(tone)
-                    ?? childInvocation.Configuration.ReleaseFadeDuration);
+                releaseFadeDuration: releaseFadeDuration);
 
 		// Compose tone DSP from the selected terminal source outward. Do not
 		// change the terminal ISound or its SoundState: native source-frame

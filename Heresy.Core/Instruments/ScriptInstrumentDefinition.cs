@@ -51,7 +51,7 @@ public sealed class ScriptInstrumentDefinition : InstrumentDefinitionBase
         InstrumentNnaSetting resolved = action == InstrumentNnaAction.Inherit
             ? selectedTone.Nna
             : new InstrumentNnaSetting(action,
-                action == InstrumentNnaAction.Fade ? NnaFadeDuration : null);
+                action == InstrumentNnaAction.Fade ? ResolveReleaseFadeDuration(selectedTone) : null);
         resolved.Validate();
         return resolved;
     }

@@ -30,7 +30,7 @@ public sealed class InstrumentDefinition : InstrumentDefinitionBase
             InstrumentNnaOverride.Cut => new(InstrumentNnaAction.Cut),
             InstrumentNnaOverride.Continue => new(InstrumentNnaAction.Continue),
             InstrumentNnaOverride.Off => new(InstrumentNnaAction.Off),
-            InstrumentNnaOverride.Fade => new(InstrumentNnaAction.Fade, NnaFadeDuration),
+            InstrumentNnaOverride.Fade => new(InstrumentNnaAction.Fade, ResolveReleaseFadeDuration(selectedTone)),
             _ => throw new InvalidOperationException(),
         };
         resolved.Validate();

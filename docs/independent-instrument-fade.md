@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R2b — terminal voice release-clock edge cases**.
+Status: **R3a — independent displacement duration and NNA distinction**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. R2b CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -121,6 +121,34 @@ envelopes, indefinite script release (no guessed completion), natural
 Sample EOF and retrigger. Owner's basic Synth-source listening acceptance
 does not qualify Instrument sources inside Synth graphs. Those and
 recursive producer control remain separate R3 work.
+
+## R3a — NNA displacement and independent duration
+
+The resolved independent duration now supplies both automatic release
+and new-note Fade (including S76), regardless of the selected action.
+An explicit selected tone duration takes precedence over the Instrument
+default even for a blanket or scripted Fade action. Inherited NNA action
+can come from the child while the outer Instrument supplies the duration.
+The legacy action resolver still returns an action; its explicit Fade
+result now uses the same duration hierarchy. Source types without an
+Instrument release binding retain their old policy.
+
+NNA Off still sends one Note Off and waits for the volume release before
+the secondary fade; NNA Fade and S76 immediately attenuate the displaced
+voice without entering Release. The existing separate S72/past-note fade
+duration is deliberately not changed pending a specific contract. A later
+explicit ramp and automatic release ramp multiply; repeated explicit
+fade-request behavior has not yet been redesigned.
+
+Six new PCM cases exercise Data Instrument and Script Instrument
+selector-adapter binding, with NNA Off, NNA Fade, and S76 override of
+Continue. A varying PingPong volume curve distinguishes continuing
+sustain from Release. The selected tone has a 4 ms duration while the
+Instrument default is 40 ms; each variant verifies the effective duration,
+the note-off marker and exact retirement. Real compiled script/recursive
+producer parity and Synth-internal Instrument source handling remain R3
+follow-ups. The R2b retrigger oracle now includes the existing outgoing
+waveform anti-click tail without altering retrigger production behavior.
 
 ## Proposed implementation rules requiring explicit treatment
 

@@ -442,8 +442,12 @@ public sealed class InstrumentSoundTests
         foreach (InstrumentNnaOverride action in Enum.GetValues<InstrumentNnaOverride>())
         {
             definition.NnaOverride = action;
-            Assert.That(sound.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
+            var configuration = sound.CreateInvocation(1, 1)!.Configuration;
+            Assert.That(configuration.ReleaseFadeDuration,
                 Is.EqualTo(TimeSpan.FromMilliseconds(120)));
+            Assert.That(configuration.NewNoteFadeDuration, Is.EqualTo(configuration.ReleaseFadeDuration));
+            if (action == InstrumentNnaOverride.Fade)
+                Assert.That(configuration.NewNotePolicy, Is.EqualTo(NewNotePolicy.Fade(TimeSpan.FromMilliseconds(120))));
         }
 
         definition.ToneSpecifications[0] = new ToneSpecification
@@ -453,6 +457,8 @@ public sealed class InstrumentSoundTests
         };
         var frozen = sound.CreateInvocation(1, 1)!.Configuration;
         Assert.That(frozen.ReleaseFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(37)));
+        Assert.That(frozen.NewNotePolicy, Is.EqualTo(NewNotePolicy.Fade(TimeSpan.FromMilliseconds(37))));
+        Assert.That(frozen.NewNoteFadeDuration, Is.EqualTo(frozen.ReleaseFadeDuration));
         definition.NnaOverride = InstrumentNnaOverride.Off;
         definition.NnaFadeDuration = TimeSpan.FromMilliseconds(200);
         definition.ToneSpecifications[0] = new ToneSpecification { SourceId = source };
@@ -467,8 +473,12 @@ public sealed class InstrumentSoundTests
         var scripted = new InstrumentSound(_ => tone, sounds, new TestEnvelopeResolver(),
             (pitch, selected) => script.ResolveNna(pitch, selected, _ => InstrumentNnaAction.Off),
             selected => script.ResolveReleaseFadeDuration(selected));
-        Assert.That(scripted.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
-            Is.EqualTo(TimeSpan.FromMilliseconds(21)));
+        var scriptConfiguration = scripted.CreateInvocation(1, 1)!.Configuration;
+        Assert.That(scriptConfiguration.ReleaseFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(21)));
+        Assert.That(scriptConfiguration.NewNoteFadeDuration, Is.EqualTo(scriptConfiguration.ReleaseFadeDuration));
+        Assert.That(scriptConfiguration.NewNotePolicy, Is.EqualTo(NewNotePolicy.Off));
+        Assert.That(script.ResolveNna(1, tone, _ => InstrumentNnaAction.Fade),
+            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(21))));
         Assert.That(script.ResolveReleaseFadeDuration(new ToneSpecification { SourceId = source }),
             Is.EqualTo(TimeSpan.FromMilliseconds(80)));
     }
