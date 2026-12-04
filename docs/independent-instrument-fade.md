@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R1a — independent release configuration and note binding**.
+Status: **R2a — shared terminal voice release fade**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. No new release audio behavior yet. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release now implemented; CI and qualification pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -72,6 +72,33 @@ keys or migration required; the existing tone NNA record is copied through
 snapshot/history/import/duplication. Tests cover positive non-Fade values,
 roundtrip, both Instrument types, legacy null/default, and frozen binding.
 Actual Note Off release behavior is deferred to R2.
+
+## R2a — shared terminal voice release
+
+The ordinary PlaybackVoice now owns an independent Note Off gain ramp,
+separate from the explicit/NNA fade. Note Off selects Indefinite source
+disposition when an Instrument release duration is bound so looping Samples
+and unsustained oscillators can continue; natural EOF and terminal
+sound-internal release remain authoritative. The old local-sustain retirement
+cap is bypassed for these voices; permanent zero envelope, source end,
+explicit fade and independent fade deadlines compose as earliest bounds.
+Bare sources preserve legacy behavior.
+
+The ramp starts at Off without a volume envelope, or at the exclusive
+volume release completion frame when the endpoint is not permanently zero.
+A pure active-clock projection preserves elapsed reconstruction and responds
+to pause/resume before the ramp begins. A begun ramp is not restarted by
+envelope controls or repeated Off; retrigger clears it. Unbounded scripts
+and paused unfinished releases do not acquire an invented deadline; existing
+EndInput/virtual finite-lifetime policies remain in force. No per-frame
+allocation. The gain multiplies the existing explicit fade; explicit Fade
+interactions, nested Synth child bindings, recursive ownership and seek
+parity still require R3 qualification.
+
+R2a tests exercise actual looping Sample PCM with no envelope, finite zero
+and nonzero endpoints, repeated Off, one-frame and whole-block rendering,
+and exact retirement. More edge cases and end-to-end audible qualification
+remain; this is not completion of R2/R3.
 
 ## Proposed implementation rules requiring explicit treatment
 

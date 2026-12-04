@@ -192,6 +192,10 @@ public sealed class PlaybackVoice
 	private long? _fadeEndFrameExclusive;
 	private TimeSpan? _fadeDuration;
 	private bool _noteFadeRequested;
+	// Separate from explicit/NNA Fade: Note Off releases the envelope first.
+	private long? _releaseFadeStartFrame;
+	private long? _releaseFadeEndFrame;
+	private bool _releaseFadeStarted;
 	private NewNoteAction? _newNoteActionOverride;
 
 	private readonly ulong _modulationSeed;
@@ -892,6 +896,9 @@ public sealed class PlaybackVoice
 		_fadeEndFrameExclusive = null;
 		_fadeDuration = null;
 		_noteFadeRequested = false;
+		_releaseFadeStartFrame = null;
+		_releaseFadeEndFrame = null;
+		_releaseFadeStarted = false;
 		if (_pitchEnvelope is not null)
 			RecomposePitchTrajectory(relativeFrame);
 		SoundState.RestartPlaybackAt(relativeFrame);
@@ -940,6 +947,7 @@ public sealed class PlaybackVoice
 		// When it owns a sustain loop, the flattened terminal source receives
 		// Indefinite Off: it must supply audio while that loop releases.
 		SoundState.NoteOffDisposition = HasLocalSustainRelease()
+			|| Configuration.ReleaseFadeDuration.HasValue
 			? NoteOffDisposition.Indefinite : NoteOffDisposition.Definite;
 		long relativeFrame = absoluteFrame - StartFrame;
 		SoundState.NoteOffTime = FrameTime.FrameStartTime(
@@ -956,6 +964,50 @@ public sealed class PlaybackVoice
 		if (elapsedReleaseFrames != 0)
 			foreach (EnvelopePlaybackState envelope in _enclosingFilterParameterEnvelopes.Values)
 				envelope.NoteOff(absoluteFrame, elapsedReleaseFrames);
+		UpdateReleaseFadeProjection(absoluteFrame);
+	}
+
+	/// <summary>Project the independent release ramp before rendering a
+	/// block or checking its retirement. A completed zero envelope needs
+	/// no ramp. Once the ramp starts, later envelope controls cannot
+	/// restart its clock. Paused unfinished or unbounded releases have
+	/// no invented completion time.</summary>
+	internal long? UpdateReleaseFadeProjection(long absoluteFrame)
+	{
+		if (Configuration.ReleaseFadeDuration is not TimeSpan duration
+			|| !SoundState.NoteOffTime.HasValue)
+			return null;
+		if (_releaseFadeStarted)
+			return _releaseFadeEndFrame;
+
+		if (_volumeEnvelope is null)
+		{
+			_releaseFadeStartFrame = checked(StartFrame
+				+ FrameTime.Ceiling(SoundState.NoteOffTime.Value, _sampleRate)
+				- SoundState.ElapsedReleaseFrames);
+		}
+		else
+		{
+			_releaseFadeStartFrame = _volumeEnvelope.IsZeroAfterCompletion
+				? null : _volumeEnvelope.ProjectReleaseCompletionFrame(absoluteFrame);
+		}
+
+		_releaseFadeEndFrame = _releaseFadeStartFrame is long start
+			? checked(start + FrameTime.Ceiling(duration, _sampleRate))
+			: null;
+		_releaseFadeStarted = _releaseFadeStartFrame is long origin
+			&& origin <= absoluteFrame;
+		return _releaseFadeEndFrame;
+	}
+
+	internal double GetReleaseFadeGain(long absoluteFrame)
+	{
+		if (_releaseFadeStartFrame is not long start || absoluteFrame < start
+			|| Configuration.ReleaseFadeDuration is not TimeSpan duration)
+			return 1.0;
+		Int128 elapsed = ((Int128)absoluteFrame - start) * TimeSpan.TicksPerSecond;
+		Int128 length = (Int128)duration.Ticks * _sampleRate;
+		return elapsed >= length ? 0.0 : 1.0 - (double)elapsed / (double)length;
 	}
 
 	/// <summary>Only enabled, configured sustain loops participate in an
@@ -1025,7 +1077,11 @@ public sealed class PlaybackVoice
 			_ => throw new ArgumentOutOfRangeException(nameof(target)),
 		};
 
+		if (target == EnvelopeTarget.Volume)
+			UpdateReleaseFadeProjection(absoluteFrame);
 		envelope?.SetEnabled(absoluteFrame, enabled);
+		if (target == EnvelopeTarget.Volume)
+			UpdateReleaseFadeProjection(absoluteFrame);
 
 		if (target == EnvelopeTarget.Pitch && _pitchEnvelope is not null)
 		{

@@ -57,7 +57,7 @@ public sealed class InstrumentSampleReleaseTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void DirectOrUnenvelopedInstrumentSampleStillCutsAtNoteOff(
+    public void DirectSampleCutsButUnenvelopedInstrumentFadesAtNoteOff(
         bool useInstrument)
     {
         TestSoundResolver sounds = new();
@@ -71,12 +71,15 @@ public sealed class InstrumentSampleReleaseTests
                     useInstrument ? InnerId : SampleId)),
                 Event(2, 0, new NoteOffCommand())),
             sounds);
-        float[] pcm = new float[7];
+        float[] pcm = new float[104];
 
         session.Render(0, pcm.Length, pcm);
 
-        Assert.That(pcm,
-            Is.EqualTo(new float[] { 1f, 1f, 0f, 0f, 0f, 0f, 0f }));
+        for (int i = 0; i < pcm.Length; i++)
+        {
+            double expected = i < 2 ? 1 : useInstrument ? Math.Max(0, 1 - (i - 2) / 100.0) : 0;
+            Assert.That(pcm[i], Is.EqualTo(expected).Within(1e-6), "frame " + i);
+        }
         Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
     }
 
@@ -192,6 +195,41 @@ public sealed class InstrumentSampleReleaseTests
             "The replacement remains playing after the old release ends.");
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void NonzeroVolumeEndpointFinishesBeforeSecondaryFade(bool splitBlocks)
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        var definition = new InstrumentDefinition(OuterId, "Instrument")
+        { NnaFadeDuration = TimeSpan.FromMilliseconds(4) };
+        var curve = new NodeEnvelopeDefinition(EnvelopeId, "Volume");
+        curve.ReplaceCurve([new(TimeSpan.Zero, 1), new(TimeSpan.FromMilliseconds(4), 0.5)],
+            0, 0, EnvelopeSustainLoopMode.Forward);
+        var envelopes = new TestEnvelopeResolver();
+        envelopes.Add(EnvelopeId, new NodeEnvelopeCurve(curve));
+        definition.ToneSpecifications.Add(new ToneSpecification
+        { SourceId = SampleId, VolumeEnvelopeId = EnvelopeId });
+        definition.ToneTable.Add(0);
+        sounds.Add(OuterId, new InstrumentSound(definition, sounds, envelopes));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(2, 0, new NoteOffCommand()),
+            Event(4, 0, new NoteOffCommand())), sounds);
+        float[] pcm = new float[13];
+        if (splitBlocks)
+        {
+            for (int i = 0; i < pcm.Length; i++)
+                session.Render(i, 1, pcm.AsSpan(i, 1));
+        }
+        else session.Render(0, pcm.Length, pcm);
+        // The exact final node sample (frame 6) belongs to Release.
+        // Fade begins at its exclusive boundary (7) with unit gain.
+        Assert.That(pcm, Is.EqualTo(new float[]
+        { 1, 1, 1, .875f, .75f, .625f, .5f, .5f, .375f, .25f, .125f, 0, 0 }).Within(1e-6));
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+    }
+
     private static SampleSound LoopingSample(NewNotePolicy? policy = null)
     {
         SampleDefinition definition = new(
@@ -211,10 +249,15 @@ public sealed class InstrumentSampleReleaseTests
         InstrumentDefinition definition = new(id, "Instrument");
         ToneSpecification tone;
         TestEnvelopeResolver envelopes = new();
-        // A genuinely instantaneous release is represented by the
-        // absence of a release envelope, rather than duplicate-time
-        // nodes (which the new envelope model forbids).
-        if (release.HasValue && release.Value > TimeSpan.Zero)
+        // A genuinely instantaneous zero-volume release uses a finite
+        // script curve with a zero release duration, not a missing envelope
+        // (the latter now invokes the independent Instrument fade).
+        if (release == TimeSpan.Zero)
+        {
+            envelopes.Add(EnvelopeId, new ScriptEnvelopeCurve((_, off) => off < 0 ? 1 : 0, TimeSpan.Zero));
+            tone = new ToneSpecification { SourceId = selected, VolumeEnvelopeId = EnvelopeId };
+        }
+        else if (release.HasValue && release.Value > TimeSpan.Zero)
         {
             NodeEnvelopeDefinition node = new(EnvelopeId, "Volume");
             node.ReplaceCurve(

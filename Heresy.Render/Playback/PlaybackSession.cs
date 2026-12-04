@@ -4409,6 +4409,7 @@ public sealed class PlaybackSession
 			volume *= voice.GetNoteVolume(absoluteFrame)
 				* voice.GetVolumeEnvelopeValue(absoluteFrame)
 				* voice.OverallVolume
+				* voice.GetReleaseFadeGain(absoluteFrame)
 				* voice.GetFadeGain(
 					absoluteFrame,
 					_context.Configuration.SampleRate);
@@ -4478,7 +4479,12 @@ public sealed class PlaybackSession
 		// not the earliest one. A child with its own sustain lifecycle must
 		// also finish; an unsustained child simply supplies PCM until the
 		// enclosing release ends or its natural EOF occurs.
+		// An independent release fade owns the outer volume lifetime;
+		// the old local-sustain retirement bound would truncate it.
+		// Natural/source-internal exhaustion remains authoritative.
+		long? releaseFadeEnd = voice.UpdateReleaseFadeProjection(absoluteFrame);
 		if (voice.SoundState.NoteOffTime.HasValue
+			&& !voice.Configuration.ReleaseFadeDuration.HasValue
 			&& voice.HasLocalReleaseLifecycle)
 		{
 			long? localEnd = voice.GetLocalReleaseCompletionFrameExclusive(
@@ -4497,6 +4503,11 @@ public sealed class PlaybackSession
 			else
 				effectiveEndAbsolute = null; // An active release has no finite end.
 		}
+
+		if (releaseFadeEnd.HasValue)
+			effectiveEndAbsolute = effectiveEndAbsolute.HasValue
+				? Math.Min(effectiveEndAbsolute.Value, releaseFadeEnd.Value)
+				: releaseFadeEnd.Value;
 
 		if (voice.FadeEndFrameExclusive.HasValue)
 		{
