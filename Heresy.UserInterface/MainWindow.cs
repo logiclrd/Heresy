@@ -2897,7 +2897,16 @@ public sealed class MainWindow : Window
 									_workspace.Document, liveEvent.Target, liveEvent.Commands);
 						}),
 				switchPattern,
-				initialState);
+				initialState,
+				manualRowAudition: _playbackTransport is IManualPatternPlaybackTransport manual
+					? (cursor, timestamp, selectedChannel, capture) =>
+					{
+						_compilationWarmup.Cancel();
+						return manual.AuditionPatternRowAsync(
+							_workspace.Document, cursor.PatternId, cursor.PatternRow,
+							cursor.SequenceId, cursor.SequenceEntryIndex, timestamp, selectedChannel, capture);
+					}
+					: null);
 		if (!TrySetEditorContent(editor))
 			return;
 		editor.SetPlaybackPosition(

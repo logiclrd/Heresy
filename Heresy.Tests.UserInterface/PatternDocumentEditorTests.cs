@@ -45,6 +45,27 @@ public sealed class PatternDocumentEditorTests
 	}
 
 	[Test]
+	public void ExistingPatternEditsKeepManualPreparationRevisionButNotAudioRevision()
+	{
+		DocumentWorkspace workspace = new();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Edit", 8, 2);
+		var document = workspace.Document;
+		uint manual = document.ManualPreparationRevision;
+		uint audio = document.AudioRevision;
+		uint legacy = document.AuditionPreparationRevision;
+		PatternDocumentEditor.SetNote(workspace, pattern, 0, 0, new PatternNoteCut());
+		document.AudioRevision.Should().Be(audio + 1);
+		document.AuditionPreparationRevision.Should().Be(legacy);
+		PatternDocumentEditor.InsertRow(workspace, pattern, 0, null).Should().BeTrue();
+		document.AudioRevision.Should().Be(audio + 2);
+		document.AuditionPreparationRevision.Should().Be(legacy + 1);
+		document.ManualPreparationRevision.Should().Be(manual);
+		SongDocumentSnapshot.Create(document).ManualPreparationRevision.Should().Be(manual);
+		PatternDocumentEditor.CreateDataPattern(workspace, "New object");
+		document.ManualPreparationRevision.Should().Be(manual + 1);
+	}
+
+	[Test]
 	public void SetNoteCreatesSparseCellAndMarksOneAudioRevision()
 	{
 		DocumentWorkspace workspace = new();

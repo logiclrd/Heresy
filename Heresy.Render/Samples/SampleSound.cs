@@ -135,7 +135,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		double step = GetSourceFramesPerOutputFrame(context, state);
 		double current = state.SeekAnchor is { } anchor
 			? anchor.Target + (pitch - anchor.PitchPosition) * step
-			: state.SourceFrameOffset + state.PlaybackOffset.TotalSeconds * _data.SampleRate + pitch * step;
+			: state.SourceFrameOffset + state.PlaybackOffset.TotalSeconds * _data.SampleRate
+				+ (pitch - state.PlaybackOriginPitchPosition) * step;
 		double target = relative ? current + targetOrDelta : targetOrDelta;
 		// Keep the coordinate finite and nonnegative, including a delta
 		// which exceeds the representable native-frame range.
@@ -177,12 +178,12 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 			return noteOffEnd;
 
 		double baseStep = GetSourceFramesPerOutputFrame(context, sampleState);
-		double requiredPitchPosition = (anchor?.PitchPosition ?? 0.0) + remainingSourceFrames / baseStep;
+		double requiredPitchPosition = (anchor?.PitchPosition ?? sampleState.PlaybackOriginPitchPosition)
+			+ remainingSourceFrames / baseStep;
 		long naturalEnd = double.IsFinite(requiredPitchPosition)
 			? sampleState.PitchTrajectory.FindFrameAtOrAfterPosition(requiredPitchPosition)
 			: long.MaxValue;
-		if (anchor.HasValue)
-			naturalEnd = Math.Max(anchor.Value.Frame, naturalEnd);
+		naturalEnd = Math.Max(anchor?.Frame ?? sampleState.PlaybackOriginFrame, naturalEnd);
 
 		return noteOffEnd.HasValue
 			? Math.Min(naturalEnd, noteOffEnd.Value)
@@ -238,7 +239,7 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 
 		var seekAnchor = sampleState.SeekAnchor;
 		double sourceAnchor = seekAnchor?.Target ?? sourceOffsetFrames;
-		double pitchAnchor = seekAnchor?.PitchPosition ?? 0.0;
+		double pitchAnchor = seekAnchor?.PitchPosition ?? sampleState.PlaybackOriginPitchPosition;
 
 		int gainCount = checked(_data.ChannelCount * outputChannelCount);
 		Span<float> gains = gainCount <= 128

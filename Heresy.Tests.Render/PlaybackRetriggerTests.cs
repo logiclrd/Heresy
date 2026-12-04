@@ -56,7 +56,7 @@ public sealed class PlaybackRetriggerTests
 	}
 
 	[Test]
-	public void RetriggerVolumeTransformPersistsOnPhysicalChannel()
+	public void RetriggerVolumeTransformStaysOnVoiceAndNextStartRecallsInitializationVolume()
 	{
 		ObjectId sourceId = (ObjectId)10U;
 		SampleSound sound = ConstantSample(1.0f, 100, 1000);
@@ -69,17 +69,56 @@ public sealed class PlaybackRetriggerTests
 					new StartNoteCommand(sourceId)),
 				Event(
 					Frame(3, 1000),
-					new RetriggerCurrentVoiceCommand(0x0B))),
+					new RetriggerCurrentVoiceCommand(0x0B)),
+				Event(
+					Frame(6, 1000),
+					new StartNoteCommand(sourceId))),
 			new TestResolver((sourceId, false, sound)));
 
 		session.Render(0, 4, new float[4]);
 
 		Assert.That(
 			session.GetChannelState(0).NoteVolume,
-			Is.EqualTo(36.0 / 64.0).Within(1e-14));
+			Is.EqualTo(32.0 / 64.0).Within(1e-14));
 		Assert.That(
 			session.GetChannelState(0).CurrentVoice!.NoteVolume,
 			Is.EqualTo(36.0 / 64.0).Within(1e-14));
+		Assert.That(session.GetRememberedNoteVolume(0, 0, 4), Is.EqualTo(0.5));
+
+		session.Render(4, 3, new float[3]);
+		Assert.That(session.GetChannelState(0).CurrentVoice!.NoteVolume, Is.EqualTo(0.5));
+		Assert.That(session.GetChannelState(0).NoteVolume, Is.EqualTo(0.5));
+	}
+
+	[TestCase("Natural")]
+	[TestCase("Cut")]
+	[TestCase("Off")]
+	public void RetriggerRecallsFinishedNoteAndKeepsInitializationVolume(string termination)
+	{
+		ObjectId sourceId = (ObjectId)10U;
+		SampleSound sound = ConstantSample(0.5f, 15, 1000);
+		List<NoteEvent> events = [
+			Event(Frame(0, 1000), new RetriggerCurrentVoiceCommand(2)),
+			Event(Frame(20, 1000), new StartNoteCommand(sourceId, Volume: 1.0)),
+		];
+		if (termination == "Cut")
+			events.Add(Event(Frame(28, 1000), new NoteCutCommand()));
+		else if (termination == "Off")
+			events.Add(Event(Frame(28, 1000), new NoteOffCommand()));
+		events.Add(Event(Frame(60, 1000), new RetriggerCurrentVoiceCommand(2)));
+		events.Add(Event(Frame(100, 1000), new RetriggerCurrentVoiceCommand(2)));
+		events.Add(Event(Frame(140, 1000), new StartNoteCommand(sourceId)));
+		var session = Session(1000, Schedule(events.ToArray()), new TestResolver((sourceId, false, sound)));
+		float[] pcm = new float[180];
+		session.Render(0, 55, pcm.AsSpan(0, 55));
+		Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+		session.Render(55, 125, pcm.AsSpan(55));
+		Assert.That(pcm[6], Is.Zero);
+		Assert.That(pcm[26], Is.EqualTo(0.5f));
+		Assert.That(pcm[66], Is.EqualTo(0.5f * 62 / 64).Within(1e-6));
+		Assert.That(pcm[106], Is.EqualTo(0.5f * 60 / 64).Within(1e-6));
+		Assert.That(pcm[146], Is.EqualTo(0.5f));
+		Assert.That(session.GetChannelState(0).NoteVolume, Is.EqualTo(1.0));
 	}
 
 	[Test]
@@ -103,8 +142,9 @@ public sealed class PlaybackRetriggerTests
 		session.Render(0, 21, new float[21]);
 
 		Assert.That(
-			session.GetChannelState(0).NoteVolume,
+			session.GetChannelState(0).CurrentVoice!.NoteVolume,
 			Is.EqualTo(33.0 / 64.0).Within(1e-14));
+		Assert.That(session.GetChannelState(0).NoteVolume, Is.EqualTo(0.5));
 	}
 
 	[Test]

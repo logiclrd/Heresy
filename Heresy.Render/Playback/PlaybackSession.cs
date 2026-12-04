@@ -12,6 +12,7 @@ using Heresy.Core.Filters;
 using Heresy.Render.Configuration;
 using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
+using Heresy.Render.FmSynthesis;
 using Heresy.Render.Sounds;
 using Heresy.Render.Timing;
 
@@ -940,7 +941,7 @@ public sealed class PlaybackSession
 	{
 		PlaybackChannelState channel = GetChannelState(host, owner);
 		return channel.CurrentFlattenedSource?.Read(frame)
-			?? channel.CurrentVoice?.GetBaseNoteVolume(frame)
+			?? channel.CurrentVoice?.GetRememberedNoteVolume(frame)
 			?? channel.NoteVolume;
 	}
 
@@ -1258,8 +1259,12 @@ public sealed class PlaybackSession
 			channel.SynchronizeContinuousState(_nextFrame);
 		}
 		foreach (PlaybackChannelState channel in _channels.Values)
+		{
+			if (channel.LastNote?.CursorId == invocationId)
+				channel.LastNote = null;
 			if (channel.CurrentVoice?.OriginPatternCursorId == invocationId)
 				channel.CutCurrentVoice();
+		}
 		foreach (var pair in _scopedVirtualChannels)
 			if (pair.Key.Owner == invocationId)
 				pair.Value.CutCurrentVoice();
@@ -1940,12 +1945,8 @@ public sealed class PlaybackSession
 
 				case SeekPlaybackTimeCommand:
 				case SeekSourceFrameCommand:
+				case SetPlaybackOffsetCommand:
 					ApplyScriptSeek(channel, command, eventFrame);
-					break;
-
-				case SetPlaybackOffsetCommand offsetSeconds:
-					if (channel.CurrentVoice is not null)
-						channel.CurrentVoice.SoundState.PlaybackOffset = offsetSeconds.Offset;
 					break;
 
 				case SetSpatialPositionCommand position:
@@ -2015,6 +2016,9 @@ public sealed class PlaybackSession
 			voice.SynchronizeNativeParametric(eventFrame);
 			switch (command)
 			{
+				case SetPlaybackOffsetCommand offset:
+					seekable.SeekTime(_context, voice.SoundState, frame, offset.Offset, relative: false);
+					break;
 				case SeekPlaybackTimeCommand time:
 					seekable.SeekTime(_context, voice.SoundState, frame, time.Time, time.Relative);
 					break;
@@ -2022,6 +2026,11 @@ public sealed class PlaybackSession
 					seekable.SeekFrame(_context, voice.SoundState, frame, source.Frame, source.Relative);
 					break;
 			}
+		}
+		else if (command is SetPlaybackOffsetCommand legacy)
+		{
+			// Preserve existing behavior for sounds without a seek capability.
+			voice.SoundState.PlaybackOffset = legacy.Offset;
 		}
 	}
 
@@ -2211,7 +2220,7 @@ public sealed class PlaybackSession
                 break;
 
 			case NoteCutCommand:
-				channel.CutCurrentVoice();
+				channel.CutCurrentVoice(eventFrame);
 				break;
 
 			case NoteOffCommand:
@@ -2366,12 +2375,8 @@ public sealed class PlaybackSession
 
 			case SeekPlaybackTimeCommand:
 			case SeekSourceFrameCommand:
+			case SetPlaybackOffsetCommand:
 				ApplyScriptSeek(channel, command, eventFrame);
-				break;
-
-			case SetPlaybackOffsetCommand playbackOffset:
-				if (channel.CurrentVoice is not null)
-					channel.CurrentVoice.SoundState.PlaybackOffset = playbackOffset.Offset;
 				break;
 
 			case SetSourceFrameOffsetCommand sourceFrameOffset:
@@ -2503,7 +2508,7 @@ public sealed class PlaybackSession
 				{
 					double volume =
 						channel.CurrentVoice.ClearNoteVolumeSlide(eventFrame);
-					channel.SetNoteVolume(volume);
+					channel.CaptureCurrentNoteVolume(volume);
 				}
 				break;
 
@@ -2543,15 +2548,30 @@ public sealed class PlaybackSession
 				break;
 
 			case RetriggerCurrentVoiceCommand retrigger:
-				if (channel.CurrentVoice is not null)
+				if (channel.CurrentVoice is null)
+				{
+					if (channel.LastNote is { } remembered
+						&& channel.CurrentFlattenedSource is null
+						&& !_retiredPhysicalScopes.Contains(physicalPlaybackOwner)
+						&& RecallParentsAreLive(remembered.Start.ParentSourceScopes))
+					{
+						StartNote(physicalChannel, channel, remembered.Start with { Volume = null },
+							eventFrame, physicalPlaybackOwner, remembered);
+						if (channel.CurrentVoice is { } recalled)
+						{
+							recalled.RestoreRetriggerBaseVolume(remembered.BaseVolume);
+							recalled.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
+							channel.CaptureCurrentNoteVolume(recalled.GetRememberedNoteVolume(eventFrame));
+						}
+					}
+				}
+				else
 				{
 					PlaybackVoice voice = channel.CurrentVoice;
 					voice.AddCutTo(channel.AntiClickTail);
 
-					double volume = TrackerRetrigger.ApplyVolumeTransform(
-						voice.GetBaseNoteVolume(eventFrame),
-						retrigger.VolumeTransform);
-					channel.SetNoteVolume(volume);
+					voice.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
+					channel.CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(eventFrame));
 
 					voice.Retrigger(eventFrame);
 					if (voice.Sound is ISourceFrameSeekableSound retriggerSeekable
@@ -3172,7 +3192,7 @@ public sealed class PlaybackSession
 		}
 		else if (channel.CurrentVoice is not null)
 			channel.CaptureCurrentNoteVolume(
-				channel.CurrentVoice.GetBaseNoteVolume(frame));
+				channel.CurrentVoice.GetRememberedNoteVolume(frame));
 		DisplaceCurrentVoice(channel, frame);
 		channel.ResetPanbrelloOffsetForNewNote();
 		FlattenedSourceVolume source = new(begin.ChildScopeId,
@@ -3183,6 +3203,7 @@ public sealed class PlaybackSession
 			begin.EditorOriginCallsite);
 		_sourceVolumes.Add(begin.ChildScopeId, source);
 		channel.CurrentFlattenedSource = source;
+		channel.LastNote = null;
 		channel.CaptureCurrentNoteVolume(begin.InitialVolume);
 	}
 
@@ -3271,12 +3292,22 @@ public sealed class PlaybackSession
 		return false;
 	}
 
+	private bool RecallParentsAreLive(IReadOnlyList<long>? scopes)
+	{
+		if (scopes is null) return true;
+		foreach (long scope in scopes)
+			if (!_sourceVolumes.TryGetValue(scope, out FlattenedSourceVolume? parent) || parent.IsCut)
+				return false;
+		return true;
+	}
+
 	private void StartNote(
 		int physicalChannel,
 		PlaybackChannelState channel,
 		StartNoteCommand start,
 		long eventFrame,
-		long physicalPlaybackOwner)
+		long physicalPlaybackOwner,
+		PlaybackChannelState.RetriggerMemory? recall = null)
 	{
 		if (ParentSourceIsCut(start.ParentSourceScopes))
 			return;
@@ -3289,24 +3320,35 @@ public sealed class PlaybackSession
 		}
 		else if (channel.CurrentVoice is not null)
 			channel.CaptureCurrentNoteVolume(
-				channel.CurrentVoice.GetBaseNoteVolume(eventFrame));
+				channel.CurrentVoice.GetRememberedNoteVolume(eventFrame));
 		channel.CurrentFlattenedSource = null;
 
 		DisplaceCurrentVoice(channel, eventFrame);
 		channel.ResetPanbrelloOffsetForNewNote();
-
-		if (!_soundResolver.TryResolve(start.SourceId, start.Mixdown, out ISound? sound)
-			|| sound is null)
-		{
-			return;
-		}
+		channel.LastNote = null;
 
 		double inheritedPitch = ReadInheritedPitchAt(eventFrame);
 		double enclosingPitch = ReadEnclosingSourcePitch(
 			start.ParentSourceScopes, eventFrame);
-		SoundInvocation? invocation = sound.CreateInvocation(
-			checked(start.PitchMultiplier * inheritedPitch * enclosingPitch),
-			start.PlaybackSpeedMultiplier);
+		SoundInvocation? invocation;
+		if (recall is { } remembered)
+		{
+			// Already selected Instrument tone: bind fresh terminal state,
+			// without executing a possibly stateful tone selector again.
+			SoundInvocation? fresh = remembered.Sound.CreateInvocation(
+				remembered.BoundPitch * inheritedPitch * enclosingPitch, remembered.Speed);
+			invocation = fresh is null ? null : new SoundInvocation(
+				fresh.Sound, fresh.State, remembered.Configuration, remembered.ToneFilters);
+		}
+		else
+		{
+			if (!_soundResolver.TryResolve(start.SourceId, start.Mixdown, out ISound? sound)
+				|| sound is null)
+				return;
+			invocation = sound.CreateInvocation(
+				checked(start.PitchMultiplier * inheritedPitch * enclosingPitch),
+				start.PlaybackSpeedMultiplier);
+		}
 		if (invocation is null)
 			return;
 
@@ -3357,6 +3399,15 @@ public sealed class PlaybackSession
 		voice.EditorOriginCallsite = start.EditorOriginCallsite;
 		voice.OriginPatternCursorId = _activePatternCursorId;
 		channel.AttachVoice(voice, eventFrame);
+		// A private recursive source owns a producer, not a reusable
+		// terminal definition. Its recall requires sequencer-side support.
+		if (!start.Mixdown && (invocation.Sound is not IStreamingFiniteSound
+			|| invocation.Sound is FmSynthSound))
+			channel.LastNote = new(start, invocation.Sound,
+				invocation.Configuration, invocation.ToneFilters,
+				invocation.State.PitchMultiplier / (inheritedPitch * enclosingPitch),
+				invocation.State.PlaybackSpeedMultiplier, channel.NoteVolume,
+				_activePatternCursorId);
 	}
 
 	private void RememberDisplacedFlattenedSource(FlattenedSourceVolume source, long owner, int host)
@@ -3683,7 +3734,7 @@ public sealed class PlaybackSession
 							voice,
 							absoluteFrame,
 							1,
-							outputFrame);
+							outputFrame, channel);
 
 						double tremorGain = channel.TremorGain;
 						if (tremorGain != 1.0)
@@ -3712,7 +3763,7 @@ public sealed class PlaybackSession
 						channel.CurrentVoice,
 						absoluteStartFrame,
 						frameCount,
-						channelBuffer);
+						channelBuffer, channel);
 
 					if (finished)
 						channel.DetachCurrentVoice();
@@ -4216,7 +4267,8 @@ public sealed class PlaybackSession
 		PlaybackVoice voice,
 		long absoluteStartFrame,
 		int frameCount,
-		Span<float> destination)
+		Span<float> destination,
+		PlaybackChannelState? rememberOnFinish = null)
 	{
 		if (frameCount > 1
 			&& (voice.HasPanningEnvelope || voice.HasActiveNativeParametric))
@@ -4232,7 +4284,7 @@ public sealed class PlaybackSession
 					voice,
 					absoluteStartFrame + frame,
 					1,
-					outputFrame))
+					outputFrame, rememberOnFinish))
 				{
 					return true;
 				}
@@ -4254,6 +4306,7 @@ public sealed class PlaybackSession
 		if (effectiveEndAbsolute.HasValue
 			&& absoluteStartFrame >= effectiveEndAbsolute.Value)
 		{
+			rememberOnFinish?.RememberEndedVoice(voice, absoluteStartFrame);
 			return true;
 		}
 
@@ -4385,14 +4438,14 @@ public sealed class PlaybackSession
 			voice.ObserveOutputFrame(outputFrame);
 		}
 
-		if (voice.SoundState.NaturalEndFrameExclusive is long naturalEnd
+		bool finished = (voice.SoundState.NaturalEndFrameExclusive is long naturalEnd
 			&& invocationStartFrame + activeFrames
-				>= AddSaturating(naturalEnd,
-					voice.ConfiguredFilterTailFrames))
-			return true;
-
-		return effectiveEndAbsolute.HasValue
-			&& absoluteStartFrame + activeFrames >= effectiveEndAbsolute.Value;
+				>= AddSaturating(naturalEnd, voice.ConfiguredFilterTailFrames))
+			|| (effectiveEndAbsolute.HasValue
+				&& absoluteStartFrame + activeFrames >= effectiveEndAbsolute.Value);
+		if (finished)
+			rememberOnFinish?.RememberEndedVoice(voice, absoluteStartFrame + activeFrames);
+		return finished;
 	}
 
 	private long? GetEffectiveVoiceEndFrameExclusive(
@@ -4488,7 +4541,10 @@ public sealed class PlaybackSession
 			voice, absoluteFrame);
 
 		if (effectiveEnd.HasValue && absoluteFrame >= effectiveEnd.Value)
+		{
+			channel.RememberEndedVoice(voice, absoluteFrame);
 			channel.DetachCurrentVoice()?.CancelPendingLivePreparation();
+		}
 	}
 
 	private static void AddBuffer(Span<float> destination, ReadOnlySpan<float> source)

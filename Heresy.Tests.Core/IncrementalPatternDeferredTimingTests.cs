@@ -484,8 +484,8 @@ public sealed class IncrementalPatternDeferredTimingTests
 			: duration.TotalSeconds;
 		Assert.That(timeline.Elapsed.TotalSeconds,
 			Is.EqualTo(elapsedExpected).Within(1e-6));
-		Assert.That(context.GetPhysicalChannelState(0).RetriggerCountdown,
-			Is.EqualTo(eager.GetPhysicalChannelState(0).RetriggerCountdown));
+		Assert.That(context.GetPhysicalChannelState(0).RetriggerPhase,
+			Is.EqualTo(eager.GetPhysicalChannelState(0).RetriggerPhase));
 	}
 
 	private static NoteEvent Event(

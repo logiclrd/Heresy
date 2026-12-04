@@ -93,6 +93,17 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage and song tree UX
 
+- [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
+  region of sample frames and provide Delete Selection (remove that region)
+  and Crop to Selection (retain only that region). Consider an automatic
+  Select Silence operation to locate silence boundaries, particularly silent
+  lead-in or trailing silence, so trimming attacks is straightforward.
+  Motivation: a bell Sample had about 66 ms of leading silence, masking
+  Q22 retriggers at 40 ms intervals with A06/T125. Define silence threshold
+  and multichannel selection behavior, loop-boundary remapping, empty
+  selections, Undo/Redo and embedded/filesystem PCM storage semantics
+  before implementation; avoid silently overwriting external source files.
+
 - [ ] **Move Sample Relink and file acceptance into the storage section.**
   Move both buttons out of the Close-button area and place them immediately
   beneath the textbox labelled Storage in the main Sample editor. Rename
@@ -361,6 +372,33 @@ Do not reintroduce completed-task checklists here.
   multi-token Paste, caret-only moves, initial reload, semantic invalidation,
   and Undo/Redo ordering. **Separate future work; accepted PR #38 D6-G
   must not be reopened solely for this known issue.**
+
+## Pattern editor UX
+
+- [ ] **Initialize the current Source when opening a Pattern Editor.**
+  Select the Source of the first note event in the first row containing
+  any note event, scanning channels from left to right within that row.
+  Do not change the authored Pattern or insert a Source selection into it.
+  Test leading empty rows and multiple note events in the first occupied
+  row. Clarify the fallback for an empty Pattern, a first event of CUT/OFF,
+  or a note without an explicit Source before implementation.
+  Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
+  desktop qualification; separate TODO, not part of the current slice.
+
+- [ ] **Version edited Data Pattern definitions for recursive audition Sources.**
+  Manual 4/8/note/chord input captures the latest authored root row
+  without resetting the session, but recursive Sources still resolve
+  the prepared catalog. Publish detached definition generations at an
+  ordered producer boundary so subsequent invocations can see edits
+  while existing invocations retain their prior definitions. Include
+  flattened children, private mixdowns and their seek/replay factories,
+  Instrument-selected recursive Sources and nested Sequence orders.
+  Specify generation ownership/lifetime and future-order semantics,
+  retain prepared assets and script caches, avoid full-song cloning on
+  every gesture, and do not change ordinary frozen playback.
+  Verify old/new concurrent voices and cancellation. See
+  [continuous Pattern audition](continuous-pattern-audition.md).
+  Scope/merge timing to be agreed with owner.
 
 ## Playback preparation feedback
 

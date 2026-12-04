@@ -20,6 +20,107 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class NodeEnvelopePlaybackTests
 {
+	[TestCase(false)]
+	[TestCase(true)]
+	public void InstrumentRetriggerRepeatsEnvelopeAttackInAutomaticAndManualPlayback(bool retrigger)
+	{
+		SongDocument song = new();
+		ObjectId envelopeId = song.AllocateObjectId();
+		NodeEnvelopeDefinition envelope = new(envelopeId, "Attack");
+		envelope.ReplaceCurve([
+			new(TimeSpan.Zero, 1),
+			new(TimeSpan.FromMilliseconds(10), 0.25),
+			new(TimeSpan.FromMilliseconds(200), 0),
+		], 1, 1, EnvelopeSustainLoopMode.Forward);
+		song.Add(envelope);
+		ObjectId sampleId = song.AllocateObjectId();
+		song.Add(SampleDefinition.CreateImported(sampleId, "Constant", "held.wav", ConstantSample()));
+		ObjectId instrumentId = song.AllocateObjectId();
+		InstrumentDefinition instrument = new(instrumentId, "Articulation");
+		instrument.ToneSpecifications.Add(new ToneSpecification
+		{
+			SourceId = sampleId, VolumeEnvelopeId = envelopeId,
+		});
+		instrument.ToneTable.Add(0);
+		song.Add(instrument);
+		ObjectId root = song.AllocateObjectId();
+		var pattern = new DataPatternDefinition(root, "Q vs offset")
+		{ RowCount = 2, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(instrumentId);
+		if (retrigger)
+			cell.Effects.Add(new RetriggerPatternEffect(0x04));
+		else
+			pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(
+				new SetPlaybackOffsetPatternEffect(TimeSpan.Zero));
+		song.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(new RenderConfiguration(1000,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		using var automatic = factory.Create(song, root);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(song), root, manualPattern: true);
+		manual.Source.DeliverManualRow(0);
+		float[] expected = new float[240], actual = new float[240];
+		automatic.Source.Render(expected.Length, expected);
+		manual.Source.Render(120, actual.AsSpan(0, 120));
+		manual.Source.DeliverManualRow(1);
+		manual.Source.Render(120, actual.AsSpan(120));
+		Assert.That(actual, Is.EqualTo(expected).Within(1e-6f));
+		Assert.That(expected[20], Is.GreaterThan(0));
+		Assert.That(expected[86], Is.EqualTo(expected[6] * (retrigger ? 1 : 0.25 / 0.55)).Within(1e-5));
+		Assert.That(expected[140], Is.EqualTo(expected[20]).Within(1e-5));
+	}
+
+	[TestCase(null)]
+	[TestCase(0)]
+	public void InstrumentNativeOffsetRevisitsSameLoopPositionWithoutRestartingEnvelope(int? selectedChannel)
+	{
+		SongDocument song = new();
+		ObjectId envelopeId = song.AllocateObjectId();
+		NodeEnvelopeDefinition envelope = new(envelopeId, "Attack");
+		envelope.ReplaceCurve([
+			new(TimeSpan.Zero, 1),
+			new(TimeSpan.FromMilliseconds(10), 0.25),
+			new(TimeSpan.FromMilliseconds(200), 0),
+		], 1, 1, EnvelopeSustainLoopMode.Forward);
+		song.Add(envelope);
+		ObjectId sampleId = song.AllocateObjectId();
+		var sample = SampleDefinition.CreateImported(sampleId, "Ramp", "ramp.wav", ConstantSample(ramp: true));
+		sample.Loop = new SampleLoop(SampleLoopMode.Forward, 100, 400);
+		song.Add(sample);
+		ObjectId instrumentId = song.AllocateObjectId();
+		InstrumentDefinition instrument = new(instrumentId, "Articulation");
+		instrument.ToneSpecifications.Add(new ToneSpecification
+		{
+			SourceId = sampleId, VolumeEnvelopeId = envelopeId,
+		});
+		instrument.ToneTable.Add(0);
+		song.Add(instrument);
+		ObjectId root = song.AllocateObjectId();
+		var pattern = new DataPatternDefinition(root, "Repeated absolute seek")
+		{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(instrumentId);
+		for (int row = 1; row < 3; row++)
+			pattern.Grid.GetOrCreateCell(row, 0).Effects.Add(
+				new SetPlaybackOffsetPatternEffect(TimeSpan.FromMilliseconds(50)));
+		song.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(new RenderConfiguration(1000,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		using var automatic = factory.Create(song, root);
+		using var manual = factory.Create(SongDocumentSnapshot.Create(song), root, manualPattern: true);
+		float[] expected = new float[360], actual = new float[360];
+		automatic.Source.Render(expected.Length, expected);
+		for (int row = 0; row < 3; row++)
+		{
+			manual.Source.DeliverManualRow(row, selectedChannel);
+			manual.Source.Render(120, actual.AsSpan(row * 120, 120));
+		}
+		Assert.That(actual, Is.EqualTo(expected).Within(1e-6f));
+		// Each seek revisits the same frame at the held envelope gain.
+		Assert.That(expected[56], Is.EqualTo(56 * 64 / 32768.0 * 0.25).Within(1e-6));
+		Assert.That(expected[126], Is.EqualTo(expected[56]).Within(1e-6));
+		Assert.That(expected[246], Is.EqualTo(expected[56]).Within(1e-6));
+	}
+
 	[TestCase(EnvelopeSustainLoopMode.Forward, false)]
 	[TestCase(EnvelopeSustainLoopMode.PingPong, false)]
 	[TestCase(EnvelopeSustainLoopMode.Forward, true)]
@@ -315,7 +416,7 @@ public sealed class NodeEnvelopePlaybackTests
 			"the remaining Pitch release eventually retires");
 	}
 
-	private static byte[] ConstantSample()
+	private static byte[] ConstantSample(bool ramp = false)
 	{
 		const int frames = 400;
 		using MemoryStream stream = new();
@@ -334,7 +435,7 @@ public sealed class NodeEnvelopePlaybackTests
 		writer.Write(Encoding.ASCII.GetBytes("data"));
 		writer.Write(frames * 2);
 		for (int i = 0; i < frames; i++)
-			writer.Write((short)16384);
+			writer.Write((short)(ramp ? i * 64 : 16384));
 		writer.Flush();
 		return stream.ToArray();
 	}

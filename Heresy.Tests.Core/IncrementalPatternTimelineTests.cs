@@ -14,6 +14,368 @@ namespace Heresy.Tests.Core;
 [TestFixture]
 public sealed class IncrementalPatternTimelineTests
 {
+	private static NoteEvent[] Through(IncrementalPatternTimeline timeline, double milliseconds)
+	{
+		List<NoteEvent> result = [];
+		while (timeline.TryStepThrough(TimeSpan.FromMilliseconds(milliseconds), out var step))
+			if (step is IncrementalPatternTimelineStep.Emit emit)
+				result.Add(emit.Note);
+		return result.ToArray();
+	}
+
+	[Test]
+	public void BoundedTimelineDoesNotCommitFutureCommandsAndAdvancesIdleClock()
+	{
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		timeline.Add(new RawSource(
+			At(0.5, 0, new NoteCutCommand()),
+			At(1, ChannelTarget.Global, new SetTempoCommand(250))), 2, root);
+		Assert.That(Through(timeline, 40), Is.Empty);
+		Assert.That(timeline.Elapsed, Is.EqualTo(TimeSpan.FromMilliseconds(40)));
+		Assert.That(timeline.Tick, Is.EqualTo(2).Within(1e-9));
+		Assert.That(Through(timeline, 60).Single().Offset.TimeOffset,
+			Is.EqualTo(TimeSpan.FromMilliseconds(60)));
+		Assert.That(Through(timeline, 119), Is.Empty);
+		Assert.That(root.State.Tempo, Is.EqualTo(125));
+		Assert.That(Through(timeline, 120).Single().Commands.Single(),
+			Is.EqualTo(new SetTempoCommand(250)));
+		Assert.That(Through(timeline, 250), Is.Empty);
+		Assert.That(timeline.Elapsed, Is.EqualTo(TimeSpan.FromMilliseconds(250)));
+		Assert.That(timeline.IsComplete, Is.True);
+	}
+
+	[Test]
+	public void ManualRowNaturallyExpiresAndWaitsWithoutLosingContext()
+	{
+		DataPatternDefinition pattern = new((ObjectId)1U, "Delivered")
+		{ RowCount = 3, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.SourceId = (ObjectId)42U;
+		first.Note = new StartPatternNote();
+		first.Effects.Add(new SetSpeedPatternEffect(4));
+		first.Effects.Add(new SetTempoPatternEffect(250));
+		first.Effects.Add(new RetriggerPatternEffect(0x01));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		List<int> began = [];
+		int ended = 0;
+		timeline.RowBegan += (_, row, _) => began.Add(row);
+		timeline.RowsEnded += (_, _) => ended++;
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		Assert.That(Through(timeline, 20), Is.Empty);
+		timeline.DeliverManualRow(manual, 0);
+		var active = Through(timeline, 59);
+		Assert.That(active.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(),
+			Is.EqualTo(3));
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.False);
+		Assert.That(Through(timeline, 60), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		Assert.That(timeline.IsComplete, Is.False);
+		Assert.That(timeline.HasOutstandingWork(manual), Is.True);
+		Assert.That(Through(timeline, 300), Is.Empty);
+		Assert.That(root.State.Speed, Is.EqualTo(4));
+		Assert.That(root.State.Tempo, Is.EqualTo(250));
+		Assert.That(began, Is.EqualTo(new[] { 0 }));
+		Assert.That(ended, Is.Zero);
+		timeline.DeliverManualRow(manual, 2);
+		var resumed = Through(timeline, 300);
+		Assert.That(resumed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
+			Is.EqualTo((ObjectId)42U));
+		Assert.That(resumed.All(n => n.Offset.TimeOffset == TimeSpan.FromMilliseconds(300)), Is.True);
+		Through(timeline, 340);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True,
+			"even the last authored row does not finish the manual cursor");
+		Assert.That(began, Is.EqualTo(new[] { 0, 2 }));
+		Assert.That(ended, Is.Zero);
+		Assert.That(timeline.Cancel(manual), Is.True);
+		Assert.That(timeline.IsComplete, Is.True);
+	}
+
+	[TestCase(45)]
+	[TestCase(120)]
+	[TestCase(200)]
+	public void MixedManualRowAndChannelDeliveryKeepsContextAndSelectedEffects(int delivery)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Mixed delivery")
+		{ RowCount = 4, ChannelCount = 2 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote((ObjectId)42U);
+		first.Effects.Add(new RetriggerPatternEffect(0x01));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		var chosen = pattern.Grid.GetOrCreateCell(1, 1);
+		chosen.Note = new StartPatternNote((ObjectId)43U);
+		chosen.Effects.Add(new TrackerNoteDelayPatternEffect(2));
+		chosen.Effects.Add(new SetSpeedPatternEffect(4));
+		chosen.Effects.Add(new SetTempoPatternEffect(250));
+		pattern.Grid.GetOrCreateCell(2, 0).Effects.Add(new RetriggerPatternEffect(0));
+		pattern.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote();
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		if (delivery == 120)
+		{
+			Through(timeline, 119);
+			Assert.That(timeline.OfferManualRowAtBoundary(manual, 1,
+				TimeSpan.FromMilliseconds(119), TimeSpan.FromMilliseconds(120), 1), Is.True);
+		}
+		else
+		{
+			Through(timeline, delivery);
+			timeline.DeliverManualRow(manual, 1, 1);
+		}
+		var selected = Through(timeline, delivery);
+		Assert.That(selected.SelectMany(n => n.Commands).OfType<StartNoteCommand>(), Is.Empty);
+		Assert.That(selected.SelectMany(n => n.Commands).OfType<NoteCutCommand>(), Is.Empty);
+		Assert.That(root.State.Speed, Is.EqualTo(4));
+		Assert.That(root.State.Tempo, Is.EqualTo(250));
+		Assert.That(Through(timeline, delivery + 19), Is.Empty);
+		var delayed = Through(timeline, delivery + 20);
+		Assert.That(delayed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single(),
+			Is.EqualTo(new StartNoteCommand((ObjectId)43U)));
+		Assert.That(delayed.All(n => n.Target == ChannelTarget.Physical(1)), Is.True);
+		Assert.That(Through(timeline, delivery + 40), Is.Empty);
+		// Blank selected cell: other channel's Cut must not execute.
+		timeline.DeliverManualRow(manual, 3, 1);
+		Assert.That(Through(timeline, delivery + 80), Is.Empty);
+		timeline.DeliverManualRow(manual, 2);
+		var resumed = Through(timeline, delivery + 80);
+		Assert.That(resumed.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(), Is.EqualTo(1));
+		Assert.That(resumed.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
+			Is.EqualTo((ObjectId)43U));
+	}
+
+	[TestCase(45)]
+	[TestCase(120)]
+	[TestCase(200)]
+	public void ManualCursorPreservesWideChannelMemoryAcrossNarrowPatternAndWidening(int delivery)
+	{
+		var wide = new DataPatternDefinition((ObjectId)1U, "Wide")
+		{ RowCount = 2, ChannelCount = 4 };
+		var start = wide.Grid.GetOrCreateCell(0, 3);
+		start.Note = new StartPatternNote((ObjectId)42U);
+		start.Effects.Add(new RetriggerPatternEffect(0x05));
+		start.Effects.Add(new TrackerNoteCutPatternEffect(5));
+		wide.Grid.GetOrCreateCell(1, 3).Note = new PatternNoteCut();
+		var narrow = new DataPatternDefinition((ObjectId)2U, "Narrow")
+		{ RowCount = 5, ChannelCount = 1 };
+		narrow.Grid.GetOrCreateCell(4, 0).Note = new StartPatternNote((ObjectId)43U);
+		var wider = new DataPatternDefinition((ObjectId)3U, "Wider")
+		{ RowCount = 3, ChannelCount = 4 };
+		wider.Grid.GetOrCreateCell(2, 3).Effects.Add(new RetriggerPatternEffect(0));
+		wider.Grid.GetOrCreateCell(1, 3).Note = new StartPatternNote();
+
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(wide, root);
+		var began = new List<int>();
+		timeline.RowBegan += (_, row, _) => began.Add(row);
+		timeline.DeliverManualRow(manual, 0);
+		Assert.That(Through(timeline, 0).SelectMany(n => n.Commands)
+			.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		// Reject using the old width or an out-of-range incoming row before
+		// interrupting or offering anything to the outgoing row.
+		Assert.Throws<ArgumentOutOfRangeException>(() =>
+			timeline.DeliverManualRow(manual, 4, 3, narrow));
+		Assert.Throws<ArgumentOutOfRangeException>(() =>
+			timeline.DeliverManualRow(manual, 5, null, narrow));
+		if (delivery == 120)
+		{
+			Through(timeline, 119);
+			Assert.That(timeline.OfferManualRowAtBoundary(manual, 4,
+				TimeSpan.FromMilliseconds(119), TimeSpan.FromMilliseconds(120), 0, narrow), Is.True);
+		}
+		else
+		{
+			Through(timeline, delivery);
+			timeline.DeliverManualRow(manual, 4, 0, narrow);
+		}
+		var switched = Through(timeline, delivery);
+		Assert.That(switched.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Single().SourceId,
+			Is.EqualTo((ObjectId)43U));
+		Assert.That(switched.SelectMany(n => n.Commands).OfType<NoteCutCommand>(), Is.Empty);
+		Assert.That(Through(timeline, delivery + 120), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		timeline.DeliverManualRow(manual, 2, 3, wider);
+		var recalled = Through(timeline, delivery + 120);
+		Assert.That(recalled.Single().Target, Is.EqualTo(ChannelTarget.Physical(3)));
+		Assert.That(recalled.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Single().VolumeTransform,
+			Is.Zero);
+		Assert.That(Through(timeline, delivery + 219), Is.Empty);
+		Assert.That(Through(timeline, delivery + 220).SelectMany(n => n.Commands)
+			.OfType<RetriggerCurrentVoiceCommand>().Count(), Is.EqualTo(1));
+		Through(timeline, delivery + 240);
+		timeline.DeliverManualRow(manual, 1, 3, wider);
+		Assert.That(Through(timeline, delivery + 240).SelectMany(n => n.Commands)
+			.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		Assert.That(began, Is.EqualTo(new[] { 0, 4, 2, 1 }));
+		Assert.That(timeline.IsComplete, Is.False);
+	}
+
+	[Test]
+	public void EarlyManualDeliveryCancelsPendingTickWorkAndCleansUpBeforeNewRow()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Manual")
+		{ RowCount = 2, ChannelCount = 3 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote((ObjectId)42U);
+		first.Effects.Add(new RetriggerPatternEffect(0x01));
+		first.Effects.Add(new TrackerNoteCutPatternEffect(5));
+		first.Effects.Add(new VibratoPatternEffect(0x34));
+		var delayed = pattern.Grid.GetOrCreateCell(0, 1);
+		delayed.Note = new StartPatternNote((ObjectId)43U);
+		delayed.Effects.Add(new TrackerNoteDelayPatternEffect(4));
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote();
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var before = Through(timeline, 45);
+		Assert.That(before.SelectMany(n => n.Commands).OfType<RetriggerCurrentVoiceCommand>().Count(),
+			Is.EqualTo(2));
+		Assert.That(before.SelectMany(n => n.Commands).OfType<StartNoteCommand>().Count(), Is.EqualTo(1));
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 45);
+		var commands = boundary.SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<ClearPitchModulationCommand>().Count(), Is.EqualTo(1));
+		Assert.That(commands.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo((ObjectId)42U));
+		Assert.That(Array.FindIndex(commands, c => c is ClearPitchModulationCommand),
+			Is.LessThan(Array.FindIndex(commands, c => c is StartNoteCommand)));
+		Assert.That(boundary.All(n => n.Offset.TimeOffset == TimeSpan.FromMilliseconds(45)), Is.True);
+		Assert.That(Through(timeline, 300), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[TestCase(125.0, (byte)0x13, 140.0)]
+	[TestCase(125.0, (byte)0x03, 110.0)]
+	[TestCase(250.0, (byte)0x13, 255.0)]
+	[TestCase(35.0, (byte)0x03, 32.0)]
+	public void EarlyManualDeliveryCommitsProjectedTempoEndpoint(double initial, byte parameter, double target)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Tempo")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(parameter));
+		SequencingContext root = new();
+		root.State.Tempo = initial;
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var first = Through(timeline, 40);
+		Assert.That(first.SelectMany(n => n.Commands).OfType<SetTempoRampCommand>()
+			.Single().EndingTempo, Is.EqualTo(target));
+		Assert.That(root.State.Tempo, Is.Not.EqualTo(target));
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 40);
+		Assert.That(boundary.SelectMany(n => n.Commands).OfType<SetTempoCommand>()
+			.Single().TicksPerDiachron, Is.EqualTo(target).Within(1e-9));
+		Through(timeline, 1000);
+		Assert.That(root.State.Tempo, Is.EqualTo(target).Within(1e-9));
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
+	public void EarlyDeliveryCommitsDelayedRowTempoBeforeNextRowsRememberedSlide()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Tempo")
+		{ RowCount = 2, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Effects.Add(new TrackerTempoPatternEffect(0x12));
+		first.Effects.Add(new TrackerPatternDelayPatternEffect(1));
+		pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(new TrackerTempoPatternEffect(0));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		Through(timeline, 40);
+		timeline.DeliverManualRow(manual, 1);
+		var commands = Through(timeline, 40).SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<SetTempoCommand>().Single().TicksPerDiachron,
+			Is.EqualTo(145.0));
+		Assert.That(commands.OfType<SetTempoRampCommand>().Single().EndingTempo,
+			Is.EqualTo(155.0));
+		Through(timeline, 500);
+		Assert.That(root.State.Tempo, Is.EqualTo(155.0));
+	}
+
+	[Test]
+	public void EarlyManualTempoInterruptionPreservesConcurrentChildContribution()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Manual")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x13));
+		var child = new DataPatternDefinition((ObjectId)2U, "Automatic")
+		{ RowCount = 1, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(0, 0).Effects.Add(new TrackerTempoPatternEffect(0x12));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.AddFlattenedChild(child, 1, root, physicalChannelOffset: 2);
+		timeline.DeliverManualRow(manual, 0);
+		Through(timeline, 40);
+		double reached = root.State.Tempo;
+		double tick = timeline.Tick;
+		double committed = reached + (6 - tick) * 15.0 / 6;
+		double expectedEnd = committed + (6 - tick) * 10.0 / 6;
+		timeline.DeliverManualRow(manual, 1);
+		var boundary = Through(timeline, 40);
+		var commands = boundary.SelectMany(n => n.Commands).ToArray();
+		Assert.That(commands.OfType<SetTempoCommand>().Single().TicksPerDiachron,
+			Is.EqualTo(committed).Within(1e-9));
+		Assert.That(commands.OfType<SetTempoRampCommand>().Single().EndingTempo,
+			Is.EqualTo(expectedEnd).Within(1e-9));
+		Through(timeline, 500);
+		Assert.That(root.State.Tempo, Is.EqualTo(expectedEnd).Within(1e-9));
+	}
+
+	[TestCase(120)]
+	[TestCase(200)]
+	public void NaturalCleanupIsNotRepeatedByOnTimeOrLateDelivery(int delivery)
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Cleanup")
+		{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new VibratoPatternEffect(0x34));
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		long manual = timeline.AddManual(pattern, root);
+		timeline.DeliverManualRow(manual, 0);
+		var old = Through(timeline, delivery);
+		var cleanup = old.Single(n => n.Commands.Any(c => c is ClearPitchModulationCommand));
+		Assert.That(cleanup.Offset.TimeOffset, Is.EqualTo(TimeSpan.FromMilliseconds(120)));
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		timeline.DeliverManualRow(manual, 1);
+		Assert.That(Through(timeline, delivery + 200), Is.Empty);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+	}
+
+	[Test]
+	public void ParkedManualCursorDoesNotPreventOtherCursorsFromAdvancing()
+	{
+		SequencingContext root = new();
+		using IncrementalPatternTimeline timeline = new(root);
+		var manualPattern = new DataPatternDefinition((ObjectId)1U, "Manual")
+		{ RowCount = 1, ChannelCount = 1 };
+		long manual = timeline.AddManual(manualPattern, root);
+		long child = timeline.AddFlattenedChild(new RawSource(
+			At(0.5, 0, new NoteCutCommand()),
+			At(1.5, 0, new NoteOffCommand())), 2, root, physicalChannelOffset: 2);
+		timeline.DeliverManualRow(manual, 0);
+		var notes = Through(timeline, 200);
+		Assert.That(notes.Select(n => n.Offset.TimeOffset),
+			Is.EqualTo(new[] { TimeSpan.FromMilliseconds(60), TimeSpan.FromMilliseconds(180) }));
+		Assert.That(notes.All(n => n.Target == ChannelTarget.Physical(2)), Is.True);
+		Assert.That(timeline.IsAwaitingManualRow(manual), Is.True);
+		Assert.That(timeline.HasOutstandingWork(child), Is.True);
+		Through(timeline, 300);
+		Assert.That(timeline.HasOutstandingWork(child), Is.False);
+		Assert.That(timeline.HasOutstandingWork(manual), Is.True);
+	}
+
 	[Test]
 	public void FractionalParentAndChildEventsInterleaveOnSharedTickClock()
 	{

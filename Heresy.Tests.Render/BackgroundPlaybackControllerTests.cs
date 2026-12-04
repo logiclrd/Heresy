@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using AwesomeAssertions;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
@@ -224,6 +225,46 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	[Test]
+	public async Task ManualRowCommandsTargetExactInstalledRequestWithoutReplacingSource()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Rows")
+		{ RowCount = 4, ChannelCount = 1 };
+		document.Add(pattern);
+		var first = ManualPatternPlaybackRequest.Create(document, pattern.Id, 0);
+		var replacement = ManualPatternPlaybackRequest.Create(document, pattern.Id, 1);
+		await controller.PlayAsync(first);
+		var source = factory.Sources[0];
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		await controller.SendManualRowAsync(first, 1);
+		var capture = pattern.CaptureRow(2, 0);
+		await controller.SendManualRowAsync(first, 2, selectedChannel: 0, patternId: pattern.Id, sequenceEntryIndex: 7, capture: capture);
+		source.Rows.Should().Equal(1, 2);
+		source.SelectedChannels.Should().Equal(new int?[] { null, 0 });
+		source.Occurrences.Should().Equal((null, null), ((ObjectId?)pattern.Id, (int?)7));
+		source.Captures.Should().Equal(null, capture);
+		factory.Sources.Should().ContainSingle();
+		session.Source.Should().BeSameAs(source);
+		using var cancelled = new CancellationTokenSource();
+		cancelled.Cancel();
+		await controller.SendManualRowAsync(first, 3, new LiveEventTiming(0, cancelled.Token));
+		source.Rows.Should().Equal(1, 2);
+		await controller.PlayAsync(replacement);
+		await controller.SendManualRowAsync(first, 3);
+		await controller.SendManualRowAsync(replacement, 2);
+		source.Disposed.Should().BeTrue();
+		factory.Sources[1].Rows.Should().Equal(2);
+		backend.Sessions.Should().ContainSingle();
+		await controller.StopAsync();
+		await controller.SendManualRowAsync(replacement, 3);
+		factory.Sources[1].Rows.Should().Equal(2);
+		session.Source.Should().BeNull();
+	}
+
+	[Test]
 	public async Task FailedPreparationLeavesPersistentDeviceRunningWithSilence()
 	{
 		var factory = new DisposableFactory();
@@ -344,8 +385,21 @@ public sealed class BackgroundPlaybackControllerTests
 		}
 	}
 
-	private sealed class DisposableSource(AudioOutputFormat format, bool canComplete) : IAudioOutputSource, INaturalPlaybackCompletion, IDisposable
+	private sealed class DisposableSource(AudioOutputFormat format, bool canComplete) : IManualPatternAudioOutputSource, INaturalPlaybackCompletion, IDisposable
 	{
+		public List<int> Rows { get; } = [];
+		public List<int?> SelectedChannels { get; } = [];
+		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
+		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
+			ObjectId? patternId = null, int? sequenceEntryIndex = null,
+			DataPatternDefinition.CapturedRow? capture = null)
+		{
+			Rows.Add(row);
+			SelectedChannels.Add(selectedChannel);
+			Occurrences.Add((patternId, sequenceEntryIndex));
+			Captures.Add(capture);
+		}
 		private int _complete;
 		public bool CanCompleteNaturally => canComplete;
 		public bool IsPlaybackComplete => Volatile.Read(ref _complete) != 0;

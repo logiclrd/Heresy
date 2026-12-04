@@ -140,6 +140,26 @@ public static class PatternNoteProcessor
 		out TimeSpan duration,
 		out PatternFlowControl flowControl,
 		Action<int, TimeSpan>? rowStarted)
+		=> GenerateNotes(generator, context, output, startRow, out duration,
+			out flowControl, rowStarted, completeRetriggerRows: true);
+
+	// The incremental cursor uses the eager command resolver for one
+	// event, but owns its actual row boundary independently.
+	internal static void ResolveEventSlice(
+		IRawPatternNoteGenerator generator, SequencingContext context,
+		INoteReceiver output, out TimeSpan duration)
+		=> GenerateNotes(generator, context, output, 0, out duration,
+			out _, null, completeRetriggerRows: false);
+
+	private static void GenerateNotes(
+		IRawPatternNoteGenerator generator,
+		SequencingContext context,
+		INoteReceiver output,
+		int startRow,
+		out TimeSpan duration,
+		out PatternFlowControl flowControl,
+		Action<int, TimeSpan>? rowStarted,
+		bool completeRetriggerRows)
 	{
 		ArgumentNullException.ThrowIfNull(generator);
 		ArgumentNullException.ThrowIfNull(context);
@@ -711,6 +731,8 @@ public static class PatternNoteProcessor
 						0.0),
 				});
 			}
+			if (completeRetriggerRows)
+				context.ChannelStates.FinishRetriggerRow();
 			rowStartSeconds = rowEndSeconds;
 		}
 
@@ -2919,9 +2941,8 @@ public static class PatternNoteProcessor
 			(byte)(request.Parameter >> 4);
 		int intervalTicks =
 			request.Parameter & 0x0F;
-		int countdown = request.HasNewNote
-			? intervalTicks
-			: request.ChannelState.RetriggerCountdown;
+		if (request.HasNewNote)
+			request.ChannelState.BeginRetriggerPhase(intervalTicks);
 		int firstTick =
 			request.HasNewNote ? 1 : 0;
 
@@ -2945,8 +2966,7 @@ public static class PatternNoteProcessor
 			if (retriggerTimeSeconds >= rowEndSeconds)
 				break;
 
-			countdown--;
-			if (countdown > 0)
+			if (!request.ChannelState.AdvanceRetriggerPhase(intervalTicks))
 				continue;
 
 			resolved.Add(
@@ -2965,11 +2985,7 @@ public static class PatternNoteProcessor
 						sourceEvent.EmissionOrder,
 						3)));
 
-			countdown = intervalTicks;
 		}
-
-		request.ChannelState.RetriggerCountdown =
-			Math.Clamp(countdown, 0, 15);
 	}
 
 	private static bool HasStartNote(IReadOnlyList<NoteCommand> commands)

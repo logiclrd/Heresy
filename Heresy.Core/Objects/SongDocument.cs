@@ -63,6 +63,11 @@ public sealed class SongDocument
 	/// A recursive source must continue to use the full revision.</summary>
 	public uint AuditionPreparationRevision { get; private set; }
 
+	/// <summary>Prepared catalog compatibility for continuous manual row input.
+	/// Existing Data Pattern grid edits are delivered as captured rows, not
+	/// preparation invalidations. Other audio edits remain conservative.</summary>
+	public uint ManualPreparationRevision { get; private set; }
+
 	internal uint NextObjectIdForPersistence => _nextObjectId;
 
 	/// <summary>The next ID that AllocateObjectId would return, without
@@ -234,16 +239,25 @@ public sealed class SongDocument
 	}
 
 	public void MarkChanged(bool affectsAudio)
-		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio);
+		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
+			affectsManualPreparation: affectsAudio);
 
 	/// <summary>Only for authored Data Pattern note/source/volume field
 	/// changes which do not modify any sound definition, effect stack or
 	/// other preparation input. Normal playback still sees a new revision.
 	/// Unclassified edits must use MarkChanged instead.</summary>
 	public void MarkPatternNoteFieldsChanged()
-		=> MarkChangedCore(affectsAudio: true, affectsAuditionPreparation: false);
+		=> MarkChangedCore(affectsAudio: true, affectsAuditionPreparation: false,
+			affectsManualPreparation: false);
 
-	private void MarkChangedCore(bool affectsAudio, bool affectsAuditionPreparation)
+	/// <summary>Existing Data Pattern cell, effect, dimension or local history
+	/// edits only. Object membership and Sequence edits must use MarkChanged.</summary>
+	public void MarkDataPatternChanged(bool affectsAudio = true)
+		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
+			affectsManualPreparation: false);
+
+	private void MarkChangedCore(bool affectsAudio, bool affectsAuditionPreparation,
+		bool affectsManualPreparation)
 	{
 		unchecked
 		{
@@ -252,6 +266,8 @@ public sealed class SongDocument
 				AudioRevision++;
 			if (affectsAuditionPreparation)
 				AuditionPreparationRevision++;
+			if (affectsManualPreparation)
+				ManualPreparationRevision++;
 		}
 		Changed?.Invoke(this, new SongDocumentChangedEventArgs(
 			affectsAudio, DocumentRevision, AudioRevision));
@@ -324,6 +340,7 @@ public sealed class SongDocument
 		uint previousDocumentRevision = DocumentRevision;
 		uint previousAudioRevision = AudioRevision;
 		uint previousAuditionPreparationRevision = AuditionPreparationRevision;
+		uint previousManualPreparationRevision = ManualPreparationRevision;
 		string originalSnapshot =
 			Heresy.Core.Persistence.SongDocumentJson.SerializeAuthoringSnapshot(this);
 		int installed = 0;
@@ -357,6 +374,7 @@ public sealed class SongDocument
 			DocumentRevision = previousDocumentRevision;
 			AudioRevision = previousAudioRevision;
 			AuditionPreparationRevision = previousAuditionPreparationRevision;
+			ManualPreparationRevision = previousManualPreparationRevision;
 			throw;
 		}
 	}
@@ -407,6 +425,7 @@ public sealed class SongDocument
 		uint priorDocumentRevision = DocumentRevision;
 		uint priorAudioRevision = AudioRevision;
 		uint priorAuditionPreparationRevision = AuditionPreparationRevision;
+		uint priorManualPreparationRevision = ManualPreparationRevision;
 		int changed = 0;
 		try
 		{
@@ -476,6 +495,7 @@ public sealed class SongDocument
 			DocumentRevision = priorDocumentRevision;
 			AudioRevision = priorAudioRevision;
 			AuditionPreparationRevision = priorAuditionPreparationRevision;
+			ManualPreparationRevision = priorManualPreparationRevision;
 			throw;
 		}
 	}

@@ -271,7 +271,8 @@ public sealed record SetPlaybackFrequencyCommand(double Frequency) : NoteCommand
 	public double LocalPitchContextMultiplier { get; init; } = 1.0;
 }
 
-/// <summary>Moves the current source directly to a new playback time offset.</summary>
+/// <summary>Absolute playback-time seek at the event deadline for seekable
+/// sources; retains legacy onset-offset behavior for other source types.</summary>
 public sealed record SetPlaybackOffsetCommand(TimeSpan Offset) : NoteCommand;
 
 /// <summary>Script playhead seek at the resolved event deadline. Time is

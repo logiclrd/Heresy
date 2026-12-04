@@ -13,7 +13,8 @@ public sealed class EnvelopePlaybackState
 	private readonly record struct TimelineSegment(
 		long AbsoluteStartFrame,
 		long ActiveStartFrame,
-		bool Enabled);
+		bool Enabled,
+		long? NoteOffActiveFrame = null);
 
 	private readonly IEnvelopeCurve _curve;
 	private readonly int _sampleRate;
@@ -21,8 +22,6 @@ public sealed class EnvelopePlaybackState
 	private readonly List<TimelineSegment> _segments = [];
 	private long _latestAbsoluteFrame;
 	private long _activeFrame;
-	private long? _noteOffAbsoluteFrame;
-	private long? _noteOffActiveFrame;
 
 	public EnvelopePlaybackState(
 		IEnvelopeCurve curve,
@@ -45,18 +44,14 @@ public sealed class EnvelopePlaybackState
 	public bool HasSustainLoop => Enabled && _curve.HasSustainLoop;
 	public bool IsZeroAfterCompletion => Enabled && _curve.IsZeroAfterCompletion;
 	public long ActiveFrame => _activeFrame;
-	public long? NoteOffActiveFrame => _noteOffActiveFrame;
+	public long? NoteOffActiveFrame => _segments[^1].NoteOffActiveFrame;
 
 	public double GetValue(long absoluteFrame)
 	{
-		long activeFrame = GetActiveFrame(absoluteFrame);
+		TimelineSegment segment = FindSegment(absoluteFrame);
+		long activeFrame = GetActiveFrame(segment, absoluteFrame);
 		Observe(absoluteFrame, activeFrame);
-
-		long? noteOffActiveFrame =
-			_noteOffAbsoluteFrame.HasValue
-				&& absoluteFrame >= _noteOffAbsoluteFrame.Value
-				? _noteOffActiveFrame
-				: null;
+		long? noteOffActiveFrame = segment.NoteOffActiveFrame;
 
 		double value = _curve.GetValue(
 			activeFrame,
@@ -72,21 +67,22 @@ public sealed class EnvelopePlaybackState
 	{
 		if (absoluteFrame < _startFrame)
 			throw new ArgumentOutOfRangeException(nameof(absoluteFrame));
-		if (!_noteOffActiveFrame.HasValue)
+		TimelineSegment segment = FindSegment(absoluteFrame);
+		if (segment.NoteOffActiveFrame is not long noteOff)
 			return null;
 
 		long activeFrame =
-			GetActiveFrame(absoluteFrame);
+			GetActiveFrame(segment, absoluteFrame);
 		Observe(
 			absoluteFrame,
 			activeFrame);
 
-		if (!Enabled)
+		if (!segment.Enabled)
 			return null;
 
 		long? activeEnd =
 			_curve.GetEndActiveFrameExclusiveAfterNoteOff(
-				_noteOffActiveFrame.Value,
+				noteOff,
 				_sampleRate);
 		if (!activeEnd.HasValue)
 			return null;
@@ -107,10 +103,10 @@ public sealed class EnvelopePlaybackState
 	{
 		if (absoluteFrame < _startFrame)
 			throw new ArgumentOutOfRangeException(nameof(absoluteFrame));
-		if (_noteOffAbsoluteFrame.HasValue
-			&& absoluteFrame >= _noteOffAbsoluteFrame.Value)
+		TimelineSegment segment = FindSegment(absoluteFrame);
+		if (segment.NoteOffActiveFrame.HasValue)
 			return GetEndFrameExclusiveAfterNoteOff(absoluteFrame);
-		if (!Enabled)
+		if (!segment.Enabled)
 			return null;
 		long? activeEnd = _curve.GetEndActiveFrameExclusiveWithoutNoteOff(_sampleRate);
 		if (!activeEnd.HasValue)
@@ -133,7 +129,8 @@ public sealed class EnvelopePlaybackState
 			new TimelineSegment(
 				absoluteFrame,
 				activeFrame,
-				enabled));
+				enabled,
+				NoteOffActiveFrame));
 	}
 
 	public void NoteOff(long absoluteFrame)
@@ -155,21 +152,31 @@ public sealed class EnvelopePlaybackState
 			throw new ArgumentOutOfRangeException(nameof(elapsedReleaseFrames));
 		EnsureChronologicalMutation(absoluteFrame);
 		long activeFrame = GetActiveFrame(absoluteFrame);
-		if (_noteOffActiveFrame.HasValue)
+		if (NoteOffActiveFrame.HasValue)
 		{
 			Observe(absoluteFrame, activeFrame);
 			return;
 		}
 
 		long releasedFrame = checked(activeFrame + elapsedReleaseFrames);
-		if (elapsedReleaseFrames != 0)
-			_segments.Add(new TimelineSegment(absoluteFrame, releasedFrame, Enabled));
-		_noteOffAbsoluteFrame = absoluteFrame;
-		_noteOffActiveFrame = activeFrame;
+		_segments.Add(new TimelineSegment(absoluteFrame, releasedFrame, Enabled, activeFrame));
 		Observe(absoluteFrame, releasedFrame);
 	}
 
+	/// <summary>Rearticulate at active frame zero, preserving the explicit
+	/// pause state and every earlier held/released segment. Pitch integration
+	/// can still query the old articulation after this boundary.</summary>
+	internal void Restart(long absoluteFrame)
+	{
+		EnsureChronologicalMutation(absoluteFrame);
+		_segments.Add(new TimelineSegment(absoluteFrame, 0, Enabled));
+		Observe(absoluteFrame, 0);
+	}
+
 	private long GetActiveFrame(long absoluteFrame)
+		=> GetActiveFrame(FindSegment(absoluteFrame), absoluteFrame);
+
+	private TimelineSegment FindSegment(long absoluteFrame)
 	{
 		if (absoluteFrame < _startFrame)
 			throw new ArgumentOutOfRangeException(nameof(absoluteFrame));
@@ -185,14 +192,16 @@ public sealed class EnvelopePlaybackState
 				high = middle - 1;
 		}
 
-		TimelineSegment segment = _segments[low];
-		return segment.Enabled
+		return _segments[low];
+	}
+
+	private static long GetActiveFrame(TimelineSegment segment, long absoluteFrame)
+		=> segment.Enabled
 			? checked(
 				segment.ActiveStartFrame
 					+ absoluteFrame
 					- segment.AbsoluteStartFrame)
 			: segment.ActiveStartFrame;
-	}
 
 	private void Observe(long absoluteFrame, long activeFrame)
 	{

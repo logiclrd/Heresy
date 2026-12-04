@@ -229,7 +229,7 @@ public static class PatternEffectKeyboardEditor
 		if (effectIndex == cell.Effects.Count)
 		{
 			cell.Effects.Add(effect);
-			workspace.Document.MarkChanged(affectsAudio: true);
+			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 			return true;
 		}
 
@@ -240,7 +240,7 @@ public static class PatternEffectKeyboardEditor
 			return false;
 
 		cell.Effects[effectIndex] = effect;
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 		return true;
 	}
 

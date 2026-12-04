@@ -165,6 +165,60 @@ public sealed class EnvelopePlaybackTests
 	}
 
 	[Test]
+	public void RestartPreservesHistoricalReleaseAndDisabledState()
+	{
+		EnvelopePlaybackState state = new(new ReleaseProbeEnvelopeCurve(), 0, 100);
+		state.NoteOff(10);
+		Assert.That(state.GetValue(15), Is.EqualTo(10015));
+		state.SetEnabled(20, false);
+		state.Restart(25);
+		Assert.That(state.Enabled, Is.False);
+		Assert.That(state.NoteOffActiveFrame, Is.Null);
+		Assert.That(state.GetValue(30), Is.Zero);
+		Assert.That(state.GetValue(15), Is.EqualTo(10015));
+		state.SetEnabled(30, true);
+		Assert.That(state.GetValue(35), Is.EqualTo(5));
+		state.NoteOff(35);
+		Assert.That(state.GetValue(36), Is.EqualTo(5006));
+		Assert.That(state.GetValue(15), Is.EqualTo(10015));
+	}
+
+	[Test]
+	public void RetriggerRestartsReleasedVoiceEnvelopesAndKeepsPitchHistory()
+	{
+		ObjectId sourceId = (ObjectId)10U;
+		var volume = Curve([(0, 1), (0.01, 0.5), (0.2, 0)], 1);
+		var pitch = Curve([(0, 0), (0.01, 1), (0.2, 0)], 1);
+		var pan = Curve([(0, 0), (0.01, 0.5), (0.2, 0)], 1);
+		var filter = Curve([(0, 1), (0.01, 0.5), (0.2, 0)], 1);
+		PlaybackSession session = Session(1000, Schedule(
+			Event(TimeSpan.Zero, new StartNoteCommand(sourceId)),
+			Event(Frame(20, 1000), new NoteOffCommand()),
+			Event(Frame(40, 1000), new RetriggerCurrentVoiceCommand(0)),
+			Event(Frame(70, 1000), new NoteOffCommand())),
+			new TestResolver((sourceId, new ConstantSound(1,
+				new EnvelopeConfigurationSnapshot(Volume: volume, Pitch: pitch,
+					Panning: pan, Filter: filter)))));
+		session.Render(0, 39, new float[39]);
+		PlaybackVoice voice = session.GetChannelState(0).CurrentVoice!;
+		Assert.That(voice.SoundState.NoteOffTime, Is.Not.Null);
+		double oldPitch = voice.SoundState.PitchTrajectory.GetMultiplier(30);
+		double oldPosition = voice.SoundState.PitchTrajectory.GetPosition(30);
+		// Render through the event frame, not merely up to its exclusive boundary.
+		session.Render(39, 2, new float[2]);
+		Assert.That(session.GetChannelState(0).CurrentVoice, Is.SameAs(voice));
+		Assert.That(voice.SoundState.NoteOffTime, Is.Null);
+		Assert.That(voice.GetVolumeEnvelopeValue(40), Is.EqualTo(1));
+		Assert.That(voice.SoundState.PitchTrajectory.GetMultiplier(40), Is.EqualTo(1).Within(1e-12));
+		Assert.That(voice.SoundState.PitchTrajectory.GetMultiplier(30), Is.EqualTo(oldPitch));
+		Assert.That(voice.SoundState.PitchTrajectory.GetPosition(30), Is.EqualTo(oldPosition).Within(1e-12));
+		voice.SynchronizePanningEnvelope(40);
+		Assert.That(voice.SoundState.Position.X, Is.Zero);
+		session.Render(41, 30, new float[30]);
+		Assert.That(voice.SoundState.NoteOffTime, Is.EqualTo(Frame(70, 1000)));
+	}
+
+	[Test]
 	public void VolumeEnvelopeMultipliesVoiceOutput()
 	{
 		ObjectId sourceId = (ObjectId)10U;

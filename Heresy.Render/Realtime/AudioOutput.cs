@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Render.Filters;
 using Heresy.Render.Playback;
 
@@ -97,6 +99,17 @@ public interface ITimedLiveAudioOutputSource : ILiveAudioOutputSource
 {
 	void EnqueueTimedLiveEvent(ChannelTarget target,
 		IReadOnlyList<NoteCommand> commands, LiveEventTiming timing);
+}
+
+/// <summary>Thread-safe input to a manual Pattern's sole PCM producer.
+	/// Enqueueing does not interpret a row or mutate its playback state.
+	/// Untimed input applies at the next producer boundary; timestamped
+	/// input can preserve spacing within a queued input cohort.</summary>
+public interface IManualPatternAudioOutputSource : IAudioOutputSource
+{
+	void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
+		ObjectId? patternId = null, int? sequenceEntryIndex = null,
+		DataPatternDefinition.CapturedRow? capture = null);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>

@@ -431,7 +431,11 @@ public sealed class PlaybackSessionTests
 			Assert.That(changed.SoundState.Position, Is.EqualTo(Vector3.Zero));
 			Assert.That(changed.Surround, Is.True);
 			Assert.That(changed.FilterState.Parameters, Is.EqualTo(new ResonantFilterParameters(0.6, 0.1)));
-			Assert.That(changed.SoundState.PlaybackOffset, Is.EqualTo(TimeSpan.FromSeconds(0.2)));
+			Assert.That(changed.SoundState.PlaybackOffset, Is.EqualTo(TimeSpan.Zero));
+			Assert.That(((SampleSoundState)past.SoundState).SeekAnchor, Is.Null);
+			Assert.That(((SampleSoundState)changed.SoundState).SeekAnchor?.Target,
+				Is.EqualTo(200.0));
+			Assert.That(((SampleSoundState)changed.SoundState).SeekAnchor?.Frame, Is.Zero);
 		});
 		session.RetireScopedVirtualChannel(101, id);
 		ChannelTarget replacement = ChannelTarget.Virtual(next);

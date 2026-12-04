@@ -174,7 +174,7 @@ public static class PatternDocumentEditor
 		if (cell.IsEmpty)
 			pattern.Grid.ClearCell(row, channel);
 
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 		return true;
 	}
 
@@ -241,7 +241,7 @@ public static class PatternDocumentEditor
 				row,
 				channel);
 		if (changed)
-			workspace.Document.MarkChanged(affectsAudio: true);
+			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 		return changed;
 	}
 
@@ -257,7 +257,7 @@ public static class PatternDocumentEditor
 				row,
 				channel);
 		if (changed)
-			workspace.Document.MarkChanged(affectsAudio: true);
+			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 		return changed;
 	}
 
@@ -288,7 +288,7 @@ public static class PatternDocumentEditor
 		pattern.ChannelCount = channelCount;
 		pattern.MinorHighlightRows = minorHighlightRows;
 		pattern.MajorHighlightRows = majorHighlightRows;
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 	}
 
 	public static bool WouldDiscardCells(
