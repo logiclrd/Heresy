@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R2a — shared terminal voice release fade**.
+Status: **R2b — terminal voice release-clock edge cases**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release now implemented; CI and qualification pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. R2b CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -99,6 +99,28 @@ R2a tests exercise actual looping Sample PCM with no envelope, finite zero
 and nonzero endpoints, repeated Off, one-frame and whole-block rendering,
 and exact retirement. More edge cases and end-to-end audible qualification
 remain; this is not completion of R2/R3.
+
+## R2b — clock edge cases and terminal qualification
+
+A non-sustaining volume curve which reached its finite natural endpoint
+while held has no remaining Release traversal. Its secondary fade starts
+at the Off boundary itself (including elapsed reconstruction), rather
+than adding a redundant final-node frame. This leaves the ordinary
+envelope completion API unchanged.
+
+The old pitch-only Instrument test expected no audible release when the
+pitch envelope was not sustaining. R2a intentionally changes that: with
+no volume envelope, the configured independent Fade determines the
+audible lifetime regardless of pitch sustain. The test now checks
+decreasing gain and retirement for Forward, PingPong and None.
+
+Additional PCM tests cover pausing/resuming a finite volume release,
+pausing after the independent fade starts, reconstruction already partway
+through the immediate or secondary fade, completed non-sustaining
+envelopes, indefinite script release (no guessed completion), natural
+Sample EOF and retrigger. Owner's basic Synth-source listening acceptance
+does not qualify Instrument sources inside Synth graphs. Those and
+recursive producer control remain separate R3 work.
 
 ## Proposed implementation rules requiring explicit treatment
 

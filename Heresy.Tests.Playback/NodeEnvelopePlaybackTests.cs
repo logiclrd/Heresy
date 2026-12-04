@@ -305,11 +305,11 @@ public sealed class NodeEnvelopePlaybackTests
 			"All completed release lifecycles must retire");
 	}
 
-	[TestCase(EnvelopeSustainLoopMode.Forward, true)]
-	[TestCase(EnvelopeSustainLoopMode.PingPong, true)]
-	[TestCase(EnvelopeSustainLoopMode.None, false)]
-	public void InstrumentPitchReleaseKeepsUnsustainedNestedSynthAlive(
-		EnvelopeSustainLoopMode loop, bool hasRelease)
+	[TestCase(EnvelopeSustainLoopMode.Forward)]
+	[TestCase(EnvelopeSustainLoopMode.PingPong)]
+	[TestCase(EnvelopeSustainLoopMode.None)]
+	public void InstrumentFadeKeepsUnsustainedNestedSynthAliveWithoutVolumeEnvelope(
+		EnvelopeSustainLoopMode loop)
 	{
 		SongDocument song = new();
 		ObjectId envelopeId = song.AllocateObjectId();
@@ -344,11 +344,12 @@ public sealed class NodeEnvelopePlaybackTests
 		using PreparedIncrementalPlaybackPlan plan = factory.Create(song, patternId);
 		float[] pcm = new float[320];
 		plan.Source.Render(pcm.Length, pcm);
-		Assert.That(pcm.Skip(75).Take(30).Any(v => Math.Abs(v) > 0.1f),
-			Is.EqualTo(hasRelease),
-			"Pitch-only sustain must protect the unlooped child source");
-		Assert.That(pcm.Skip(250), Is.All.EqualTo(0f).Within(1e-6f),
-			"Pitch release completion or a Definite cut must end the note");
+		Assert.That(Math.Abs(pcm[75]), Is.GreaterThan(0.1f),
+			"Independent Fade keeps the source audible with or without pitch sustain");
+		Assert.That(Math.Abs(pcm[105]), Is.LessThan(Math.Abs(pcm[75])),
+			"With no Volume envelope the gain is already falling");
+		Assert.That(pcm.Skip(200), Is.All.EqualTo(0f).Within(1e-6f),
+			"The independent 100 ms Fade, not the pitch envelope, bounds the voice");
 	}
 
 	[TestCase(0.0, false)]

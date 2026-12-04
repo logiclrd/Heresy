@@ -105,7 +105,12 @@ public sealed class EnvelopePlaybackState
 		TimelineSegment segment = FindSegment(absoluteFrame);
 		if (segment.NoteOffActiveFrame is not long off)
 			return null;
-		long? end = _curve.GetEndActiveFrameExclusiveAfterNoteOff(off, _sampleRate);
+		long? heldEnd = _curve.GetEndActiveFrameExclusiveWithoutNoteOff(_sampleRate);
+		// A non-sustaining curve which completed while held has no
+		// release traversal left. Begin the secondary ramp at Off itself,
+		// not one extra terminal-node sample later.
+		long? end = heldEnd.HasValue && off >= heldEnd.Value
+			? off : _curve.GetEndActiveFrameExclusiveAfterNoteOff(off, _sampleRate);
 		if (!end.HasValue)
 			return null;
 		long active = GetActiveFrame(segment, absoluteFrame);

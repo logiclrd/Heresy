@@ -230,6 +230,132 @@ public sealed class InstrumentSampleReleaseTests
         Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
     }
 
+    private static InstrumentSound WithVolumeCurve(TestSoundResolver sounds, IEnvelopeCurve? curve)
+    {
+        var definition = new InstrumentDefinition(OuterId, "Independent Fade")
+        { NnaFadeDuration = TimeSpan.FromMilliseconds(4) };
+        var envelopes = new TestEnvelopeResolver();
+        if (curve is not null) envelopes.Add(EnvelopeId, curve);
+        definition.ToneSpecifications.Add(new ToneSpecification
+        { SourceId = SampleId, VolumeEnvelopeId = curve is null ? null : EnvelopeId });
+        definition.ToneTable.Add(0);
+        return new InstrumentSound(definition, sounds, envelopes);
+    }
+
+    private static NodeEnvelopeCurve HalfVolumeCurve(EnvelopeSustainLoopMode mode)
+    {
+        var curve = new NodeEnvelopeDefinition(EnvelopeId, "Half volume");
+        curve.ReplaceCurve([new(TimeSpan.Zero, 1), new(TimeSpan.FromMilliseconds(4), 0.5)],
+            0, 0, mode);
+        return new NodeEnvelopeCurve(curve);
+    }
+
+    [Test]
+    public void PausingReleaseDefersSecondaryFadeUntilEnvelopeCompletes()
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        sounds.Add(OuterId, WithVolumeCurve(sounds, HalfVolumeCurve(EnvelopeSustainLoopMode.Forward)));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(2, 0, new NoteOffCommand()),
+            Event(4, 0, new SetEnvelopeEnabledCommand(EnvelopeTarget.Volume, false)),
+            Event(8, 0, new SetEnvelopeEnabledCommand(EnvelopeTarget.Volume, true)),
+            Event(12, 0, new SetEnvelopeEnabledCommand(EnvelopeTarget.Volume, false))), sounds);
+        float[] pcm = new float[17];
+        session.Render(0, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(new float[]
+        { 1, 1, 1, .875f, .75f, .75f, .75f, .75f, .75f, .625f,
+            .5f, .5f, .375f, .25f, .125f, 0, 0 }).Within(1e-6));
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+    }
+
+    [TestCase(2, false)]
+    [TestCase(7, true)]
+    public void ReconstructedOffConsumesElapsedReleaseAndFade(int elapsed, bool withEnvelope)
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        sounds.Add(OuterId, WithVolumeCurve(sounds,
+            withEnvelope ? HalfVolumeCurve(EnvelopeSustainLoopMode.Forward) : null));
+        var session = Session(Schedule(Event(0, 0, new StartNoteCommand(OuterId))), sounds);
+        session.Render(0, 2, new float[2]);
+        session.EndInput(elapsed, reconstructing: true);
+        float[] pcm = new float[4];
+        session.Render(2, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(withEnvelope
+            ? new float[] { .25f, .125f, 0, 0 }
+            : new float[] { .5f, .25f, 0, 0 }).Within(1e-6));
+        Assert.That(session.IsQuiescent, Is.True);
+    }
+
+    [Test]
+    public void FinishedNonSustainingEnvelopeFadesImmediatelyOnOff()
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        sounds.Add(OuterId, WithVolumeCurve(sounds, HalfVolumeCurve(EnvelopeSustainLoopMode.None)));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(6, 0, new NoteOffCommand())), sounds);
+        float[] pcm = new float[12];
+        session.Render(0, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(new float[]
+        { 1, .875f, .75f, .625f, .5f, .5f, .5f, .375f, .25f, .125f, 0, 0 }).Within(1e-6));
+    }
+
+    [Test]
+    public void UnboundedScriptReleaseDoesNotInventSecondaryFadeDeadline()
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        sounds.Add(OuterId, WithVolumeCurve(sounds,
+            new ScriptEnvelopeCurve((_, off) => off < 0 ? 1 : .5, null)));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(2, 0, new NoteOffCommand())), sounds);
+        float[] pcm = new float[12];
+        session.Render(0, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(new float[]
+        { 1, 1, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f }).Within(1e-6));
+        session.EndInput();
+        session.CutIndefiniteActiveVoicesAfterEndInput();
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+    }
+
+    [Test]
+    public void NaturalSampleExhaustionCanEndFadeEarly()
+    {
+        TestSoundResolver sounds = new();
+        SampleDefinition sample = new(SampleId, "Finite PCM", new ExternalAssetReference("pcm.raw"));
+        sounds.Add(SampleId, new SampleSound(sample, new MemorySampleData(1000, 1, [1f, 1f, 1f, 1f])));
+        sounds.Add(OuterId, WithVolumeCurve(sounds, null));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(2, 0, new NoteOffCommand())), sounds);
+        float[] pcm = new float[8];
+        session.Render(0, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(new float[] { 1, 1, 1, .75f, 0, 0, 0, 0 }).Within(1e-6));
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+    }
+
+    [Test]
+    public void RetriggerClearsIndependentFadeAndStartsFreshRelease()
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        sounds.Add(OuterId, WithVolumeCurve(sounds, null));
+        var session = Session(Schedule(
+            Event(0, 0, new StartNoteCommand(OuterId)),
+            Event(2, 0, new NoteOffCommand()),
+            Event(4, 0, new RetriggerCurrentVoiceCommand(0)),
+            Event(6, 0, new NoteOffCommand())), sounds);
+        float[] pcm = new float[12];
+        session.Render(0, pcm.Length, pcm);
+        Assert.That(pcm, Is.EqualTo(new float[]
+        { 1, 1, 1, .75f, 1, 1, 1, .75f, .5f, .25f, 0, 0 }).Within(1e-6));
+    }
+
     private static SampleSound LoopingSample(NewNotePolicy? policy = null)
     {
         SampleDefinition definition = new(
