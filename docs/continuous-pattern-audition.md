@@ -1,5 +1,20 @@
 # Continuous Pattern audition (#89)
 
+## Current contract (after S5f4)
+
+The chronological design log below retains superseded proposals for
+historical context. The implemented contract is: 8 delivers the whole
+row; 4 delivers the selected cell including effects; note entry delivers
+the edited cell; chord entry delivers the entered channels atomically.
+All share one manual musical context within a direct Data Pattern or
+Data Sequence, across arbitrary occurrence navigation and width changes.
+Manual input captures authored data at gesture time. Existing Data
+Pattern edits and local history replay do not reset this context.
+Row effects expire naturally or at early delivery; parked roots do not
+stop sounding voices or recursive producers. F8, incompatible owner or
+preparation changes, and faults retire the session. Held virtual preview
+and ordinary automatic playback retain their separate paths.
+
 ## Goal and reference
 
 Pressing 8 at the correct row cadence must produce the same musical
@@ -1122,3 +1137,25 @@ ordinary piano key enters chord, Ctrl+Alt+Esc exits).
 Owner separately requests initial current Source from first
 note event in first occupied row when opening a Pattern Editor;
 recorded in docs/todo.md, no implementation in this slice.
+
+### S6a — acceptance and failure retirement
+
+Owner confirms E8 and E9 passed; E1–E9 all desktop-qualified.
+S5f4 production CI #47244227768 passed. Review of exact-request
+controller and transport found a rejected manual delivery could leave
+the underlying source attached after the transport discarded ownership.
+Retire input epoch, preparation status and source on that exception
+path, poll health, clear snapshot, preserve original exception; stop
+cleanup failure is logged. Regression verifies source disposal, token
+cancellation and fresh recovery after a rejected delivery. No changes
+to normal row semantics or native callback.
+
+Outstanding recursive Pattern definition refresh: captured root rows
+already see edits; subsequent recursive starts still resolve the
+prepared catalog. A correct future publication must retain the old
+definition generation for running private mixdowns, including their
+replay factory, and preserve running flattened enumerators. Do not
+mutate prepared definitions in place. Separate design/TODO recorded;
+owner decision on whether to include it before merge remains open.
+Retired recursive producers are also outside terminal Q recall.
+No local build, exact-head CI pending, no merge authorization.

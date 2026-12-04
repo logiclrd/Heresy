@@ -385,6 +385,21 @@ Do not reintroduce completed-task checklists here.
   Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
   desktop qualification; separate TODO, not part of the current slice.
 
+- [ ] **Version edited Data Pattern definitions for recursive audition Sources.**
+  Manual 4/8/note/chord input captures the latest authored root row
+  without resetting the session, but recursive Sources still resolve
+  the prepared catalog. Publish detached definition generations at an
+  ordered producer boundary so subsequent invocations can see edits
+  while existing invocations retain their prior definitions. Include
+  flattened children, private mixdowns and their seek/replay factories,
+  Instrument-selected recursive Sources and nested Sequence orders.
+  Specify generation ownership/lifetime and future-order semantics,
+  retain prepared assets and script caches, avoid full-song cloning on
+  every gesture, and do not change ordinary frozen playback.
+  Verify old/new concurrent voices and cancellation. See
+  [continuous Pattern audition](continuous-pattern-audition.md).
+  Scope/merge timing to be agreed with owner.
+
 ## Playback preparation feedback
 
 - [ ] **Show script compilation activity at the far right of the main

@@ -542,6 +542,34 @@ public sealed class SongPlaybackTransportTests
 			((ManualPatternPlaybackRequest)factory.Requests[0]).InitialTiming!.Value.Cancellation);
 	}
 
+	[Test]
+	public async Task FailedManualDeliveryRetiresSourceAndAllowsFreshSession()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		var old = factory.Sources[0];
+		old.FailDelivery = true;
+		Func<Task> failed = () => transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+		await failed.Should().ThrowAsync<InvalidOperationException>()
+			.WithMessage("Rejected manual delivery");
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeTrue();
+		old.Disposed.Should().BeTrue();
+		transport.CurrentPlaybackSnapshot.IsActive.Should().BeFalse();
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new PatternNoteCut();
+		document.MarkDataPatternChanged();
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 2);
+		factory.Requests.Should().HaveCount(2);
+		var replacement = (ManualPatternPlaybackRequest)factory.Requests[1];
+		replacement.InitialCapture!.Row.Should().Be(2);
+		replacement.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeFalse();
+		backend.OpenCount.Should().Be(2);
+	}
+
 	private sealed class ManualFactory : IBackgroundPlaybackSourceFactory
 	{
 		public List<PlaybackRequest> Requests { get; } = [];
@@ -564,18 +592,22 @@ public sealed class SongPlaybackTransportTests
 		}
 	}
 
-	private sealed class ManualSource : IManualPatternAudioOutputSource, ILiveAudioOutputSource
+	private sealed class ManualSource : IManualPatternAudioOutputSource, ILiveAudioOutputSource, IDisposable
 	{
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
 		public List<int?> SelectedChannels { get; } = [];
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
 		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
+		public bool FailDelivery { get; set; }
+		public bool Disposed { get; private set; }
+		public void Dispose() => Disposed = true;
 		public AudioOutputFormat Format => new(48000, 2);
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
 			ObjectId? patternId = null, int? sequenceEntryIndex = null,
 			DataPatternDefinition.CapturedRow? capture = null)
 		{
+			if (FailDelivery) throw new InvalidOperationException("Rejected manual delivery");
 			Rows.Add(row);
 			Timings.Add(timing);
 			SelectedChannels.Add(selectedChannel);

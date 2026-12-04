@@ -410,8 +410,20 @@ public sealed class SongPlaybackTransport
 		}
 		catch
 		{
+			// A rejected delivery is not necessarily a controller/device
+			// fault. Retiring just the request would leave its audio source
+			// attached and its queued siblings able to start another session.
+			InvalidateLiveInput();
+			InvalidatePreparation();
 			ResetManualAudition();
 			StopPositionTracking();
+			try { await _controller.StopAsync().ConfigureAwait(false); }
+			catch (Exception cleanupError)
+			{
+				// Report cleanup failure without replacing the original error.
+				Console.Error.WriteLine("Could not retire failed manual audition: " + cleanupError.Message);
+			}
+			PollAudioHealth();
 			PublishPlaybackSnapshot(null, 0);
 			throw;
 		}
