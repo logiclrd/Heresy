@@ -191,6 +191,7 @@ public sealed class MainWindow : Window
 	private CancellationTokenSource? _exportCancellation;
 	private bool _renderAudioPending;
 	private bool _renamePromptInProgress;
+	private bool _deletePromptInProgress;
 	private TextPromptDialog? _activeRenamePrompt;
 
 	public MainWindow()
@@ -2000,7 +2001,7 @@ public sealed class MainWindow : Window
 			selectNode);
 
 		if (imported == 1 && firstSample is not null)
-			await ShowSampleEditorAsync(firstSample, selectNode);
+			await ShowSampleEditorAsync(firstSample, selectNode, initialImport: true);
 	}
 
 	private async Task CreateFolderAsync(SongTreeSection section)
@@ -2185,7 +2186,20 @@ public sealed class MainWindow : Window
 
 	private async Task DeleteSelectedAsync()
 	{
+		if (_deletePromptInProgress) return;
+		_deletePromptInProgress = true;
+		try { await DeleteSelectedCoreAsync(); }
+		finally { _deletePromptInProgress = false; }
+	}
+
+	private async Task DeleteSelectedCoreAsync()
+	{
 		SongTreeItemViewModel? selected = _selectedItem;
+		if (selected?.Node is SongTreeFolder folder)
+		{
+			await DeleteFolderAsync(folder);
+			return;
+		}
 		if (selected?.Node is not SongTreeObject objectNode)
 			return;
 
@@ -2231,6 +2245,47 @@ public sealed class MainWindow : Window
 
 		SongTreeEditor.DeleteObject(_workspace.Document, objectId);
 		RefreshDocumentView($"Deleted {selected.DisplayName}", parent);
+	}
+
+	private async Task DeleteFolderAsync(SongTreeFolder folder)
+	{
+		SongDocument document = _workspace.Document;
+		SongTreeFolder? parent = SongTreeEditor.GetParent(document, folder);
+		if (parent is null || ReferenceEquals(parent, document.Root))
+			return;
+
+		IReadOnlySet<ObjectId> ids = document.GetFolderDeletionObjectIds(folder);
+		if (ids.Count != 0)
+		{
+			SongReferenceAnalysis analysis = SongReferenceAnalyzer.Analyze(document);
+			SongReference[] external = analysis.References.Where(reference =>
+				ids.Contains(reference.TargetId) && reference.Kind != SongReferenceKind.Tree
+				&& (reference.SourceObjectId is not ObjectId source || !ids.Contains(source))).ToArray();
+			StringBuilder message = new();
+			message.Append($"Delete folder '{folder.Name}' and {ids.Count} object{(ids.Count == 1 ? "" : "s")} from the song?");
+			message.Append("\n\nAll nested folders and tree entries will be removed, as will any other tree placements of the deleted objects.");
+			if (external.Length != 0)
+			{
+				message.Append("\n\nReferences from outside the folder:");
+				foreach (SongReference reference in external.Take(8))
+					message.Append($"\n • {DescribeReference(reference)} → {document.Objects[reference.TargetId].Name}");
+				if (external.Length > 8)
+					message.Append($"\n • {external.Length - 8} more reference(s)");
+			}
+			if (analysis.HasOpaqueScriptReferences)
+				message.Append("\n\nScript objects may also contain references that cannot be analyzed exactly.");
+			if (external.Length != 0 || analysis.HasOpaqueScriptReferences)
+				message.Append("\n\nDeletion will not rewrite those references; they remain unresolved until restored or edited.");
+			ConfirmDialog dialog = new("Delete folder", message.ToString(), "Delete");
+			uint revision = document.DocumentRevision;
+			if (!await dialog.ShowDialog<bool>(this)
+				|| !ReferenceEquals(_workspace.Document, document)
+				|| document.DocumentRevision != revision)
+				return;
+		}
+
+		document.RemoveFolder(folder);
+		RefreshDocumentView($"Deleted folder {folder.Name} ({ids.Count} object(s))", parent);
 	}
 
 	/// <summary>
@@ -2583,8 +2638,10 @@ public sealed class MainWindow : Window
 		MenuItem delete =
 			new()
 			{
-				Header = item.IsMissingReference ? "Remove from Tree..." : "Delete Object...",
-				IsEnabled = item.Node is SongTreeObject,
+				Header = item.Node is SongTreeFolder folder
+					? (_workspace.Document.GetFolderDeletionObjectIds(folder).Count == 0
+						? "Delete Folder" : "Delete Folder...")
+					: item.IsMissingReference ? "Remove from Tree..." : "Delete Object...",
 			};
 		delete.Click += async (_, _) =>
 		{
@@ -3235,7 +3292,8 @@ public sealed class MainWindow : Window
 
 	private async Task ShowSampleEditorAsync(
 		SampleDefinition sample,
-		SongTreeNode? selectNode)
+		SongTreeNode? selectNode,
+		bool initialImport = false)
 	{
 		SampleEditorDialog dialog = new(
 			_workspace, sample,
@@ -3248,7 +3306,8 @@ public sealed class MainWindow : Window
 						_workspace.Document, liveEvent.Target, liveEvent.Commands);
 				}),
 			_playbackTransport is null
-				? null : () => _playbackTransport.StopAsync());
+				? null : () => _playbackTransport.StopAsync(),
+			initialImport: initialImport);
 		await dialog.ShowDialog(this);
 		RefreshDocumentView($"Updated sample {sample.Name}", selectNode);
 		if (selectNode is not null && _selectedTree is TreeView origin)
@@ -3857,7 +3916,7 @@ public sealed class MainWindow : Window
 		}
 
 		if (e.KeyModifiers == KeyModifiers.None
-			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End
+			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End or Key.Delete
 			&& !_dragInProgress
 			&& !_renamePromptInProgress
 			&& ReferenceEquals(_mainContent.Content, _documentView)
@@ -3875,6 +3934,20 @@ public sealed class MainWindow : Window
 			}
 			else if (e.Key == Key.F2)
 				OnTreeRenameKeyDown(tree, e);
+			else if (e.Key == Key.Delete)
+			{
+				// Unlike navigation, a destructive shortcut must originate inside the tree.
+				if (!_deletePromptInProgress
+					&& (ReferenceEquals(treeSource, tree) || treeSource.GetVisualAncestors().Any(v => ReferenceEquals(v, tree)))
+					&& tree.SelectedItem is TreeViewItem row
+					&& row.Tag is SongTreeItemViewModel item
+					&& ReferenceEquals(_selectedTree, tree)
+					&& ReferenceEquals(_selectedItem, item))
+				{
+					e.Handled = true;
+					_ = DeleteSelectedAsync();
+				}
+			}
 			else
 				_ = OnTreeActivationKeyDownAsync(
 					_trees.Single(pair => ReferenceEquals(pair.Value, tree)).Key, tree, e);

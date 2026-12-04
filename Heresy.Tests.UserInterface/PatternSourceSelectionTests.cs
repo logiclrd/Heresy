@@ -12,6 +12,43 @@ namespace Heresy.Tests.UserInterface;
 public sealed class PatternSourceSelectionTests
 {
 	[Test]
+	public void InitialSourceUsesFirstNoteInRowMajorOrderWithColumnPrecedence()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Pattern");
+		ObjectId first = (ObjectId)17U, later = (ObjectId)9U;
+		PatternSourceOption[] sources = [new(later, "Other", SongObjectKind.Sample), new(first, "First", SongObjectKind.Instrument)];
+		pattern.Grid.GetOrCreateCell(0, 0).SourceId = later;
+		var cell = pattern.Grid.GetOrCreateCell(3, 2);
+		cell.Note = new StartPatternNote(later);
+		cell.SourceId = first;
+		pattern.Grid.GetOrCreateCell(3, 3).Note = new StartPatternNote(later);
+		pattern.Grid.GetOrCreateCell(4, 0).Note = new StartPatternNote(later);
+		PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeSameAs(sources[1]);
+		cell.SourceId.Should().Be(first);
+		cell.SourceId = ObjectId.None;
+		PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeSameAs(sources[0]);
+	}
+
+	[Test]
+	public void InitialSourceSkipsUnresolvedNotesAndFallsBackOnlyWhenNoneResolve()
+	{
+		var pattern = new DataPatternDefinition((ObjectId)1U, "Pattern");
+		ObjectId id = (ObjectId)17U;
+		PatternSourceOption[] sources = [new(id, "First", SongObjectKind.Instrument)];
+		PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeNull();
+		var later = pattern.Grid.GetOrCreateCell(2, 1);
+		var cell = pattern.Grid.GetOrCreateCell(1, 0);
+		foreach (PatternNoteEntry note in new PatternNoteEntry[] { new PatternNoteCut(), new PatternNoteOff(), new StartPatternNote(), new StartPatternNote((ObjectId)99U) })
+		{
+			cell.Note = note;
+			later.Note = null;
+			PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeNull();
+			later.Note = new StartPatternNote(id);
+			PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeSameAs(sources[0]);
+		}
+	}
+
+	[Test]
 	public void ExplicitCellSourceSelectsMatchingToolbarOption()
 	{
 		ObjectId sourceId = (ObjectId)17U;

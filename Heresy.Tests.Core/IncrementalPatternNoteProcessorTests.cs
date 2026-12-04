@@ -56,6 +56,35 @@ public sealed class IncrementalPatternNoteProcessorTests
 	}
 
 	[Test]
+	public void LifecycleRowsLeaveRememberedSourceForLaterStart()
+	{
+		DataPatternDefinition pattern = new((ObjectId)1U, "Lifecycle")
+		{ RowCount = 4, ChannelCount = 1 };
+		ObjectId original = (ObjectId)17U, hidden = (ObjectId)23U;
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote();
+		first.SourceId = original;
+		var off = pattern.Grid.GetOrCreateCell(1, 0);
+		off.Note = new PatternNoteOff();
+		off.SourceId = hidden;
+		var cut = pattern.Grid.GetOrCreateCell(2, 0);
+		cut.Note = new PatternNoteCut();
+		cut.SourceId = hidden;
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new StartPatternNote();
+
+		SequencingContext context = new();
+		using IncrementalPatternNoteProcessor cursor = new(pattern, context, pattern.RowCount);
+		for (int i = 0; i < 4; i++)
+		{
+			Assert.That(cursor.TryAdvance(out IncrementalPatternRow? row), Is.True);
+			Assert.That(context.GetPhysicalChannelState(0).CurrentSourceId, Is.EqualTo(original));
+			if (i == 3)
+				Assert.That(row!.Events.SelectMany(e => e.Commands)
+					.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo(original));
+		}
+	}
+
+	[Test]
 	public void SimpleRowsMatchEagerPatternProcessorTimingAndCommandOrder()
 	{
 		DataPatternDefinition pattern = new((ObjectId)1U, "Parity")

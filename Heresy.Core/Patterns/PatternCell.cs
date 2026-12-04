@@ -32,8 +32,20 @@ public sealed class PatternCell
 	/// <summary>
 	/// Optional explicit sound source in the tracker Source column. ObjectId.None
 	/// means omitted; note starts then use the channel's remembered source.
+	/// The authored value is retained even when CUT/OFF makes it inactive.
 	/// </summary>
 	public ObjectId SourceId { get; set; } = ObjectId.None;
+
+	/// <summary>The visible and musically active Source-column value.
+	/// Lifecycle events never select a source, even if one is stored.</summary>
+	public ObjectId EffectiveSourceColumnId
+		=> Note is PatternNoteCut or PatternNoteOff ? ObjectId.None : SourceId;
+
+	/// <summary>Explicit selection before applying channel Source memory.
+	/// The Source column takes precedence over a legacy inline start-note ID.</summary>
+	public ObjectId EffectiveSourceSelectionId
+		=> !EffectiveSourceColumnId.IsNone ? EffectiveSourceColumnId
+			: Note is StartPatternNote start ? start.SourceId : ObjectId.None;
 
 	/// <summary>
 	/// Optional normalized note volume stored directly in the tracker volume

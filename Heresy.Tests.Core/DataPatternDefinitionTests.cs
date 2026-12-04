@@ -602,6 +602,42 @@ public sealed class DataPatternDefinitionTests
 		Assert.That(cell.IsEmpty, Is.False);
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void LifecycleRowsNeverSelectTheirStoredSource(bool deferred)
+	{
+		DataPatternDefinition pattern = new((ObjectId)1U, "Lifecycle")
+		{ RowCount = 4, ChannelCount = 1 };
+		ObjectId original = (ObjectId)17U, hidden = (ObjectId)23U;
+		pattern.Grid.GetOrCreateCell(0, 0).SourceId = original;
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote();
+		var off = pattern.Grid.GetOrCreateCell(1, 0);
+		off.Note = new PatternNoteOff();
+		off.SourceId = hidden;
+		var cut = pattern.Grid.GetOrCreateCell(2, 0);
+		cut.Note = new PatternNoteCut();
+		cut.SourceId = hidden;
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new StartPatternNote();
+
+		SequencingContext context = new() { ResolvePatternSourcesAtRowTime = deferred };
+		var commands = pattern.EnumerateRawSteps(context).OfType<RawPatternStep.Emit>()
+			.SelectMany(e => e.Note.Commands).ToArray();
+		Assert.That(commands.OfType<NoteOffCommand>().Count(), Is.EqualTo(1));
+		Assert.That(commands.OfType<NoteCutCommand>().Count(), Is.EqualTo(1));
+		Assert.That(commands.OfType<SelectPatternSourceCommand>().Select(c => c.SourceId),
+			Is.EqualTo(deferred ? new[] { original } : Array.Empty<ObjectId>()));
+		Assert.That(commands.OfType<StartNoteCommand>().Last().SourceId,
+			Is.EqualTo(deferred ? ObjectId.None : original));
+		Assert.That(off.SourceId, Is.EqualTo(hidden));
+		Assert.That(cut.SourceId, Is.EqualTo(hidden));
+
+		// The same translation is used by manually captured rows.
+		var captured = pattern.CaptureRow(1);
+		var capturedCommands = captured.EnumerateRawSteps(context).OfType<RawPatternStep.Emit>()
+			.SelectMany(e => e.Note.Commands).ToArray();
+		Assert.That(capturedCommands, Is.EqualTo(new NoteCommand[] { new NoteOffCommand() }));
+	}
+
 	[Test]
 	public void SourceOnlyRowRemembersSourceWithoutEmittingEvent()
 	{

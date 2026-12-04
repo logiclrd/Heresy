@@ -155,12 +155,22 @@ public sealed class ScriptEditorLocalHistoryTests
         {
             sequenceWindow.UpdateLayout();
             var root = Field<Button>(sequenceEditor, "_historyRootButton");
+            var status = Field<TextBlock>(sequenceEditor, "_rootStatus");
+            Assert.That(root.Content, Is.EqualTo("Set as Song Root"));
+            Assert.That(root.IsEnabled, Is.True);
+            Assert.That(status.Text, Is.EqualTo("○ Not song root"));
             root.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.That(workspace.Document.RootSequenceId, Is.EqualTo(sequence.Id));
+            Assert.That(status.Text, Is.EqualTo("● Song root"));
+            Assert.That(root.IsEnabled, Is.False);
             sequenceEditor.ReplayHistory(false);
             Assert.That(workspace.Document.RootSequenceId, Is.EqualTo(rootBefore));
+            Assert.That(status.Text, Is.EqualTo("○ Not song root"));
+            Assert.That(root.IsEnabled, Is.True);
             sequenceEditor.ReplayHistory(true);
             Assert.That(workspace.Document.RootSequenceId, Is.EqualTo(sequence.Id));
+            Assert.That(status.Text, Is.EqualTo("● Song root"));
+            Assert.That(root.IsEnabled, Is.False);
         }
         finally { sequenceWindow.Close(); }
     }

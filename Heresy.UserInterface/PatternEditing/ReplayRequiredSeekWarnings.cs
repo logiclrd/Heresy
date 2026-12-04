@@ -68,9 +68,7 @@ public static class ReplayRequiredSeekWarnings
 					if (cell is null)
 						continue;
 					Channel channel = channels[c];
-					ObjectId selection = !cell.SourceId.IsNone
-						? cell.SourceId
-						: cell.Note is StartPatternNote note ? note.SourceId : ObjectId.None;
+					ObjectId selection = cell.EffectiveSourceSelectionId;
 					if (!selection.IsNone)
 					{
 						channel.Source = selection;

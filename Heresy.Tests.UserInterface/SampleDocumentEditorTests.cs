@@ -2,6 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
+
+using Avalonia.Controls;
+using Avalonia.Headless.NUnit;
+using Heresy.UserInterface.Dialogs;
 
 using AwesomeAssertions;
 
@@ -187,6 +192,34 @@ public sealed class SampleDocumentEditorTests
 		File.Delete(second);
 		sample.PcmData.GetSample(0, 0).Should().BeApproximately(0.5f, 1e-6f);
 		workspace.Document.AudioRevision.Should().Be(audioRevision + 1);
+	}
+
+	[AvaloniaTest]
+	public void StorageActionsReflectImportAndExternalFileChanges()
+	{
+		using TempProject project = new();
+		DocumentWorkspace workspace = new();
+		SampleDefinition sample = SampleDocumentEditor.Import(workspace, project.WriteWave("tone.wav", sample: 0));
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		Button ButtonOf(SampleEditorDialog dialog, string name) => (Button)typeof(SampleEditorDialog).GetField(name, flags)!.GetValue(dialog)!;
+		var initial = new SampleEditorDialog(workspace, sample, initialImport: true);
+		ButtonOf(initial, "_relinkButton").IsEnabled.Should().BeFalse();
+		ButtonOf(initial, "_refreshHashButton").IsEnabled.Should().BeFalse();
+		var reopened = new SampleEditorDialog(workspace, sample);
+		ButtonOf(reopened, "_relinkButton").IsEnabled.Should().BeTrue();
+		ButtonOf(reopened, "_refreshHashButton").IsEnabled.Should().BeFalse();
+		workspace.SaveAs(project.GetPath("song.hm.json"));
+		var persisted = new SampleEditorDialog(workspace, sample);
+		Button accept = ButtonOf(persisted, "_refreshHashButton");
+		accept.Content.Should().Be("Check & Accept Updated File");
+		accept.IsEnabled.Should().BeFalse();
+		string path = sample.Asset!.FullPath;
+		project.WriteWaveAt(path, sample: -16384);
+		typeof(SampleEditorDialog).GetMethod("RefreshDiagnostics", flags)!.Invoke(persisted, null);
+		accept.IsEnabled.Should().BeTrue();
+		accept.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+		accept.IsEnabled.Should().BeFalse();
+		sample.PcmData!.GetSample(0, 0).Should().BeApproximately(-0.5f, 1e-6f);
 	}
 
 	[Test]

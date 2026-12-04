@@ -17,10 +17,25 @@ public static class PatternSourceSelection
 	/// flattened-source analysis. Source-column selection takes precedence
 	/// over a StartNote inline ID; omission means keep channel memory.</summary>
 	public static ObjectId ResolveSourceSelection(PatternCell? cell)
-		=> cell is null ? ObjectId.None
-			: !cell.SourceId.IsNone ? cell.SourceId
-			: cell.Note is StartPatternNote start ? start.SourceId
-			: ObjectId.None;
+		=> cell?.EffectiveSourceSelectionId ?? ObjectId.None;
+
+	/// <summary>Initial selection from the first Start note with a resolvable
+	/// explicit Source, in row-major order. Omitted or missing Sources do
+	/// not prevent later notes from supplying the initial selection.</summary>
+	public static PatternSourceOption? FindInitialSource(
+		DataPatternDefinition pattern,
+		IReadOnlyList<PatternSourceOption> sources)
+	{
+		foreach (var (_, _, cell) in pattern.Grid.EnumerateNonEmptyCells())
+		{
+			if (cell.Note is not StartPatternNote) continue;
+			ObjectId id = ResolveSourceSelection(cell);
+			if (id.IsNone) continue;
+			foreach (PatternSourceOption source in sources)
+				if (source.Id == id) return source;
+		}
+		return null;
+	}
 
 	public static PatternSourceOption? FindExplicitSource(
 		PatternCell? cell,
@@ -28,12 +43,13 @@ public static class PatternSourceSelection
 	{
 		ArgumentNullException.ThrowIfNull(sources);
 
-		if (cell is null || cell.SourceId.IsNone)
+		ObjectId id = cell?.EffectiveSourceColumnId ?? ObjectId.None;
+		if (id.IsNone)
 			return null;
 
 		for (int i = 0; i < sources.Count; i++)
 		{
-			if (sources[i].Id == cell.SourceId)
+			if (sources[i].Id == id)
 				return sources[i];
 		}
 

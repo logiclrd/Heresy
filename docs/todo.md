@@ -9,13 +9,6 @@ Do not reintroduce completed-task checklists here.
 
 ### Pattern editing
 
-- [ ] **Preserve musical context when stepping with 4/8.** At normal row cadence,
-  manual 8 playback must match F6 (NNA, release/Filter tails, timing, effects,
-  nested voices and sequencing memory); 4 must preserve the appropriate
-  note/channel context. Define manual step/seek, edit and stop semantics.
-  Current ad-hoc requests replace the musical source; removing note-entry
-  Off/Cut is not a fix. See [Issue #89](https://github.com/logiclrd/Heresy/issues/89).
-
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
   On both desktops, exercise Insert/Delete and Alt+Insert/Delete near the
   beginning/end of long populated, multi-channel Patterns and reused Patterns
@@ -91,7 +84,7 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
-## Sample storage and song tree UX
+## Sample storage
 
 - [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
   region of sample frames and provide Delete Selection (remove that region)
@@ -104,16 +97,6 @@ Do not reintroduce completed-task checklists here.
   selections, Undo/Redo and embedded/filesystem PCM storage semantics
   before implementation; avoid silently overwriting external source files.
 
-- [ ] **Move Sample Relink and file acceptance into the storage section.**
-  Move both buttons out of the Close-button area and place them immediately
-  beneath the textbox labelled Storage in the main Sample editor. Rename
-  **Accept Current File** to **Check & Accept Updated File**. Disable
-  **Relink...** during initial import. Enable **Check & Accept Updated File**
-  only when Storage is Filesystem and Full path has been edited; keep
-  existing validation, file checking and acceptance behavior. Verify initial
-  import, existing embedded/filesystem samples, path edits and reverting
-  the path, and Undo/Redo/commit behavior.
-
 - [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
   a single generic `pcm` directory, derive the directory name from the
   complete song filename by appending `.pcm` (do not strip `.hm.json`).
@@ -124,11 +107,38 @@ Do not reintroduce completed-task checklists here.
   migration of existing generic PCM directories; never overwrite or
   delete another song's data.
 
-- [ ] **Route Delete on the song object tree to Delete Object...** Use the
-  same command, eligibility, confirmation and reference/dependency handling
-  as the existing **Delete Object...** context-menu action. Do not delete
-  an object when focus is in an unrelated text field or editor. Preserve
-  normal song-level Undo/Redo and selection behavior.
+  **Sample Editor Move... (implement together with per-song PCM storage).**
+  Add **Move...** next to **Relink...**, visible only when the current
+  module has been saved to or loaded from an unpacked `.hm.json` file.
+  Open a standard File Save dialog initially located in that module's
+  per-song PCM directory. Cancel leaves the Sample and filesystem unchanged.
+  On destination selection, write the Sample's currently loaded **encoded
+  bytes** (not a fresh PCM encoding or unverified bytes from the old path)
+  to the destination and update its persisted asset reference to the
+  new location.
+
+  Delete the original file only if its path lies inside this module's
+  own per-song PCM directory. Never delete an original outside that
+  directory. When deletion would be appropriate, first attempt
+  `File.Move` from the original path to the destination. On success,
+  reread the moved file and compare its contents with the currently
+  loaded encoding. If identical, avoid rewriting; if different, truncate
+  the moved file with `SetLength(0)` and rewrite the loaded bytes so the
+  result is exactly the same as the write-then-delete path. If moving
+  fails, fall back to writing the loaded encoding to the destination and
+  deleting the eligible original only after a successful write.
+
+  During implementation, resolve same-path and destination-collision
+  behavior, path containment (including symlinks and platform-specific
+  path rules), shared asset references, missing original files, failure
+  recovery after a move/truncate, asset-reference publication, save/reload
+  and Undo/Redo semantics. Preserve the loaded encoding if a filesystem
+  operation fails and do not remove files still needed by other Samples
+  or songs. Qualify visibility in unsaved/packed/unpacked modules, picker
+  initial directory and cancellation, original files inside/outside the
+  owned directory, successful move without rewrite, stale externally
+  edited source bytes requiring truncation/rewrite, move failure with
+  write/delete fallback, and failure/collision cases.
 
 ## Node Envelope and Synth graph editor improvements
 
@@ -156,11 +166,6 @@ Do not reintroduce completed-task checklists here.
   same behavior in standalone and Synth-hosted editors. Mode conversion
   itself must not transform the Envelope.
 
-- [ ] **Move Node Envelope Loop mode above Sustain start/end.** Place
-  the existing Loop mode row immediately before both sustain-boundary
-  controls, consistent with the Sample editor, retaining its current
-  semantics and focus/commit behavior.
-
 - [ ] **Re-evaluate a rejected Vmin/Vmax edit when the other bound changes.**
   When editing both bounds sequentially, the first edit can temporarily
   make Vmin equal Vmax and be rejected. Retain that pending input and
@@ -183,94 +188,6 @@ Do not reintroduce completed-task checklists here.
   already-ordered input list should be a no-op.
 
 ## Script objects and editor UX
-
-- [ ] **Make the Script Sequence Song Root controls consistent with the
-  Data Sequence editor.** Replace the minimal root-assignment presentation
-  with the same persistent current-root status ("● Song root" /
-  "○ Not song root") and "Set as Song Root" button behavior used by Data
-  Sequences, including disabling the button when the edited Sequence is
-  already the root. Show the correct status immediately on opening or
-  reopening, refresh after root assignment and relevant Undo/Redo, and
-  verify switching the root between Data and Script Sequences. Keep this
-  as a separate UI consistency item from the tiered Undo/Redo project.
-
-- [ ] **Polish script-object editors and generated return behavior.**
-  Apply consistently to Script Sequences, Script Patterns, Script Envelopes,
-  Script Instruments and every applicable script-source field. For scripts
-  whose generated entry point requires a return value, provide an implicit
-  `return default;` when execution would otherwise fall off the end of
-  the user's text; preserve authored explicit returns and actionable
-  diagnostics for unrelated compilation errors. Replace the existing
-  introductory placeholder text about `_O()` and implementation technologies
-  with a short, valid, editable initial source example *for each script
-  kind*, matched to the supported API. Generate examples **once, when the
-  scripted object is first created**, never on reopening or subsequent
-  updates. Prefer existing, compatible song objects for example references:
-  Script Sequences must pick actual Patterns for `Play(_O(id))` (not an
-  arbitrary Sequence or sound source); Script Patterns should use a
-  suitable sound source where available; other expression kinds should
-  use actual allowed operands. Provide valid, meaningful, non-referencing
-  fallbacks for an otherwise empty song. A Script Sequence can use a
-  `switch` on `sequenceIndex` with one actual Pattern and a valid
-  terminal/default branch. The initial source is normal mutable authored
-  text from creation onward; never regenerate it because referenced
-  objects are renamed/deleted. Keep **initial source generation** separate
-  from compiler-injected implicit returns.
-
-  **Explicit help remains independent of example source.** Replace the
-  current literal technical description under the source editor with
-  concise **object-kind-specific explanatory text** plus a full,
-  **separately scrollable, read-only but selectable/copyable reference**
-  for every supported script API (including parameter types/defaults,
-  execution lifecycle, available variables, restrictions, and example
-  statements). This is not a second editable code buffer. Script
-  Sequence intro: `_O(35)` references object 35; each next-order
-  lookup returns `Play(_O(patternId))` or
-  `Play(_O(patternId), startRow)`, with accurate end-of-sequence
-  behavior. Script Pattern intro: `_O(35)` refers to object 35;
-  each Pattern invocation emits note and control commands; document
-  physical and virtual channels, `Note`, `NoteVirtual`,
-  the owned `VirtualNote` and `NoteGroup` controls (formerly numeric
-  virtual helpers; superseded by #54),
-  `Random` and **all other currently supported methods** with
-  working call signatures. Match the actual runtime and incremental
-  compiler, not illustrative invented APIs. In particular `Note`
-  receives `pitchMultiplier` and can use the shared
-  `Semitone(n)`/`Cent(n)`/`Octave(n)` pitch conversions, while
-  `note.Volume` sets note/voice volume
-  on its scoped virtual channel rather than generalized song volume.
-  Do not present optional bracket notation as copy/pasteable C#;
-  distinguish signatures from usage samples. Script Envelope and
-  Instrument editors have narrower **expression** contracts and
-  require their own shorter, appropriate help/reference content.
-  Keep long reference content inside its own scroll viewport instead
-  of making the overall document/editor difficult to navigate.
-
-  Use a **monospace editor font** via the first installed candidate in
-  exactly this preference order: Commit Mono, Hack, Fira Mono, Noto Mono,
-  Liberation Mono, IBM Plex Mono, Ubuntu Mono, Cascadia Mono, Consolas,
-  Lucida Console, SF Mono, Menlo, Monaco; then any sans-serif monospace
-  family; then any other monospace family; then Courier New, Courier;
-  finally the normal UI font if none is available. Do not assume any one
-  named font exists on Windows, Linux or macOS.
-
-  Rename the script editor's **Apply source** button to **Save**. Keep
-  Save disabled until the text differs from the last applied/saved source
-  (and disable it again if the edits are reverted); enabling is driven by
-  text changes rather than other object settings. Do not silently lose
-  pending edits: attempting to dismiss the editor through Back/navigation,
-  close or Cancel with unsaved source text must offer **Save**, **Discard**
-  and **Cancel (stay in editor)**. Reconcile the new caption/commit boundary
-  with the approved [tiered Undo/Redo design](tiered-undo-redo-design.md),
-  including pending 5-second text-undo batches and preserving editor-local
-  history rather than introducing an unrelated history mechanism.
-  Regression/GUI checks should cover fallthrough vs explicit return,
-  valid editable initial examples for each script type, font fallbacks on
-  all desktop platforms, Save dirty-state enable/disable and each
-  unsaved-dismissal choice.
-  **Owner refinement (2026-11-21):** Keep this as a separate TODO; PR #38
-  currently implements only the signed `_O(int)` compatibility fix for
-  D6-G, not this broader script-editor redesign.
 
 - [ ] **Revisit Instrument model, common tone editor, and procedural
   Script Instrument authoring (exploratory design; no implementation yet).**
@@ -375,16 +292,6 @@ Do not reintroduce completed-task checklists here.
 
 ## Pattern editor UX
 
-- [ ] **Initialize the current Source when opening a Pattern Editor.**
-  Select the Source of the first note event in the first row containing
-  any note event, scanning channels from left to right within that row.
-  Do not change the authored Pattern or insert a Source selection into it.
-  Test leading empty rows and multiple note events in the first occupied
-  row. Clarify the fallback for an empty Pattern, a first event of CUT/OFF,
-  or a note without an explicit Source before implementation.
-  Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
-  desktop qualification; separate TODO, not part of the current slice.
-
 - [ ] **Version edited Data Pattern definitions for recursive audition Sources.**
   Manual 4/8/note/chord input captures the latest authored root row
   without resetting the session, but recursive Sources still resolve
@@ -398,23 +305,7 @@ Do not reintroduce completed-task checklists here.
   every gesture, and do not change ordinary frozen playback.
   Verify old/new concurrent voices and cancellation. See
   [continuous Pattern audition](continuous-pattern-audition.md).
-  Scope/merge timing to be agreed with owner.
-
-## Playback preparation feedback
-
-- [ ] **Show script compilation activity at the far right of the main
-  status bar.** During Roslyn script compilation/preparation (including
-  compilation delaying the *first* preview note), display a distinct,
-  readily noticeable status such as **Compiling scripts…** in bold.
-  Show the activity while compilation is actually in progress and clear
-  it on completion or failure without overwriting the existing status/
-  diagnostics or claiming playback has started. Keep compilation off
-  the realtime audio/PCM thread and preserve responsive UI behavior.
-  Check both short and slow compilations and failure/retry transitions.
-  **Context:** Owner-tested [PR #40](https://github.com/logiclrd/Heresy/pull/40)
-  fixes an unrelated invalid Script Sequence blocking Synth preview; this
-  separate UX request addresses the initial note-playback latency noticed
-  during that test.
+  Tracked in [Issue #94](https://github.com/logiclrd/Heresy/issues/94).
 
 ## MIDI keyboard input (deferred until Synth live-parameter infrastructure)
 

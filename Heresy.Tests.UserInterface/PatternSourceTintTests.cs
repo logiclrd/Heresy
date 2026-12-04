@@ -69,6 +69,31 @@ public sealed class PatternSourceTintTests
     }
 
     [Test]
+    public void LifecycleSourceDoesNotChangeTintOfFollowingSourceLessNote()
+    {
+        SongDocument song = new();
+        var first = Source(song, "First");
+        var hidden = Source(song, "Hidden");
+        var pattern = new DataPatternDefinition(song.AllocateObjectId(), "Tracker")
+        { RowCount = 5, ChannelCount = 1 };
+        song.Add(pattern);
+        pattern.Grid.GetOrCreateCell(0, 0).SourceId = first.Id;
+        pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote();
+        pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteOff();
+        pattern.Grid.GetOrCreateCell(1, 0).SourceId = hidden.Id;
+        pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
+        pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+        pattern.Grid.GetOrCreateCell(3, 0).SourceId = hidden.Id;
+        pattern.Grid.GetOrCreateCell(4, 0).Note = new StartPatternNote();
+        var resolved = PatternSourceTintResolver.ResolveNoteStarts(song,
+            PatternEditorContext.ForPattern(song, pattern));
+        Assert.That(resolved[(2, 0)], Is.SameAs(first));
+        Assert.That(resolved[(4, 0)], Is.SameAs(first));
+        Assert.That(resolved.ContainsKey((1, 0)), Is.False);
+        Assert.That(resolved.ContainsKey((3, 0)), Is.False);
+    }
+
+    [Test]
     public void RepeatedSequenceOccurrencesRetainDifferentInheritedSources()
     {
         SongDocument song = new();
