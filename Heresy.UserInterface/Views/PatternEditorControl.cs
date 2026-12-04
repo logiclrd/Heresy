@@ -348,8 +348,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 		else
 		{
+			defaultSource = PatternSourceSelection.FindInitialSource(pattern, _noteSources);
 			foreach (PatternSourceOption source in _noteSources)
 			{
+				if (defaultSource is not null) break;
 				if (source.Id != pattern.Id)
 				{
 					defaultSource = source;

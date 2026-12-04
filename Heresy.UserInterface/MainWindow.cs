@@ -191,6 +191,7 @@ public sealed class MainWindow : Window
 	private CancellationTokenSource? _exportCancellation;
 	private bool _renderAudioPending;
 	private bool _renamePromptInProgress;
+	private bool _deletePromptInProgress;
 	private TextPromptDialog? _activeRenamePrompt;
 
 	public MainWindow()
@@ -2185,6 +2186,14 @@ public sealed class MainWindow : Window
 
 	private async Task DeleteSelectedAsync()
 	{
+		if (_deletePromptInProgress) return;
+		_deletePromptInProgress = true;
+		try { await DeleteSelectedCoreAsync(); }
+		finally { _deletePromptInProgress = false; }
+	}
+
+	private async Task DeleteSelectedCoreAsync()
+	{
 		SongTreeItemViewModel? selected = _selectedItem;
 		if (selected?.Node is not SongTreeObject objectNode)
 			return;
@@ -3857,7 +3866,7 @@ public sealed class MainWindow : Window
 		}
 
 		if (e.KeyModifiers == KeyModifiers.None
-			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End
+			&& e.Key is Key.F2 or Key.Enter or Key.Home or Key.End or Key.Delete
 			&& !_dragInProgress
 			&& !_renamePromptInProgress
 			&& ReferenceEquals(_mainContent.Content, _documentView)
@@ -3875,6 +3884,21 @@ public sealed class MainWindow : Window
 			}
 			else if (e.Key == Key.F2)
 				OnTreeRenameKeyDown(tree, e);
+			else if (e.Key == Key.Delete)
+			{
+				// Unlike navigation, a destructive shortcut must originate inside the tree.
+				if (!_deletePromptInProgress
+					&& (ReferenceEquals(treeSource, tree) || treeSource.GetVisualAncestors().Any(v => ReferenceEquals(v, tree)))
+					&& tree.SelectedItem is TreeViewItem row
+					&& row.Tag is SongTreeItemViewModel item
+					&& item.Node is SongTreeObject
+					&& ReferenceEquals(_selectedTree, tree)
+					&& ReferenceEquals(_selectedItem, item))
+				{
+					e.Handled = true;
+					_ = DeleteSelectedAsync();
+				}
+			}
 			else
 				_ = OnTreeActivationKeyDownAsync(
 					_trees.Single(pair => ReferenceEquals(pair.Value, tree)).Key, tree, e);

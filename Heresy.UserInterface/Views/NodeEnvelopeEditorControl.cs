@@ -322,9 +322,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,*"),
 			RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
 		};
-		AddField(controls, "Sustain start index", _sustainStart, 0, 0);
-		AddField(controls, "Sustain end index", _sustainEnd, 0, 2);
-		AddField(controls, "Loop mode", _loopMode, 1, 0);
+		AddField(controls, "Loop mode", _loopMode, 0, 0);
+		AddField(controls, "Sustain start index", _sustainStart, 1, 0);
+		AddField(controls, "Sustain end index", _sustainEnd, 1, 2);
 		// The range is one horizontal row with labels above the editors.
 		// Keep the authored four-column Sustain/Loop grid unchanged.
 		StackPanel minColumn = new() { Spacing = 3 };

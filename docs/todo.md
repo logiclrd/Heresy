@@ -9,13 +9,6 @@ Do not reintroduce completed-task checklists here.
 
 ### Pattern editing
 
-- [ ] **Preserve musical context when stepping with 4/8.** At normal row cadence,
-  manual 8 playback must match F6 (NNA, release/Filter tails, timing, effects,
-  nested voices and sequencing memory); 4 must preserve the appropriate
-  note/channel context. Define manual step/seek, edit and stop semantics.
-  Current ad-hoc requests replace the musical source; removing note-entry
-  Off/Cut is not a fix. See [Issue #89](https://github.com/logiclrd/Heresy/issues/89).
-
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
   On both desktops, exercise Insert/Delete and Alt+Insert/Delete near the
   beginning/end of long populated, multi-channel Patterns and reused Patterns
@@ -398,23 +391,7 @@ Do not reintroduce completed-task checklists here.
   every gesture, and do not change ordinary frozen playback.
   Verify old/new concurrent voices and cancellation. See
   [continuous Pattern audition](continuous-pattern-audition.md).
-  Scope/merge timing to be agreed with owner.
-
-## Playback preparation feedback
-
-- [ ] **Show script compilation activity at the far right of the main
-  status bar.** During Roslyn script compilation/preparation (including
-  compilation delaying the *first* preview note), display a distinct,
-  readily noticeable status such as **Compiling scripts…** in bold.
-  Show the activity while compilation is actually in progress and clear
-  it on completion or failure without overwriting the existing status/
-  diagnostics or claiming playback has started. Keep compilation off
-  the realtime audio/PCM thread and preserve responsive UI behavior.
-  Check both short and slow compilations and failure/retry transitions.
-  **Context:** Owner-tested [PR #40](https://github.com/logiclrd/Heresy/pull/40)
-  fixes an unrelated invalid Script Sequence blocking Synth preview; this
-  separate UX request addresses the initial note-playback latency noticed
-  during that test.
+  Tracked in [Issue #94](https://github.com/logiclrd/Heresy/issues/94).
 
 ## MIDI keyboard input (deferred until Synth live-parameter infrastructure)
 

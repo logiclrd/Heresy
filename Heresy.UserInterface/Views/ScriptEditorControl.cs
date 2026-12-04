@@ -407,6 +407,12 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 			};
 		DockPanel.SetDock(back, Dock.Left);
 		header.Children.Add(back);
+		if (_sequence is not null)
+		{
+			Control rootControls = BuildSequenceControls();
+			DockPanel.SetDock(rootControls, Dock.Right);
+			header.Children.Add(rootControls);
+		}
 		header.Children.Add(title);
 
 		StackPanel body =
@@ -418,8 +424,6 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 
 		if (_pattern is not null)
 			body.Children.Add(BuildPatternLayout());
-		else
-			body.Children.Add(BuildSequenceControls());
 
 		body.Children.Add(BuildReferenceToolbar());
 
@@ -611,7 +615,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 		Button root =
 			new()
 			{
-				Content = "Set as root sequence",
+				Content = "Set as Song Root",
 				MinWidth = 150,
 				HorizontalAlignment = HorizontalAlignment.Left,
 			};
@@ -634,7 +638,16 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 				_message.Text = ex.Message;
 			}
 		};
-		return root;
+		StackPanel controls = new()
+		{
+			Orientation = Orientation.Horizontal,
+			Spacing = 8,
+			VerticalAlignment = VerticalAlignment.Center,
+		};
+		controls.Children.Add(_rootStatus);
+		controls.Children.Add(root);
+		RefreshScriptRootStatus();
+		return controls;
 	}
 
 	private Control BuildReferenceToolbar()

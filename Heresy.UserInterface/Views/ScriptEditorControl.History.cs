@@ -26,11 +26,24 @@ public sealed partial class ScriptEditorControl
     private EditorEditBoundary _textUpdateBoundary;
     private uint _scriptHistoryRevision;
     private Button? _historyRootButton;
+    private readonly TextBlock _rootStatus = new();
+
+    private void RefreshScriptRootStatus()
+    {
+        if (_sequence is null || _historyRootButton is null) return;
+        bool isRoot = _workspace.Document.RootSequenceId == _sequence.Id;
+        _rootStatus.Text = isRoot ? "● Song root" : "○ Not song root";
+        _historyRootButton.IsEnabled = !isRoot;
+    }
 
     public bool CanUndo => !_historyEnded && (HasLayoutDraft || (!_historyFaulted && _scriptHistory?.CanUndo == true));
     public bool CanRedo => !_historyEnded && !HasLayoutDraft && !_historyFaulted && _scriptHistory?.CanRedo == true;
     public event EventHandler? HistoryStateChanged;
-    private void NotifyScriptHistory() => HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+    private void NotifyScriptHistory()
+    {
+        RefreshScriptRootStatus();
+        HistoryStateChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     private void InitializeScriptHistory()
     {
@@ -338,6 +351,7 @@ public sealed partial class ScriptEditorControl
         // A trace is a snapshot of an earlier draft/layout; do not leave it
         // on screen while replay projects a different editor checkpoint.
         ReturnFromGenerationTrace(focusSource: false);
+        RefreshScriptRootStatus();
         TopLevel.GetTopLevel(this)?.UpdateLayout();
         if (rowsChanged || channelsChanged)
         {
@@ -345,8 +359,8 @@ public sealed partial class ScriptEditorControl
             target.Focus();
             HistoryTextBoxCaret.MoveToEndIfChanged(target, rowsChanged ? previousRows : previousChannels);
         }
-        else if (rootChanged)
-            _historyRootButton?.Focus();
+        else if (rootChanged && _historyRootButton is { IsEnabled: true })
+            _historyRootButton.Focus();
         else
         {
             _source.TextArea.Focus();
