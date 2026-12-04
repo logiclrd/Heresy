@@ -500,6 +500,42 @@ public sealed class NodeEnvelopeEditorControlTests
 	}
 
 	[AvaloniaTest]
+	public void InactiveNodeHighlightDoesNotScrollEnclosingEditor()
+	{
+		DocumentWorkspace workspace = new();
+		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Scroll");
+		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
+		var scroll = new ScrollViewer { Content = editor };
+		Window host = new() { Width = 900, Height = 280, Content = scroll };
+		host.Show();
+		try
+		{
+			host.UpdateLayout();
+			var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
+			var nodes = Field<TextBox>(editor, "_nodesInput");
+			var surface = GraphField<Control>(graph, "_surface");
+			Assert.That(surface.Focus(), Is.True);
+			host.UpdateLayout();
+			scroll.Offset = new Avalonia.Vector(0, 0);
+			host.UpdateLayout();
+			var offset = scroll.Offset;
+			uint revision = workspace.Document.AudioRevision;
+			GraphSelect(graph, 1);
+			// Model a delayed native TextPresenter request after selection.
+			nodes.BringIntoView();
+			host.UpdateLayout();
+			Assert.That(scroll.Offset, Is.EqualTo(offset));
+			Assert.That(nodes.SelectedText, Is.Not.Empty);
+			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.Right, PhysicalKey = PhysicalKey.ArrowRight });
+			host.UpdateLayout();
+			Assert.That(scroll.Offset, Is.EqualTo(offset));
+		}
+		finally { host.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void CompactTextPreservesExactUnchangedCoordinatesAndSortsWithInertSlots()
 	{
 		DocumentWorkspace workspace = new();

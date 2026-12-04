@@ -238,6 +238,57 @@ public sealed class SongDocument
 		return true;
 	}
 
+	/// <summary>Distinct live definitions represented anywhere in the subtree.
+	/// Missing references are tree entries, not definitions to delete.</summary>
+	public IReadOnlySet<ObjectId> GetFolderDeletionObjectIds(SongTreeFolder folder)
+	{
+		ArgumentNullException.ThrowIfNull(folder);
+		HashSet<ObjectId> ids = [];
+		Collect(folder);
+		return ids;
+
+		void Collect(SongTreeFolder current)
+		{
+			foreach (SongTreeNode child in current.Children)
+				if (child is SongTreeFolder nested) Collect(nested);
+				else if (child is SongTreeObject node && _objects.ContainsKey(node.ObjectId))
+					ids.Add(node.ObjectId);
+		}
+	}
+
+	/// <summary>Delete a non-fixed folder and all live definitions represented
+	/// in its subtree, including other placements of those definitions. Publish
+	/// once after the subtree, objects and tombstones are consistent.</summary>
+	public void RemoveFolder(SongTreeFolder folder)
+	{
+		ArgumentNullException.ThrowIfNull(folder);
+		SongTreeFolder? parent = FindParent(Root);
+		if (parent is null || ReferenceEquals(parent, Root))
+			throw new InvalidOperationException("Only attached, non-fixed folders can be deleted.");
+
+		IReadOnlySet<ObjectId> ids = GetFolderDeletionObjectIds(folder);
+		parent.Children.Remove(folder);
+		foreach (ObjectId id in ids)
+		{
+			SongObject removed = _objects[id];
+			_objects.Remove(id);
+			RemoveTreePlacements(Root, id);
+			_tombstones[id] = new ObjectTombstone(id, removed.Name, removed.Kind);
+		}
+		MarkChanged(affectsAudio: ids.Count != 0);
+
+		SongTreeFolder? FindParent(SongTreeFolder current)
+		{
+			foreach (SongTreeNode child in current.Children)
+			{
+				if (ReferenceEquals(child, folder)) return current;
+				if (child is SongTreeFolder nested && FindParent(nested) is { } found)
+					return found;
+			}
+			return null;
+		}
+	}
+
 	public void MarkChanged(bool affectsAudio)
 		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
 			affectsManualPreparation: affectsAudio);

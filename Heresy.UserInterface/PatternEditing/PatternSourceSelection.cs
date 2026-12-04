@@ -22,20 +22,20 @@ public static class PatternSourceSelection
 			: cell.Note is StartPatternNote start ? start.SourceId
 			: ObjectId.None;
 
-	/// <summary>Initial selection from the first authored note, in row-major order.
-	/// An unresolved first event leaves the existing default policy in charge.</summary>
+	/// <summary>Initial selection from the first Start note with a resolvable
+	/// explicit Source, in row-major order. Omitted or missing Sources do
+	/// not prevent later notes from supplying the initial selection.</summary>
 	public static PatternSourceOption? FindInitialSource(
 		DataPatternDefinition pattern,
 		IReadOnlyList<PatternSourceOption> sources)
 	{
 		foreach (var (_, _, cell) in pattern.Grid.EnumerateNonEmptyCells())
 		{
-			if (cell.Note is null) continue;
-			if (cell.Note is not StartPatternNote) return null;
+			if (cell.Note is not StartPatternNote) continue;
 			ObjectId id = ResolveSourceSelection(cell);
+			if (id.IsNone) continue;
 			foreach (PatternSourceOption source in sources)
 				if (source.Id == id) return source;
-			return null;
 		}
 		return null;
 	}

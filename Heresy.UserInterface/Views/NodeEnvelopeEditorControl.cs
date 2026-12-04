@@ -178,6 +178,15 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		_graph.ReplaceInvalidRequested += ReplaceInvalidNodeData;
 		_invalidFlashTimer.Tick += (_, _) => AdvanceInvalidFlash();
 		_nodesInput.Classes.Add("envelope-node-list");
+		// Let the TextBox's own scroll presenter reveal a highlighted line,
+		// but never let inactive graph-to-text selection scroll the enclosing
+		// editor (which would move the graph under a captured pointer).
+		// Test focus rather than the synchronous selection guard: a presenter
+		// can request BringIntoView later during layout.
+		_nodesInput.AddHandler(Control.RequestBringIntoViewEvent, (_, e) =>
+		{
+			if (!_nodesInput.IsFocused) e.Handled = true;
+		}, RoutingStrategies.Bubble, handledEventsToo: true);
 		// Override only the inactive brush. The normal focused brush
 		// continues to come from the active Avalonia theme.
 		Styles.Add(new Style(x => x.OfType<TextBox>()
@@ -724,9 +733,9 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 					_nodesInput.CaretIndex = offset + length;
 					_nodesInput.SelectionStart = offset;
 					_nodesInput.SelectionEnd = offset + length;
-					// Updating CaretIndex uses the TextPresenter's native
-					// BringIntoView path, without moving the caret again
-					// (ScrollToLine would collapse the selection).
+					// Updating CaretIndex preserves native internal text scrolling.
+					// The inactive TextBox handler stops the request before it
+					// can move the enclosing editor.
 					return;
 				}
 				offset += line.Length + 1;

@@ -154,9 +154,13 @@ Do not reintroduce completed-task checklists here.
 
 - [ ] **Route Delete on the song object tree to Delete Object...** Use the
   same command, eligibility, confirmation and reference/dependency handling
-  as the existing **Delete Object...** context-menu action. Do not delete
-  an object when focus is in an unrelated text field or editor. Preserve
-  normal song-level Undo/Redo and selection behavior.
+  as the existing **Delete Object...** context-menu action. Also support
+  **Delete Folder** from keyboard and context menu: no prompt for a subtree
+  with no live objects; otherwise confirm the distinct live-object count
+  and warn about surviving references. Delete the entire subtree and
+  represented definitions in one document change and Undo step, retaining
+  tombstones and protecting fixed section roots. Do not invoke deletion
+  from an unrelated text field or editor.
 
 ## Node Envelope and Synth graph editor improvements
 
@@ -187,7 +191,10 @@ Do not reintroduce completed-task checklists here.
 - [ ] **Move Node Envelope Loop mode above Sustain start/end.** Place
   the existing Loop mode row immediately before both sustain-boundary
   controls, consistent with the Sample editor, retaining its current
-  semantics and focus/commit behavior.
+  semantics and focus/commit behavior. Also prevent graph-to-text node
+  highlighting from scrolling the enclosing editor, including while a
+  node drag is beginning; retain the inactive text selection and ordinary
+  focused text navigation.
 
 - [ ] **Re-evaluate a rejected Vmin/Vmax edit when the other bound changes.**
   When editing both bounds sequentially, the first edit can temporarily
@@ -326,13 +333,12 @@ Do not reintroduce completed-task checklists here.
 ## Pattern editor UX
 
 - [ ] **Initialize the current Source when opening a Pattern Editor.**
-  Select the Source of the first note event in the first row containing
-  any note event, scanning channels from left to right within that row.
-  Do not change the authored Pattern or insert a Source selection into it.
-  Test leading empty rows and multiple note events in the first occupied
-  row. Retain the previous default for an empty Pattern, first CUT/OFF,
-  unresolved/missing Source or first note without explicit Source. Preserve
-  restored editor state on internal Pattern navigation.
+  Scan all rows, left to right within each row, for the first Start note
+  with a resolvable explicit Source. Skip empty cells, CUT/OFF, source-only
+  cells, and notes without a resolvable explicit Source. Retain the previous
+  default only if none qualifies. Do not change the authored Pattern or
+  insert a Source selection into it. Preserve restored editor state on
+  internal Pattern navigation.
   Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
   desktop qualification; separate TODO, not part of the current slice.
 

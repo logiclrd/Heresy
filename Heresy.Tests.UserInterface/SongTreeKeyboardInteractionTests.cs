@@ -135,7 +135,7 @@ public sealed class SongTreeKeyboardInteractionTests
     }
 
     [AvaloniaTest]
-    public async Task DeleteUsesExistingConfirmationAndDoesNotDeleteFolders()
+    public async Task DeleteObjectUsesExistingConfirmation()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
         var workspace = Field<DocumentWorkspace>(window, "_workspace");
@@ -150,9 +150,6 @@ public sealed class SongTreeKeyboardInteractionTests
         {
             window.UpdateLayout();
             var tree = Tree(window, SongTreeSection.Patterns);
-            var folderRow = (TreeViewItem)tree.SelectedItem!;
-            Assert.That(Press(folderRow, Key.Delete).Handled, Is.False);
-            Assert.That(window.OwnedWindows.OfType<ConfirmDialog>(), Is.Empty);
             Refresh(window, node);
             window.UpdateLayout();
             var row = (TreeViewItem)tree.SelectedItem!;
@@ -169,6 +166,68 @@ public sealed class SongTreeKeyboardInteractionTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(workspace.Document.TryGet(pattern.Id, out _), Is.False);
             Assert.That(workspace.CanUndoSong, Is.True);
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.OfType<ConfirmDialog>().ToArray()) dialog.Close(false);
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task FolderDeleteConfirmsLiveObjectsAndUndoesSubtreeInOneStep()
+    {
+        MainWindow window = new() { Width = 1200, Height = 900 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var root = workspace.Document.GetSectionRoot(SongTreeSection.Patterns);
+        var folder = SongTreeEditor.CreateFolder(workspace.Document, root, "Folder");
+        var nested = SongTreeEditor.CreateFolder(workspace.Document, folder, "Nested");
+        var first = PatternDocumentEditor.CreateDataPattern(workspace, "First",
+            rowCount: 4, channelCount: 1, destinationFolder: folder);
+        var second = PatternDocumentEditor.CreateDataPattern(workspace, "Second",
+            rowCount: 4, channelCount: 1, destinationFolder: nested);
+        var empty = SongTreeEditor.CreateFolder(workspace.Document, root, "Empty");
+        SongTreeEditor.CreateFolder(workspace.Document, empty, "Empty child");
+        Refresh(window, empty);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var tree = Tree(window, SongTreeSection.Patterns);
+            uint audio = workspace.Document.AudioRevision;
+            Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Delete).Handled, Is.True);
+            Assert.That(window.OwnedWindows.OfType<ConfirmDialog>(), Is.Empty);
+            Assert.That(root.Children, Does.Not.Contain(empty));
+            Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
+            Refresh(window, folder);
+            window.UpdateLayout();
+            var row = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(Press(row, Key.Delete).Handled, Is.True);
+            var prompt = window.OwnedWindows.OfType<ConfirmDialog>().Single();
+            Assert.That(prompt.Title, Is.EqualTo("Delete folder"));
+            prompt.Close(false);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(root.Children, Does.Contain(folder));
+            Assert.That(workspace.Document.TryGet(first.Id, out _), Is.True);
+            Assert.That(workspace.Document.TryGet(second.Id, out _), Is.True);
+            row.ContextMenu!.Items.OfType<MenuItem>()
+                .Single(item => Equals(item.Header, "Delete Folder..."))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            window.OwnedWindows.OfType<ConfirmDialog>().Single().Close(true);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(root.Children, Does.Not.Contain(folder));
+            Assert.That(workspace.Document.TryGet(first.Id, out _), Is.False);
+            Assert.That(workspace.Document.TryGet(second.Id, out _), Is.False);
+            Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
+            Assert.That(workspace.TryUndoSong(), Is.True);
+            Assert.That(workspace.Document.TryGet(first.Id, out _), Is.True);
+            Assert.That(workspace.Document.TryGet(second.Id, out _), Is.True);
+            var restored = workspace.Document.GetSectionRoot(SongTreeSection.Patterns);
+            Assert.That(restored.Children.OfType<SongTreeFolder>().Single().Name, Is.EqualTo("Folder"));
+            Assert.That(workspace.TryRedoSong(), Is.True);
+            Assert.That(workspace.Document.TryGet(first.Id, out _), Is.False);
+            Assert.That(workspace.Document.TryGet(second.Id, out _), Is.False);
         }
         finally
         {

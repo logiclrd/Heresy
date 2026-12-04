@@ -124,10 +124,13 @@ focus without modifying the document. Renaming does not change audio
 revision.
 
 Unmodified **Delete** inside a selected song-object tree row invokes the
-same confirmation and reference handling as **Delete Object...** (or
-**Remove from Tree...** for a missing reference). Folders, modified keys,
+same action as its context menu: **Delete Object...**, **Remove from
+Tree...** for a missing reference, or **Delete Folder**. A folder with
+no live objects in its subtree is removed immediately. Otherwise confirm
+the distinct live-object count, with warnings for surviving references,
+then remove the whole subtree and those definitions (including other
+placements) as one song-history edit. Fixed section roots, modified keys,
 focus outside the tree, and unrelated editor inputs do not invoke deletion.
-The existing song-history and tree-selection paths are retained.
 
 Unmodified **Enter** activates the selected live object through the same
 default editor dispatcher used by double-click and the default context-menu
@@ -751,9 +754,10 @@ Opening or creating a data pattern switches the main workspace into pattern
 mode rather than opening a modal editor. The pattern grid edits semantic note
 (empty/start/off/cut), Source, Volume and effect columns directly; Start notes
 carry pitch/playback-speed/mixdown while Source is independent pattern-cell data.
-A fresh Pattern Editor initializes Current Source from the first authored
-note event, in row-major order, preferring the Source column over an inline
-start-note source. Empty, unresolved, CUT/OFF or source-less first events
+A fresh Pattern Editor initializes Current Source from the first Start
+note with a resolvable explicit Source, in row-major order, preferring the
+Source column over an inline start-note source. Skip unresolved, CUT/OFF,
+empty and source-less events and continue scanning. If none qualifies,
 retain the previous default policy. Restored navigation state takes
 precedence; initialization does not edit the Pattern.
 The editor exposes row/channel dimensions plus minor/major row-highlight
@@ -1416,7 +1420,9 @@ red-to-gray.
 Double-click a valid node line to accept and focus its mapped graph node,
 even if another line remains invalid. Text caret movement selects the
 corresponding graph node without moving focus; graph selection highlights
-its full line, excluding the newline. Inert lines do not select nodes.
+its full line, excluding the newline, without scrolling the enclosing
+editor or moving the graph beneath a pointer drag. Inert lines do not
+select nodes.
 Selection is inactive gray while text is unfocused and uses the
 theme's normal brush while focused.
 

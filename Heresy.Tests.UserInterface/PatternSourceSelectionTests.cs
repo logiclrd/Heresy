@@ -30,18 +30,21 @@ public sealed class PatternSourceSelectionTests
 	}
 
 	[Test]
-	public void InitialSourceLeavesFallbackForEmptyOrUnresolvedFirstNote()
+	public void InitialSourceSkipsUnresolvedNotesAndFallsBackOnlyWhenNoneResolve()
 	{
 		var pattern = new DataPatternDefinition((ObjectId)1U, "Pattern");
 		ObjectId id = (ObjectId)17U;
 		PatternSourceOption[] sources = [new(id, "First", SongObjectKind.Instrument)];
 		PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeNull();
-		pattern.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote(id);
+		var later = pattern.Grid.GetOrCreateCell(2, 1);
 		var cell = pattern.Grid.GetOrCreateCell(1, 0);
 		foreach (PatternNoteEntry note in new PatternNoteEntry[] { new PatternNoteCut(), new PatternNoteOff(), new StartPatternNote(), new StartPatternNote((ObjectId)99U) })
 		{
 			cell.Note = note;
+			later.Note = null;
 			PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeNull();
+			later.Note = new StartPatternNote(id);
+			PatternSourceSelection.FindInitialSource(pattern, sources).Should().BeSameAs(sources[0]);
 		}
 	}
 
