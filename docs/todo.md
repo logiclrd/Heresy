@@ -118,6 +118,40 @@ Do not reintroduce completed-task checklists here.
   migration of existing generic PCM directories; never overwrite or
   delete another song's data.
 
+  **Sample Editor Move... (implement together with per-song PCM storage).**
+  Add **Move...** next to **Relink...**, visible only when the current
+  module has been saved to or loaded from an unpacked `.hm.json` file.
+  Open a standard File Save dialog initially located in that module's
+  per-song PCM directory. Cancel leaves the Sample and filesystem unchanged.
+  On destination selection, write the Sample's currently loaded **encoded
+  bytes** (not a fresh PCM encoding or unverified bytes from the old path)
+  to the destination and update its persisted asset reference to the
+  new location.
+
+  Delete the original file only if its path lies inside this module's
+  own per-song PCM directory. Never delete an original outside that
+  directory. When deletion would be appropriate, first attempt
+  `File.Move` from the original path to the destination. On success,
+  reread the moved file and compare its contents with the currently
+  loaded encoding. If identical, avoid rewriting; if different, truncate
+  the moved file with `SetLength(0)` and rewrite the loaded bytes so the
+  result is exactly the same as the write-then-delete path. If moving
+  fails, fall back to writing the loaded encoding to the destination and
+  deleting the eligible original only after a successful write.
+
+  During implementation, resolve same-path and destination-collision
+  behavior, path containment (including symlinks and platform-specific
+  path rules), shared asset references, missing original files, failure
+  recovery after a move/truncate, asset-reference publication, save/reload
+  and Undo/Redo semantics. Preserve the loaded encoding if a filesystem
+  operation fails and do not remove files still needed by other Samples
+  or songs. Qualify visibility in unsaved/packed/unpacked modules, picker
+  initial directory and cancellation, original files inside/outside the
+  owned directory, successful move without rewrite, stale externally
+  edited source bytes requiring truncation/rewrite, move failure with
+  write/delete fallback, and failure/collision cases. No implementation
+  in the small editor UX cleanup PR #95.
+
 - [ ] **Route Delete on the song object tree to Delete Object...** Use the
   same command, eligibility, confirmation and reference/dependency handling
   as the existing **Delete Object...** context-menu action. Do not delete
