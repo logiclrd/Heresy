@@ -1005,6 +1005,42 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		actual[At(580)].Should().Be(0);
 	}
 
+	[Test]
+	public void CapturedChordExecutesOneRowAndPreservesUnselectedVoice()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Chord")
+		{ RowCount = 2, ChannelCount = 3 };
+		pattern.Grid.GetOrCreateCell(0, 2).Note = new StartPatternNote(sample);
+		for (int ch = 0; ch < 2; ch++)
+		{
+			var cell = pattern.Grid.GetOrCreateCell(1, ch);
+			cell.Note = new StartPatternNote(sample);
+			cell.Volume = 0.5;
+			cell.Effects.Add(new RetriggerPatternEffect(0x02));
+		}
+		pattern.Grid.GetOrCreateCell(1, 2).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.25f, rate * 2).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		plan.Source.DeliverManualRow(0, 2);
+		float[] before = new float[120];
+		plan.Source.Render(before.Length, before);
+		var chord = pattern.CaptureChannels(1, [0, 1]);
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		plan.Source.DeliverManualRow(1, capture: chord);
+		float[] actual = new float[120];
+		plan.Source.Render(actual.Length, actual);
+		actual[6].Should().BeApproximately(0.5f, 1e-6f);
+		actual[46].Should().BeApproximately(0.5f, 1e-6f);
+		actual[86].Should().BeApproximately(0.5f, 1e-6f);
+		actual[^1].Should().BeApproximately(0.5f, 1e-6f);
+	}
+
 	[TestCase(45)]
 	[TestCase(120)]
 	[TestCase(200)]

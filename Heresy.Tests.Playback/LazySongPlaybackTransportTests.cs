@@ -6,6 +6,7 @@ using AwesomeAssertions;
 
 using Heresy.Core.Diagnostics;
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 using Heresy.Playback;
 using Heresy.Render.Realtime;
@@ -50,12 +51,15 @@ public sealed class LazySongPlaybackTransportTests
 		var document = new SongDocument();
 		await manual.AuditionPatternRowAsync(document, (ObjectId)2U, 3,
 			(ObjectId)4U, 5, 123L, selectedChannel: 1);
+		var pattern = new DataPatternDefinition((ObjectId)2U, "Chord");
+		var capture = pattern.CaptureChannels(4, [0, 1]);
 		await manual.AuditionPatternRowAsync(document, (ObjectId)2U, 4,
-			(ObjectId)4U, 5, 456L);
+			(ObjectId)4U, 5, 456L, capture: capture);
 		created.Should().Be(1);
 		probe!.ManualRows.Should().Equal(
 			(document, (ObjectId)2U, 3, (ObjectId?)4U, (int?)5, (long?)123L, (int?)1),
 			(document, (ObjectId)2U, 4, (ObjectId?)4U, (int?)5, (long?)456L, (int?)null));
+		probe.Captures.Should().Equal(null, capture);
 		probe.PatternCalls.Should().Be(0);
 	}
 
@@ -279,10 +283,12 @@ public sealed class LazySongPlaybackTransportTests
 			ILiveSynthEditTransport, IManualPatternPlaybackTransport
 	{
 		public List<(SongDocument, ObjectId, int, ObjectId?, int?, long?, int?)> ManualRows { get; } = [];
+		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
 		public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 			ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null,
-			int? selectedChannel = null)
+			int? selectedChannel = null, DataPatternDefinition.CapturedRow? capture = null)
 		{
+			Captures.Add(capture);
 			ManualRows.Add((document, patternId, row, sequenceId, sequenceEntryIndex, inputTimestamp, selectedChannel));
 			return Task.CompletedTask;
 		}

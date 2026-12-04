@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
@@ -256,11 +257,12 @@ public sealed class LazySongPlaybackTransport
 
 	public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null, int? selectedChannel = null)
+		long? inputTimestamp = null, int? selectedChannel = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 		=> (GetInner() as IManualPatternPlaybackTransport
 			?? throw new NotSupportedException("The playback transport does not support manual Pattern audition."))
 			.AuditionPatternRowAsync(document, patternId, row, sequenceId,
-				sequenceEntryIndex, inputTimestamp, selectedChannel);
+				sequenceEntryIndex, inputTimestamp, selectedChannel, capture);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

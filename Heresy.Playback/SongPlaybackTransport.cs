@@ -59,7 +59,8 @@ public interface IManualPatternPlaybackTransport
 {
 	Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null, int? selectedChannel = null);
+		long? inputTimestamp = null, int? selectedChannel = null,
+		DataPatternDefinition.CapturedRow? capture = null);
 }
 
 /// <summary>Explicit opt-in for an editor-F6 Script Sequence trace.
@@ -339,13 +340,14 @@ public sealed class SongPlaybackTransport
 	/// context. No automatic playback-follow is started.</summary>
 	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		long? inputTimestamp = null, int? selectedChannel = null)
+		long? inputTimestamp = null, int? selectedChannel = null,
+		DataPatternDefinition.CapturedRow? capture = null)
 	{
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
-			sequenceId, sequenceEntryIndex);
+			sequenceId, sequenceEntryIndex, capture);
 		// Capture before the asynchronous gate: later edits may replace even
 		// the very same cell while this gesture awaits cold preparation.
-		var capture = ((DataPatternDefinition)document.Objects[patternId]).CaptureRow(row, selectedChannel);
+		capture ??= ((DataPatternDefinition)document.Objects[patternId]).CaptureRow(row, selectedChannel);
 		uint revision = document.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Diagnostics;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -15,6 +16,8 @@ using Heresy.Core.Assets;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Samples;
+using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
@@ -107,7 +110,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { },
             audition: _ => { legacy++; return Task.CompletedTask; },
-            manualRowAudition: (cursor, timestamp, selectedChannel) =>
+            manualRowAudition: (cursor, timestamp, selectedChannel, _) =>
             {
                 requests.Add((cursor, timestamp, selectedChannel));
                 return playback.Task;
@@ -162,12 +165,87 @@ public sealed class PatternSkipRealtimeEventOrderingTests
     }
 
     [AvaloniaTest]
+    public async Task NoteAndChordEntryDeliverEditedCellsOnceWithSkipAndOccurrenceIdentity()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Entry", 4, 4);
+        var prefix = PatternDocumentEditor.CreateDataPattern(workspace, "Prefix", 1, 1);
+        var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Sequence");
+        sequence.Entries.AddRange([new(prefix.Id), new(pattern.Id), new(pattern.Id)]);
+        workspace.Document.Add(sequence);
+        ObjectId sample = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(new SampleDefinition(sample, "Source",
+            new ExternalAssetReference(Path.GetFullPath("entry-not-loaded.wav"))));
+        pattern.Grid.GetOrCreateCell(0, 0).Effects.Add(new RetriggerPatternEffect(0x22));
+        pattern.Grid.GetOrCreateCell(0, 3).Note = new PatternNoteCut();
+        pattern.Grid.GetOrCreateCell(2, 3).Note = new PatternNoteCut();
+        pattern.Grid.GetOrCreateCell(2, 1).Effects.Add(new SetSpeedPatternEffect(3));
+        var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 2);
+        TaskCompletionSource playback = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<(PatternEditorPlaybackCursor Cursor, int? Channel, DataPatternDefinition.CapturedRow? Capture)> requests = [];
+        int legacy = 0;
+        var editor = new PatternEditorControl(new Window(), workspace, context, () => { }, _ => { },
+            liveAudition: new PatternLiveAuditionActions(_ => { legacy++; return Task.CompletedTask; }),
+            manualRowAudition: (cursor, _, channel, capture) =>
+            {
+                requests.Add((cursor, channel, capture));
+                return playback.Task;
+            });
+        var input = Field<PatternNoteInputState>(editor, "_noteInputState");
+        input.SourceId = sample;
+        input.SkipRows = 2;
+        var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+        int initial = context.InitialDisplayRow;
+        uint revision = workspace.Document.ManualPreparationRevision;
+        KeyEventArgs first = new() { Key = Key.Z, PhysicalKey = PhysicalKey.Z };
+        Task one = InvokeAsync(editor, "OnCellKeyDownAsync", initial, 0, first);
+        Task two = Task.CompletedTask;
+        try
+        {
+            first.Handled.Should().BeTrue();
+            cursor.Row.Should().Be(initial + 2);
+            one.IsCompleted.Should().BeFalse();
+            Field<PatternChordInputState>(editor, "_chordInputState").Select(PatternChordType.Major);
+            KeyEventArgs chord = new() { Key = Key.Z, PhysicalKey = PhysicalKey.Z };
+            two = InvokeAsync(editor, "OnCellKeyDownAsync", initial + 2, 0, chord);
+            chord.Handled.Should().BeTrue();
+            two.IsCompleted.Should().BeFalse();
+            requests.Should().HaveCount(2);
+            requests[0].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 0, sequence.Id, 2));
+            requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 2, sequence.Id, 2));
+            requests[0].Channel.Should().Be(0);
+            requests[1].Channel.Should().BeNull();
+            var firstCommands = requests[0].Capture!.EnumerateRawSteps(new SequencingContext())
+                .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands).ToArray();
+            firstCommands.OfType<StartNoteCommand>().Should().ContainSingle();
+            firstCommands.OfType<ApplyRetriggerCommand>().Should().ContainSingle();
+            firstCommands.OfType<NoteCutCommand>().Should().BeEmpty();
+            var chordEvents = requests[1].Capture!.EnumerateRawSteps(new SequencingContext())
+                .OfType<RawPatternStep.Emit>().Select(e => e.Note).ToArray();
+            chordEvents.Where(e => e.Commands.OfType<StartNoteCommand>().Any())
+                .Select(e => e.Target).Should().Equal(ChannelTarget.Physical(0),
+                    ChannelTarget.Physical(1), ChannelTarget.Physical(2));
+            chordEvents.SelectMany(e => e.Commands).OfType<NoteCutCommand>().Should().BeEmpty();
+            chordEvents.SelectMany(e => e.Commands).OfType<SetSpeedCommand>().Should().ContainSingle();
+            legacy.Should().Be(0);
+            workspace.Document.ManualPreparationRevision.Should().Be(revision);
+        }
+        finally
+        {
+            playback.TrySetResult();
+            await Task.WhenAll(one, two);
+        }
+        requests.Should().HaveCount(2, "one delivery per gesture, including a chord");
+        legacy.Should().Be(0);
+    }
+
+    [AvaloniaTest]
     public async Task FailedContinuousEightAdvancesExactlyOnce()
     {
         DocumentWorkspace workspace = new();
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Failure", 3, 1);
         var editor = new PatternEditorControl(new Window(), workspace, pattern,
-            () => { }, _ => { }, manualRowAudition: (_, _, _) =>
+            () => { }, _ => { }, manualRowAudition: (_, _, _, _) =>
                 Task.FromException(new InvalidOperationException("Preparation failed")));
         var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
         await InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, key);

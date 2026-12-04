@@ -89,7 +89,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly Func<NoteSchedule, Task>? _audition;
-	private readonly Func<PatternEditorPlaybackCursor, long, int?, Task>? _manualRowAudition;
+	private readonly Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? _manualRowAudition;
 	private readonly PatternLiveAuditionActions? _liveAudition;
 	private readonly Action<PatternEditorSwitchRequest>? _switchPattern;
 	private readonly HeldNotePreviewKeyState _heldPreviewKeys = new();
@@ -251,7 +251,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, int?, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null)
 		: this(
 			owner,
 			workspace,
@@ -280,7 +280,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, int?, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -2159,6 +2159,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			int editedRow = _cursor.Row;
 			int editedChannel = _cursor.Channel;
 			PatternEditorRow edited = _context.GetRow(editedRow);
+			var entryCursor = _context.GetPlaybackCursor(editedRow);
 			// Use the existing Note editor, including its mask, chord and Skip
 			// semantics. Restore the Octave field unless a pitch was applied.
 			if (lifecyclePitchEntry)
@@ -2208,12 +2209,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 					if (chordResult.NoteApplied)
 					{
-						foreach (int chordChannel in chordResult.Channels)
-						{
-							await PlayEnteredNoteAsync(
-								edited,
-								chordChannel, inputTimestamp);
-						}
+						await PlayEnteredNotesAsync(edited, entryCursor,
+							chordResult.Channels, inputTimestamp);
 					}
 					return;
 				}
@@ -2263,7 +2260,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 				if (!noteResult.Rejected && noteResult.NoteApplied)
 				{
-					await PlayEnteredNoteAsync(edited, editedChannel, inputTimestamp);
+					await PlayEnteredNotesAsync(edited, entryCursor, [editedChannel], inputTimestamp);
 				}
 				return;
 			}
@@ -2481,6 +2478,34 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		FocusCursorCell();
 	}
 
+	private async Task PlayEnteredNotesAsync(PatternEditorRow editorRow,
+		PatternEditorPlaybackCursor playbackCursor, IReadOnlyList<int> channels, long inputTimestamp)
+	{
+		if (channels.Count == 0)
+			return;
+		if (_manualRowAudition is not null)
+		{
+			try
+			{
+				// Skip and focus have already been applied by note entry.
+				int? selectedChannel = channels.Count == 1 ? channels[0] : null;
+				var capture = selectedChannel is int channel
+					? editorRow.Pattern.CaptureRow(editorRow.PatternRow, channel)
+					: editorRow.Pattern.CaptureChannels(editorRow.PatternRow, channels);
+				await _manualRowAudition(playbackCursor, inputTimestamp, selectedChannel, capture);
+			}
+			catch (Exception ex)
+			{
+				_message.Text = $"Entered-note playback failed: {ex.Message}";
+			}
+			return;
+		}
+
+		// Compatibility for hosts that do not supply manual row delivery.
+		foreach (int channel in channels)
+			await PlayEnteredNoteAsync(editorRow, channel, inputTimestamp);
+	}
+
 	private async Task PlayEnteredNoteAsync(
 		PatternEditorRow editorRow,
 		int channel, long inputTimestamp)
@@ -2517,7 +2542,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		FocusCursorCell();
 		try
 		{
-			await _manualRowAudition!(playbackCursor, inputTimestamp, selectedChannel);
+			await _manualRowAudition!(playbackCursor, inputTimestamp, selectedChannel, null);
 			_message.Text = selectedChannel.HasValue
 				? "Auditioned current channel."
 				: "Auditioned current row.";

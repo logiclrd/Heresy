@@ -88,11 +88,30 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 	public CapturedRow CaptureRow(int row, int? selectedChannel = null)
 		=> new(this, row, selectedChannel);
 
+	/// <summary>Capture a chord as one row with precisely the selected
+	/// channels present. Preserve physical channel indices and the full
+	/// Pattern width; no commands from other cells may leak into it.</summary>
+	public CapturedRow CaptureChannels(int row, IReadOnlyList<int> channels)
+	{
+		ArgumentNullException.ThrowIfNull(channels);
+		if (channels.Count == 0)
+			throw new ArgumentException("Select at least one channel.", nameof(channels));
+		var included = new HashSet<int>();
+		foreach (int channel in channels)
+		{
+			if ((uint)channel >= (uint)ChannelCount)
+				throw new ArgumentOutOfRangeException(nameof(channels));
+			included.Add(channel);
+		}
+		return new(this, row, null, included);
+	}
+
 	public sealed class CapturedRow
 	{
 		private readonly PatternCell?[] _cells;
 
-		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel)
+		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel,
+			HashSet<int>? included = null)
 		{
 			if ((uint)row >= (uint)pattern.RowCount)
 				throw new ArgumentOutOfRangeException(nameof(row));
@@ -107,6 +126,8 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			int first = selectedChannel ?? 0;
 			for (int i = 0; i < _cells.Length; i++)
 			{
+				if (included is not null && !included.Contains(first + i))
+					continue;
 				if (pattern.Grid[row, first + i] is not { IsEmpty: false } cell)
 					continue;
 				var copy = new PatternCell

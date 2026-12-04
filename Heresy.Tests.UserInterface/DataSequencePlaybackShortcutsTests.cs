@@ -262,7 +262,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         public int AdHocCalls { get; private set; }
         public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
             ObjectId? sequenceId = null, int? sequenceEntryIndex = null, long? inputTimestamp = null,
-            int? selectedChannel = null)
+            int? selectedChannel = null, DataPatternDefinition.CapturedRow? capture = null)
         {
             ManualRows.Add((document, new(patternId, row, sequenceId, sequenceEntryIndex), inputTimestamp, selectedChannel));
             return Task.CompletedTask;

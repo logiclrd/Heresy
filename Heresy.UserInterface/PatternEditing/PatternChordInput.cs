@@ -605,7 +605,7 @@ public static class PatternChordEditor
 		}
 
 		if (changed)
-			workspace.Document.MarkChanged(
+			workspace.Document.MarkDataPatternChanged(
 				affectsAudio: true);
 
 		cursor.AdvanceDown(pattern.RowCount, noteState.SkipRows);

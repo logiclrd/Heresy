@@ -1088,3 +1088,24 @@ frozen for this slice; future invocation refresh requires an ordered
 catalog publication contract (not mutation of running enumerators).
 Song-level undo replacing the document remains a reset, unlike local
 Pattern Undo/Redo. No local build or desktop run; exact-head CI pending.
+
+### S5f4 — note and atomic chord entry in the manual session
+
+S5f3 CI #47236445389 passed. Note entry invokes the same manual
+delivery callback as 4, after the edit, with original occurrence,
+channel, timestamp and a captured edited cell. Retain existing
+synchronous Skip/focus/text-input suppression. No extra MoveDown,
+legacy injected Off/Cut, or separate source memory resolution.
+Chord entry captures precisely the entered channels in one row;
+unselected cells absent, global effects from selected cells retained,
+same normal row processing as 4/8. Empty chord selection sends no
+delivery. Correct missed chord edit classification from S5f3.
+Optional capture forwarded through MainWindow/lazy/manual transport;
+ordinary 4/8 capture as before. Legacy host without manual callback
+retains its existing preview path; held virtual-note preview unchanged.
+Tests exercise cold callback and occurrence identity across note/chord,
+full effect inclusion, no unintended Cut, revision, lazy forwarding,
+and simultaneous selected-channel PCM while unrelated voice survives.
+No local build; exact-head CI and combined desktop acceptance pending.
+Recursive Pattern source refresh remains separate, as previously
+recorded. No merge.
