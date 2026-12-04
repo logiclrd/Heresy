@@ -102,10 +102,11 @@ Do not reintroduce completed-task checklists here.
   beneath the textbox labelled Storage in the main Sample editor. Rename
   **Accept Current File** to **Check & Accept Updated File**. Disable
   **Relink...** during initial import. Enable **Check & Accept Updated File**
-  only when Storage is Filesystem and Full path has been edited; keep
-  existing validation, file checking and acceptance behavior. Verify initial
-  import, existing embedded/filesystem samples, path edits and reverting
-  the path, and Undo/Redo/commit behavior.
+  only for a Filesystem asset with a changed encoding at Full path (hash
+  mismatch). Keep the existing read-only path and validation; recheck on
+  activation and before acceptance. Confirm this interpretation during
+  desktop acceptance. Verify initial import, embedded/filesystem samples,
+  external file edits and reversion, and Undo/Redo/commit behavior.
 
 - [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
   a single generic `pcm` directory, derive the directory name from the
@@ -373,8 +374,9 @@ Do not reintroduce completed-task checklists here.
   any note event, scanning channels from left to right within that row.
   Do not change the authored Pattern or insert a Source selection into it.
   Test leading empty rows and multiple note events in the first occupied
-  row. Clarify the fallback for an empty Pattern, a first event of CUT/OFF,
-  or a note without an explicit Source before implementation.
+  row. Retain the previous default for an empty Pattern, first CUT/OFF,
+  unresolved/missing Source or first note without explicit Source. Preserve
+  restored editor state on internal Pattern navigation.
   Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
   desktop qualification; separate TODO, not part of the current slice.
 

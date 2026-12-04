@@ -397,6 +397,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		grid.ColumnDefinitions.Should().HaveCount(4);
 		TextBox start = Field<TextBox>(editor, "_sustainStart");
 		TextBox end = Field<TextBox>(editor, "_sustainEnd");
+		Grid.GetRow(Field<ComboBox>(editor, "_loopMode")).Should().Be(0);
+		Grid.GetRow(start).Should().Be(1);
+		Grid.GetRow(end).Should().Be(1);
 		Grid.GetColumn(start).Should().Be(1);
 		Grid.GetColumn(end).Should().Be(3);
 		StackPanel range = grid.Children.OfType<StackPanel>()

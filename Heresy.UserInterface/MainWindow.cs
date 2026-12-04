@@ -2001,7 +2001,7 @@ public sealed class MainWindow : Window
 			selectNode);
 
 		if (imported == 1 && firstSample is not null)
-			await ShowSampleEditorAsync(firstSample, selectNode);
+			await ShowSampleEditorAsync(firstSample, selectNode, initialImport: true);
 	}
 
 	private async Task CreateFolderAsync(SongTreeSection section)
@@ -3244,7 +3244,8 @@ public sealed class MainWindow : Window
 
 	private async Task ShowSampleEditorAsync(
 		SampleDefinition sample,
-		SongTreeNode? selectNode)
+		SongTreeNode? selectNode,
+		bool initialImport = false)
 	{
 		SampleEditorDialog dialog = new(
 			_workspace, sample,
@@ -3257,7 +3258,8 @@ public sealed class MainWindow : Window
 						_workspace.Document, liveEvent.Target, liveEvent.Commands);
 				}),
 			_playbackTransport is null
-				? null : () => _playbackTransport.StopAsync());
+				? null : () => _playbackTransport.StopAsync(),
+			initialImport: initialImport);
 		await dialog.ShowDialog(this);
 		RefreshDocumentView($"Updated sample {sample.Name}", selectNode);
 		if (selectNode is not null && _selectedTree is TreeView origin)

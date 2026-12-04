@@ -50,6 +50,8 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _loopAssistantRadiusMs;
 	private readonly TextBox _relativePath;
 	private readonly TextBox _resolvedPath;
+	private readonly Button _relinkButton = new() { Content = "Relink..." };
+	private readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
 	private readonly TextBox _actualHash;
@@ -87,7 +89,8 @@ public sealed class SampleEditorDialog : Window
 		DocumentWorkspace workspace,
 		SampleDefinition sample,
 		PatternLiveAuditionActions? liveAudition = null,
-		Func<Task>? stopAuditionAsync = null)
+		Func<Task>? stopAuditionAsync = null,
+		bool initialImport = false)
 	{
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
@@ -128,6 +131,7 @@ public sealed class SampleEditorDialog : Window
 
 		_relativePath = ReadOnlyTextBox();
 		_resolvedPath = ReadOnlyTextBox();
+		_relinkButton.IsEnabled = !initialImport;
 		_integrityStatus =
 			new TextBlock
 			{
@@ -210,6 +214,8 @@ public sealed class SampleEditorDialog : Window
 		Content = BuildContent();
 		RefreshWaveform();
 		RefreshDiagnostics();
+		// Recheck when returning from an external file editor.
+		Activated += (_, _) => { if (!_closed && IsFilesystemAsset) RefreshDiagnostics(); };
 	}
 
 	private void VerifyTarget()
@@ -427,16 +433,16 @@ public sealed class SampleEditorDialog : Window
 		AddFullWidth(form, ref row, assetHeading);
 		AddField(form, ref row, "Full path", _relativePath);
 		AddField(form, ref row, "Storage", _resolvedPath);
+		_relinkButton.Click += async (_, _) => await RelinkAsync();
+		_refreshHashButton.Click += (_, _) => RefreshHash();
+		StackPanel storageButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+		storageButtons.Children.Add(_relinkButton);
+		storageButtons.Children.Add(_refreshHashButton);
+		AddField(form, ref row, string.Empty, storageButtons);
 		AddField(form, ref row, "Integrity", _integrityStatus);
 		AddField(form, ref row, "Expected SHA-256", _expectedHash);
 		AddField(form, ref row, "Actual SHA-256", _actualHash);
 		AddFullWidth(form, ref row, _message);
-
-		Button relink = new() { Content = "Relink..." };
-		relink.Click += async (_, _) => await RelinkAsync();
-
-		Button refreshHash = new() { Content = "Accept Current File" };
-		refreshHash.Click += (_, _) => RefreshHash();
 
 		Button close = new() { Content = "Close", IsCancel = true };
 		close.Click += (_, _) => Close();
@@ -448,8 +454,6 @@ public sealed class SampleEditorDialog : Window
 				HorizontalAlignment = HorizontalAlignment.Right,
 				Spacing = 8,
 			};
-		buttons.Children.Add(relink);
-		buttons.Children.Add(refreshHash);
 		buttons.Children.Add(close);
 
 		Control body = DialogActionLayout.Create(
@@ -555,7 +559,7 @@ public sealed class SampleEditorDialog : Window
 
 	private async Task RelinkAsync()
 	{
-		if (!CommitPendingFields()) return;
+		if (!_relinkButton.IsEnabled || !CommitPendingFields()) return;
 		if (!StorageProvider.CanOpen)
 		{
 			_message.Text = "This platform does not provide an open-file picker.";
@@ -605,6 +609,8 @@ public sealed class SampleEditorDialog : Window
 		try
 		{
 			if (!CommitPendingFields()) return;
+			RefreshDiagnostics();
+			if (!_refreshHashButton.IsEnabled) return;
 			if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.RefreshHash(_workspace, _sample))) return;
 			RefreshWaveform();
 			RefreshDiagnostics();
@@ -856,8 +862,12 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
+	private bool IsFilesystemAsset => _sample.Asset is ExternalAssetReference asset
+		&& !HeresyModulePath.TrySplit(asset.FullPath, out _, out _);
+
 	private void RefreshDiagnostics()
 	{
+		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath
 				?? "(pending save into current song)";
@@ -883,6 +893,7 @@ public sealed class SampleEditorDialog : Window
 				_resolvedPath.Text = "Filesystem";
 			}
 			_actualHash.Text = check.ActualSha256 ?? "(unavailable)";
+			_refreshHashButton.IsEnabled = IsFilesystemAsset && check.Status == ExternalAssetStatus.HashMismatch;
 			_integrityStatus.Text = check.Status switch
 			{
 				ExternalAssetStatus.Pending => "Pending — encoded bytes are owned in memory until the song is saved",
