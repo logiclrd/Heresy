@@ -135,6 +135,50 @@ public sealed class SongTreeKeyboardInteractionTests
     }
 
     [AvaloniaTest]
+    public async Task DeleteUsesExistingConfirmationAndDoesNotDeleteFolders()
+    {
+        MainWindow window = new() { Width = 1200, Height = 900 };
+        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var folder = SongTreeEditor.CreateFolder(workspace.Document,
+            workspace.Document.GetSectionRoot(SongTreeSection.Patterns), "Folder");
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Disposable",
+            rowCount: 4, channelCount: 1, destinationFolder: folder);
+        var node = folder.Children.Single();
+        Refresh(window, folder);
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var tree = Tree(window, SongTreeSection.Patterns);
+            var folderRow = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(Press(folderRow, Key.Delete).Handled, Is.False);
+            Assert.That(window.OwnedWindows.OfType<ConfirmDialog>(), Is.Empty);
+            Refresh(window, node);
+            window.UpdateLayout();
+            var row = (TreeViewItem)tree.SelectedItem!;
+            Assert.That(row.Focus(), Is.True);
+            Assert.That(Press(row, Key.Delete, KeyModifiers.Control).Handled, Is.False);
+            Assert.That(Press(row, Key.Delete).Handled, Is.True);
+            var prompt = window.OwnedWindows.OfType<ConfirmDialog>().Single();
+            Assert.That(prompt.Title, Is.EqualTo("Delete object"));
+            prompt.Close(false);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(workspace.Document.TryGet(pattern.Id, out _), Is.True);
+            Assert.That(Press(row, Key.Delete).Handled, Is.True);
+            window.OwnedWindows.OfType<ConfirmDialog>().Single().Close(true);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(workspace.Document.TryGet(pattern.Id, out _), Is.False);
+            Assert.That(workspace.CanUndoSong, Is.True);
+        }
+        finally
+        {
+            foreach (var dialog in window.OwnedWindows.OfType<ConfirmDialog>().ToArray()) dialog.Close(false);
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
     public void EnterOnlyActivatesASelectedEditableObjectInTheTree()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };

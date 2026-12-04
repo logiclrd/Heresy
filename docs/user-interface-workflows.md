@@ -123,6 +123,12 @@ the originating tree if the row cannot be focused). Cancel also returns
 focus without modifying the document. Renaming does not change audio
 revision.
 
+Unmodified **Delete** inside a selected song-object tree row invokes the
+same confirmation and reference handling as **Delete Object...** (or
+**Remove from Tree...** for a missing reference). Folders, modified keys,
+focus outside the tree, and unrelated editor inputs do not invoke deletion.
+The existing song-history and tree-selection paths are retained.
+
 Unmodified **Enter** activates the selected live object through the same
 default editor dispatcher used by double-click and the default context-menu
 action, including after ordinary mouse or keyboard selection when focus
@@ -680,6 +686,15 @@ its existing Note Off semantics without that live-preview fallback.
 
 ## Sample waveform loops and note audition
 
+The **Relink...** and **Check & Accept Updated File** actions sit directly
+beneath Storage; Close remains in the bottom action row. Relink is disabled
+in the initial import editor but available on reopening. File acceptance
+reloads the existing filesystem asset only when its current hash differs
+from its recorded SHA-256; pending and archive-backed assets are excluded.
+The displayed Full path is read-only. Returning from an external editor
+rechecks diagnostics, and acceptance rechecks before loading the bytes.
+Relink continues to import a replacement into song-owned memory.
+
 In the Sample editor, the decoded waveform supports both dragging an
 existing loop start/end handle and dragging across the waveform to select a
 new interval. A new selection uses the smaller frame position as its start
@@ -736,6 +751,11 @@ Opening or creating a data pattern switches the main workspace into pattern
 mode rather than opening a modal editor. The pattern grid edits semantic note
 (empty/start/off/cut), Source, Volume and effect columns directly; Start notes
 carry pitch/playback-speed/mixdown while Source is independent pattern-cell data.
+A fresh Pattern Editor initializes Current Source from the first authored
+note event, in row-major order, preferring the Source column over an inline
+start-note source. Empty, unresolved, CUT/OFF or source-less first events
+retain the previous default policy. Restored navigation state takes
+precedence; initialization does not edit the Pattern.
 The editor exposes row/channel dimensions plus minor/major row-highlight
 intervals and warns before shrinking dimensions when populated cells would be
 discarded. The Back control is fixed at the left of the editor header; the
@@ -795,7 +815,10 @@ Script patterns and script sequences can also be created directly from their
 respective document panes and are edited by one shared main-workspace script
 source editor. Script-pattern authoring exposes the same row/channel and
 minor/major-highlight layout values as other pattern definitions; script
-sequences can be explicitly selected as the song root. Opening a script-pattern
+sequences can be explicitly selected as the song root. Both Sequence editors
+show the current root status (● Song root / ○ Not song root) in their header,
+with **Set as Song Root** disabled when already root. Root assignment and
+local Undo/Redo refresh the status. Opening a script-pattern
 order from a data-sequence arrangement opens that script source editor with
 **← Sequence** navigation rather than creating a second tracker representation.
 
@@ -1397,7 +1420,7 @@ its full line, excluding the newline. Inert lines do not select nodes.
 Selection is inactive gray while text is unfocused and uses the
 theme's normal brush while focused.
 
-The Sustain indices and Loop mode retain their four-column
+Loop mode is above both Sustain indices in the existing four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally
 beneath labels with a centered chain toggle. The toggle initially reflects
 whether the accepted bounds satisfy Vmin = -Vmax, and is **not persisted**.
