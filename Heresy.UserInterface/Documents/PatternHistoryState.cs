@@ -222,7 +222,7 @@ public sealed class PatternHistoryState
                 new ChangedCell(change.Desired.Target, cell.Row, cell.Channel))).ToArray());
         foreach (var change in changes)
             change.Desired.Restore(change.Prepared);
-        _document.MarkChanged(affectsAudio: audio);
+        _document.MarkDataPatternChanged(affectsAudio: audio);
         return true;
     }
 }

@@ -80,7 +80,7 @@ public static class PatternEffectStackEditor
 		if (cell.IsEmpty)
 			pattern.Grid.ClearCell(cursor.Row, cursor.Channel);
 
-		workspace.Document.MarkChanged(
+		workspace.Document.MarkDataPatternChanged(
 			affectsAudio: removed is not EmptyTrackerPatternEffect);
 
 		if (cell.Effects.Count <= 1)
@@ -125,7 +125,7 @@ public static class PatternEffectStackEditor
 				: FirstField(replacement);
 
 		cell.Effects[index] = replacement;
-		workspace.Document.MarkChanged(affectsAudio: true);
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
 
 		if (cursor.IsExpanded)
 		{
@@ -193,7 +193,7 @@ public static class PatternEffectStackEditor
 				target.Effects.Add(effect);
 		}
 
-		workspace.Document.MarkChanged(affectsAudio);
+		workspace.Document.MarkDataPatternChanged(affectsAudio);
 
 		if (replacement.Length <= 1)
 		{
@@ -273,7 +273,7 @@ public static class PatternEffectStackEditor
 		cell.Effects.RemoveAt(sourceIndex);
 		cell.Effects.Insert(targetIndex, selected);
 
-		workspace.Document.MarkChanged(
+		workspace.Document.MarkDataPatternChanged(
 			affectsAudio: true);
 		cursor.SetExpandedSelection(
 			cell,
@@ -317,7 +317,7 @@ public static class PatternEffectStackEditor
 
 		cell.Effects.Insert(index, effect);
 
-		workspace.Document.MarkChanged(
+		workspace.Document.MarkDataPatternChanged(
 			affectsAudio: effect is not EmptyTrackerPatternEffect);
 
 		if (effect is EmptyTrackerPatternEffect

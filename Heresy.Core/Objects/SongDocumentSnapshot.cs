@@ -19,7 +19,7 @@ public sealed class SongDocumentSnapshot
 	private SongDocumentSnapshot(
 		SongDocument document,
 		uint documentRevision,
-		uint audioRevision, uint auditionPreparationRevision)
+		uint audioRevision, uint auditionPreparationRevision, uint manualPreparationRevision)
 	{
 		Document =
 			document
@@ -27,6 +27,7 @@ public sealed class SongDocumentSnapshot
 		DocumentRevision = documentRevision;
 		AudioRevision = audioRevision;
 		AuditionPreparationRevision = auditionPreparationRevision;
+		ManualPreparationRevision = manualPreparationRevision;
 	}
 
 	public SongDocument Document { get; }
@@ -35,6 +36,7 @@ public sealed class SongDocumentSnapshot
 
 	public uint AudioRevision { get; }
 	public uint AuditionPreparationRevision { get; }
+	public uint ManualPreparationRevision { get; }
 
 	public static SongDocumentSnapshot Create(
 		SongDocument document)
@@ -44,6 +46,7 @@ public sealed class SongDocumentSnapshot
 		uint documentRevision = document.DocumentRevision;
 		uint audioRevision = document.AudioRevision;
 		uint auditionPreparationRevision = document.AuditionPreparationRevision;
+		uint manualPreparationRevision = document.ManualPreparationRevision;
 
 		string json =
 			SongDocumentJson.Serialize(
@@ -94,6 +97,6 @@ public sealed class SongDocumentSnapshot
 		return new SongDocumentSnapshot(
 			clone,
 			documentRevision,
-			audioRevision, auditionPreparationRevision);
+			audioRevision, auditionPreparationRevision, manualPreparationRevision);
 	}
 }

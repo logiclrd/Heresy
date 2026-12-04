@@ -1064,3 +1064,27 @@ No transport compatibility or UI change yet. Next S5f3 must capture
 before the async gate, classify Pattern edits and handle recursive
 definition refresh separately. S5f1 CI was in progress when starting
 this slice; exact-head CI and local build not yet verified.
+
+### S5f3 — preserve manual ownership through authored Data Pattern edits
+
+S5f2 CI #47037017765 passed. Introduce ManualPreparationRevision,
+distinct from full AudioRevision and legacy AuditionPreparationRevision.
+Existing Data Pattern note/source/volume, effect stack, row shift,
+dimension, clipboard and local history edits retain manual preparation
+compatibility while preserving ordinary audio revision/legacy behavior.
+Unclassified edits, object addition/removal, Sequence changes and
+sound/script edits still invalidate. Snapshot records revision;
+transaction rollback restores it. Transport captures every selected/full
+row before async gate and checks manual preparation revision both for
+stale input and reuse. Each accepted gesture carries independent row
+data even if edits happen during cold preparation; subsequent resize
+can deliver beyond frozen bounds. Published snapshot remains the actual
+prepared revision, not a claim that all definitions are current.
+Tests cover rapid same-cell edits, Q effect capture, resize, retained
+generation/device and subsequent incompatible edit, plus editor revision
+classification. Existing editor 4/8 now use captured rows; note entry
+still legacy until S5f4. Recursive Pattern source definitions remain
+frozen for this slice; future invocation refresh requires an ordered
+catalog publication contract (not mutation of running enumerators).
+Song-level undo replacing the document remains a reset, unlike local
+Pattern Undo/Redo. No local build or desktop run; exact-head CI pending.

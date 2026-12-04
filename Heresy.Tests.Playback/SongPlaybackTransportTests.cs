@@ -460,6 +460,60 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
+	public async Task ColdPatternEditsCaptureEachGestureAndRetainManualOwner()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote((ObjectId)42U, 1);
+		var factory = new ManualFactory { BlockFirst = true };
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		long origin = System.Diagnostics.Stopwatch.GetTimestamp();
+		Task first = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin, selectedChannel: 0);
+		Task second, third;
+		try
+		{
+			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+			cell.Note = new StartPatternNote((ObjectId)42U, 2);
+			document.MarkPatternNoteFieldsChanged();
+			second = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin + 10, selectedChannel: 0);
+			cell.Note = new StartPatternNote((ObjectId)42U, 3);
+			cell.Effects.Add(new RetriggerPatternEffect(0x22));
+			document.MarkDataPatternChanged();
+			third = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin + 20, selectedChannel: 0);
+			cell.Note = new PatternNoteCut();
+			document.MarkDataPatternChanged();
+		}
+		finally { factory.Release.Set(); }
+		await Task.WhenAll(first, second, third);
+		factory.Requests.Should().ContainSingle();
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		var captures = new[] { request.InitialCapture! }.Concat(factory.Sources[0].Captures.Select(c => c!)).ToArray();
+		captures.Select(c => c.EnumerateRawSteps(new SequencingContext())
+			.OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
+			.OfType<StartNoteCommand>().Single().PitchMultiplier).Should().Equal(1, 2, 3);
+		captures[2].EnumerateRawSteps(new SequencingContext()).OfType<RawPatternStep.Emit>()
+			.SelectMany(e => e.Note.Commands).OfType<ApplyRetriggerCommand>().Should().ContainSingle();
+		long generation = transport.CurrentPlaybackSnapshot.Generation;
+		pattern.RowCount = 10;
+		pattern.ChannelCount = 3;
+		pattern.Grid.GetOrCreateCell(9, 2).Note = new PatternNoteCut();
+		document.MarkDataPatternChanged();
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 9, selectedChannel: 2);
+		factory.Requests.Should().ContainSingle();
+		factory.Sources[0].Captures[^1]!.RowCount.Should().Be(10);
+		factory.Sources[0].Captures[^1]!.ChannelCount.Should().Be(3);
+		transport.CurrentPlaybackSnapshot.Generation.Should().Be(generation);
+		transport.CurrentPlaybackSnapshot.AudioRevision.Should().Be(request.Snapshot.AudioRevision);
+		backend.OpenCount.Should().Be(1);
+		document.MarkChanged(affectsAudio: true);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		factory.Requests.Should().HaveCount(2);
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeTrue();
+	}
+
+	[Test]
 	public async Task ColdMixedManualDeliveriesShareOneRequestAndKeepTiming()
 	{
 		var document = new SongDocument();
@@ -516,6 +570,7 @@ public sealed class SongPlaybackTransportTests
 		public List<LiveEventTiming?> Timings { get; } = [];
 		public List<int?> SelectedChannels { get; } = [];
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
+		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
 		public AudioOutputFormat Format => new(48000, 2);
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
 			ObjectId? patternId = null, int? sequenceEntryIndex = null,
@@ -525,6 +580,7 @@ public sealed class SongPlaybackTransportTests
 			Timings.Add(timing);
 			SelectedChannels.Add(selectedChannel);
 			Occurrences.Add((patternId, sequenceEntryIndex));
+			Captures.Add(capture);
 		}
 		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands) { }
 		public void Render(int frameCount, Span<float> destination) => destination.Clear();

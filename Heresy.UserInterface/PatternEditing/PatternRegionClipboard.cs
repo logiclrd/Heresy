@@ -381,7 +381,7 @@ public static class PatternRegionClipboardEditor
 		}
 
 		if (changed)
-			workspace.Document.MarkChanged(affectsAudio);
+			workspace.Document.MarkDataPatternChanged(affectsAudio);
 
 		return changed;
 	}
@@ -432,7 +432,7 @@ public static class PatternRegionClipboardEditor
 		}
 
 		if (changed)
-			workspace.Document.MarkChanged(affectsAudio);
+			workspace.Document.MarkDataPatternChanged(affectsAudio);
 
 		return changed;
 	}

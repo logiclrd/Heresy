@@ -334,7 +334,8 @@ public sealed class SongPlaybackTransport
 	/// <summary>Keep one snapshot and musical source for arbitrary
 	/// authored row deliveries within one direct Pattern or Data Sequence.
 	/// Navigation, including occurrence changes and repeats, selects input.
-	/// A different editor source or audio revision establishes a fresh
+	/// Pattern edits change captured input, not preparation compatibility.
+	/// A different editor source or preparation revision establishes a fresh
 	/// context. No automatic playback-follow is started.</summary>
 	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
@@ -342,26 +343,29 @@ public sealed class SongPlaybackTransport
 	{
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
 			sequenceId, sequenceEntryIndex);
-		uint revision = document.AudioRevision;
+		// Capture before the asynchronous gate: later edits may replace even
+		// the very same cell while this gesture awaits cold preparation.
+		var capture = ((DataPatternDefinition)document.Objects[patternId]).CaptureRow(row, selectedChannel);
+		uint revision = document.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
-			if (epoch.IsCancellationRequested || revision != document.AudioRevision)
+			if (epoch.IsCancellationRequested || revision != document.ManualPreparationRevision)
 				return;
 			var health = _controller.GetAudioHealth();
 			if (_manualAudition is { } existing
 				&& ReferenceEquals(existing.Document, document)
 				&& existing.Request.SequenceId == sequenceId
 				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
-				&& existing.Request.Snapshot.AudioRevision == revision
+				&& existing.Request.Snapshot.ManualPreparationRevision == revision
 				&& !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
 				await _controller.SendManualRowAsync(existing.Request, row,
 					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue), selectedChannel,
-					patternId, sequenceEntryIndex)
+					patternId, sequenceEntryIndex, capture)
 					.ConfigureAwait(false);
 				return;
 			}
@@ -377,7 +381,7 @@ public sealed class SongPlaybackTransport
 			{
 				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
 					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue), selectedChannel,
-					sequenceId, sequenceEntryIndex);
+					sequenceId, sequenceEntryIndex, capture);
 				_manualAudition = new(document, request, input);
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);
