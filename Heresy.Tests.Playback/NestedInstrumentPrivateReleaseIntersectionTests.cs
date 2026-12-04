@@ -106,20 +106,25 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         });
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
     public void NnaOffReleasesOldNestedInstrumentAndDelaysSecondEnvelope(
-        bool privateSequence)
+        bool privateSequence, bool authoredNna)
     {
         SongDocument document = CreateSong(privateSequence,
             sourceFrames: 220, releaseMilliseconds: 40,
             out ObjectId instrumentId, out _);
+        if (authoredNna)
+            ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+                InstrumentNnaOverride.Off;
         NoteSchedule notes = Schedule(
             At(0, new StartNoteCommand(instrumentId)),
-            At(20,
-                new SetCurrentVoiceDisplacementActionCommand(
-                    NoteDisplacementAction.Off),
-                new StartNoteCommand(instrumentId)),
+            At(20, authoredNna
+                ? [new StartNoteCommand(instrumentId)]
+                : [new SetCurrentVoiceDisplacementActionCommand(NoteDisplacementAction.Off),
+                    new StartNoteCommand(instrumentId)]),
             At(30, new NoteOffCommand()),
             At(40, new ApplyTrackerEnvelopeControlCommand(
                 TrackerEnvelopeControlTarget.Volume, false)),
@@ -284,6 +289,49 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
             Assert.That(output[60], Is.Zero.Within(1e-6f));
             Assert.That(quiescent, Is.True);
         });
+    }
+
+    [Test]
+    public void AuthoredContinueKeepsOldPrivateProducerAndVoiceAlive()
+    {
+        SongDocument document = CreateSong(true, 220, 40,
+            out ObjectId instrumentId, out _);
+        ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+            InstrumentNnaOverride.Continue;
+        var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+            At(20, new StartNoteCommand(instrumentId)));
+        float[] pcm = Render(document, notes, 100, [7, 19, 1], out _);
+        Assert.That(pcm.Take(20), Is.All.EqualTo(.5f).Within(1e-6));
+        Assert.That(pcm.Skip(20), Is.All.EqualTo(1f).Within(1e-6));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void IndependentOuterFadeIntersectsPrivateChildRelease(bool privateSequence)
+    {
+        SongDocument document = CreateSong(privateSequence, 220, 20,
+            out ObjectId instrumentId, out _, leafReleaseMilliseconds: 100);
+        var outer = (InstrumentDefinition)document.Objects[instrumentId];
+        outer.NnaFadeDuration = TimeSpan.FromMilliseconds(40);
+        var envelope = (NodeEnvelopeDefinition)document.Objects[
+            outer.ToneSpecifications[0].VolumeEnvelopeId!.Value];
+        envelope.ReplaceCurve([new(TimeSpan.Zero, 1.0),
+            new(TimeSpan.FromMilliseconds(20), .5)], 0, 0, EnvelopeSustainLoopMode.Forward);
+        var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+            At(10, new NoteOffCommand()));
+        float[] whole = Render(document, notes, 130, [130], out bool quiescent);
+        float[] split = Render(document, notes, 130, [1, 5, 17], out _);
+        Assert.That(split, Is.EqualTo(whole).Within(1e-6));
+        for (int frame = 0; frame < whole.Length; frame++)
+        {
+            int age = Math.Max(0, frame - 10);
+            double outerGain = 1 - Math.Min(age, 20) / 40.0;
+            double fadeGain = Math.Clamp(1 - (frame - 31) / 40.0, 0, 1);
+            double innerGain = privateSequence ? Math.Max(0, 1 - age / 100.0) : 1;
+            Assert.That(whole[frame], Is.EqualTo(.5 * outerGain * fadeGain * innerGain)
+                .Within(1e-6), $"frame {frame}");
+        }
+        Assert.That(quiescent, Is.True);
     }
 
     private static SongDocument CreateSong(

@@ -920,6 +920,26 @@ public sealed class PreparedIncrementalPlaybackFactory
 						start.PlaybackSpeedMultiplier * privateClockRate);
 					if (bound is not null)
 					{
+						// The private producer must follow the same note-start
+						// NNA policy as the renderer. Previously Track defaulted
+						// to Cut even for an Instrument-bound Continue/Off/Fade.
+						TrackedMixdown? tracked = note.Target.Kind switch
+						{
+							ChannelTargetKind.Physical => physicalVoices.GetValueOrDefault(
+								(note.PhysicalPlaybackOwner, note.Target.PhysicalChannel)),
+							ChannelTargetKind.Virtual => scopedVoices.GetValueOrDefault(
+								(owner, note.Target.VirtualIdentity)),
+							_ => null,
+						};
+						if (tracked is not null && ReferenceEquals(tracked.Sound, bound.Sound))
+							tracked.Displacement = bound.Configuration.NewNotePolicy.Action switch
+							{
+								NewNoteAction.Cut => NoteDisplacementAction.Cut,
+								NewNoteAction.Continue => NoteDisplacementAction.Continue,
+								NewNoteAction.Off => NoteDisplacementAction.Off,
+								NewNoteAction.Fade => NoteDisplacementAction.Fade,
+								_ => throw new InvalidOperationException("Unknown bound NNA action."),
+							};
 						ObjectId boundId = sounds.RegisterPreparedMixdown(
 							new BoundInstrumentInvocationSound(bound));
 						registeredVoices.Add(boundId, bound.Sound);

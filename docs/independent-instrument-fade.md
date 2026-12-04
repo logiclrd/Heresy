@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R3b — Instrument-bound Synth Source release**.
+Status: **R3c — private recursive producer NNA ownership and release intersection**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -171,6 +171,34 @@ with/without a nonzero release envelope, and partitioned renders.
 Live volume-edit transition overlap, nested Multi replay, recursive
 Pattern/Sequence producer ownership, and seek parity remain to be
 qualified. No claim of complete recursive release parity yet.
+
+## R3c — private recursive producer NNA ownership
+
+The private Pattern/Sequence producer and the renderer previously
+could disagree about the bound Instrument's authored NNA. The producer
+tracker initialized to Cut, while the rendered invocation used the
+selected Instrument policy. At recursive Instrument binding, the
+tracker now adopts the actual immutable resolved NNA action for the
+matching private sound (physical or scoped virtual). Subsequent S76
+overrides continue to update the tracker as before.
+
+Preserve the established private-source release intersection contract
+(documented in recursive-sounds.md): the outer Instrument applies its
+own release envelope and independent fade to the private mix; Off
+stops child event production and releases each already-active child
+according to that child's own policy. A bare Sample still stops on
+its own Off. Natural child exhaustion or completed child release may
+therefore end the outer note earlier than its envelope/fade deadline.
+This is not the same as a transparent Instrument-to-Sample tone chain.
+
+The existing NNA Off/pause/resume intersection test now also exercises
+authored Off without S7x. Additional tests exercise authored Continue
+and the exact product of the outer nonzero release, outer secondary
+fade and child release, partitioned vs whole render, including the
+terminal direct comparison. No change to private Fade propagation in
+this slice; the simultaneous outer and descendant explicit fade
+clocks, their intended interaction, and seek/retrigger restoration
+remain to be qualified separately.
 
 ## Proposed implementation rules requiring explicit treatment
 
