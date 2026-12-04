@@ -240,6 +240,8 @@ public sealed class SongDocumentJsonTests
 			new PatternNoteOff();
 		pattern.Grid.GetOrCreateCell(2, 0).Note =
 			new PatternNoteCut();
+		pattern.Grid.GetOrCreateCell(1, 0).SourceId = sourceId;
+		pattern.Grid.GetOrCreateCell(2, 0).SourceId = sourceId;
 		document.Add(pattern);
 
 		SongDocument restored =
@@ -261,6 +263,10 @@ public sealed class SongDocumentJsonTests
 		Assert.That(copy.Grid[0, 0]!.Volume, Is.EqualTo(0.75));
 		Assert.That(copy.Grid[1, 0]!.Note, Is.TypeOf<PatternNoteOff>());
 		Assert.That(copy.Grid[2, 0]!.Note, Is.TypeOf<PatternNoteCut>());
+		Assert.That(copy.Grid[1, 0]!.SourceId, Is.EqualTo(sourceId));
+		Assert.That(copy.Grid[2, 0]!.SourceId, Is.EqualTo(sourceId));
+		Assert.That(copy.Grid[1, 0]!.EffectiveSourceColumnId, Is.EqualTo(ObjectId.None));
+		Assert.That(copy.Grid[2, 0]!.EffectiveSourceColumnId, Is.EqualTo(ObjectId.None));
 	}
 
 	[Test]

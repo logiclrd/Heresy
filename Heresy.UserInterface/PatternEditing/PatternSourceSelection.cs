@@ -17,10 +17,7 @@ public static class PatternSourceSelection
 	/// flattened-source analysis. Source-column selection takes precedence
 	/// over a StartNote inline ID; omission means keep channel memory.</summary>
 	public static ObjectId ResolveSourceSelection(PatternCell? cell)
-		=> cell is null ? ObjectId.None
-			: !cell.SourceId.IsNone ? cell.SourceId
-			: cell.Note is StartPatternNote start ? start.SourceId
-			: ObjectId.None;
+		=> cell?.EffectiveSourceSelectionId ?? ObjectId.None;
 
 	/// <summary>Initial selection from the first Start note with a resolvable
 	/// explicit Source, in row-major order. Omitted or missing Sources do
@@ -46,12 +43,13 @@ public static class PatternSourceSelection
 	{
 		ArgumentNullException.ThrowIfNull(sources);
 
-		if (cell is null || cell.SourceId.IsNone)
+		ObjectId id = cell?.EffectiveSourceColumnId ?? ObjectId.None;
+		if (id.IsNone)
 			return null;
 
 		for (int i = 0; i < sources.Count; i++)
 		{
-			if (sources[i].Id == cell.SourceId)
+			if (sources[i].Id == id)
 				return sources[i];
 		}
 

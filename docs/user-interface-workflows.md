@@ -754,6 +754,13 @@ Opening or creating a data pattern switches the main workspace into pattern
 mode rather than opening a modal editor. The pattern grid edits semantic note
 (empty/start/off/cut), Source, Volume and effect columns directly; Start notes
 carry pitch/playback-speed/mixdown while Source is independent pattern-cell data.
+CUT/OFF display an empty Source field and do not update playback Source memory,
+even if a Source ID is stored. Retain that authored value in persistence,
+clipboard and Undo/Redo; replacing CUT/OFF with a Start note using a mask
+that excludes Source reveals it again. Source-only cells still select a
+remembered Source. Explicit Source edits and edit masks continue to operate
+on the stored value; reference analysis retains dormant IDs for restoration
+and copy/import correctness.
 A fresh Pattern Editor initializes Current Source from the first Start
 note with a resolvable explicit Source, in row-major order, preferring the
 Source column over an inline start-note source. Skip unresolved, CUT/OFF,

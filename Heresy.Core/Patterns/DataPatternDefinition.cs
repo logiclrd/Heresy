@@ -193,11 +193,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			// and defers omitted-source lookup until this row executes, after
 			// any flattened child has changed the mapped channel state.
 			bool deferSource = context.ResolvePatternSourcesAtRowTime;
-			ObjectId explicitSourceId = !cell.SourceId.IsNone
-				? cell.SourceId
-				: cell.Note is StartPatternNote inline
-					? inline.SourceId
-					: ObjectId.None;
+			ObjectId explicitSourceId = cell.EffectiveSourceSelectionId;
 
 			SequencingChannelState channelState =
 				context.GetPhysicalChannelState(channel);

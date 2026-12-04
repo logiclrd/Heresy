@@ -262,6 +262,32 @@ public sealed class PatternNoteKeyboardTests
 		note.Mixdown.Should().BeTrue();
 	}
 
+	[TestCase('1')]
+	[TestCase('`')]
+	public void LifecycleNoteHidesSourceAndNoteOnlyReplacementRevealsIt(char lifecycle)
+	{
+		DocumentWorkspace workspace = new();
+		var source = PatternDocumentEditor.CreateDataPattern(workspace, "Source");
+		var other = PatternDocumentEditor.CreateDataPattern(workspace, "Other");
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pattern");
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote();
+		cell.SourceId = source.Id;
+		PatternEffectCursor cursor = new(0, 0, PatternCellField.Note);
+		PatternNoteInputState state = new(other.Id, 4)
+		{ EditMask = PatternEditMask.Note, SkipRows = 0 };
+		PatternNoteKeyboardEditor.Type(workspace, pattern, cursor, state, lifecycle);
+		cell.SourceId.Should().Be(source.Id);
+		PatternCellViewModel.Create(workspace.Document, pattern, 0, 0).SourceText.Should().Be("—");
+		PatternSourceSelection.FindExplicitSource(cell,
+			PatternSourceCatalog.GetSources(workspace.Document)).Should().BeNull();
+		PatternNoteKeyboardEditor.Type(workspace, pattern, cursor, state, 'Z');
+		cell.SourceId.Should().Be(source.Id);
+		PatternCellViewModel.Create(workspace.Document, pattern, 0, 0).SourceText.Should().Contain(source.Name);
+		PatternSourceSelection.FindExplicitSource(cell,
+			PatternSourceCatalog.GetSources(workspace.Document))!.Id.Should().Be(source.Id);
+	}
+
 	[Test]
 	public void OneEntersCutAndBacktickEntersOff()
 	{

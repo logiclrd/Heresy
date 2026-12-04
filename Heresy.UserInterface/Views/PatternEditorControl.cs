@@ -1351,7 +1351,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Child = sourceText,
 		};
 		UpdateSourceNameBadge(sourceNameBadge, sourceText,
-			row.Pattern.Grid[row.PatternRow, channel]?.SourceId
+			row.Pattern.Grid[row.PatternRow, channel]?.EffectiveSourceColumnId
 				?? ObjectId.None,
 			view.SourceText);
 		Border sourceField =
@@ -2083,7 +2083,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				if (selected is null)
 				{
 					_message.Text =
-						cell is null || cell.SourceId.IsNone
+						cell is null || cell.EffectiveSourceColumnId.IsNone
 							? "This Source field is empty."
 							: "This Source is no longer available.";
 				}
@@ -4373,7 +4373,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		ListBox list = BuildSourcePopupList(options);
 
 		Heresy.Core.Objects.ObjectId current =
-			editorRow.Pattern.Grid[editorRow.PatternRow, channel]?.SourceId
+			editorRow.Pattern.Grid[editorRow.PatternRow, channel]?.EffectiveSourceColumnId
 				?? Heresy.Core.Objects.ObjectId.None;
 		foreach (PatternSourceOption option in options)
 		{
@@ -4453,7 +4453,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_sourceNameBadges.TryGetValue(
 			(row, channel), out Border? badge))
 			UpdateSourceNameBadge(badge, source,
-				editorRow.Pattern.Grid[editorRow.PatternRow, channel]?.SourceId
+				editorRow.Pattern.Grid[editorRow.PatternRow, channel]?.EffectiveSourceColumnId
 					?? ObjectId.None,
 				view.SourceText);
 		if (_sourceFields.TryGetValue((row, channel), out Border? sourceField))

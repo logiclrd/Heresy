@@ -48,7 +48,7 @@ public sealed class PatternCellViewModel
 
 		PatternCell? cell = pattern.Grid[row, channel];
 		string noteText = FormatNote(cell?.Note);
-		string sourceText = FormatSource(document, cell?.SourceId ?? ObjectId.None);
+		string sourceText = FormatSource(document, cell?.EffectiveSourceColumnId ?? ObjectId.None);
 		string volumeText = FormatVolume(cell?.Volume);
 		IReadOnlyList<PatternEffectViewModel> effects =
 			cell?.Effects

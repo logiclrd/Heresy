@@ -338,7 +338,11 @@ Do not reintroduce completed-task checklists here.
   cells, and notes without a resolvable explicit Source. Retain the previous
   default only if none qualifies. Do not change the authored Pattern or
   insert a Source selection into it. Preserve restored editor state on
-  internal Pattern navigation.
+  internal Pattern navigation. CUT/OFF must also suppress the visible
+  Source field and playback Source-memory update without clearing the
+  stored ID; a note-only replacement reveals it again. Source-only rows
+  retain their existing selection semantics. Qualify in F6 and manual
+  row audition, including tint, Enter and save/reload.
   Owner request during [PR #92](https://github.com/logiclrd/Heresy/pull/92)
   desktop qualification; separate TODO, not part of the current slice.
 
