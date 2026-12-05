@@ -190,9 +190,12 @@ Do not reintroduce completed-task checklists here.
 - [ ] **Allow compatible live Envelope value edits during Release.**
   Owner proposes admitting edits that preserve the release duration
   while retaining older frozen curves for incompatible edits. Start
-  conservatively with NodeEnvelopeCurve.HasSameFrozenTimelineAs
-  (same node timestamps, sustain mode/boundaries and zero/nonzero
-  terminal policy), preserve Note Off origin and elapsed release,
+  conservatively with a lifetime-equivalence predicate: same effective
+  sustain mode/boundary timestamps, final timestamp and zero/nonzero
+  terminal policy. Ordinary intermediate node timestamps may change
+  along with values; mouse edits cannot reliably move on only one
+  axis. HasSameFrozenTimelineAs is stricter and must not be reused
+  unchanged for this admission rule. Preserve Note Off origin and elapsed release,
   independent Instrument Fade projection and native/Filter history.
   Smooth compatible changes within remaining audible lifetime, without
   introducing a nonzero discontinuity at the existing retirement

@@ -596,6 +596,33 @@ IStreamingFiniteSound.GetEndFrameExclusive and RenderMultiConstituent's
 release/end checks. Profile the exact graph and matched direct
 Multi baseline before optimizing. Record as separate performance TODO.
 
+## R5c — nested Multi and replay independent release oracle
+
+Owner clarifies deferred live release editing must permit moving
+ordinary intermediate node timestamps, because mouse edits cannot
+reliably change only one axis. Preserve effective sustain endpoints,
+loop mode, final time and terminal zero policy, not every node
+timestamp. Existing HasSameFrozenTimelineAs is deliberately stricter
+and must not be reused unchanged as this future admission rule.
+Keep separate from issue #93.
+
+R5b qualification follow-up HEAD 6b024d942ad3, CI 47533474196
+completed SUCCESS. R5-F through H withdrawn, R5-I separate policy
+observation; no further inaccessible physical procedure.
+
+R5c adds a renderer qualification oracle for Instrument Source under
+one and two normalized, phase-aligned Multi levels, optionally
+wrapped in another Synth Source. Compare a nonconstant four-frame
+loop against analytical gain at every absolute frame: inclusive
+Volume Release endpoint, secondary Fade only when nonzero, inherited
+elapsed release age (including reconstruction already in Fade).
+Check whole and split release blocks and rebuild the same note after
+EOF from held, release, Fade and terminal positions. Native PCM
+position must follow ordinary replay, not the elapsed release age.
+No production DSP changes in this probe. Exact-head CI pending;
+randomized phase offsets and full Pattern/manual/export parity are
+not claimed by this oracle.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
