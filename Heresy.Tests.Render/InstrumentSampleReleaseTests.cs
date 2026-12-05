@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Reflection;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Envelopes;
@@ -280,7 +281,18 @@ public sealed class InstrumentSampleReleaseTests
             withEnvelope ? HalfVolumeCurve(EnvelopeSustainLoopMode.Forward) : null));
         var session = Session(Schedule(Event(0, 0, new StartNoteCommand(OuterId))), sounds);
         session.Render(0, 2, new float[2]);
-        session.EndInput(elapsed, reconstructing: true);
+        // Exercise the voice-local elapsed release projection directly,
+        // not the removed private PCM inherited lifecycle API. Keep this
+        // test-only access until the friend-assembly cleanup (#86).
+        PlaybackVoice voice = session.GetChannelState(0).CurrentVoice!;
+        var applyOff = typeof(PlaybackVoice).GetMethod("ApplyNoteOff",
+            BindingFlags.Instance | BindingFlags.NonPublic, binder: null,
+            types: [typeof(long), typeof(int), typeof(long)], modifiers: null)!;
+        applyOff.Invoke(voice, [session.NextFrame, session.SampleRate, (long)elapsed]);
+        Assert.That(session.InputEnded, Is.False);
+        session.EndInput(); // A second Off must not restart the projected release.
+        Assert.That(session.InputEnded, Is.True);
+        Assert.That(session.IsQuiescent, Is.False);
         float[] pcm = new float[4];
         session.Render(2, pcm.Length, pcm);
         Assert.That(pcm, Is.EqualTo(withEnvelope
