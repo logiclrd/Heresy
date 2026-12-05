@@ -207,7 +207,7 @@ Do not reintroduce completed-task checklists here.
   The proposal does not authorize changing existing behavior until
   this migration contract and PCM regressions are established.
 
-- [ ] **Profile recursive Synth Source audition throughput.**
+- [ ] **Profile recursive Synth Source audition throughput ([#97](https://github.com/logiclrd/Heresy/issues/97)).**
   Owner observed only two concurrent preview notes before exceeding
   the frame-processing budget with an outer Multiply of an Envelope
   and Source selecting a Script Instrument, whose Volume envelope
