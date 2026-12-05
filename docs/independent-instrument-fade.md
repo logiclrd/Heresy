@@ -623,6 +623,24 @@ No production DSP changes in this probe. Exact-head CI pending;
 randomized phase offsets and full Pattern/manual/export parity are
 not claimed by this oracle.
 
+## R5c correction — inherited Fade age must not attenuate held replay
+
+CI 47534479746 at 92bdb7c7ba93 compiled and ran the new tests;
+six cases passed, but elapsed release age 7 (already in secondary
+Fade) failed replay from target 0 at frame 7, before Off at frame 8:
+expected 1.0, observed 0.833333313. Initial live rendering passed.
+The native release envelope correctly gates age on Off, but the
+post-filter ReleaseFadeGain did not: its projected origin is frame
+6 because the reconstructed note is already two frames into Fade
+at Off. Gate Fade gain on the same actual released predicate as
+Volume. Preserve the unclamped Fade start for correct age at Off.
+Clamp only its projected silence endpoint to graph Off, so even
+a fully exhausted reconstructed Fade cannot remove the held prefix
+during replay. Natural EOF remains an independent earlier bound.
+Extend the oracle with exactly exhausted Fade, over-age Fade, and
+over-age permanent-zero Volume cases. CI pending; do not claim
+qualification before exact-head validation.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

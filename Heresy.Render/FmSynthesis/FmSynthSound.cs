@@ -4565,7 +4565,12 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		if (voice.ActiveVolumeEnvelope is not null)
 			mono[0] *= (float)voice.EvaluateVolume(
 				frame, volumeFrame, sampleRate, released);
-		return mono[0] * voice.ReleaseFadeGain(frame, sampleRate);
+		// Reconstructed release age can project Fade's start before the
+		// synthetic Off coordinate. During replay the held prefix must
+		// still sound held: that age applies only from the actual Off.
+		return released.HasValue
+			? mono[0] * voice.ReleaseFadeGain(frame, sampleRate)
+			: mono[0];
 	}
 
 	private void PrepareChildRender(
@@ -4693,7 +4698,12 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				if (previousFadeStart is long projectedStart)
 					start = Math.Max(start, projectedStart);
 				voice.ReleaseFadeStart = start;
-				voice.PostGainSilenceEnd = checked(start + FrameTime.Ceiling(duration, rate));
+				// An already exhausted inherited Fade may project its end
+				// before Off as well. Do not silence the held replay prefix.
+				long graphOff = checked(off - voice.EnvelopeFrameOffset
+					+ voice.StartFrame);
+				voice.PostGainSilenceEnd = Math.Max(graphOff,
+					checked(start + FrameTime.Ceiling(duration, rate)));
 			}
 		}
 		else if (childNoteOff.HasValue

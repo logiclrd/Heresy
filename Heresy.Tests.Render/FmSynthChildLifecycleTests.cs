@@ -202,8 +202,11 @@ public sealed class FmSynthChildLifecycleTests
     [TestCase(2, true, false, 0)]
     [TestCase(2, true, false, 2)]
     [TestCase(2, true, false, 7)]
+    [TestCase(2, true, false, 11)]
+    [TestCase(2, true, false, 14)]
     [TestCase(2, true, true, 0)]
     [TestCase(2, true, true, 2)]
+    [TestCase(2, true, true, 7)]
     public void IndependentInstrumentFadeThroughMultiAndRecursiveSourceReplaysAtOriginalClock(
         int multiDepth, bool wrapInSource, bool zeroEndpoint, int elapsed)
     {
@@ -244,7 +247,8 @@ public sealed class FmSynthChildLifecycleTests
         // The inclusive final node is followed by an exclusive completion
         // frame. Release age is reconstructed independently of PCM position.
         int completionAge = release + 1;
-        int end = off + completionAge + (zeroEndpoint ? 0 : fade) - elapsed;
+        int end = Math.Max(off,
+            off + completionAge + (zeroEndpoint ? 0 : fade) - elapsed);
         float Expected(int frame)
         {
             if (frame < off)
