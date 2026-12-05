@@ -1899,6 +1899,7 @@ public sealed class PlaybackSession
 							_context.Configuration.SampleRate);
 
 						if (cutIndefiniteAfterNoteOff
+							&& voice.Sound is not INoteOffPassiveSound
 							&& !GetEffectiveVoiceEndFrameExclusive(
 								voice,
 								eventFrame).HasValue)

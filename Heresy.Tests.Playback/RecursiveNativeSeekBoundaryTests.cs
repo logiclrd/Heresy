@@ -549,11 +549,12 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Note(0, 0, _O({instrumentId.Value}));
 			Cut(1.5, 0);
 			Note(2, 0, _O({instrumentId.Value}), volume: 0.5);
-			Note(2.25, 0, _O({instrumentId.Value}));
+			
 			""", rows: 6);
 		if (nested) child = AddPattern(document, child, rows: 6, mixdown: true);
+		ObjectId outer = AddReleaseInstrument(document, child, 200);
 		ObjectId parent = AddScript(document, prefix + $"""
-			using var note = NoteVirtual(0, _O({child.Value}));
+			using var note = NoteVirtual(0, _O({outer.Value}));
 			note.Off(0.5);
 			note.SourceFrame(1, 240);
 			note.SourceFrame(1.5, 0);
@@ -572,8 +573,8 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		const float scale = 20f / 32768;
 		// Release starts at outer frame 60. Both reconstructions keep
 		// this clock, even when the replacement note is age zero.
-		// B starts exactly at the first target; its later retrigger at
-		// child frame 270 must never be produced after the outer Off.
+		// B starts exactly at the first target. Its PCM is ordinary held
+		// playback, multiplied by the original outer release clock.
 		Assert.Multiple(() =>
 		{
 			Assert.That(chunked, Is.EqualTo(pcm).Within(1e-6f));
@@ -617,7 +618,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void SeekThenOffAtSameDeadlineReleasesTheSelectedChildNote(bool nested)
+	public void SeekThenOffAtSameDeadlineReleasesOnlyOuterInstrument(bool nested)
 	{
 		SongDocument document = CreateDocument(out ObjectId sample);
 		ObjectId instrument = AddReleaseInstrument(document, sample, 200);
@@ -625,11 +626,12 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Note(0, 0, _O({instrument.Value}));
 			Cut(1.5, 0);
 			Note(2, 0, _O({instrument.Value}), volume: 0.5);
-			Note(2.25, 0, _O({instrument.Value}));
+			
 			""", rows: 6);
 		if (nested) child = AddPattern(document, child, rows: 6, mixdown: true);
+		ObjectId outer = AddReleaseInstrument(document, child, 200);
 		ObjectId parent = AddScript(document, $"""
-			using var note = NoteVirtual(0, _O({child.Value}));
+			using var note = NoteVirtual(0, _O({outer.Value}));
 			note.SourceFrame(0.5, 240);
 			note.Off(0.5);
 			""", rows: 5);
@@ -660,8 +662,9 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Note(2, 0, _O({b.Value}), volume: 0.5);
 			""", rows: 8);
 		if (nested) child = AddPattern(document, child, rows: 8, mixdown: true);
+		ObjectId outer = AddReleaseInstrument(document, child, 200);
 		ObjectId parent = AddScript(document, $"""
-			using var note = NoteVirtual(0, _O({child.Value}));
+			using var note = NoteVirtual(0, _O({outer.Value}));
 			using var sibling = NoteVirtual(0, _O({sample.Value}), volume: 0.25);
 			note.Off(0.5);
 			note.SourceFrame(1, 240);
@@ -673,8 +676,8 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		const float scale = 20f / 32768;
 		Assert.Multiple(() =>
 		{
-			Assert.That(pcm[121], Is.EqualTo(scale * (121 * 0.25 + 0.5 * (1 - 61.0 / 800))).Within(1e-6f));
-			Assert.That(pcm[259], Is.GreaterThan(259 * scale * 0.25 + 0.01f));
+			Assert.That(pcm[121], Is.EqualTo(scale * (121 * 0.25 + 0.5 * (1 - 61.0 / 200))).Within(1e-6f));
+			Assert.That(pcm[259], Is.EqualTo(scale * (259 * 0.25 + 139 * 0.5 * 0.005)).Within(1e-6f));
 			for (int i = 261; i < pcm.Length; i++)
 				Assert.That(pcm[i], Is.EqualTo(i * scale * 0.25).Within(1e-6f), $"sibling frame {i}");
 			Assert.That(plan.SequencingContext.Diagnostics.ExpensiveSourceSeeks, Is.EqualTo(1));
@@ -693,12 +696,13 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Note(0, 0, _O({instrument.Value}));
 			Cut(1.5, 0);
 			Note(2, 0, _O({instrument.Value}), volume: 0.5);
-			Note(2.25, 0, _O({instrument.Value}));
+			
 			""", rows: 6);
 		if (nested) child = AddPattern(document, child, rows: 6, mixdown: true);
+		ObjectId outerInstrument = AddReleaseInstrument(document, child, 200);
 		string off = withOff ? "Off(0.75, 0);" : "";
 		ObjectId parent = AddScript(document, $"""
-			Note(0, 0, _O({child.Value}), mixdown: true);
+			Note(0, 0, _O({outerInstrument.Value}));
 			{off}
 			SourceFrame(1, 0, 240);
 			SourceFrame(1.5, 0, 0);
@@ -706,12 +710,8 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		using var plan = new PreparedIncrementalPlaybackFactory(Mono()).Create(document, parent);
 		float[] pcm = new float[320];
 		plan.Source.Render(60, pcm.AsSpan(0, 60));
-		PlaybackVoice outer = plan.Session.GetChannelState(0).CurrentVoice!;
-		// The public script Fade action only addresses displaced voices,
-		// which are not seek targets. Exercise the bound lifecycle capability
-		// directly rather than broaden authored targeting semantics.
-		((IInheritedLifecycleSound)outer.Sound).InheritFade(60, 0,
-			newNoteDisplacement: true, includeTargetEvents: false);
+		// Apply the enclosing voice's fade, not an inherited child event.
+		plan.Session.RequestFadeOfActiveVoices(newNoteDisplacement: true);
 		for (int i = 60; i < pcm.Length;)
 		{
 			int n = Math.Min(17, pcm.Length - i);
@@ -735,13 +735,14 @@ public sealed class RecursiveNativeSeekBoundaryTests
 	}
 
 	[Test]
-	public void CanceledPrivateReleaseSeekDoesNotReplaceTheStoppedChild()
+	public void CanceledPrivateReleaseSeekDoesNotReplaceTheLiveChild()
 	{
 		SongDocument document = CreateDocument(out ObjectId sample);
 		ObjectId instrument = AddReleaseInstrument(document, sample, 200);
 		ObjectId child = AddPattern(document, instrument, rows: 8);
+		ObjectId outerInstrument = AddReleaseInstrument(document, child, 200);
 		ObjectId parent = AddScript(document, $"""
-			Note(0, 0, _O({child.Value}), mixdown: true);
+			Note(0, 0, _O({outerInstrument.Value}));
 			Off(0.5, 0);
 			""", rows: 5);
 		using var plan = new PreparedIncrementalPlaybackFactory(Mono()).Create(document, parent);
@@ -760,13 +761,13 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		{
 			Assert.That(ChildSession(outer), Is.SameAs(stopped));
 			Assert.That(stopped.NextFrame, Is.EqualTo(before));
-			Assert.That(stopped.InputEnded, Is.True);
+			Assert.That(stopped.InputEnded, Is.False);
 			Assert.That(plan.SequencingContext.Diagnostics.ExpensiveSourceSeeks, Is.Zero);
 		});
 	}
 
 	[Test]
-	public void PrivateSeekAfterExplicitReleaseCannotRestartProducer()
+	public void DirectPrivateSeekAfterOffMatchesSeekWithoutOff()
 	{
 		SongDocument document = CreateDocument(out ObjectId sample);
 		ObjectId child = AddScript(document, $"""
@@ -776,10 +777,9 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		string before = $"""
 			using var note = NoteVirtual(0, _O({child.Value}));
 			note.SourceFrame(0.25, 80);
-			note.Off(0.5);
 			""";
-		ObjectId reference = AddScript(document, before, rows: 5);
-		ObjectId sought = AddScript(document, before + "\nnote.SourceFrame(1, 0);", rows: 5);
+		ObjectId reference = AddScript(document, before + "\nnote.SourceFrame(1, 0);", rows: 5);
+		ObjectId sought = AddScript(document, before + "\nnote.Off(0.5); note.SourceFrame(1, 0);", rows: 5);
 		PreparedIncrementalPlaybackFactory factory = new(Mono());
 		using var expected = factory.Create(document, reference);
 		using var actual = factory.Create(document, sought);
@@ -787,7 +787,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		expected.Source.Render(a.Length, a);
 		actual.Source.Render(b.Length, b);
 		Assert.That(b, Is.EqualTo(a).Within(1e-6f));
-		Assert.That(actual.SequencingContext.Diagnostics.ExpensiveSourceSeeks, Is.EqualTo(1));
+		Assert.That(actual.SequencingContext.Diagnostics.ExpensiveSourceSeeks, Is.EqualTo(2));
 	}
 
 	[Test]

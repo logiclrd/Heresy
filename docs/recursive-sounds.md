@@ -81,17 +81,17 @@
   implemented. Envelope bindings are tracked next.
   `ChannelOutputFilterRenderingTests` check nonlinear after-sum behavior,
   combined-owner PCM, NNA forks, finite tails and child-scope cancellation.
-- **Nested private-source release is not an outer-sample release.**
-  When the parent Instrument Note Off ends private Sequence input,
-  the child `PlaybackSession.EndInput` requests Note Off on its own
-  active voices. A bare child Sample stops immediately, even if the
-  outer Instrument still has an audible release envelope. A child
-  Instrument-selected Sample with its own volume envelope can
-  continue its *own* finite release; outer and inner envelope gains
-  compose independently, including delayed S77/S78 pause/resume.
-  Natural child PCM end still limits both. `NestedInstrumentPrivateReleaseIntersectionTests`
-  cover repeated Off, NNA Off, zero/nonzero release, private Pattern/
-  Sequence natural producer retirement, and PCM chunk invariance.
+- **Private Pattern/Sequence PCM sources have no intrinsic Note Off.**
+  Revised in issue #93: an Instrument's Off affects its own envelopes
+  and independent fade, but the selected private PCM producer continues
+  generating its ordinary authored events. Fade is applied once by the
+  enclosing voice; neither Off nor Fade is injected into the private
+  session. The child's own authored lifecycle/natural completion
+  remains in force. Flattened event composition still propagates
+  lifecycle actions to its actual descendant voices, stopping at a
+  private PCM boundary. Cut/retirement disposes the private producer.
+  Seeking reconstructs ordinary child playback, not inherited Off/Fade.
+  See independent-instrument-fade.md for the qualification status.
 - **Root physical notes also retain their originating Pattern cursor.**
   All top-level Patterns use physical playback owner zero; that
   shared owner is insufficient to identify a root's own voices
@@ -126,10 +126,9 @@
   envelope. The original source Note Off timestamp and the voice's
   envelope release both occur; the sample does not stop prematurely.
   This applies through nested Instrument selection, delayed
-  S77/S78 envelope pause/resume, and NNA-Off migration. Bare PCM
-  notes and Instrument tones with no volume envelope retain their
-  previous immediate Note Off, and finite PCM can still run out
-  naturally. Tests verify the separate per-invocation behavior.
+  S77/S78 envelope pause/resume, and NNA-Off migration. Bare PCM notes retain immediate Note Off; an Instrument without a
+  volume envelope now applies its independent Fade. Finite PCM can
+  still run out naturally. Tests verify the separate per-invocation behavior.
 - Advanced mixed-rate tracker timing and script/effect
   cross-interactions have their own completed production regressions.
   Baseline recursive playback, flattened ownership

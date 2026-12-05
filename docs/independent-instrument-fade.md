@@ -1,9 +1,9 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R3c — private recursive producer NNA ownership and release intersection**.
+Status: **R3d — private PCM lifecycle boundary (revised owner contract)**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI failed one authored Continue test. Its propagation contract was superseded by the owner before desktop signoff; R3d revises that contract and the related test fixtures. R3d CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -199,6 +199,39 @@ terminal direct comparison. No change to private Fade propagation in
 this slice; the simultaneous outer and descendant explicit fade
 clocks, their intended interaction, and seek/retrigger restoration
 remain to be qualified separately.
+
+## R3d — revised owner contract: events versus PCM
+
+The owner clarified that a Pattern or Sequence used as a PCM source
+has no intrinsic Note Off or Release phase. This supersedes R3c's
+private release intersection behavior, not the flattened event-source
+contract. A containing Instrument forwards Note Off through the sound
+contract, but a private Pattern/Sequence ignores it. Fade is an
+amplitude operation owned by the containing voice, never a command
+to the private producer or its descendants. Internal authored events,
+including later note onsets, internal Off and natural input completion,
+proceed normally until the consumer retires or the source naturally
+ends. Cut and cancellation still retire the consumed sound.
+
+The private mixdown no longer implements inherited release/fade
+propagation or reconstructs artificial inherited events during seek.
+It replays its ordinary internal timeline, while the containing voice
+keeps its envelope/fade clocks. A passive Note Off source is exempt
+from the live virtual indefinite-Off fallback cut. The renderer
+continues to own actual voice lifetime and the existing transient
+sound disposal barrier. Producer-side Cut tracking is retained for
+this slice, with Off/Fade paths inert; cleanup of the obsolete
+generic inherited-lifecycle API and Cut-tracker redundancy is
+follow-up work after qualification.
+
+Revised regressions now check private/direct Instrument release
+parity, an outer fade spanning a later authored child note, flattened
+control stopping at the PCM boundary, virtual past Off, and seek
+reconstruction with the release/fade clock on the outer Instrument.
+Direct PCM Off and NNA Off have no intrinsic release effect. A
+direct PCM source without an authored explicit Fade duration has no
+newly invented fade duration. Existing direct Sample/Synth Off
+behavior and flattened event-source propagation are unchanged.
 
 ## Proposed implementation rules requiring explicit treatment
 

@@ -66,6 +66,10 @@ public interface ISound
 /// </summary>
 public interface IStreamingFiniteSound : ISound { }
 
+/// <summary>A PCM producer with no intrinsic Note Off transition. Its
+/// consumer may still apply its own release envelope or amplitude fade.</summary>
+public interface INoteOffPassiveSound : ISound { }
+
 /// <summary>Private recursive sound receiving a parent's reconstructed
 /// lifecycle at an exact source boundary. Not an authored script API.</summary>
 public interface IInheritedLifecycleSound : ISound

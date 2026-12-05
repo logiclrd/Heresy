@@ -455,10 +455,10 @@ public sealed class PreparedIncrementalPlaybackFactory
 				case NoteDisplacementAction.Continue:
 					break;
 				case NoteDisplacementAction.Off:
-					voice.Sound.ScheduleRelease(frame);
+					// Off acts on the renderer voice, not its private PCM producer.
 					break;
 				case NoteDisplacementAction.Fade:
-					voice.Sound.ScheduleFade(frame, newNoteDisplacement);
+					// Fade is applied once by the renderer voice.
 					break;
 			}
 		}
@@ -569,7 +569,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 				switch (command)
 				{
 					case NoteOffCommand:
-						active.Sound.ScheduleRelease(frame);
+						// The renderer handles Off; the private producer remains independent.
 						break;
 					case NoteCutCommand:
 						active.Sound.ScheduleCut(frame);
@@ -611,7 +611,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 				switch (command)
 				{
 					case NoteOffCommand:
-						active.Sound.ScheduleRelease(frame);
+						// The renderer handles Off; the private producer remains independent.
 						break;
 					case NoteCutCommand:
 						active.Sound.ScheduleCut(frame);
@@ -635,7 +635,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 						|| pair.Value.StartFrame >= frame)
 						continue;
 					if (command is NoteOffCommand)
-						pair.Value.Sound.ScheduleRelease(frame);
+						{ } // Off has no private producer action.
 					else
 					{
 						pair.Value.Sound.ScheduleCut(frame);
@@ -652,7 +652,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 							|| previous.StartFrame >= frame)
 							continue;
 						if (command is NoteOffCommand)
-							previous.Sound.ScheduleRelease(frame);
+							{ } // Off has no private producer action.
 						else
 						{
 							previous.Sound.ScheduleCut(frame);
