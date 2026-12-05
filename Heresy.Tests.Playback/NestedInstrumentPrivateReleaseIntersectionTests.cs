@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -288,19 +289,101 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
             At(20, new StartNoteCommand(instrumentId)),
             At(100, new SetNoteVolumeCommand(1)));
-        // Preserve the original expected waveform and the exact chunk
-        // partition that failed in R3c/R3d. Report the first incorrect
-        // frame (and reference PCM), rather than an abbreviated sequence.
-        float[] pcm = Render(document, notes, 100, [7, 19, 1], out _);
-        float[] whole = Render(document, notes, 100, [100], out _);
-        float[] single = Render(document, notes, 100, [1], out _);
+        // Check the original failing partition BEFORE any additional
+        // rendering or pool activity, retaining the original assertions.
+        AssertContinuePcm(Render(document, notes, 100, [7, 19, 1], out _),
+            "original partition");
+        AssertContinuePcm(Render(document, notes, 100, [100], out _), "whole");
+        AssertContinuePcm(Render(document, notes, 100, [1], out _), "single");
+    }
+
+    private static void AssertContinuePcm(float[] pcm, string context)
+    {
+        // Independent numerical oracle: distinguish a PCM mismatch from
+        // a collection-constraint failure. Reject NaN and Infinity.
+        int mismatch = Array.FindIndex(pcm, 0, 20,
+            v => !float.IsFinite(v) || Math.Abs(v - .5f) > 1e-6);
+        if (mismatch < 0)
+            mismatch = Array.FindIndex(pcm, 20, 80,
+                v => !float.IsFinite(v) || Math.Abs(v - 1f) > 1e-6);
+        if (mismatch >= 0)
+            Assert.Fail($"{context}: PCM mismatch at frame {mismatch}, " +
+                $"expected {(mismatch < 20 ? .5f : 1f):R}, actual {pcm[mismatch]:R}");
         for (int frame = 0; frame < pcm.Length; frame++)
+            Assert.That(pcm[frame], Is.EqualTo(frame < 20 ? .5f : 1f).Within(1e-6),
+                $"{context}: scalar frame {frame}");
+
+        // These are precisely the original two collection constraints.
+        // If they fail after both numerical checks pass, report the
+        // complete slice, not NUnit's abbreviated first ten entries.
+        Assert.That(pcm.Take(20), Is.All.EqualTo(.5f).Within(1e-6),
+            $"{context}: prefix collection, scalar oracle passed: {string.Join(", ", pcm.Take(20).Select(v => v.ToString("R")))}");
+        Assert.That(pcm.Skip(20), Is.All.EqualTo(1f).Within(1e-6),
+            $"{context}: suffix collection, scalar oracle passed: {string.Join(", ", pcm.Skip(20).Select(v => v.ToString("R")))}");
+    }
+
+    [Test]
+    public void AuthoredContinueCollectionConstraintControl()
+    {
+        // Same concrete array type and LINQ iterators as the regression,
+        // without executing any production renderer.
+        float[] pcm = Enumerable.Repeat(.5f, 20).Concat(Enumerable.Repeat(1f, 80)).ToArray();
+        AssertContinuePcm(pcm, "synthetic control");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AuthoredContinueRepeatedRendersWithDirtyBuffers(bool reuseFixture)
+    {
+        int[][] partitions = [[7, 19, 1], [100], [1], [19, 1, 7], [20, 1, 79]];
+        SongDocument? document = null;
+        NoteSchedule? notes = null;
+        for (int iteration = 0; iteration < 24; iteration++)
         {
-            float expected = frame < 20 ? .5f : 1f;
-            Assert.That(pcm[frame], Is.EqualTo(expected).Within(1e-6),
-                $"frame {frame}: partitioned={pcm[frame]:R}, whole={whole[frame]:R}, single={single[frame]:R}");
-            Assert.That(whole[frame], Is.EqualTo(expected).Within(1e-6), $"whole frame {frame}");
-            Assert.That(single[frame], Is.EqualTo(expected).Within(1e-6), $"single frame {frame}");
+            if (!reuseFixture || document is null)
+            {
+                document = CreateSong(true, 220, 40, out ObjectId instrumentId, out _);
+                ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+                    InstrumentNnaOverride.Continue;
+                notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+                    At(20, new StartNoteCommand(instrumentId)),
+                    At(100, new SetNoteVolumeCommand(1)));
+            }
+
+            // Interleave other real playback plans, including private
+            // and terminal release paths, to vary predecessor state and
+            // exercise disposal/registration cleanup in the same process.
+            SongDocument preceding = CreateSong(iteration % 2 == 0,
+                220, 40, out ObjectId precedingId, out _);
+            var precedingNotes = Schedule(At(0, new StartNoteCommand(precedingId)),
+                At(10, new NoteOffCommand()));
+            Render(preceding, precedingNotes, 130, partitions[iteration % partitions.Length], out _);
+
+            for (int variant = 0; variant < partitions.Length; variant++)
+            {
+                float sentinel = (iteration + variant) % 2 == 0 ? float.NaN : -12345.25f;
+                PoisonPcmPool(sentinel);
+                int[] blocks = partitions[(variant + iteration) % partitions.Length];
+                float[] actual = Render(document, notes!, 100, blocks, out _, initialPcm: sentinel);
+                AssertContinuePcm(actual, $"iteration {iteration}, reused fixture {reuseFixture}, " +
+                    $"partition {string.Join("/", blocks)}, sentinel {sentinel:R}");
+            }
+        }
+    }
+
+    private static void PoisonPcmPool(float sentinel)
+    {
+        // Rent several buffers from each relevant size bucket BEFORE
+        // returning any of them, then dirty their entire capacities.
+        // ArrayPool does not promise a particular future rental; this is
+        // deliberate pressure, not a claim that all rentals are poisoned.
+        float[][] rented = new float[36][];
+        for (int i = 0; i < rented.Length; i++)
+            rented[i] = ArrayPool<float>.Shared.Rent(16 << (i / 6));
+        for (int i = rented.Length - 1; i >= 0; i--)
+        {
+            Array.Fill(rented[i], sentinel);
+            ArrayPool<float>.Shared.Return(rented[i], clearArray: false);
         }
     }
 
@@ -457,11 +540,13 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
                 positionalImportance: 0)]));
 
     private static float[] Render(SongDocument doc, NoteSchedule notes,
-        int frames, int[] blocks, out bool quiescent)
+        int frames, int[] blocks, out bool quiescent, float? initialPcm = null)
     {
         using PreparedIncrementalPlaybackPlan plan =
             Factory().CreateAdHoc(SongDocumentSnapshot.Create(doc), notes);
         float[] pcm = new float[frames];
+        if (initialPcm.HasValue)
+            Array.Fill(pcm, initialPcm.Value);
         for (int frame = 0, n = 0; frame < frames; n++)
         {
             int count = Math.Min(blocks[n % blocks.Length], frames - frame);

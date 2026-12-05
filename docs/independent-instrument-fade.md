@@ -259,6 +259,40 @@ failure to an obsolete contract until the failing frame is identified.
 No production code changes in this diagnostic follow-up. Desktop
 acceptance remains on hold until exact-head CI is green.
 
+## R3d qualification — intermittent Continue investigation
+
+The diagnostic follow-up (a62106415652, CI 47471648706) passed
+all tests, including AuthoredContinueKeepsOldPrivateProducerAndVoiceAlive.
+No production code or numerical PCM expectation changed, so the two
+previous failures cannot yet be called fixed. The owner requested
+investigation before desktop testing.
+
+Restore the original LINQ collection assertions and check them before
+any additional rendering. Independently check every PCM value using
+finite-value and absolute-error arithmetic, then NUnit scalar checks.
+Collection-only failure after the independent checks is explicitly
+distinguished from a sample mismatch; report the complete offending
+slice. A synthetic exact waveform exercises the same constraint and
+iterator types without production rendering.
+
+Stress cases repeat 24 iterations each with reused and freshly built
+song/schedule fixtures. Each iteration interleaves an unrelated
+private/terminal release render, then tests five block partitions
+(including the original [7,19,1], whole block and single frame).
+Deliberately dirty the caller's output span and multiple shared
+ArrayPool<float> size buckets using alternating NaN and finite
+sentinels. This gives 240 stressed Continue renders, plus 48
+predecessor renders and the original three. Pool rentals are not
+guaranteed to reuse a particular buffer. Static audit confirms the
+parent and child PlaybackSession.Render clear their destination spans,
+and RenderSegment clears reused channel/displaced voice scratch
+before use. That does not establish the absence of other defects.
+
+No production behavior changes or weakened numerical assertions.
+Exact-head CI pending; a passing stress run increases confidence
+but does not explain the earlier failures. Desktop qualification
+remains deferred while reviewing the investigation evidence.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
