@@ -3156,7 +3156,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				}
 				IncludeSource(source.ActiveVolumeEnvelope);
 				// An edited shorter Volume release cannot erase the previous
-				// audible gain during its in-flight 64-frame crossfade.
+				// audible gain during its in-flight 100 ms crossfade.
 				if (source.GetOutgoingVolumeReleaseEnd(envelopeOff, sampleRate)
 					is long outgoingVolumeEnd)
 					latest = Math.Max(latest, outgoingVolumeEnd);
@@ -4634,6 +4634,16 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			? noteRelease - TimeSpan.FromSeconds(
 				(double)voice.StartFrame / context.Configuration.SampleRate)
 			: null;
+		// The outgoing Volume curve is discarded when its live transition
+		// finishes. Keep the release boundary already projected for this
+		// same Off, even when a later block no longer sees that curve.
+		// A different Off origin or reconstructed release age is a new
+		// projection; graph restart/replay creates new SourceVoice state.
+		bool sameRelease = childNoteOff.HasValue
+			&& voice.Invocation.State.NoteOffTime == childNoteOff
+			&& voice.Invocation.State.ElapsedReleaseFrames == state.ElapsedReleaseFrames;
+		long? previousFadeStart = sameRelease ? voice.ReleaseFadeStart : null;
+		long? previousSilenceEnd = sameRelease ? voice.PostGainSilenceEnd : null;
 		if (voice.Invocation.State.NoteOffTime != childNoteOff)
 			voice.Invocation.State.NoteOffTime = childNoteOff;
 		voice.Invocation.State.ElapsedReleaseFrames = state.ElapsedReleaseFrames;
@@ -4680,6 +4690,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 					+ voice.StartFrame - state.ElapsedReleaseFrames);
 				if (voice.GetOutgoingVolumeReleaseEnd(off, rate) is long outgoingEnd)
 					start = Math.Max(start, outgoingEnd);
+				if (previousFadeStart is long projectedStart)
+					start = Math.Max(start, projectedStart);
 				voice.ReleaseFadeStart = start;
 				voice.PostGainSilenceEnd = checked(start + FrameTime.Ceiling(duration, rate));
 			}
@@ -4699,6 +4711,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				if (voice.GetOutgoingVolumeReleaseEnd(off,
 					context.Configuration.SampleRate) is long outgoingEnd)
 					silence = Math.Max(silence, outgoingEnd);
+				if (previousSilenceEnd is long projectedEnd)
+					silence = Math.Max(silence, projectedEnd);
 				voice.PostGainSilenceEnd = silence;
 				childEnd = childEnd.HasValue
 					? Math.Min(childEnd.Value, silence) : silence;

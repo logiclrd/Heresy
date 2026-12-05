@@ -486,6 +486,35 @@ CI pending. Further qualification of live-edited Synth Source
 volume release transitions and nested Multi/replay remains separate;
 do not claim full issue completion on the basis of this cleanup.
 
+## R5a qualification and R5b — live Source Volume release boundary
+
+R5a test-only compile correction 8de88bec3953 retained voice-local
+elapsed-release coverage and discarded-prefetch end-input/cancel
+coverage. Exact-head CI 47488255548 passed both jobs. Owner confirmed
+R5-A through R5-E passed (private PCM Off, NNA Fade, Continue, Cut,
+and the private bare looping Sample fixture).
+
+R5b audit: PrepareBoundSourceLifetime recomputes the release projection
+on each render block and end query. The outgoing live Volume curve
+is discarded when its 100 ms transition finishes. Previously this
+could forget its contribution to a deferred secondary Fade start,
+move the start backward, and prematurely retire the Source in a
+partitioned render. Preserve the projected fade start (and zero-end
+silence boundary) for the same child Off origin and elapsed age.
+A different release origin/age or rebuilt invocation is projected
+afresh. Existing native EOF, Filter tails and live-edit eligibility
+are unchanged. This retains the already implemented R3b policy:
+if an outgoing audible curve outlasts the revised release, the
+independent Fade starts when that contribution ends; a revised zero
+endpoint needs no secondary Fade.
+
+Added a constant looping PCM oracle for five old/new endpoint and
+release-length combinations, each with whole, single-frame, 7- and
+31-frame partitions and repeated exclusive-end queries. It verifies
+every frame including the 100 ms smoothstep transition and 40 ms
+secondary Fade. CI and desktop qualification pending. Nested Multi
+and replay qualification remains separate.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
