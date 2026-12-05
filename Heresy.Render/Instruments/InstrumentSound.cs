@@ -407,7 +407,10 @@ public sealed class InstrumentSound : ISound
             InstrumentNnaAction.Continue => NewNotePolicy.Continue,
             InstrumentNnaAction.Off => NewNotePolicy.Off,
             InstrumentNnaAction.Fade => NewNotePolicy.Fade(
-                selectedNna.FadeDuration!.Value),
+                selectedNna.FadeDuration ?? _selectReleaseFade(tone)
+                    ?? childInvocation.Configuration.ReleaseFadeDuration
+                    ?? childInvocation.Configuration.NewNoteFadeDuration
+                    ?? TimeSpan.FromMilliseconds(100)),
             _ => throw new ArgumentOutOfRangeException(nameof(selectedNna)),
         };
         // Action inheritance and duration resolution are separate. Even

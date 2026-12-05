@@ -487,6 +487,15 @@ public sealed class InstrumentSoundTests
             Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(21))));
         Assert.That(script.ResolveReleaseFadeDuration(new ToneSpecification { SourceId = source }),
             Is.EqualTo(TimeSpan.FromMilliseconds(80)));
+
+        var inheritedFadeTone = new ToneSpecification { SourceId = source,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Fade) };
+        definition.NnaOverride = InstrumentNnaOverride.UseToneNna;
+        definition.ToneSpecifications[0] = inheritedFadeTone;
+        Assert.That(sound.CreateInvocation(1, 1)!.Configuration.NewNotePolicy,
+            Is.EqualTo(NewNotePolicy.Fade(TimeSpan.FromMilliseconds(200))));
+        Assert.That(script.ResolveNna(1, inheritedFadeTone),
+            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(80))));
     }
 
 	private static InstrumentDefinition Instrument(ObjectId id)

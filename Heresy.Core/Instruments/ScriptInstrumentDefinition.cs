@@ -49,7 +49,8 @@ public sealed class ScriptInstrumentDefinition : InstrumentDefinitionBase
         // An inherited script result delegates to the selected tone;
         // that tone may itself inherit the terminal source's NNA.
         InstrumentNnaSetting resolved = action == InstrumentNnaAction.Inherit
-            ? selectedTone.Nna
+            ? (selectedTone.Nna.Action == InstrumentNnaAction.Fade
+                ? InstrumentNnaSetting.Fade(ResolveReleaseFadeDuration(selectedTone)) : selectedTone.Nna)
             : new InstrumentNnaSetting(action,
                 action == InstrumentNnaAction.Fade ? ResolveReleaseFadeDuration(selectedTone) : null);
         resolved.Validate();

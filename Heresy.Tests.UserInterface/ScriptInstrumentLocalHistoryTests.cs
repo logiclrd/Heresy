@@ -126,7 +126,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
             Assert.That(rows.SelectedIndex, Is.Zero);
             selector.Text = "0";
             fade.Text = "250";
-            Click(Button("Apply NNA fade"));
+            Click(Button("Apply Fade"));
             Assert.That(instrument.Source, Is.EqualTo("-1"));
             Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(250)));
             ratio.Text = "1.5";

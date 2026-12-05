@@ -35,13 +35,7 @@ public readonly record struct InstrumentNnaSetting(
     {
         if (!Enum.IsDefined(Action))
             throw new ArgumentOutOfRangeException(nameof(Action));
-        if (Action == InstrumentNnaAction.Fade)
-        {
-            if (FadeDuration is not TimeSpan duration || duration < TimeSpan.Zero)
-                throw new ArgumentOutOfRangeException(nameof(FadeDuration),
-                    "NNA Fade requires a nonnegative duration.");
-        }
-        else if (FadeDuration is TimeSpan independent && independent < TimeSpan.Zero)
+        if (FadeDuration is TimeSpan independent && independent < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(FadeDuration),
                 "Fade duration must be nonnegative when specified.");
     }

@@ -348,6 +348,34 @@ tone overrides through round-trip and snapshots, and editor parsing
 and tone-row commit. Existing UI visibility limitations remain until
 the independent Fade editor layout slice. CI pending.
 
+## R4a — independent Fade controls
+
+R3e exact-head CI 47480964019 passed; owner confirmed desktop
+R3-S through R3-X passed. Fade is now shown before NNA in the
+Data Instrument header and tone grid and above NNA in the Script
+Instrument editor and selected-tone form, without conditional visibility.
+
+A blank tone Fade field (watermark Default) means inherit the
+Instrument-wide duration, not 100 ms and not zero. Explicit zero
+remains a real override. Choosing tone NNA Fade with no explicit
+duration resolves the Instrument default at binding. No format bump:
+the nullable duration field already represents inheritance. A generic
+InstrumentSound without a definition duration resolves a missing
+Fade action duration from available release/child configuration,
+falling back to 100 ms when none is available.
+
+Data Instrument header NNA selection commits the action immediately
+using the previously committed duration; Apply Fade commits duration
+without altering the action. Tone-grid edits update only the edited
+component (action or duration), including whole-row selection ranges;
+different pre-existing durations/actions must not be overwritten by
+an edit of the other component. Script tone forms retain the existing
+Add/Update commit boundary and display Default in the tone list.
+Script expression save retains its existing combined save behavior;
+the independent Apply Fade button does not save an uncommitted NNA
+expression. No new history mechanism; existing history and stale
+editor guards remain. CI and desktop qualification pending.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

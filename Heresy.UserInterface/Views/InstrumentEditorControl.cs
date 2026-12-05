@@ -37,7 +37,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private static readonly int[] ColumnWidths =
 		[66, 114, 196, 108, 140, 190, 145, 145, 145, 145, 250];
 	private static readonly string[] Headings =
-		["", "", "Source", "Pitch", "", "NNA / fade (ms)", "Volume", "Pitch", "Panning", "Filter", "Tone Filter"];
+		["", "", "Source", "Pitch", "", "Fade (ms) / NNA", "Volume", "Pitch", "Panning", "Filter", "Tone Filter"];
 
 	private readonly DocumentWorkspace _workspace;
 	private readonly InstrumentDefinition _instrument;
@@ -249,20 +249,13 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		_divisions = NumberBox(instrument.Divisions);
 		_offset = NumberBox(instrument.Offset);
 		_nnaOverride = new ComboBox { Width = 155, ItemsSource = Enum.GetValues<InstrumentNnaOverride>(), SelectedItem = instrument.NnaOverride };
-		_nnaFadeMilliseconds = new TextBox { Width = 78, Text = InstrumentNnaEditorValues.FormatMilliseconds(instrument.NnaFadeDuration), IsVisible = instrument.NnaOverride == InstrumentNnaOverride.Fade };
+		_nnaFadeMilliseconds = new TextBox { Width = 78, Text = InstrumentNnaEditorValues.FormatMilliseconds(instrument.NnaFadeDuration) };
 		_loadedNnaOverride = instrument.NnaOverride;
 		_loadedNnaFade = instrument.NnaFadeDuration;
 		_nnaOverride.SelectionChanged += (_, _) =>
 		{
-			bool fade = _nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
-			_nnaFadeMilliseconds.IsVisible = fade;
-			// These choices are complete without a separate numeric input.
-			// Commit on selection, just like individual tone NNA cells:
-			// otherwise an uncommitted Continue appears selected while
-			// playback still uses the previously persisted Cut policy.
-			// Fade remains explicitly applied after its duration is valid.
-			if (!_replaying && !fade && _nnaOverride.SelectedItem is InstrumentNnaOverride)
-				ApplyNnaOverride();
+			if (!_replaying && _nnaOverride.SelectedItem is InstrumentNnaOverride)
+				ApplyNnaAction();
 		};
 		_nnaOverride.ItemTemplate = new FuncDataTemplate<InstrumentNnaOverride>(
 			(action, _) => new TextBlock { Text = action == InstrumentNnaOverride.UseToneNna
@@ -329,23 +322,14 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		lookup.Children.Add(_offset);
 		lookup.Children.Add(apply);
 		StackPanel nnaHeader = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(10, 2) };
-		nnaHeader.Children.Add(Label("Instrument NNA"));
-		nnaHeader.Children.Add(_nnaOverride);
-		TextBlock nnaFadeLabel = Label("Fade (ms)");
-		nnaFadeLabel.IsVisible = _nnaFadeMilliseconds.IsVisible;
-		_nnaOverride.SelectionChanged += (_, _) =>
-			nnaFadeLabel.IsVisible = _nnaFadeMilliseconds.IsVisible;
-		nnaHeader.Children.Add(nnaFadeLabel);
+		nnaHeader.Children.Add(Label("Fade (ms)"));
 		nnaHeader.Children.Add(_nnaFadeMilliseconds);
 		Button applyNna = new() { Content = "Apply Fade" };
 		applyNna.Click += (_, _) => ApplyNnaOverride();
 		FocusScopedDefaultButton.Bind(applyNna, _nnaFadeMilliseconds);
-		applyNna.IsVisible =
-			_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
-		_nnaOverride.SelectionChanged += (_, _) =>
-			applyNna.IsVisible =
-				_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
 		nnaHeader.Children.Add(applyNna);
+		nnaHeader.Children.Add(Label("Instrument NNA"));
+		nnaHeader.Children.Add(_nnaOverride);
 
 		Grid headers = NewColumns();
 		headers.Margin = new Thickness(6, 2);
@@ -377,7 +361,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		{
 			Text = "One grid, highest note first. Source-less rows stay as editor-only drafts. "
 				+ "Pitch is the offset in Instrument divisions (Divisions × log₂(multiplier)). "
-				+ "Instrument NNA changes immediately except Fade, which needs Apply Fade. "
+				+ "Instrument NNA changes immediately; Apply Fade saves the independent duration. Blank tone Fade inherits the Instrument duration. "
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
 				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
@@ -505,16 +489,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		TextBox toneFade = new()
 		{
 			Width = 81,
-			Text = InstrumentNnaEditorValues.FormatMilliseconds(
-				cells.Nna.FadeDuration ?? TimeSpan.FromMilliseconds(100)),
-			IsVisible = cells.Nna.Action == InstrumentNnaAction.Fade,
+			Text = InstrumentNnaEditorValues.FormatOptionalFadeMilliseconds(cells.Nna.FadeDuration),
+			Watermark = "Default",
 		};
 		CompactRowComboBox(toneNna);
 		CompactRowTextBox(toneFade);
 		StackPanel toneNnaCell = new()
 		{
 			Orientation = Orientation.Horizontal, Spacing = 3,
-			Children = { toneNna, toneFade },
+			Children = { toneFade, toneNna },
 		};
 		At(grid, toneNnaCell, 5);
 
@@ -644,14 +627,13 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		string? lastCommittedFadeText = toneFade.Text;
 		BindTextHistory(pitch, () => lastCommittedPitchText);
 		BindTextHistory(toneFade, () => lastCommittedFadeText);
-		void CommitToneNna()
+		void CommitToneFade()
 		{
+			if (toneFade.Text == lastCommittedFadeText) return;
 			try
 			{
-				InstrumentNnaAction action = (InstrumentNnaAction)toneNna.SelectedItem!;
-				InstrumentNnaSetting setting = InstrumentNnaEditorValues.ToneSetting(
-					action, toneFade.Text);
-				if (CommitField(5, old => old with { Nna = setting }))
+				TimeSpan? duration = InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(toneFade.Text);
+				if (CommitField(5, old => old with { Nna = old.Nna with { FadeDuration = duration } }))
 					lastCommittedFadeText = toneFade.Text;
 				NotifyHistory();
 			}
@@ -660,22 +642,17 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 		toneNna.SelectionChanged += (_, _) =>
 		{
-			toneFade.IsVisible = toneNna.SelectedItem is InstrumentNnaAction.Fade;
-			CommitToneNna();
+			if (toneNna.SelectedItem is InstrumentNnaAction action)
+			{
+				CommitField(5, old => old with { Nna = old.Nna with { Action = action } });
+				NotifyHistory();
+			}
 		};
-		toneFade.LostFocus += (_, _) =>
-		{
-			// Focus parking is not an edit. Only an actual fade draft
-			// should publish or change the edit target selection.
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade
-				&& toneFade.Text != lastCommittedFadeText)
-				CommitToneNna();
-		};
+		toneFade.LostFocus += (_, _) => CommitToneFade();
 		toneFade.KeyDown += (_, e) =>
 		{
 			if (e.Key != Key.Enter) return;
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade)
-				CommitToneNna();
+			CommitToneFade();
 			e.Handled = true;
 		};
 
@@ -869,7 +846,10 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return border;
 	}
 
-	private void ApplyNnaOverride()
+	private void ApplyNnaOverride() => ApplyNnaFields(applyFade: true);
+	private void ApplyNnaAction() => ApplyNnaFields(applyFade: false);
+
+	private void ApplyNnaFields(bool applyFade)
 	{
 		try
 		{
@@ -877,13 +857,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				|| _instrument.NnaFadeDuration != _loadedNnaFade)
 				throw new InvalidOperationException(
 					"Instrument NNA changed elsewhere. Reopen this editor to reload before applying.");
-			InstrumentNnaOverride action = (InstrumentNnaOverride)_nnaOverride.SelectedItem!;
-			TimeSpan duration = action == InstrumentNnaOverride.Fade
+			InstrumentNnaOverride action = applyFade ? _loadedNnaOverride
+				: (InstrumentNnaOverride)_nnaOverride.SelectedItem!;
+			TimeSpan duration = applyFade
 				? InstrumentNnaEditorValues.ParseFadeMilliseconds(_nnaFadeMilliseconds.Text)
 				: _loadedNnaFade;
+			if (action == _loadedNnaOverride && duration == _loadedNnaFade) return;
 			EditHistory(() => InstrumentDocumentEditor.SetNnaOverride(
 				_workspace, _instrument, action, duration),
-				HeaderTarget ?? (action == InstrumentNnaOverride.Fade ? "fade" : "nna"));
+				applyFade ? "fade" : "nna");
 			_loadedNnaOverride = _instrument.NnaOverride;
 			_loadedNnaFade = _instrument.NnaFadeDuration;
 			NotifyHistory();

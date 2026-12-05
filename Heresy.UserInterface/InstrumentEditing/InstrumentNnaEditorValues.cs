@@ -28,12 +28,16 @@ public static class InstrumentNnaEditorValues
         return duration;
     }
 
+    public static TimeSpan? ParseOptionalFadeMilliseconds(string? text)
+        => string.IsNullOrWhiteSpace(text) ? null : ParseFadeMilliseconds(text);
+
+    public static string FormatOptionalFadeMilliseconds(TimeSpan? duration)
+        => duration is TimeSpan value ? FormatMilliseconds(value) : string.Empty;
+
     public static InstrumentNnaSetting ToneSetting(
         InstrumentNnaAction action, string? fadeMilliseconds)
     {
-        InstrumentNnaSetting setting = action == InstrumentNnaAction.Fade
-            ? InstrumentNnaSetting.Fade(ParseFadeMilliseconds(fadeMilliseconds))
-            : new InstrumentNnaSetting(action);
+        InstrumentNnaSetting setting = new(action, ParseOptionalFadeMilliseconds(fadeMilliseconds));
         setting.Validate();
         return setting;
     }

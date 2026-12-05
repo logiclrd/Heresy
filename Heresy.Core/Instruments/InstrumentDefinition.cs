@@ -26,7 +26,8 @@ public sealed class InstrumentDefinition : InstrumentDefinitionBase
             throw new ArgumentOutOfRangeException(nameof(NnaOverride));
         InstrumentNnaSetting resolved = NnaOverride switch
         {
-            InstrumentNnaOverride.UseToneNna => selectedTone.Nna,
+            InstrumentNnaOverride.UseToneNna => selectedTone.Nna.Action == InstrumentNnaAction.Fade
+                ? InstrumentNnaSetting.Fade(ResolveReleaseFadeDuration(selectedTone)) : selectedTone.Nna,
             InstrumentNnaOverride.Cut => new(InstrumentNnaAction.Cut),
             InstrumentNnaOverride.Continue => new(InstrumentNnaAction.Continue),
             InstrumentNnaOverride.Off => new(InstrumentNnaAction.Off),

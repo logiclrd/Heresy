@@ -114,9 +114,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             ItemsSource = Enum.GetValues<InstrumentNnaAction>(),
             SelectedItem = InstrumentNnaAction.Inherit,
         };
-        _toneNnaFade = new TextBox { Width = 115, Text = "100", IsVisible = false };
-        _toneNna.SelectionChanged += (_, _) =>
-            _toneNnaFade.IsVisible = _toneNna.SelectedItem is InstrumentNnaAction.Fade;
+        _toneNnaFade = new TextBox { Width = 115, Text = "", Watermark = "Default" };
         _ratio = new TextBox { Text = "1", MinWidth = 115 };
         ScriptCuaClipboardShortcuts.Attach(_toneNnaFade);
         ScriptCuaClipboardShortcuts.Attach(_ratio);
@@ -322,21 +320,21 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         });
         panel.Children.Add(_pitchExpression);
         panel.Children.Add(_saveExpressions);
+        StackPanel nnaDuration = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+        nnaDuration.Children.Add(new TextBlock { Text = "Fade (ms)", VerticalAlignment = VerticalAlignment.Center });
+        nnaDuration.Children.Add(_nnaFadeMilliseconds);
+        Button applyFade = new() { Content = "Apply Fade" };
+        applyFade.Click += (_, _) => TryApplyNna(_definition.NnaExpression, saveSource: false);
+        FocusScopedDefaultButton.Bind(applyFade, _nnaFadeMilliseconds);
+        nnaDuration.Children.Add(applyFade);
+        panel.Children.Add(nnaDuration);
         panel.Children.Add(new TextBlock
         {
             Text = "Note-start NNA expression of the original incoming pitchMultiplier. Return InstrumentNnaAction.Inherit, Cut, Continue, Off or Fade. Example: pitchMultiplier < 1.5 ? InstrumentNnaAction.Continue : InstrumentNnaAction.Inherit",
             TextWrapping = TextWrapping.Wrap,
         });
         panel.Children.Add(_nnaExpression);
-        StackPanel nnaDuration = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-        nnaDuration.Children.Add(new TextBlock { Text = "NNA Fade duration (ms)", VerticalAlignment = VerticalAlignment.Center });
-        nnaDuration.Children.Add(_nnaFadeMilliseconds);
-        Button applyFade = new() { Content = "Apply NNA fade" };
-        applyFade.Click += (_, _) => TryApplyNna(_definition.NnaExpression, saveSource: false);
-        FocusScopedDefaultButton.Bind(applyFade, _nnaFadeMilliseconds);
-        nnaDuration.Children.Add(applyFade);
-        nnaDuration.Children.Add(_saveNnaExpression);
-        panel.Children.Add(nnaDuration);
+        panel.Children.Add(_saveNnaExpression);
         panel.Children.Add(new TextBlock
         {
             Text = "Script Instrument reference",
@@ -354,12 +352,12 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         panel.Children.Add(_sound);
         panel.Children.Add(new TextBlock { Text = "Pitch multiplier" });
         panel.Children.Add(_ratio);
-        panel.Children.Add(new TextBlock { Text = "Selected tone NNA (Inherit delegates to child)" });
         StackPanel toneNnaRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-        toneNnaRow.Children.Add(_toneNna);
-        toneNnaRow.Children.Add(new TextBlock { Text = "Fade (ms)", VerticalAlignment = VerticalAlignment.Center });
+        toneNnaRow.Children.Add(new TextBlock { Text = "Fade (ms; blank = Instrument default)", VerticalAlignment = VerticalAlignment.Center });
         toneNnaRow.Children.Add(_toneNnaFade);
         panel.Children.Add(toneNnaRow);
+        panel.Children.Add(new TextBlock { Text = "Selected tone NNA (Inherit delegates to child)" });
+        panel.Children.Add(_toneNna);
         string[] names = ["Volume Envelope", "Pitch Envelope",
             "Panning Envelope", "Filter Envelope"];
         for (int i = 0; i < _envelopes.Length; i++)
@@ -458,8 +456,8 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                 $" Pan:{Label(tone.PanningEnvelopeId)}" +
                 $" F:{Label(tone.FilterEnvelopeId)}" +
                 $" Filter:{Label(tone.FilterConfiguration?.DefinitionId)}" +
-                " NNA:" + tone.Nna.Action.ToString() +
-                (tone.Nna.FadeDuration is TimeSpan fade ? " (" + InstrumentNnaEditorValues.FormatMilliseconds(fade) + " ms)" : "")))
+                " Fade:" + (tone.Nna.FadeDuration is TimeSpan fade ? InstrumentNnaEditorValues.FormatMilliseconds(fade) + " ms" : "Default") +
+                " NNA:" + tone.Nna.Action.ToString()))
             .ToArray();
         _tones.ItemsSource = rows;
     }
@@ -478,8 +476,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         _ratio.Text = tone.PitchMultiplier.ToString("R", CultureInfo.InvariantCulture);
         _loadedToneNna = tone.Nna;
         _toneNna.SelectedItem = tone.Nna.Action;
-        _toneNnaFade.Text = InstrumentNnaEditorValues.FormatMilliseconds(
-            tone.Nna.FadeDuration ?? TimeSpan.FromMilliseconds(100));
+        _toneNnaFade.Text = InstrumentNnaEditorValues.FormatOptionalFadeMilliseconds(tone.Nna.FadeDuration);
         ObjectId?[] ids = [tone.VolumeEnvelopeId, tone.PitchEnvelopeId,
             tone.PanningEnvelopeId, tone.FilterEnvelopeId];
         for (int i = 0; i < 4; i++)
