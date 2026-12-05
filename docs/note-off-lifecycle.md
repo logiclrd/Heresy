@@ -1,10 +1,12 @@
 # Definite and Indefinite Note Off — recursive sound lifetime
 
-Status: implemented on draft PR #12; automated PCM/regression acceptance and
-specific real-device listening observations are recorded below. This is a
-Heresy sound-lifecycle contract, not an Impulse Tracker compatibility rule.
-Listening does not replace renderer-state assertions or cover every possible
-source/envelope combination.
+Status: original recursive Note Off contract implemented in PR #12;
+updated by issue #93 / PR #96 for independent Instrument Fade and
+private PCM boundaries. The historical slice-48 listening results below
+remain evidence for their original scope, not current rules where
+superseded. See [independent Instrument Fade](independent-instrument-fade.md).
+Listening does not replace renderer-state assertions or cover every
+possible source/envelope combination.
 
 ## Vocabulary
 
@@ -12,7 +14,8 @@ source/envelope combination.
   retaining Heresy's existing anti-click treatment. It is not a release event.
 - **Definite Note Off**: the event delivered by pattern/transport/preview controls
   at the top-level note. If the active sound subtree has no sustain-release
-  lifecycle, it behaves as Note Cut.
+  lifecycle or bound independent Instrument release Fade, it behaves as Note Cut
+  (subject to the private PCM exception below).
 - **Indefinite Note Off**: a release request forwarded by a releasing parent.
   It breaks participating sustain loops but does not cut sources which have no
   sustain-release lifecycle. Their natural EOF or other independently known
@@ -24,7 +27,8 @@ source/envelope combination.
   Instruments. The mere existence of a non-looped envelope does not qualify.
   A configured loop qualifies even if Note Off arrives before its first
   traversal. Disconnected Synth nodes, inactive tone choices and dormant
-  sources do not qualify.
+  sources do not qualify. A bound independent Instrument release Fade
+  also constitutes a release lifecycle even without a sustain loop.
 
 ## Event semantics
 
@@ -39,6 +43,16 @@ does** passes the release request down rather than losing it. When the first
 releasing ancestor begins processing Note Off, children receive Indefinite.
 The release flag and original timing are one-shot; repeated Note Off must not
 reset release origins. A cut after Note Off must remain possible.
+
+**Instrument and private PCM refinement (#93):** Explicit Off and NNA Off
+use the independently bound Instrument Fade: immediate ramp without Volume,
+normal Volume release followed by secondary Fade only for a nonzero
+endpoint, zero duration adds no tail. NNA Fade continues sustain while
+applying its separate gain; Cut is unchanged. Private Pattern/Sequence PCM
+has no intrinsic Off/Fade event: the enclosing voice applies its own gain
+while authored child playback continues. Cut or consumer retirement
+disposes the invocation. Flattened event scopes still route actual
+descendant lifecycle events, stopping at private PCM boundaries.
 
 ## Lifetime/retirement
 
@@ -84,7 +98,7 @@ reset release origins. A cut after Note Off must remain possible.
 - Keep envelope clocks, selected tone identities and live-edited Sample
   playheads intact; do not allocate or rebuild note states in the PCM callback.
 
-## Implementation and validation — slice 48
+## Implementation and validation — slice 48 (historical)
 
 - Frozen `IEnvelopeCurve.HasSustainLoop` identifies node sustain loops. The
   existing scripted envelope model has no authored node/loop indices: when a
@@ -116,7 +130,7 @@ reset release origins. A cut after Note Off must remain possible.
   PR #12 remains draft, and the full nonstructural-live-property TODO is open.
 
 
-## Physical-device listening — recursive Note Off (2026-11-11)
+## Physical-device listening — recursive Note Off (2026-11-11; historical, before #93)
 
 The user tested Note Off and Note Cut in the real Synth Test and Pattern
 interfaces. These are **observed audible/UI results**, not assertions about

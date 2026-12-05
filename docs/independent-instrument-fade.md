@@ -1,9 +1,12 @@
 # Independent Instrument Fade — issue #93
 
-Status: **R3d — private PCM lifecycle boundary (revised owner contract)**.
-R0 baseline PCM assertions passed, but the test incorrectly expected a live
-voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI failed one authored Continue test. Its propagation contract was superseded by the owner before desktop signoff; R3d revises that contract and the related test fixtures. R3d CI failed three cases (47467960740). Desktop testing intentionally deferred. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+Status: **R5e — implementation and qualification complete; final
+documentation commit awaits exact-head CI and owner merge approval**.
+Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+The chronological R0–R5d entries below retain historical findings,
+provisional decisions, and superseded failures; the current contract
+and closing ledger are authoritative.
+
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -21,7 +24,7 @@ and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuec
 - One shared playback path for normal playback, offline export,
   continuous 4/8/note/chord audition and applicable previews.
 
-## Current implementation audit
+## R0 implementation audit (historical baseline, before #93)
 
 | Location | Current behavior / implication |
 |---|---|
@@ -661,9 +664,9 @@ Instrument NNA. Offline logical body only; no invented equivalence
 between indefinite manual idle and offline end-input tail policy.
 CI pending, no production change in this qualification probe.
 
-## Proposed implementation rules requiring explicit treatment
+## Original proposed implementation rules (historical)
 
-These are implementation proposals, not additional owner-approved semantics.
+These are preserved as the initial implementation questions, not the current contract. The R1–R5 decisions and final ledger supersede them, including positive-only validation and inherited private lifecycle.
 
 - Keep existing positive-duration validation initially. Decide whether zero
   is a legitimate immediate fade or an explicit disabled/inherited setting
@@ -704,7 +707,7 @@ These are implementation proposals, not additional owner-approved semantics.
   before implementing it. Natural EOF and filter-tail retirement remain
   bounded; no artificial PCM synthesis or infinite-tail regression.
 
-## Incremental implementation and qualification
+## Original incremental implementation and qualification plan
 
 | Slice | Scope | Qualification |
 |---|---|---|
@@ -719,3 +722,74 @@ The slice ordering can be refined as dependencies become clear. Keep #86
 (friend assemblies) and #94 (recursive definition generations) separate.
 No new production behavior, new file schema or desktop acceptance claimed
 by R0.
+
+## R5e — final contract and qualification ledger (2026-12-05)
+
+**Current behavior** (supersedes earlier provisional sections):
+
+- Fade is always visible before NNA at Instrument and tone level for
+  both Data and Script Instruments. Zero is valid, blank tone duration
+  inherits; negative/nonfinite or positive input rounded to zero ticks
+  is invalid. The v1 persisted names remain `nnaFadeDuration` and
+  nullable tone `Nna.FadeDuration`, with a 100 ms default for legacy
+  missing Instrument fields. An explicit selected-tone duration takes
+  precedence over the Instrument-wide default; action selection is
+  independent. Generic adapter fallback retains child configuration
+  when no default or tone duration is supplied.
+- Explicit Off and NNA Off share the release lifecycle. Without Volume,
+  the bound independent Fade begins at Off; with Volume, normal release
+  completes through the terminal node, then nonzero residual gain
+  fades from the exclusive completion boundary. Zero endpoints need no
+  secondary Fade. A finite curve already completed while held has no
+  redundant release traversal. Unbounded script release has no invented
+  deadline. Zero duration leaves ordinary envelope release intact but
+  adds no further tail. Natural EOF and applicable Filter tails remain
+  independent constraints.
+- NNA Fade and S76 preserve the displaced note's sustain, multiply it
+  by immediate independent gain decay, and never send Off; zero uses
+  ordinary Cut including anti-click. Continue and Cut remain distinct.
+  Explicit past-note Fade/S72 retains its separate captured duration.
+  Repeated Off is one-shot; pause/resume, seek and replay preserve the
+  release age, retrigger resets note-local clocks. Off and an explicit
+  Fade may multiply without restarting either.
+- A Synth-bound Instrument contributes its selected tone envelopes,
+  Filters and independent release gain, not its selected NNA action.
+  Post-gain silence and outgoing live Volume transitions preserve
+  exclusive release boundaries across PCM partitions. Reconstructed
+  age takes effect only from the actual Off coordinate, not during
+  replay of held history.
+- Flattened Pattern/Sequence event composition retains scoped
+  descendant ownership; Off/Fade/Cut route through that event
+  composition but stop at private PCM boundaries. A private PCM
+  Pattern/Sequence has no intrinsic Off or Fade; it keeps generating
+  its authored child events, including subsequent notes and their own
+  releases, while the enclosing voice applies its own gain. Cut or
+  consumer retirement disposes the private invocation. Native seek
+  reconstructs ordinary child playback, not inherited private lifecycle.
+- The UI commits valid auto-commit drafts on Enter/focus loss, refuses
+  dismissal with an outstanding invalid auto-commit draft and focuses
+  the invalid field. A dirty selected Script Instrument tone prompts
+  Update Tone / Discard Changes / Cancel before validation; only Update
+  validates the tone draft. Undo/Redo preserves independently edited
+  duration and action. Separate insertion and script expression drafts
+  retain their existing policies.
+
+| Qualification | Evidence / disposition |
+|---|---|
+| R0–R2 | Existing NNA sustain regression, independent bindings/persistence, exact release PCM, pauses, retrigger, EOF, zero/nonzero endpoints; owner R2-A–G passed including Synth-selected source |
+| R3 | Owner R3-A–H and revised R3-M–R passed, both Instrument kinds, Synth-bound NNA occlusion, private PCM lifecycle; R3-I–L superseded, not failed acceptance; R3d assertion false positive isolated and 240 stress renders green; explicit zero implemented/qualified |
+| R4 | Owner editor qualification through R4-AC passed; selected-tone modal, independent controls, focus, validation, commit/history |
+| R5a | CI 47488255548 green; owner R5-A–E passed on revised private PCM contract |
+| R5b | CI 47489502411 green, 20 deterministic transition/partition renders; R5-F–H withdrawn as inaccessible with current Hold/Latch gestures, not claimed as manual passes; R5-I prompted separate live-edit policy review |
+| R5c | CI 47535237507 green, ten nested Multi/replay cases, 40 initial and 200 replay renders; inherited-age-before-Off defect corrected |
+| R5d | Exact production/test HEAD bc382f56cfa1935b7b011e170a1369d48bb43a2e, CI [47536835559](https://github.com/logiclrd/Heresy/actions/runs/47536835559) completed SUCCESS, Release and Linux ARM64 jobs; eight cases / 15,360 frame comparisons through F6, single-step, Sequence and offline logical body |
+| R5e | Documentation reconciliation only; exact final HEAD CI required before merge |
+
+No additional owner desktop procedure is required by this bounded
+qualification. Do not claim exhaustive physical-platform, all graph
+topologies, live release-edit migration or realtime capacity coverage.
+The transient low-pitched audition has no established trigger or fix;
+recursive Synth throughput and compatible release-envelope editing
+(including intermediate timestamp changes) remain separate TODOs.
+Issues #86 and #94 remain independent. PR #96 must not be merged
+without explicit owner authorization.

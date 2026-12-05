@@ -113,22 +113,20 @@
   production-path regressions; future gaps need specific counterexamples.
 - **Zero-length release finishes synchronously.** Physical and
   explicitly targeted virtual Instrument-selected samples with
-  zero-duration volume release retire during Note Off or EndInput,
+  a composed zero-duration release (including independent Fade) retire during Note Off or EndInput,
   not at the next PCM block. Displaced NNA-Off voices which have
-  completed their volume envelope at the displacement frame are
+  reached their composed release/fade end at the displacement frame are
   not added to the virtual voice pool. Bare-sample NNA migration
   remains unchanged; physical/targeted virtual channels use the
   composed source/fade/envelope end for immediate cleanup.
-- **Instrument sample releases respect the effective volume envelope.**
-  Recursive Instrument binding still resolves to the terminal
-  `SampleSound`, but configures its own invocation's sample state
-  to continue past Note Off if the final selected tone has a volume
-  envelope. The original source Note Off timestamp and the voice's
-  envelope release both occur; the sample does not stop prematurely.
-  This applies through nested Instrument selection, delayed
-  S77/S78 envelope pause/resume, and NNA-Off migration. Bare PCM notes retain immediate Note Off; an Instrument without a
-  volume envelope now applies its independent Fade. Finite PCM can
-  still run out naturally. Tests verify the separate per-invocation behavior.
+- **Instrument sample releases respect the effective Volume and independent Fade.**
+  Recursive Instrument binding resolves the terminal `SampleSound`, with
+  the invocation's bound release duration and Indefinite source Off
+  allowing PCM through its normal Volume release and nonzero-endpoint
+  secondary Fade. Without Volume, Fade starts at Off. Bare Samples
+  retain immediate Definite Off. Natural PCM exhaustion still wins;
+  S77/S78, NNA-Off migration and repeated Off preserve the proper
+  release clocks. See [independent Instrument Fade](independent-instrument-fade.md).
 - Advanced mixed-rate tracker timing and script/effect
   cross-interactions have their own completed production regressions.
   Baseline recursive playback, flattened ownership

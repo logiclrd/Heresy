@@ -50,64 +50,40 @@ source-specific musical reference-frequency API.
 ## Instrument-selected samples and Note Off
 
 A bare `SampleSound` retains the established direct-sample rule:
-Note Off terminates its PCM at the sample's next eligible output frame.
-However, when an Instrument selects a sample **and provides an
-effective volume envelope**, Note Off must start the envelope's
-release **without cutting the sample source early**. The terminal
-`SampleSoundState.ReleaseIsControlledByVolumeEnvelope` flag is
-invocation-local, established during `InstrumentSound.CreateInvocation`
-after the tone's envelope overlay resolves. It prevents
-`SampleSound.GetEndFrameExclusive` from treating `NoteOffTime` as
-the sample's terminal frame. The Note Off timestamp still reaches
-the sound state, and `PlaybackVoice` controls the actual end from
-its active volume envelope, including pauses/resumes and repeated
-Off being idempotent.
+Definite Note Off terminates its PCM at the next eligible output frame.
+An Instrument-selected Sample instead has an invocation-local independent
+release Fade duration (issue #93), even when no Volume envelope is selected.
+The selected tone's explicit duration overrides the Instrument-wide default;
+zero is explicit and a missing tone duration inherits. No Sample metadata
+or new persisted property is needed.
 
-The policy follows recursive Instrument tone selection. An outer
-Instrument that overlays a volume envelope can enable a release for
-a terminal sample selected through an inner Instrument, while an
-outer tone that clears the effective volume envelope restores
-direct cutoff behavior. It is **not** a shared sample setting;
-separate direct and Instrument invocations of the same PCM remain
-independent. An Instrument tone without a volume envelope retains
-the sample's immediate Note Off behavior rather than creating an
-unbounded release.
+`SoundState.NoteOffDisposition` distinguishes a definite termination
+from an indefinite release request. `PlaybackVoice` preserves Sample
+excitation through the effective Volume release and, for a nonzero
+terminal value, the independent secondary Fade; without Volume, Fade
+begins immediately at Off. A permanently zero endpoint adds no secondary
+tail. Natural PCM exhaustion remains authoritative. A looping Sample
+can sustain through the release and Fade, with no synthesized extension
+for finite PCM. Separate direct and Instrument invocations remain
+independent; recursive Instrument selection preserves the captured
+binding, not a global Sample flag.
 
-For an **unlooped finite** sample, ordinary PCM exhaustion can still
-end audio before a long envelope release; no extra PCM is synthesized.
-A looping sample can sustain until the envelope has reached its end.
-Explicit Cut/Fade, NNA-Off displacement, and natural sample ends
-continue to obey their respective independent termination policies.
-No file-format property or sample metadata change is required.
+Repeated Off retains one origin. Envelope pause/resume and native seek
+preserve the appropriate release age; retrigger restarts note-local
+clocks. Zero Fade adds no tail to an immediate Off or completed Volume
+release. Physical/virtual/displaced voice retirement uses the composed
+exclusive boundary; Cut and explicit Fade retain their separate
+semantics. NNA Fade continues sustain rather than initiating Release.
 
-A **zero-duration** volume-envelope release completes at the exact
-Note Off frame. `PlaybackSession` now retires that voice on delivery
-by consulting its composed source/fade/envelope end, without requiring
-an additional PCM `Render` call. The same rule applies when playback
-input ends. When NNA Off displaces an Instrument voice whose volume
-envelope completes at that exact frame, it skips retaining that
-finished envelope tail in the displaced-voice pool. For bare samples
-whose *source* ends at Note Off, the existing NNA migration/cleanup
-contract is preserved. The `IsQuiescent` state reflects a completed
-zero-release tail immediately, including for an explicitly targeted
-virtual note.
-Longer envelope releases retain their normal continuation and
-independent retirement times.
-
-A private Pattern/Sequence tone obeys an additional lifecycle boundary:
-the enclosing Instrument's Note Off calls `EndInput` on the private
-renderer, which independently sends Note Off to its **child voices**.
-Consequently, the outer Instrument's volume envelope cannot make
-a *bare child Sample* continue after the child's immediate Sample
-Note Off. If the private child itself selects that Sample through
-an Instrument with a volume envelope, the child's release may
-continue normally while the outer envelope also releases; their
-gains multiply and either the finite child PCM end or an envelope
-end can terminate the sound. Delayed S77/S78 controls on the parent
-pause the **outer** envelope, not every independent child envelope.
-Production-path tests cover these distinctions through nested
-Instruments, an actual private Sequence, repeat Off, NNA Off, finite
-samples, and both render block sizes.
+A private Pattern/Sequence tone is an ordinary PCM producer, not an
+event-composition scope. Parent Off/Fade does not send child Off/Fade or
+stop future authored notes. The enclosing Instrument applies its release
+gain to that PCM; the child retains its own authored lifecycle and
+natural completion. Parent Cut or consumer retirement disposes the
+private invocation. Parent S77/S78 controls the outer envelope only.
+Flattened event composition has separate scoped descendant routing.
+See [independent Instrument Fade](independent-instrument-fade.md)
+and [recursive sounds](recursive-sounds.md).
 
 ## Loading
 
