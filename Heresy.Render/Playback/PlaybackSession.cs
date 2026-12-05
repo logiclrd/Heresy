@@ -175,8 +175,8 @@ public sealed class PlaybackSession
 	private readonly NoteSchedule _schedule;
 	private readonly ISoundResolver _soundResolver;
 	private readonly TrackerTickClock _tickClock;
-	private readonly SortedDictionary<(long Owner, int Host), PlaybackChannelState>
-		_channels = [];
+	private readonly OrderedArrayMap<(long Owner, int Host), PlaybackChannelState>
+		_channels = new(capacity: 8);
 	// A completed producer's logical playback channels are reclaimed only
 	// after all its voices (including displaced NNA) and tails finish.
 	private readonly HashSet<long> _retiredPhysicalScopes = [];
@@ -214,12 +214,12 @@ public sealed class PlaybackSession
 	/// Existing descendant voice tails are controlled locally.</summary>
 	public Action<long, long>? FlattenedCompletionStoppedProducer { get; set; }
 
-	private readonly SortedDictionary<VirtualChannelIdentity, PlaybackChannelState> _targetedVirtualChannels = [];
+	private readonly OrderedArrayMap<VirtualChannelIdentity, PlaybackChannelState> _targetedVirtualChannels = new(capacity: 8);
 	// A Pattern's virtual ID is local to its invocation, not a global
-	// playback channel. The legacy live-preview dictionary above remains
-	// unchanged for tracker-key audition.
-	private readonly SortedDictionary<(long Owner, VirtualChannelIdentity Id), PlaybackChannelState>
-		_scopedVirtualChannels = [];
+	// playback channel. The separate live-preview map above continues
+	// to use legacy identities for tracker-key audition.
+	private readonly OrderedArrayMap<(long Owner, VirtualChannelIdentity Id), PlaybackChannelState>
+		_scopedVirtualChannels = new(capacity: 8);
 	private readonly List<PlaybackVoice> _virtualVoices = [];
 
 	// A finished or cut NNA voice may leave residual DSP state on its own

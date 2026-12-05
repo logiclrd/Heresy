@@ -794,3 +794,56 @@ Repeat the original warmed producer matrix (P0-B), compare idle and
 active allocations, plus sampled collection maxima. P1 fixed-JIT
 release capacity investigation remains separate. No chunked map or
 further migrations until representative measurements warrant them.
+
+### P1a result / P1b channel maps (2026-12-05)
+
+CI 47543619254 SUCCESS on 174a6db53dac. Owner supplied
+recursive-synth-profile-array-map(1).txt and ordered-array-map-profile(1).txt.
+Idle exactly 432 B/block (before 14768; delta 14336 = 256*56),
+median .011 ms (before .046). Direct 1–3-note and recursive
+steady measurements ~400–528 B/block; first Off may allocate
+more (event processing distinct from steady rendering).
+All measured shapes retain nonzero finite PCM, idle zero.
+Prior warm profile three-note Multiply held/release .590/1.164 ms;
+after .572/1.040 ms, different runs with tiering/scheduling noise.
+Three-note direct Instrument release first/last half 2.922/.476 ms,
+strong evidence of a changing execution cost, not proof of JIT
+attribution; fixed-JIT 3/5/6-note profile remains outstanding.
+Sampled peak counts only 0–3 targeted virtual channels, all six
+other maps empty; not representative song cardinalities.
+
+Opt-in fixed-JIT integer map benchmark, median nanoseconds:
+| Count | Tree walk | SortedList walk | Array walk | Tree mutation | SortedList mutation | Array mutation |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 22.6 | .5 | .7 | — | — | — |
+| 8 | 83.5 | 14.7 | 2.4 | 108.9 | 133.2 | 128.7 |
+| 32 | 286.6 | 58.4 | 8.8 | 218.0 | 158.7 | 171.7 |
+| 64 | 528.2 | 116.3 | 15.7 | 289.2 | 174.8 | 180.7 |
+| 128 | 1022.0 | 232.8 | 29.8 | 345.3 | 203.0 | 216.4 |
+| 256 | 2114.9 | 466.4 | 58.7 | 403.7 | 248.7 | 268.9 |
+| 1024 | 8052.5 | 1866.1 | 236.6 | 511.8 | 419.2 | 427.8 |
+| 4096 | 32825.6 | 7425.2 | 943.8 | 632.2 | 869.9 | 863.8 |
+
+Mutation roundtrip = two remove/reinsert pairs + reads, same
+precomputed positions. Tree 56 B empty walk, 104–248 B nonempty,
+96 B per mutation roundtrip; both arrays zero allocation. Array
+walk 32.6–36.0x faster than tree and 6.1–8.0x faster than indexed
+SortedList for nonempty sizes; integer checksum JIT/cache behavior
+not representative of DSP and tuple/reference key/value costs.
+Flat mutation competitive even at 4096; no chunking justified yet.
+
+P1b: migrate the three channel-state maps (physical, targeted
+virtual, scoped virtual) to dense ordered maps, reserve 8 entries
+each, identical Comparer<T>.Default ordering and identity semantics.
+Add concrete pair enumerator and qualify order/checksum/zero
+allocation; Keys/Values retain spans. Existing retirement removes
+after traversal. Preserve exact mixing order, virtual generations,
+scope retirement and remembered channel state. Leave output Filter
+maps unchanged because their helpers use IReadOnlyDictionary; plan
+separate migration and bus scratch review. Predicted six empty
+tree scans/block (three RenderSegment plus three CountOlderAudioVoices)
+account for 336 bytes of 432 idle bytes, residual ~96 B before other
+changes; verify experimentally rather than enforce this estimate.
+No broad zero-allocation assertion yet; remaining diagnostic drains,
+private-mixdown retirement, structural event allocations and other
+render paths still need audit. CI pending.

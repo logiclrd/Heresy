@@ -60,6 +60,14 @@ public sealed class OrderedArrayMapTests
             Assert.That(actual.Count, Is.EqualTo(reference.Count));
             Assert.That(actual.Keys.ToArray(), Is.EqualTo(reference.Keys.ToArray()));
             Assert.That(actual.Values.ToArray(), Is.EqualTo(reference.Values.ToArray()));
+            int index = 0;
+            foreach (var pair in actual)
+            {
+                Assert.That(pair.Key, Is.EqualTo(actual.Keys[index]));
+                Assert.That(pair.Value, Is.EqualTo(actual.Values[index]));
+                index++;
+            }
+            Assert.That(index, Is.EqualTo(reference.Count));
         }
     }
 
@@ -91,6 +99,8 @@ public sealed class OrderedArrayMapTests
         {
             foreach (int value in map.Values)
                 sum += value;
+            foreach (var pair in map)
+                sum += pair.Key + pair.Value;
             if (count == 0)
                 continue;
             int key = 2 * (pass % count);

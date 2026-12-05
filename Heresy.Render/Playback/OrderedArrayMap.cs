@@ -30,6 +30,27 @@ public sealed class OrderedArrayMap<TKey, TValue> where TKey : notnull
     public ReadOnlySpan<TKey> Keys => _keys.AsSpan(0, _count);
     public ReadOnlySpan<TValue> Values => _values.AsSpan(0, _count);
 
+    // Concrete foreach pattern, not IEnumerable: no boxing or iterator
+    // object. Like the spans, traversal requires no structural mutation.
+    public Enumerator GetEnumerator() => new(this);
+
+    public struct Enumerator
+    {
+        private readonly OrderedArrayMap<TKey, TValue> _map;
+        private int _index;
+
+        internal Enumerator(OrderedArrayMap<TKey, TValue> map)
+        {
+            _map = map;
+            _index = -1;
+        }
+
+        public bool MoveNext() => ++_index < _map._count;
+
+        public KeyValuePair<TKey, TValue> Current
+            => new(_map._keys[_index], _map._values[_index]);
+    }
+
     public void EnsureCapacity(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
