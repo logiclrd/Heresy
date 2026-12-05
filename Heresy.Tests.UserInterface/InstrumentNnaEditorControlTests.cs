@@ -42,7 +42,7 @@ public sealed class InstrumentNnaEditorControlTests
         Invoke(editor, "ApplyNnaOverride");
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("positive finite"));
+        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
 
         fade.Text = "27.5";
         Invoke(editor, "ApplyNnaOverride");
@@ -92,7 +92,7 @@ public sealed class InstrumentNnaEditorControlTests
         Invoke(editor, "ApplyNnaOverride");
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
         Assert.That(Field<TextBlock>(editor, "_message").Text,
-            Does.Contain("positive finite"));
+            Does.Contain("nonnegative finite"));
 
         fade.Text = "32.5";
         Invoke(editor, "ApplyNnaOverride");
@@ -176,12 +176,17 @@ public sealed class InstrumentNnaEditorControlTests
         Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna.Action,
             Is.EqualTo(InstrumentNnaAction.Off));
         action.SelectedItem = InstrumentNnaAction.Fade;
-        fade.Text = "0";
+        fade.Text = "-1";
         fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("positive finite"));
+        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
         Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
             Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(100))));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
+        fade.Text = "0";
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
+            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.Zero)));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
         Assert.That(model.Rows.Single(x => x.Index == 1).Cells.Nna.Action,
             Is.EqualTo(InstrumentNnaAction.Inherit));
     }
@@ -265,9 +270,10 @@ public sealed class InstrumentNnaEditorControlTests
     }
 
     [Test]
-    public void FadeEditorRejectsNonFiniteOrZeroDurations()
+    public void FadeEditorAcceptsZeroAndRejectsInvalidDurations()
     {
-        foreach (string invalid in new[] { "", "0", "-3", "NaN", "Infinity", "1e999" })
+        Assert.That(InstrumentNnaEditorValues.ParseFadeMilliseconds("0"), Is.EqualTo(TimeSpan.Zero));
+        foreach (string invalid in new[] { "", "-3", "NaN", "Infinity", "1e999" })
             Assert.Throws<ArgumentException>(() =>
                 InstrumentNnaEditorValues.ParseFadeMilliseconds(invalid));
         Assert.That(InstrumentNnaEditorValues.ToneSetting(

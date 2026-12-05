@@ -12,7 +12,7 @@ public readonly record struct NewNotePolicy
 	{
 		if (action == NewNoteAction.Fade)
 		{
-			if (fadeDuration <= TimeSpan.Zero)
+			if (fadeDuration < TimeSpan.Zero)
 				throw new ArgumentOutOfRangeException(nameof(fadeDuration));
 		}
 		else if (fadeDuration != TimeSpan.Zero)

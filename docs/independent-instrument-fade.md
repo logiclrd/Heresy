@@ -318,6 +318,36 @@ stress case at iteration zero, so full stress qualification remains
 pending. No production changes or tolerance changes. Desktop testing
 can resume after the exact-head full suite and stress cases pass.
 
+## R3e — explicit zero Fade
+
+R3d qualification: exact head 17baa6aaf70b, CI 47473743567 passed,
+including all 240 dirty-buffer stress renders. Owner confirmed
+desktop R3-M through R3-R passed.
+
+Owner requests zero Fade as a valid duration. Explicit zero remains
+distinct from a missing tone duration (inherit the Instrument-wide
+default). The v1 manifest, captured binding, data/script Instrument
+editors and NNA policy accept zero and continue to reject negative
+durations. A nonzero UI input rounding to zero ticks remains invalid.
+
+With no volume envelope, Off and NNA Off have no independent release
+tail when Fade is zero. With a volume envelope, its ordinary Release
+runs to completion; any residual nonzero gain ends at the exclusive
+release-completion frame. This uses the existing immediate-Off or
+completed-envelope retirement semantics, not a new anti-click
+processing stage. NNA Fade with zero duration follows the ordinary
+Cut displacement path (including its anti-click residue), without
+entering Release; S76 uses the same resolved duration. The separate
+S72 past-note fade duration validation is unchanged. Explicit zero
+is safe in the existing gain calculations: elapsed >= length handles
+a zero length before division.
+
+Added tests for data/script zero-tone override and exact PCM release
+boundaries, blanket NNA Fade and S76, persisted zero defaults and
+tone overrides through round-trip and snapshots, and editor parsing
+and tone-row commit. Existing UI visibility limitations remain until
+the independent Fade editor layout slice. CI pending.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

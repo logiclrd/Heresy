@@ -1179,7 +1179,7 @@ public sealed class PlaybackVoice
 	{
 		if (absoluteFrame < StartFrame)
 			throw new ArgumentOutOfRangeException(nameof(absoluteFrame));
-		if (duration <= TimeSpan.Zero)
+		if (duration < TimeSpan.Zero)
 			throw new ArgumentOutOfRangeException(nameof(duration));
 
 		if (elapsedFadeFrames < 0)
@@ -1222,7 +1222,7 @@ public sealed class PlaybackVoice
 		if (sampleRate <= 0)
 			throw new ArgumentOutOfRangeException(nameof(sampleRate));
 		if (fadeDuration.HasValue
-			&& fadeDuration.Value <= TimeSpan.Zero)
+			&& fadeDuration.Value < TimeSpan.Zero)
 		{
 			throw new ArgumentOutOfRangeException(nameof(fadeDuration));
 		}

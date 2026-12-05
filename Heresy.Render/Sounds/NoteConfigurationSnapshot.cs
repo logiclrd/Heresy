@@ -22,9 +22,9 @@ public sealed record NoteConfigurationSnapshot
 			nameof(noteFadeDuration));
 		ValidateOptionalDuration(
 			newNoteFadeDuration,
-			nameof(newNoteFadeDuration));
+			nameof(newNoteFadeDuration), allowZero: true);
 
-		ValidateOptionalDuration(releaseFadeDuration, nameof(releaseFadeDuration));
+		ValidateOptionalDuration(releaseFadeDuration, nameof(releaseFadeDuration), allowZero: true);
 
 		NewNotePolicy = newNotePolicy;
 		ReleaseFadeDuration = releaseFadeDuration;
@@ -68,10 +68,10 @@ public sealed record NoteConfigurationSnapshot
 
 	private static void ValidateOptionalDuration(
 		TimeSpan? duration,
-		string parameterName)
+		string parameterName, bool allowZero = false)
 	{
 		if (duration.HasValue
-			&& duration.Value <= TimeSpan.Zero)
+			&& (duration.Value < TimeSpan.Zero || (!allowZero && duration.Value == TimeSpan.Zero)))
 		{
 			throw new ArgumentOutOfRangeException(parameterName);
 		}

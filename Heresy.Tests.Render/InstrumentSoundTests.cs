@@ -418,15 +418,21 @@ public sealed class InstrumentSoundTests
         Assert.That(inst.CreateInvocation(2,1)!.Configuration.NewNotePolicy,
             Is.EqualTo(NewNotePolicy.Fade(TimeSpan.FromMilliseconds(12))));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        Assert.DoesNotThrow(() =>
             new InstrumentNnaSetting(InstrumentNnaAction.Fade,
                 TimeSpan.Zero).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new InstrumentNnaSetting(InstrumentNnaAction.Fade,
+                TimeSpan.FromTicks(-1)).Validate());
         Assert.DoesNotThrow(() =>
             new InstrumentNnaSetting(InstrumentNnaAction.Off,
                 TimeSpan.FromSeconds(1)).Validate());
-        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        Assert.DoesNotThrow(() =>
             new InstrumentNnaSetting(InstrumentNnaAction.Off,
                 TimeSpan.Zero).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new InstrumentNnaSetting(InstrumentNnaAction.Off,
+                TimeSpan.FromTicks(-1)).Validate());
     }
 
     [Test]

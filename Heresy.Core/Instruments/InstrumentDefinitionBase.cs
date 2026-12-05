@@ -23,7 +23,7 @@ public abstract class InstrumentDefinitionBase(ObjectId id, string name)
         ArgumentNullException.ThrowIfNull(selectedTone);
         selectedTone.Nna.Validate();
         TimeSpan duration = selectedTone.Nna.FadeDuration ?? NnaFadeDuration;
-        if (duration <= TimeSpan.Zero)
+        if (duration < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(NnaFadeDuration));
         return duration;
     }

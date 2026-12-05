@@ -49,7 +49,7 @@ public static class InstrumentDocumentEditor
         TimeSpan fadeDuration)
     {
         ValidateInstrument(workspace, instrument);
-        if (!Enum.IsDefined(action) || fadeDuration <= TimeSpan.Zero)
+        if (!Enum.IsDefined(action) || fadeDuration < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(action));
         if (instrument.NnaOverride == action &&
             instrument.NnaFadeDuration == fadeDuration) return;

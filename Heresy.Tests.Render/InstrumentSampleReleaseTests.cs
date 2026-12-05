@@ -430,6 +430,84 @@ public sealed class InstrumentSampleReleaseTests
         Assert.That(session.VirtualVoices, Is.Empty);
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void ExplicitZeroFadeOffRetiresAfterVolumeReleaseOnly(bool scripted, bool envelope)
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        var tone = new ToneSpecification { SourceId = SampleId,
+            VolumeEnvelopeId = envelope ? EnvelopeId : null,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.Zero) };
+        var envelopes = new TestEnvelopeResolver();
+        var node = new NodeEnvelopeDefinition(EnvelopeId, "Residual gain");
+        node.ReplaceCurve([new(TimeSpan.Zero, 1),
+            new(TimeSpan.FromMilliseconds(4), .5)], 0, 0, EnvelopeSustainLoopMode.Forward);
+        envelopes.Add(EnvelopeId, new NodeEnvelopeCurve(node));
+        InstrumentSound sound;
+        if (scripted)
+        {
+            var definition = new ScriptInstrumentDefinition(OuterId, "Script");
+            definition.ToneSpecifications.Add(tone);
+            sound = new InstrumentSound(_ => tone, sounds, envelopes,
+                (pitch, selected) => definition.ResolveNna(pitch, selected),
+                selected => definition.ResolveReleaseFadeDuration(selected));
+        }
+        else
+        {
+            var definition = new InstrumentDefinition(OuterId, "Data");
+            definition.ToneSpecifications.Add(tone);
+            definition.ToneTable.Add(0);
+            sound = new InstrumentSound(definition, sounds, envelopes);
+        }
+        sounds.Add(OuterId, sound);
+        Assert.That(sound.CreateInvocation(1, 1)!.Configuration.ReleaseFadeDuration,
+            Is.EqualTo(TimeSpan.Zero), "An explicit zero overrides the default 100 ms.");
+        PlaybackSession session = Session(Schedule(), sounds);
+        var target = ChannelTarget.Physical(0);
+        session.ApplyLiveEvent(target, [new StartNoteCommand(OuterId)]);
+        float[] pcm = new float[10];
+        session.Render(0, 2, pcm.AsSpan(0, 2));
+        session.ApplyLiveEvent(target, [new NoteOffCommand()]);
+        if (!envelope)
+            Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+        session.Render(2, 8, pcm.AsSpan(2));
+        float[] expected = envelope
+            ? [1, 1, 1, .875f, .75f, .625f, .5f, 0, 0, 0]
+            : [1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        Assert.That(pcm, Is.EqualTo(expected).Within(1e-6));
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Null);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ZeroNnaFadeUsesCutWithoutStartingRelease(bool s76)
+    {
+        TestSoundResolver sounds = new();
+        sounds.Add(SampleId, LoopingSample());
+        var definition = new InstrumentDefinition(OuterId, "Zero Fade")
+        {
+            NnaFadeDuration = TimeSpan.Zero,
+            NnaOverride = s76 ? InstrumentNnaOverride.Continue : InstrumentNnaOverride.Fade,
+        };
+        definition.ToneSpecifications.Add(new ToneSpecification { SourceId = SampleId });
+        definition.ToneTable.Add(0);
+        sounds.Add(OuterId, new InstrumentSound(definition, sounds, new TestEnvelopeResolver()));
+        var session = Session(Schedule(), sounds);
+        var target = ChannelTarget.Physical(0);
+        session.ApplyLiveEvent(target, [new StartNoteCommand(OuterId)]);
+        session.Render(0, 2, new float[2]);
+        var old = session.GetChannelState(0).CurrentVoice!;
+        if (s76)
+            session.ApplyLiveEvent(target, [new SetCurrentVoiceDisplacementActionCommand(NoteDisplacementAction.Fade)]);
+        session.ApplyLiveEvent(target, [new StartNoteCommand(OuterId)]);
+        Assert.That(session.VirtualVoices, Is.Empty);
+        Assert.That(old.SoundState.NoteOffTime, Is.Null);
+        Assert.That(session.GetChannelState(0).CurrentVoice, Is.Not.SameAs(old));
+    }
+
     private static SampleSound LoopingSample(NewNotePolicy? policy = null)
     {
         SampleDefinition definition = new(

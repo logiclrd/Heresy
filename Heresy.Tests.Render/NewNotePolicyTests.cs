@@ -10,10 +10,9 @@ namespace Heresy.Tests.Render;
 public sealed class NewNotePolicyTests
 {
 	[Test]
-	public void FadeRequiresPositiveDuration()
+	public void FadeAcceptsZeroButRejectsNegativeDuration()
 	{
-		Assert.Throws<ArgumentOutOfRangeException>(
-			() => NewNotePolicy.Fade(TimeSpan.Zero));
+		Assert.That(NewNotePolicy.Fade(TimeSpan.Zero).FadeDuration, Is.EqualTo(TimeSpan.Zero));
 
 		Assert.Throws<ArgumentOutOfRangeException>(
 			() => NewNotePolicy.Fade(TimeSpan.FromTicks(-1)));

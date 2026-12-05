@@ -3600,6 +3600,14 @@ public sealed class PlaybackSession
 						? oldVoice.Configuration.NewNoteFadeDuration
 						: oldVoice.Configuration.NewNotePolicy.FadeDuration;
 
+				if (fadeDuration == TimeSpan.Zero)
+				{
+					// A zero-length displacement Fade is a Cut, including
+					// the ordinary anti-click tail, without entering Release.
+					oldVoice.AddCutTo(channel.AntiClickTail);
+					oldVoice.CancelPendingLivePreparation();
+					break;
+				}
 				oldVoice.RequestNoteFade(
 					eventFrame,
 					_context.Configuration.SampleRate,
