@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 
 namespace Heresy.Core.Diagnostics;
@@ -155,11 +156,18 @@ public sealed class SequencingDiagnosticLog
 		}
 	}
 
+	/// <summary>Transfer one queued immutable diagnostic without temporary
+	/// collection allocation or resetting the reporting cap.</summary>
+	public bool TryDequeue([NotNullWhen(true)] out SequencingDiagnostic? message)
+		=> _pending.TryDequeue(out message);
+
 	/// <summary>Consume currently queued reports without resetting the cap.</summary>
 	public SequencingDiagnostic[] Drain()
 	{
-		List<SequencingDiagnostic> messages = [];
-		while (_pending.TryDequeue(out SequencingDiagnostic? message))
+		if (!TryDequeue(out SequencingDiagnostic? first))
+			return [];
+		List<SequencingDiagnostic> messages = [first];
+		while (TryDequeue(out SequencingDiagnostic? message))
 			messages.Add(message);
 		return messages.ToArray();
 	}

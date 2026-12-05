@@ -418,6 +418,12 @@ public sealed class PreparedIncrementalPlaybackFactory
 		// while detached anti-click residue is independent of the sound.
 		void RetireFinished()
 		{
+			// The overwhelmingly common audition path has no private PCM
+			// invocations. Do not build snapshots or a predicate on it.
+			if (registeredVoices.Count == 0 && privateVoices.Count == 0
+				&& physicalVoices.Count == 0 && scopedVoices.Count == 0
+				&& displacedVoices.Count == 0)
+				return;
 			foreach (var pair in registeredVoices.ToArray())
 			{
 				if (session.HasActiveSound(pair.Value))

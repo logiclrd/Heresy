@@ -573,8 +573,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				plan.Source.Session.CountOlderAudioVoices());
 			// Drain in the same worker that owns sequencing diagnostics.
 			// Transport/UI readers see only immutable queued records.
-			foreach (SequencingDiagnostic message
-				in plan.SequencingContext.Diagnostics.Drain())
+			while (plan.SequencingContext.Diagnostics.TryDequeue(
+				out SequencingDiagnostic? message))
 				_warnings.Enqueue(message);
 			if (plan.Source.IsComplete && positions is not null)
 				positions.Finish(plan.Source.LogicalDuration);

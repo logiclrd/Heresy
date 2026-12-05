@@ -847,3 +847,43 @@ changes; verify experimentally rather than enforce this estimate.
 No broad zero-allocation assertion yet; remaining diagnostic drains,
 private-mixdown retirement, structural event allocations and other
 render paths still need audit. CI pending.
+
+### P1b result / P1c Filter maps and diagnostic forwarding (2026-12-05)
+
+Exact HEAD 156abd40818d CI 47546219762 passed. Owner supplied
+recursive-synth-profile-channel-maps.txt. Idle exactly 96 B/block,
+down from 432 B/block as predicted; 336 bytes = six empty ordered
+tree enumerations. Compared to original 14768, later active 32
+B/block is 99.78% lower. First active cases 128 B/block, transitional
+instrument-source Release average 90 B/block, then every remaining
+steady case 32 B/block. Consistent with optimization of temporary
+allocations during the run, not an attributed heap trace. First Off
+event allocations 352–992 bytes (separate from steady). Idle median
+.010 ms. Full 3-note held/release medians .700/1.305 ms, vs
+.572/1.040 in previous run; no capacity improvement claimed from
+this variable-tiering run. One of 3072 active measured blocks over
+budget (one-note instrument-source Release), no Off block over.
+Fixture still has only 0–3 targeted virtual channels and empty
+Filter maps, so cannot qualify large real-song cardinalities.
+
+P1c: final three Filter host maps use OrderedArrayMap with same
+ordering. Helpers accept concrete maps rather than IReadOnlyDictionary
+(no interface enumeration/boxing). Retain session-owned Dictionary
+bus bookkeeping across segments, return all rented PCM arrays and
+clear entries in finally; capacity can grow when a new structural
+high-water mark is encountered, not each block. Existing ArrayPool
+PCM ownership unchanged; does not guarantee zero pool misses.
+Add repeat-pulse tests for physical/targeted/scoped host histories
+across blocks 1/2/8. Existing Filter PCM/NNA/scoped tests remain.
+Separately, use SequencingDiagnosticLog.TryDequeue directly into
+the producer's warning queue; empty Drain now explicitly returns
+empty array without allocating a List. Add empty poll allocation and
+FIFO/cap regressions. Skip private retirement snapshots when all
+five collections empty (no change for private PCM in use). These
+are bounded source-based cleanup candidates; exact attribution of
+the remaining 32/96 bytes requires measurement. No steady-state
+zero-allocation claim yet; private nonempty retirement and dynamic
+filter/tail/scheduler cases remain to audit.
+Repeat warmed producer matrix after CI, preferably fixed tiering
+for 3/5/6 full graph as documented above. Target zero for quiet
+idle and warm held/releasing paths without musical events.
