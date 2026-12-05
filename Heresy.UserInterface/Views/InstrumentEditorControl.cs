@@ -490,7 +490,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		{
 			Width = 81,
 			Text = InstrumentNnaEditorValues.FormatOptionalFadeMilliseconds(cells.Nna.FadeDuration),
-			Watermark = "Default",
+			PlaceholderText = "Default",
 		};
 		CompactRowComboBox(toneNna);
 		CompactRowTextBox(toneFade);

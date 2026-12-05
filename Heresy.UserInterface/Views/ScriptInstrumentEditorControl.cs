@@ -114,7 +114,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             ItemsSource = Enum.GetValues<InstrumentNnaAction>(),
             SelectedItem = InstrumentNnaAction.Inherit,
         };
-        _toneNnaFade = new TextBox { Width = 115, Text = "", Watermark = "Default" };
+        _toneNnaFade = new TextBox { Width = 115, Text = "", PlaceholderText = "Default" };
         _ratio = new TextBox { Text = "1", MinWidth = 115 };
         ScriptCuaClipboardShortcuts.Attach(_toneNnaFade);
         ScriptCuaClipboardShortcuts.Attach(_ratio);
