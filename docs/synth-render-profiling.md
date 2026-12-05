@@ -576,3 +576,52 @@ migrations and pending crossfade behavior.
 
 Record observations in `docs/synth-live-parameter-plan.md`. Keep
 PR #12 draft and the all-properties Synth TODO open.
+
+## Recursive Source / Instrument producer profile — issue #97 (P0)
+
+Owner's #93 observation: Synth -> Script Instrument -> Oscillator/Multi
+x7, with a long Volume release and an outer PingPong multiplier, exceeds
+the frame-processing budget at three concurrent notes. P0 uses the actual
+live request factory with audition headroom, at 48 kHz mono, 256-frame
+blocks (5.333 ms nominal budget), 1/2/3 simultaneously held notes. The
+fixture is a controlled approximation, not the exact original song:
+seven detuned 220 Hz saws, random phase disabled, gain compensated;
+Script Instrument Volume sustains at 0.92 from 37 ms and releases over
+12 seconds; the Multiply arm also uses a 150 ms PingPong envelope with
+a long release. Compare five shapes:
+
+- multi: direct inner Synth
+- instrument: direct Script Instrument selecting inner Synth
+- synth-source: outer Source directly selecting inner Synth
+- instrument-source: outer Source selecting Script Instrument
+- multiply: outer Source multiplied by the PingPong envelope
+
+The bare Synth controls have no release tail. The Instrument arms also
+receive actual queued Off commands and measure the continuing release
+after the first Off block. Each case has independent document, session
+and warm-up. This is a single-thread unpaced PCM producer measurement,
+not device underrun/jitter evidence. Report median, p95, max, mean
+microseconds per output frame, count over nominal budget, managed bytes
+on producer thread, peak PCM, runtime and host configuration. Assert
+finite non-silent PCM; no timing thresholds. No renderer changes.
+
+Run the full matrix on the target desktop after Release build:
+
+```sh
+dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release \
+  --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+  --logger 'console;verbosity=normal' | tee recursive-synth-profile.txt
+```
+
+Default 12 measured blocks per phase; for a longer uninstrumented run
+set HERESY_RECURSIVE_PROFILE_BLOCKS=128 (max 512). Optional
+HERESY_RECURSIVE_PROFILE_CASE selects one of the five names,
+HERESY_RECURSIVE_PROFILE_NOTES=1/2/3 selects note count, and
+HERESY_RECURSIVE_PROFILE_PHASE=held/release selects reported phase.
+For sampling, isolate one shape, use 512 blocks, and follow the JIT
+perf-map instructions above with the Playback test project/filter.
+Release-only still warms up the held history. Keep perf sampling
+separate from uninstrumented timing. No conclusions about a bottleneck
+until measurements; compare nested Source Render/end queries and
+lifetime propagation against direct Multi. Subsequent PCM correctness
+and device qualification remain required.
