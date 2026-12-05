@@ -376,6 +376,29 @@ the independent Apply Fade button does not save an uncommitted NNA
 expression. No new history mechanism; existing history and stale
 editor guards remain. CI and desktop qualification pending.
 
+## R4b — commit Fade on focus loss and visit both grid subcontrols
+
+R4a qualification: replaced obsolete Avalonia TextBox.Watermark
+with PlaceholderText (a08b3ad28756, CI 47482356651 green).
+Owner passed R4 desktop tests apart from arrow navigation skipping
+the NNA dropdown, and requested removal of Apply Fade buttons.
+
+Data and Script Instrument-wide Fade fields commit on LostFocus
+or Enter; unchanged/invalid drafts do not create history entries
+or audio revisions. Existing stale-editor guards apply. Suppress
+commits during history replay/projection and teardown. Selected
+Script tone forms keep their Add/Update transaction boundary.
+
+Data tone grid column 5 contains both Fade and NNA. Horizontal
+navigation now visits both controls in order (Fade, NNA, Volume
+Envelope), including reverse movement; vertical navigation from
+NNA retains its subcontrol. Text caret boundary checks and
+whole-row selection remain intact. Popup close restores the actual
+dropdown owner rather than the first control in the cell; row
+refresh/history restore retain NNA focus when applicable.
+Added headless keyboard regression and adapted Fade history and
+validation tests to exercise focus-loss commits. CI pending.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

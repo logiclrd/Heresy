@@ -36,22 +36,22 @@ public sealed class InstrumentNnaEditorControlTests
         Assert.That(fade.IsVisible, Is.True);
         uint revision = workspace.Document.AudioRevision;
         fade.Text = "invalid";
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
         Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
 
         fade.Text = "27.5";
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
         Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(27.5)));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
         InstrumentDocumentEditor.SetNnaOverride(workspace, instrument,
             InstrumentNnaOverride.Off, TimeSpan.FromMilliseconds(90));
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Off));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
         Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("Reopen"));
@@ -86,13 +86,13 @@ public sealed class InstrumentNnaEditorControlTests
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Fade),
             "NNA selection must use the committed duration, not the invalid draft");
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 2));
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 2));
         Assert.That(Field<TextBlock>(editor, "_message").Text,
             Does.Contain("nonnegative finite"));
 
         fade.Text = "32.5";
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Fade));
         Assert.That(instrument.NnaFadeDuration,
             Is.EqualTo(TimeSpan.FromMilliseconds(32.5)));

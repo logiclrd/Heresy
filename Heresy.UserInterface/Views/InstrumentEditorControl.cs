@@ -172,6 +172,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			string? previousText = previousTextBox?.Text;
 			var previousCell = _selection.Focused;
 			string? previousHeader = HeaderTarget;
+			bool previousNna = ToneNnaFocused;
 			bool previousFade = previousTextBox is not null && previousCell?.Column == 5
 				&& _rows.IsKeyboardFocusWithin;
 			_headerTarget = previousHeader;
@@ -201,7 +202,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					{
 						if (_ended || generation != _rowGeneration || _selection.Focused != cell
 							|| !_rows.IsKeyboardFocusWithin) return;
-						FocusSelectedCell(cell);
+						FocusSelectedCell(cell, previousNna && previousCell == cell);
 						if (previousFade && previousCell == cell
 							&& _visibleCells.TryGetValue(cell, out var reference)
 							&& reference.TryGetTarget(out Border? target) && target.Child is Panel panel
@@ -324,10 +325,13 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		StackPanel nnaHeader = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(10, 2) };
 		nnaHeader.Children.Add(Label("Fade (ms)"));
 		nnaHeader.Children.Add(_nnaFadeMilliseconds);
-		Button applyNna = new() { Content = "Apply Fade" };
-		applyNna.Click += (_, _) => ApplyNnaOverride();
-		FocusScopedDefaultButton.Bind(applyNna, _nnaFadeMilliseconds);
-		nnaHeader.Children.Add(applyNna);
+		_nnaFadeMilliseconds.LostFocus += (_, _) => ApplyNnaOverride();
+		_nnaFadeMilliseconds.KeyDown += (_, e) =>
+		{
+			if (e.Key != Key.Enter) return;
+			ApplyNnaOverride();
+			e.Handled = true;
+		};
 		nnaHeader.Children.Add(Label("Instrument NNA"));
 		nnaHeader.Children.Add(_nnaOverride);
 
@@ -361,7 +365,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		{
 			Text = "One grid, highest note first. Source-less rows stay as editor-only drafts. "
 				+ "Pitch is the offset in Instrument divisions (Divisions × log₂(multiplier)). "
-				+ "Instrument NNA changes immediately; Apply Fade saves the independent duration. Blank tone Fade inherits the Instrument duration. "
+				+ "Instrument NNA changes immediately; Fade commits on focus loss or Enter. Blank tone Fade inherits the Instrument duration. "
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
 				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
@@ -846,7 +850,11 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return border;
 	}
 
-	private void ApplyNnaOverride() => ApplyNnaFields(applyFade: true);
+	private void ApplyNnaOverride()
+	{
+		if (_ended || _replaying || _nestedFilterOpen) return;
+		ApplyNnaFields(applyFade: true);
+	}
 	private void ApplyNnaAction() => ApplyNnaFields(applyFade: false);
 
 	private void ApplyNnaFields(bool applyFade)
@@ -868,6 +876,8 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				applyFade ? "fade" : "nna");
 			_loadedNnaOverride = _instrument.NnaOverride;
 			_loadedNnaFade = _instrument.NnaFadeDuration;
+			if (applyFade)
+				_nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(_loadedNnaFade);
 			NotifyHistory();
 			_message.Text = "Instrument NNA updated.";
 			_changed("Updated Instrument NNA in " + _instrument.Name);
@@ -1047,6 +1057,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			_projectedRows = projected;
 			_selection.Reconcile(projected);
 			bool restoreFocus = _rows.IsKeyboardFocusWithin;
+			bool restoreNna = ToneNnaFocused;
 			var focusedCell = _selection.Focused;
 			bool previousMove = _movingGridFocus;
 			_movingGridFocus = true;
@@ -1069,7 +1080,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						Dispatcher.UIThread.Post(() =>
 						{
 							if (!_ended && _rows.IsKeyboardFocusWithin && _selection.Focused == cell)
-								FocusSelectedCell(cell);
+								FocusSelectedCell(cell, restoreNna);
 						}, DispatcherPriority.Loaded);
 					}
 				}
@@ -1222,7 +1233,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				if (_selection.Focused == cell && (focused is null
 					|| _rows.IsKeyboardFocusWithin || focused is ComboBoxItem))
 				{
-					FocusSelectedCell(cell);
+					// Return to the actual popup owner, not the first
+					// control in its shared cell (Fade precedes NNA).
+					if (!box.Focus()) FocusSelectedCell(cell, cell.Column == 5);
 				}
 				if (refresh.HasValue)
 					RefreshRows(refresh);
@@ -1238,8 +1251,17 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		};
 	}
 
-	private static Control PreferredFocusControl(Border cell)
+	private bool ToneNnaFocused => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Visual visual
+		&& new[] { visual }.Concat(visual.GetVisualAncestors()).OfType<ComboBox>().Any(box =>
+			box.GetVisualAncestors().OfType<Border>().Any(border =>
+				border.Tag is InstrumentToneGridSelection.Cell { Column: 5 }));
+
+	private static Control PreferredFocusControl(Border cell, bool preferNna = false)
 	{
+		if (preferNna && cell.Tag is InstrumentToneGridSelection.Cell { Column: 5 }
+			&& cell.Child is StackPanel nnaPanel
+			&& nnaPanel.Children.OfType<ComboBox>().FirstOrDefault() is ComboBox nna)
+			return nna;
 		if (cell.Child is TextBox or ComboBox or Button)
 			return (Control)cell.Child;
 		if (cell.Child is StackPanel panel)
@@ -1249,7 +1271,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return cell;
 	}
 
-	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
+	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell, bool preferNna = false)
 	{
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
@@ -1259,7 +1281,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			_movingGridFocus = true;
 			try
 			{
-				return PreferredFocusControl(target).Focus() || target.Focus();
+				return PreferredFocusControl(target, preferNna).Focus() || target.Focus();
 			}
 			finally { _movingGridFocus = wasMoving; }
 		}
@@ -1345,6 +1367,22 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				input.CaretIndex, input.Text?.Length ?? 0,
 				input.SelectionStart != input.SelectionEnd, columnDelta))
 			return false;
+		// Fade and NNA share the row-selection identity of column 5,
+		// but are separate focus stops. Respect text caret boundaries above.
+		bool onNna = column == 5 && route.OfType<ComboBox>().Any();
+		bool preferNna = column == 5 && rowDelta != 0 && onNna;
+		if (current is not null && column == 5 && e.Key is Key.Left or Key.Right)
+		{
+			if (columnDelta == 1 && !onNna)
+			{
+				columnDelta = 0;
+				preferNna = true;
+			}
+			else if (columnDelta == -1 && onNna)
+				columnDelta = 0;
+		}
+		else if (e.Key == Key.Left && column + columnDelta == 5)
+			preferNna = true;
 		int nextRow = position + rowDelta, nextColumn = column + columnDelta;
 		if ((uint)nextRow >= (uint)_projectedRows.Length
 			|| (uint)nextColumn >= InstrumentToneGridSelection.ColumnCount)
@@ -1401,7 +1439,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				// dispatcher round trip. If realization is pending, a
 				// repeated key must still act on the pending logical cell.
 				_pendingGridCell = next;
-				if (FocusSelectedCell(next))
+				if (FocusSelectedCell(next, preferNna))
 					_pendingGridCell = null;
 				else
 					Dispatcher.UIThread.Post(() =>
@@ -1409,7 +1447,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						if (_pendingGridCell != next) return;
 						_pendingGridCell = null;
 						if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
-							FocusSelectedCell(next);
+							FocusSelectedCell(next, preferNna);
 					}, DispatcherPriority.Loaded);
 			}
 		}

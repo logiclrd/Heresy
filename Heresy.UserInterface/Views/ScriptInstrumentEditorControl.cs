@@ -323,10 +323,13 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         StackPanel nnaDuration = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
         nnaDuration.Children.Add(new TextBlock { Text = "Fade (ms)", VerticalAlignment = VerticalAlignment.Center });
         nnaDuration.Children.Add(_nnaFadeMilliseconds);
-        Button applyFade = new() { Content = "Apply Fade" };
-        applyFade.Click += (_, _) => TryApplyNna(_definition.NnaExpression, saveSource: false);
-        FocusScopedDefaultButton.Bind(applyFade, _nnaFadeMilliseconds);
-        nnaDuration.Children.Add(applyFade);
+        _nnaFadeMilliseconds.LostFocus += (_, _) => CommitNnaFade();
+        _nnaFadeMilliseconds.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            CommitNnaFade();
+            e.Handled = true;
+        };
         panel.Children.Add(nnaDuration);
         panel.Children.Add(new TextBlock
         {
@@ -626,6 +629,14 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
     }
 
+    private void CommitNnaFade()
+    {
+        // Focus loss caused by history projection or teardown is not an edit.
+        if (!_historyReady || _historyEnded || _historyProjecting || _historyMutating
+            || _activeFilterDialog is not null || !HasNnaFadeDraft) return;
+        TryApplyNna(_definition.NnaExpression, saveSource: false);
+    }
+
     private bool TryApplyNna(string source, bool saveSource)
     {
         try
@@ -636,6 +647,12 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                     "Script Instrument NNA changed elsewhere. Reopen this editor to reload.");
             TimeSpan fade = InstrumentNnaEditorValues.ParseFadeMilliseconds(
                 _nnaFadeMilliseconds.Text);
+            if (!saveSource && fade == _loadedNnaFade)
+            {
+                _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(fade);
+                NotifyInstrumentHistory();
+                return true;
+            }
             EditInstrumentAuthored(saveSource ? HistoryField.Nna : HistoryField.NnaFade, () =>
             {
                 ScriptInstrumentDocumentEditor.SetNnaExpression(

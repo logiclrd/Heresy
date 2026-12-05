@@ -163,6 +163,66 @@ public sealed class InstrumentToneGridBatchEditorTests
 	}
 
 	[AvaloniaTest]
+	public async Task KeyboardVisitsBothFadeAndNnaAndPreservesPopupFocus()
+	{
+		DocumentWorkspace workspace = new();
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Fade navigation");
+		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
+		var window = new Window { Width = 1800, Height = 850, Content = editor };
+		window.Show();
+		try
+		{
+			var list = Field<ListBox>(editor, "_rows");
+			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			async Task Drain()
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				window.UpdateLayout();
+			}
+			T Cell<T>(int tone, int column) where T : Control
+				=> (T)(visible[new(tone, column)].TryGetTarget(out Border? cell)
+					? cell!.Child! : throw new InvalidOperationException("Cell not realized."));
+			async Task Press(Key key, PhysicalKey physical)
+			{
+				window.KeyPress(key, RawInputModifiers.None, physical, null);
+				window.KeyRelease(key, RawInputModifiers.None, physical, null);
+				await Drain();
+			}
+			list.ScrollIntoView(1);
+			await Drain();
+			var panel = Cell<StackPanel>(84, 5);
+			var fade = panel.Children.OfType<TextBox>().Single();
+			var nna = panel.Children.OfType<ComboBox>().Single();
+			var volume = Cell<ComboBox>(84, 6);
+			Assert.That(fade.Focus(), Is.True);
+			fade.CaretIndex = fade.Text?.Length ?? 0;
+			await Press(Key.Right, PhysicalKey.ArrowRight);
+			Assert.That(nna.IsKeyboardFocusWithin, Is.True);
+			await Press(Key.Right, PhysicalKey.ArrowRight);
+			Assert.That(volume.IsKeyboardFocusWithin, Is.True);
+			await Press(Key.Left, PhysicalKey.ArrowLeft);
+			Assert.That(nna.IsKeyboardFocusWithin, Is.True);
+			await Press(Key.Left, PhysicalKey.ArrowLeft);
+			Assert.That(fade.IsFocused, Is.True);
+			fade.CaretIndex = fade.Text?.Length ?? 0;
+			await Press(Key.Right, PhysicalKey.ArrowRight);
+			window.KeyPress(Key.LeftAlt, RawInputModifiers.Alt, PhysicalKey.AltLeft, null);
+			window.KeyPress(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+			window.KeyRelease(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
+			window.KeyRelease(Key.LeftAlt, RawInputModifiers.None, PhysicalKey.AltLeft, null);
+			await Drain();
+			Assert.That(nna.IsDropDownOpen, Is.True);
+			await Press(Key.Escape, PhysicalKey.Escape);
+			Assert.That(nna.IsDropDownOpen, Is.False);
+			Assert.That(nna.IsKeyboardFocusWithin, Is.True);
+			await Press(Key.Down, PhysicalKey.ArrowDown);
+			Assert.That(Cell<StackPanel>(83, 5).Children.OfType<ComboBox>().Single().IsKeyboardFocusWithin, Is.True);
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
 	public void SourceSelectionAcrossRowsPublishesMultipleDraftsInOneRevision()
 	{
 		DocumentWorkspace workspace = new();
