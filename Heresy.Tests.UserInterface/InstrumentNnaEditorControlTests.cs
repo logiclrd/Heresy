@@ -2,6 +2,11 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -23,6 +28,112 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class InstrumentNnaEditorControlTests
 {
+    [AvaloniaTest]
+    public async Task InvalidHeaderFadeBlocksBothBackRoutesAndReturnsFocus()
+    {
+        foreach (bool scripted in new[] { false, true })
+        {
+            var workspace = new DocumentWorkspace();
+            int closed = 0;
+            InstrumentDefinitionBase definition = scripted
+                ? ScriptInstrumentDocumentEditor.Create(workspace, "Script")
+                : InstrumentDocumentEditor.CreateInstrument(workspace, "Data");
+            Control editor = definition is ScriptInstrumentDefinition script
+                ? new ScriptInstrumentEditorControl(workspace, script, () => closed++, _ => { })
+                : new InstrumentEditorControl(workspace, (InstrumentDefinition)definition, () => closed++, _ => { });
+            var window = new Window { Width = 1800, Height = 1400, Content = editor };
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                TextBox fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
+                Control other = scripted ? Field<TextBox>(editor, "_nnaExpression")
+                    : Field<ComboBox>(editor, "_nnaOverride");
+                uint revision = workspace.Document.AudioRevision;
+                Assert.That(fade.Focus(), Is.True);
+                fade.Text = "-1";
+                Assert.That(other.Focus(), Is.True);
+                // Clicking the actual Document button must not discard
+                // the invalid draft after its first lost-focus failure.
+                Button back = editor.GetVisualDescendants().OfType<Button>()
+                    .First(b => b.Content?.ToString()?.Contains("Document", StringComparison.Ordinal) == true);
+                back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.That(closed, Is.Zero);
+                Assert.That(fade.IsFocused, Is.True);
+                Assert.That(fade.Text, Is.EqualTo("-1"));
+                Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
+                Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+
+                // Invoke the registered unhandled-Escape back action, as
+                // the MainWindow does after child controls handle input.
+                var registry = typeof(InstrumentEditorControl).Assembly
+                    .GetType("Heresy.UserInterface.Views.EditorBackNavigation")!;
+                Action escape = (Action)registry.GetMethod("GetAction",
+                    BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [editor])!;
+                escape();
+                Assert.That(closed, Is.Zero);
+                Assert.That(fade.IsFocused, Is.True);
+                fade.Text = "0";
+                escape();
+                Assert.That(closed, Is.EqualTo(1));
+                Assert.That(definition.NnaFadeDuration, Is.EqualTo(TimeSpan.Zero));
+                Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task InvalidToneFadeSurvivesRowRebuildAndPreventsDismissal()
+    {
+        var workspace = new DocumentWorkspace();
+        var definition = InstrumentDocumentEditor.CreateInstrument(workspace, "Tone");
+        int closed = 0;
+        var editor = new InstrumentEditorControl(workspace, definition, () => closed++, _ => { });
+        var window = new Window { Width = 1800, Height = 850, Content = editor };
+        window.Show();
+        try
+        {
+            var list = Field<ListBox>(editor, "_rows");
+            var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+            async Task Drain()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            TextBox Fade()
+                => ((StackPanel)(visible[new(84, 5)].TryGetTarget(out Border? cell)
+                    ? cell!.Child! : throw new InvalidOperationException("Tone row not realized.")))
+                    .Children.OfType<TextBox>().Single();
+            list.ScrollIntoView(1);
+            await Drain();
+            var fade = Fade();
+            Assert.That(fade.Focus(), Is.True);
+            fade.Text = "-7";
+            Assert.That(Field<TextBox>(editor, "_nnaFadeMilliseconds").Focus(), Is.True);
+            // Simulate virtualization/template replacement with an actual
+            // projection refresh, not merely an unchanged TextBox.
+            typeof(InstrumentEditorControl).GetMethod("RefreshRows",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [null]);
+            await Drain();
+            Invoke(editor, "RequestClose");
+            await Drain();
+            Assert.That(closed, Is.Zero);
+            fade = Fade();
+            Assert.That(fade.Text, Is.EqualTo("-7"));
+            Assert.That(fade.IsFocused, Is.True);
+            Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
+            fade.Text = "0";
+            Invoke(editor, "RequestClose");
+            Assert.That(closed, Is.EqualTo(1));
+            Assert.That(Field<InstrumentToneGridModel>(editor, "_model").Rows
+                .Single(row => row.Index == 84).Cells.Nna.FadeDuration, Is.EqualTo(TimeSpan.Zero));
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTest]
     public void DataInstrumentFadeIsIndependentValidatedAndDetectsStaleEditors()
     {

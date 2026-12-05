@@ -4,6 +4,7 @@ using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -62,6 +63,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     private FilterInstance? _toneFilter;
     private bool _loadingFilter;
     private bool _refreshingFilterRows;
+    private bool _closingEditor;
     private readonly ListBox _tones;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
@@ -299,7 +301,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         Button back = new() { Content = "← Document" };
-        EditorBackNavigation.Bind(this, back, _close);
+        EditorBackNavigation.Bind(this, back, RequestClose);
         panel.Children.Add(back);
         panel.Children.Add(new TextBlock
         {
@@ -402,8 +404,14 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         actions.Children.Add(update);
         actions.Children.Add(remove);
         panel.Children.Add(actions);
-        panel.Children.Add(_message);
-        return new ScrollViewer { Content = panel };
+        // Validation messages remain visible when the offending field is
+        // above the scroll viewport's previous position.
+        var status = new Border { Child = _message, Padding = new Thickness(18, 6) };
+        DockPanel.SetDock(status, Dock.Bottom);
+        return new DockPanel
+        {
+            Children = { status, new ScrollViewer { Content = panel } },
+        };
     }
 
     private void RefreshChoices()
@@ -627,6 +635,45 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         if (!PrepareInstrumentHistoryEdit()) return false;
         return !NnaExpressionDirty
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
+    }
+
+    private void RequestClose()
+    {
+        if (_historyEnded || _closingEditor || _activeFilterDialog is not null) return;
+        _closingEditor = true;
+        try
+        {
+            void Reject(TextBox field, string? diagnostic)
+            {
+                field.Focus();
+                _message.Text = diagnostic;
+            }
+
+            if (HasNnaFadeDraft && !TryApplyNna(_definition.NnaExpression, saveSource: false))
+            {
+                Reject(_nnaFadeMilliseconds, _message.Text);
+                return;
+            }
+
+            // The selected-tone form still has an explicit Add/Update
+            // transaction. Reject malformed drafts without implicitly
+            // applying the form or saving a script expression.
+            if (!double.TryParse(_ratio.Text, NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double ratio)
+                || !double.IsFinite(ratio) || ratio <= 0)
+            {
+                Reject(_ratio, "Pitch multiplier must be a positive finite number.");
+                return;
+            }
+            try { InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(_toneNnaFade.Text); }
+            catch (Exception error)
+            {
+                Reject(_toneNnaFade, error.Message);
+                return;
+            }
+            _close();
+        }
+        finally { _closingEditor = false; }
     }
 
     private void CommitNnaFade()

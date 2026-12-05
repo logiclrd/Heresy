@@ -399,6 +399,39 @@ refresh/history restore retain NNA focus when applicable.
 Added headless keyboard regression and adapted Fade history and
 validation tests to exercise focus-loss commits. CI pending.
 
+## R4c — reject invalid dismissal and show focused ComboBox border
+
+Owner reported R4-J through R4-O passed, but requested that invalid
+outstanding numeric input prevent Escape/Document dismissal, and
+that a focused ComboBox have the same highlighted border as a
+focused TextBox. Exact R4b CI 47483329012 failed compilation because
+the Script Instrument Enter handler lacked using Avalonia.Input;
+correct that here before claiming CI qualification.
+
+Both Instrument editor back routes use a validation guard. A valid
+focused auto-commit numeric draft is committed before dismissal;
+invalid Fade, pitch/index or lookup input blocks dismissal, preserves
+the last authored value and focuses the offending input with a
+diagnostic. Data row invalid numeric drafts are tracked by projected
+row/column identity rather than visual control lifetime, so recycling
+or reprojection of the same row does not erase them. An explicit
+structural reprojection removing a row discards that row's draft.
+Invalid entry-row fields also block deferred entry publication.
+Lookup and Script tone Add/Update retain their existing explicit
+commit model: invalid numeric fields block dismissal but valid
+unapplied forms are not implicitly published. Script source save
+prompts remain unchanged. Script Instrument message area is docked
+outside its scroll viewer so diagnostics stay visible.
+
+Global desktop Fluent styles target only the ComboBox body template
+borders Background and HighlightBackground when focused, using
+TextControlBorderBrushFocused and TextControlBorderThemeThicknessFocused
+(the same resources as the TextBox template). PopupBorder is untouched.
+This applies application-wide, not just the Instrument grid. Headless
+tests exercise both back routes, invalid row draft reprojection,
+valid zero correction, and focused border equality in light/dark
+themes. Exact-head CI and desktop visual qualification pending.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
