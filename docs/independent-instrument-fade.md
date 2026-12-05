@@ -562,6 +562,40 @@ note behavior after output switch, and status before reopening.
 Nested Multi and replay qualification remains outstanding. No merge
 authorization and no production change in this qualification note.
 
+## R5b follow-up — owner observations and deferred work
+
+Qualification-log HEAD 9cd33ed8e46e, CI 47532079487 completed
+SUCCESS. Owner adds that F8, switching the output, and changing
+Multiply to Add did not resolve the transient near-inaudible
+low-pitched audition; reopening the editor did. Status bar was not
+observed. Switching to Pattern playback would probably reset the
+same context, so it is not a reliable test of the transient state.
+No known trigger or reproducible case. Monitor rather than make a
+speculative fix.
+
+Owner proposes permitting live release Envelope edits that preserve
+duration while retaining the old curve for incompatible changes.
+NodeEnvelopeCurve.HasSameFrozenTimelineAs already checks exact node
+times, sustain mode/boundaries and terminal zero policy while allowing
+value changes. It is a conservative starting point, not a complete
+release-migration proof: keep elapsed release, projected end/Fade
+boundary and outgoing gain continuity (including edits near EOF).
+The existing Source-dependent audible-path classification inconsistency
+and safe admission/smoothing deserve separate qualification. See
+the new TODO; no live migration policy change under #93 here.
+
+Owner also reports the Synth #10 -> Script Instrument #9 -> Synth #1
+Oscillator/Multi x7 fixture could sustain only two concurrent preview
+notes before frame-processing time exceeded its frame-duration budget.
+No timing trace, sample rate, block size or quantified overload margin
+was supplied. This is an actual desktop performance observation, not
+a measured universal limit or established regression. Source audit
+suggests repeated generic per-frame nested Render and lifetime queries
+as candidate costs, particularly EvaluateOneSource's post-render
+IStreamingFiniteSound.GetEndFrameExclusive and RenderMultiConstituent's
+release/end checks. Profile the exact graph and matched direct
+Multi baseline before optimizing. Record as separate performance TODO.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
