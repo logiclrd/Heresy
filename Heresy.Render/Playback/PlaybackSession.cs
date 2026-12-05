@@ -229,8 +229,8 @@ public sealed class PlaybackSession
 	// Set only while applying one physical event from the coroutine.
 	// Live previews and prebuilt schedules have no cancelable cursor owner.
 	private long? _activePatternCursorId;
-	private readonly SortedDictionary<(long Owner, int Host), ActiveGlobalVolumeSlide>
-		_globalVolumeSlides = [];
+	private readonly OrderedArrayMap<(long Owner, int Host), ActiveGlobalVolumeSlide>
+		_globalVolumeSlides = new(capacity: 8);
 	private readonly PlaybackOperatorCollection _globalOperators = new();
 	private readonly List<ActiveParametricEffect> _nativeGlobal = [];
 
@@ -333,6 +333,13 @@ public sealed class PlaybackSession
 	public double GlobalVolume => _globalVolume;
 
 	public int ActiveGlobalOperatorCount => _globalOperators.Count;
+
+	/// <summary>Producer-owned diagnostic snapshot. Read only on the producer
+	/// thread or while stopped; no publication or sampling occurs implicitly.</summary>
+	public PlaybackCollectionCounts GetCollectionCounts() => new(
+		_channels.Count, _targetedVirtualChannels.Count, _scopedVirtualChannels.Count,
+		_physicalOutputFilters.Count, _targetedVirtualOutputFilters.Count,
+		_scopedVirtualOutputFilters.Count, _globalVolumeSlides.Count);
 
 
 	public bool InputEnded => _inputEnded;

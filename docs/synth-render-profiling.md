@@ -746,3 +746,51 @@ release warm-up to emphasize releasing work. The process still
 renders held history, so inspect caller stacks and compare a separate
 held-only run rather than calling the whole trace release-only.
 No production changes in this slice.
+
+### P1a — traversal locality / allocation experiment
+
+P1 diagnostic HEAD 789d4e1fabec passed CI 47541538026.
+Idle 14,768 bytes/block is consistent with the .NET 10.0.15
+SortedDictionary enumeration of empty global Volume slides per
+sample (32-byte Stack + 24-byte zero-length array = 14,336 bytes
+per 256 samples, ~97% of idle total). This is a source-based
+attribution pending before/after allocation measurement.
+
+Owner prefers dense ordered arrays over a threaded AVL because
+read frequency and cache locality dominate structural costs.
+Pattern defaults to 8 channels, no positive-count upper cap;
+flattened owners and virtual generations may coexist. Typical sizes
+are not measured. Begin with parallel sorted key/value arrays
+and binary search, overlapping copies, retained capacity, cleared
+removed references. No mutation while span is live. Reserve 8
+global-slide entries initially; expand on structural events only.
+Use existing default tuple ordering. Only global Volume slides
+migrated, not other six SortedDictionary maps. Diagnostic snapshot
+exposes seven cardinalities on producer thread, sampled outside
+timing by profile; maxima at measured block ends only, not exact
+intra-block or whole-song high water. No default UI polling or
+per-sample instrumentation. Full application workloads still need
+measurement.
+
+Randomized differential tests (both comparator directions), reserved
+steady-state read/mutation zero-allocation tests, and idle allocation
+scaling regression. Overall zero allocation remains a goal; the
+idle regression rejects sample-count-proportional allocation, not
+every block-level allocation. Existing Wxx/tempo/PCM tests unchanged.
+
+Opt-in comparative traversal and random remove/reinsert roundtrips
+at 0/8/32/64/128/256/1024/4096 entries; alternate arm order, five
+rounds, warm identical paths, median ns/pass and max bytes/pass.
+SortedList uses indexed Values; all arms verify the same checksum.
+No timing threshold in CI. Run:
+
+```sh
+DOTNET_TieredCompilation=0 dotnet test Heresy.Tests.Render/Heresy.Tests.Render.csproj -c Release \
+  --filter FullyQualifiedName~OrderedArrayMapProfileTests.CompareTraversalAndMutation \
+  --logger 'console;verbosity=normal' | tee ordered-array-map-profile.txt
+```
+
+Repeat the original warmed producer matrix (P0-B), compare idle and
+active allocations, plus sampled collection maxima. P1 fixed-JIT
+release capacity investigation remains separate. No chunked map or
+further migrations until representative measurements warrant them.

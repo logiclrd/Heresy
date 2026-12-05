@@ -224,6 +224,32 @@ public sealed class PlaybackGlobalVolumeSlideTests
 		Assert.That(splitOutput, Is.EqualTo(singleOutput));
 	}
 
+	[Test]
+	public void IdleAllocationDoesNotScaleWithSampleCount()
+	{
+		PlaybackSession session = Session(Schedule(), new TestResolver());
+		float[] shortBlock = new float[16];
+		float[] longBlock = new float[256];
+		// Prewarm ArrayPool, collection access and both block sizes.
+		for (int i = 0; i < 128; i++)
+		{
+			session.Render(session.NextFrame, shortBlock.Length, shortBlock);
+			session.Render(session.NextFrame, longBlock.Length, longBlock);
+		}
+		long shortBytes = Allocated(session, shortBlock);
+		long longBytes = Allocated(session, longBlock);
+		// Other block-level allocations are a separate follow-up. This
+		// rejects the old 56-byte/sample SortedDictionary traversal.
+		Assert.That(longBytes - shortBytes, Is.LessThanOrEqualTo(1024L));
+	}
+
+	private static long Allocated(PlaybackSession session, float[] buffer)
+	{
+		long before = GC.GetAllocatedBytesForCurrentThread();
+		session.Render(session.NextFrame, buffer.Length, buffer);
+		return GC.GetAllocatedBytesForCurrentThread() - before;
+	}
+
 	private static PlaybackSession Session(
 		NoteSchedule schedule,
 		ISoundResolver resolver)

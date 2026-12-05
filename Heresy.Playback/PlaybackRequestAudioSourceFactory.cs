@@ -14,6 +14,7 @@ using Heresy.Core.Sequencing;
 using Heresy.Render.Configuration;
 using Heresy.Render.Filters;
 using Heresy.Render.Realtime;
+using Heresy.Render.Playback;
 using Heresy.Render.FmSynthesis;
 using Heresy.Render.Samples;
 using Heresy.Render.Sounds;
@@ -474,7 +475,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
 		ManualPatternPlaybackRequest? manualRequest) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
-		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IDisposable
+		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
@@ -511,6 +512,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			return [.. messages];
 		}
 		public AudioOutputFormat Format => plan.Source.Format;
+		public PlaybackCollectionCounts GetCollectionCounts() => plan.Source.Session.GetCollectionCounts();
 
         public void AdoptPreparedFirControls()
             => plan.Source.Session.AdoptPreparedFirControls();

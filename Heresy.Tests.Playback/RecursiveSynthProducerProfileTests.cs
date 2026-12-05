@@ -12,6 +12,7 @@ using Heresy.Core.Sequencing;
 using Heresy.Playback;
 using Heresy.Render.Configuration;
 using Heresy.Render.Realtime;
+using Heresy.Render.Playback;
 
 using NUnit.Framework;
 
@@ -188,6 +189,8 @@ public sealed class RecursiveSynthProducerProfileTests
         double[] elapsed = new double[blocks];
         long allocated = 0;
         double peak = 0;
+        PlaybackCollectionCounts peakCounts = default;
+        var diagnostics = (IPlaybackCollectionDiagnostics)output;
         for (int block = 0; block < blocks; block++)
         {
             Array.Clear(buffer);
@@ -197,6 +200,7 @@ public sealed class RecursiveSynthProducerProfileTests
             long after = Stopwatch.GetTimestamp();
             allocated += GC.GetAllocatedBytesForCurrentThread() - beforeAllocation;
             elapsed[block] = Stopwatch.GetElapsedTime(before, after).TotalMilliseconds;
+            peakCounts = peakCounts.Max(diagnostics.GetCollectionCounts());
             // Keep the scan outside measurement without allocating an NUnit
             // constraint and formatted message for every successful sample.
             foreach (float value in buffer)
@@ -223,6 +227,7 @@ public sealed class RecursiveSynthProducerProfileTests
             $"mean us/output frame={elapsed.Sum() * 1000 / (blocks * Block):F3}, " +
             $"over budget={elapsed.Count(ms => ms > budget)}/{blocks}, " +
             $"first half mean ms={firstHalf:F3}, last half mean ms={lastHalf:F3}, "+
-            $"render-thread allocated bytes={allocated}, bytes/block={(double)allocated / blocks:F1}, peak={peak:R}");
+            $"render-thread allocated bytes={allocated}, bytes/block={(double)allocated / blocks:F1}, peak={peak:R}, " +
+            $"sampled collection peaks={peakCounts}");
     }
 }
