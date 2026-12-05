@@ -641,6 +641,26 @@ Extend the oracle with exactly exhausted Fade, over-age Fade, and
 over-age permanent-zero Volume cases. CI pending; do not claim
 qualification before exact-head validation.
 
+## R5d — ordinary Pattern, single-step, arrangement and offline PCM
+
+R5c correction HEAD 92a724eb13a1 completed CI 47535237507
+SUCCESS, including all ten nested Multi/replay cases. R5c complete
+within its deterministic scope.
+
+R5d adds eight shared-document parity cases using actual production
+request factories for traced F6, manual row enqueue, ordinary root
+Sequence and OfflinePlaybackRenderer. Compare every frame of a
+four-row 480-frame logical body to a separate analytic amplitude
+oracle, not merely each other. Data/Script Instrument, direct and
+Synth Source binding, nonzero/zero terminal Volume, direct NNA Fade
+displacement followed by explicit Off of the replacement. Manual
+rows delivered at exactly the ordinary 120-frame row boundaries;
+different PCM partitions (480/13/29/17) deliberately cross release
+and retirement boundaries. Graph Source does not inherit selected
+Instrument NNA. Offline logical body only; no invented equivalence
+between indefinite manual idle and offline end-input tail policy.
+CI pending, no production change in this qualification probe.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

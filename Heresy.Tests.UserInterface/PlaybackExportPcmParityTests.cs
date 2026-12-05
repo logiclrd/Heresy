@@ -5,6 +5,8 @@ using System.Linq;
 using System.Numerics;
 
 using Heresy.Core.Assets;
+using Heresy.Core.Envelopes;
+using Heresy.Core.FmSynthesis;
 using Heresy.Core.Filters;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
@@ -92,6 +94,147 @@ public sealed class PlaybackExportPcmParityTests
 			relaxedParent, relaxedChild, out ObjectId parent, parityControls: true);
 		AssertParity(song, channels, 1000, tracedPattern: parent,
 			tracedFrames: 700, expectedLogicalFrames: 1440);
+	}
+
+	[TestCase(false, false, false, false)]
+	[TestCase(true, false, false, false)]
+	[TestCase(false, true, false, false)]
+	[TestCase(true, true, false, false)]
+	[TestCase(false, true, true, false)]
+	[TestCase(true, false, true, false)]
+	[TestCase(false, false, false, true)]
+	[TestCase(true, false, false, true)]
+	public void IndependentInstrumentReleaseMatchesF6ManualSequenceAndOffline(
+		bool scripted, bool graph, bool zeroEndpoint, bool displace)
+	{
+		const int rate = 1000, rowFrames = 120, rows = 4;
+		const int release = 20, fade = 40, frames = rowFrames * rows;
+		SongDocument document = new();
+		ObjectId sampleId = document.AllocateObjectId();
+		var sample = new SampleDefinition(sampleId, "Loop",
+			new ExternalAssetReference(Path.Combine(Path.GetTempPath(),
+				"heresy-independent-release-parity.wav")));
+		sample.Loop = new SampleLoop(SampleLoopMode.Forward, 0, 400);
+		document.Add(sample);
+		ObjectId envelopeId = document.AllocateObjectId();
+		double endpoint = zeroEndpoint ? 0 : 0.5;
+		var envelope = new NodeEnvelopeDefinition(envelopeId, "Release");
+		envelope.ReplaceCurve([new(TimeSpan.Zero, 1.0),
+			new(TimeSpan.FromMilliseconds(release), endpoint)],
+			0, 0, EnvelopeSustainLoopMode.Forward);
+		document.Add(envelope);
+		ObjectId instrumentId = document.AllocateObjectId();
+		var tone = new ToneSpecification
+		{
+			SourceId = sampleId, VolumeEnvelopeId = envelopeId,
+			Nna = new InstrumentNnaSetting(InstrumentNnaAction.Fade, null),
+		};
+		if (scripted)
+		{
+			var instrument = new ScriptInstrumentDefinition(instrumentId, "Script")
+			{
+				Source = "0", NnaExpression = "InstrumentNnaAction.Fade",
+				NnaFadeDuration = TimeSpan.FromMilliseconds(fade),
+			};
+			instrument.ToneSpecifications.Add(tone);
+			document.Add(instrument);
+		}
+		else
+		{
+			var instrument = new InstrumentDefinition(instrumentId, "Data")
+			{
+				NnaFadeDuration = TimeSpan.FromMilliseconds(fade),
+				NnaOverride = InstrumentNnaOverride.Fade,
+			};
+			instrument.ToneSpecifications.Add(tone);
+			instrument.ToneTable.Add(0);
+			document.Add(instrument);
+		}
+		ObjectId source = instrumentId;
+		if (graph)
+		{
+			source = document.AllocateObjectId();
+			document.Add(new FmSynthDefinition(source, "Source graph",
+				new FmSynthGraph([new FmSoundSourceNode(0, instrumentId,
+					FmMultiNode.NeutralFrequencyHz)], 0)));
+		}
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Off")
+			{ RowCount = rows, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(source);
+		if (displace)
+			pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(source);
+		pattern.Grid.GetOrCreateCell(displace ? 2 : 1, 0).Note = new PatternNoteOff();
+		document.Add(pattern);
+		var root = new DataSequenceDefinition(document.AllocateObjectId(), "Root");
+		root.Entries.Add(new SequenceEntry(pattern.Id));
+		document.Add(root);
+		document.RootSequenceId = root.Id;
+
+		RenderConfiguration configuration = new(rate,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]);
+		TestSamples samples = new(new MemorySampleData(rate, 1,
+			Enumerable.Repeat(0.25f, 400).ToArray()));
+		var factory = new PlaybackRequestAudioSourceFactory(configuration, samples);
+		var f6Request = PatternPlaybackRequest.Create(document, pattern.Id, repeat: true)
+			with { EditorCallsiteSession = EditorCallsiteSessionIds.Next() };
+		IAudioOutputSource f6 = factory.Create(f6Request);
+		using var f6Cleanup = (IDisposable)f6;
+		IAudioOutputSource manual = factory.Create(
+			ManualPatternPlaybackRequest.Create(document, pattern.Id, 0));
+		using var manualCleanup = (IDisposable)manual;
+		IAudioOutputSource sequence = factory.Create(
+			SequencePlaybackRequest.Create(document, root.Id));
+		using var sequenceCleanup = (IDisposable)sequence;
+		using OfflineSongRenderPlan export =
+			new OfflineSongRenderPlanFactory(configuration, samples).Create(document);
+
+		float[] continuous = new float[frames], stepped = new float[frames],
+			arranged = new float[frames];
+		f6.Render(frames, continuous);
+		for (int row = 0; row < rows; row++)
+		{
+			if (row != 0)
+				((IManualPatternAudioOutputSource)manual).EnqueueManualRow(row);
+			for (int offset = 0; offset < rowFrames;)
+			{
+				int count = Math.Min(13, rowFrames - offset);
+				manual.Render(count, stepped.AsSpan(row * rowFrames + offset, count));
+				offset += count;
+			}
+		}
+		for (int offset = 0; offset < frames;)
+		{
+			int count = Math.Min(29, frames - offset);
+			sequence.Render(count, arranged.AsSpan(offset, count));
+			offset += count;
+		}
+		using FloatSink sink = new(export.Source.Format);
+		OfflineRenderResult result = OfflinePlaybackRenderer.Render(export.Source,
+			sink, blockFrameCount: 17, maximumLogicalFrames: 8000, maximumTailFrames: 8000);
+		Assert.That(result.LogicalFrameCount, Is.EqualTo(frames));
+		Assert.That(sink.Samples.Count, Is.GreaterThanOrEqualTo(frames));
+
+		int off = (displace ? 2 : 1) * rowFrames;
+		for (int frame = 0; frame < frames; frame++)
+		{
+			double gain = 1;
+			if (frame >= off)
+			{
+				int age = frame - off;
+				gain = 1 + (endpoint - 1) * Math.Min(1.0, age / (double)release);
+				if (!zeroEndpoint)
+					gain *= 1 - Math.Clamp((age - release - 1) / (double)fade, 0, 1);
+			}
+			// NNA Fade retains sustain and runs concurrently with the new
+			// note; explicit Off of the replacement starts normal Release.
+			if (displace && frame >= rowFrames)
+				gain += Math.Max(0, 1 - (frame - rowFrames) / (double)fade);
+			double expected = 0.25 * gain;
+			Assert.That(continuous[frame], Is.EqualTo(expected).Within(1e-6), $"F6 frame {frame}");
+			Assert.That(stepped[frame], Is.EqualTo(expected).Within(1e-6), $"manual frame {frame}");
+			Assert.That(arranged[frame], Is.EqualTo(expected).Within(1e-6), $"sequence frame {frame}");
+			Assert.That(sink.Samples[frame], Is.EqualTo(expected).Within(1e-6), $"offline frame {frame}");
+		}
 	}
 
 	private static void AssertParity(SongDocument document,
