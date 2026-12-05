@@ -515,6 +515,53 @@ every frame including the 100 ms smoothstep transition and 40 ms
 secondary Fade. CI and desktop qualification pending. Nested Multi
 and replay qualification remains separate.
 
+## R5b qualification — preview control limitation and post-Off editing
+
+Exact implementation HEAD b6e4b0437943, CI 47489502411 completed
+SUCCESS, including the five endpoint/partition regression cases.
+Owner reports R5-F through R5-H are not practical through the
+existing Hold/Latch preview controls: Hold releases on loss of
+focus and Latch offers Cut/replacement, not an independent Off.
+Withdraw those desktop procedures as written; do not count them as
+physical passes. The deterministic overlap oracle remains qualified.
+A separate explicit Latch Note Off gesture could be useful later.
+
+Owner's R5-I fixture: Synth #1 Oscillator -> Multi x7; Script
+Instrument #9 selects #1 with Node Volume #11 (sharp attack, single
+sustain at 0.92 at 37 ms, release to zero just after 12 s); Synth
+#10 multiplies Source #9 by Node Envelope #8 (sharp attack, 150 ms
+triangle PingPong sustain, later an explicit release node). Owner
+observed that editing #8 during an audible release affected that
+release. This is a graph Envelope edit, not a live edit to the
+Instrument's bound Volume #11. Do not classify it as a failed
+independent Instrument release test or a frozen-release pass.
+
+PR #12 C2/C4 documents and tests conservatively refuse changed
+audible graph Envelope curves after Off in eligible bounded-output
+graphs. This was a migration/lifetime limitation, not an intrinsic
+musical rule. Current FmSynthSound initializes
+_statelessAudioPathNodes only when _canFadeBoundedOutput is true;
+the latter excludes Instrument-backed Source nodes. Thus #10's
+graph Envelope #8 can bypass that particular refusal (and the
+associated bounded output smoothing), consistent with the reported
+observation. This is a source-level explanation, not reproduced PCM
+evidence. Source-local Instrument Volume migration has separate
+admission rules. Owner questions the need for release-edit refusal;
+do not broaden/fix that policy silently under #93. A later policy
+review should preserve Off origin, release progress, gain continuity,
+updated end projection and existing structural generation boundaries.
+
+Transient separate observation: initially #10 sounded normally
+with Source as output but very low-pitched and almost inaudible
+with Multiply as output. Reopening editor resolved it; reconstructing
+the Synth did not reproduce. Exact prior revision/preview state and
+other diagnostics unavailable. No established cause or fix. If it
+recurs, capture graph, active note generations, fresh-vs-existing
+note behavior after output switch, and status before reopening.
+
+Nested Multi and replay qualification remains outstanding. No merge
+authorization and no production change in this qualification note.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.
