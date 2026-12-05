@@ -38,9 +38,11 @@ public sealed class RecursiveSynthProducerProfileTests
             "HERESY_RECURSIVE_PROFILE_CASE");
         if (!string.IsNullOrWhiteSpace(selected) && !shapes.Contains(selected))
             throw new ArgumentException("Unknown recursive profile case: " + selected);
-        int notes = ReadInt("HERESY_RECURSIVE_PROFILE_NOTES", 0, 0, 3);
+        int notes = ReadInt("HERESY_RECURSIVE_PROFILE_NOTES", 0, 0, 8);
         int blocks = ReadInt("HERESY_RECURSIVE_PROFILE_BLOCKS", 12, 1, 512);
         int warmup = ReadInt("HERESY_RECURSIVE_PROFILE_WARMUP", DefaultWarmup, 16, 2048);
+        int releaseWarmup = ReadInt("HERESY_RECURSIVE_PROFILE_RELEASE_WARMUP", 0, 0, 1024);
+        bool randomPhase = ReadInt("HERESY_RECURSIVE_PROFILE_RANDOM_PHASE", 0, 0, 1) == 1;
         string? phase = Environment.GetEnvironmentVariable("HERESY_RECURSIVE_PROFILE_PHASE");
         if (!string.IsNullOrEmpty(phase) && phase != "held" && phase != "release")
             throw new ArgumentException("Profile phase must be held or release.");
@@ -50,14 +52,14 @@ public sealed class RecursiveSynthProducerProfileTests
         TestContext.Progress.WriteLine(
             $"Recursive Synth profile: {RuntimeInformation.FrameworkDescription}, " +
             $"{RuntimeInformation.OSDescription}, logical CPUs={Environment.ProcessorCount}, " +
-            $"rate={Rate}, mono, block={Block}, warmup={warmup}, measured={blocks}");
+            $"rate={Rate}, mono, block={Block}, warmup={warmup}, release warmup={releaseWarmup}, measured={blocks}, " +
+            $"random phase={randomPhase}, DOTNET_TieredCompilation=" +
+            (Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "(default)"));
         // Empty live session measures shared transport/producer overhead.
         if (string.IsNullOrWhiteSpace(selected) && phase != "release")
-            Profile("multi", 0, blocks, "held", false, warmup);
-        foreach (int count in Enumerable.Range(1, 3))
+            Profile("multi", 0, blocks, "held", false, warmup, releaseWarmup, randomPhase);
+        foreach (int count in notes == 0 ? new[] { 1, 2, 3 } : new[] { notes })
         {
-            if (notes != 0 && count != notes)
-                continue;
             // Reverse traversal on the middle count to reduce a consistent
             // shape-order bias; timings still include host scheduling noise.
             foreach (string shape in count == 2 ? shapes.Reverse() : shapes)
@@ -67,7 +69,7 @@ public sealed class RecursiveSynthProducerProfileTests
                 bool releases = shape is "instrument" or "instrument-source" or "multiply";
                 if (phase == "release" && !releases)
                     continue;
-                Profile(shape, count, blocks, phase, releases, warmup);
+                Profile(shape, count, blocks, phase, releases, warmup, releaseWarmup, randomPhase);
             }
         }
     }
@@ -83,7 +85,7 @@ public sealed class RecursiveSynthProducerProfileTests
     }
 
     private static void Profile(string shape, int noteCount, int blocks,
-        string? phase, bool releases, int warmup)
+        string? phase, bool releases, int warmup, int releaseWarmup, bool randomPhase)
     {
         SongDocument document = new();
         ObjectId multi = document.AllocateObjectId();
@@ -92,7 +94,7 @@ public sealed class RecursiveSynthProducerProfileTests
                 new FmOscillatorNode(0, FmOscillatorWaveform.Sawtooth, 220,
                     minimum: -0.2, maximum: 0.2),
                 new FmMultiNode(1, 0, voiceCount: 7, detune: 12,
-                    randomizePhase: false, gainCompensation: true),
+                    randomizePhase: randomPhase, gainCompensation: true),
             ], 1)));
 
         ObjectId volume = document.AllocateObjectId();
@@ -163,8 +165,15 @@ public sealed class RecursiveSynthProducerProfileTests
                 for (int i = 0; i < noteCount; i++)
                     live.EnqueueLiveEvent(ChannelTarget.Virtual(300 + (uint)i),
                         [new NoteOffCommand()]);
-                output.Render(Block, buffer); // consume the Off boundary outside timing
+                // Report the actual transition separately from continuing release.
+                Measure(output, buffer, shape, noteCount, "off-boundary", 1);
                 Measure(output, buffer, shape, noteCount, "release", blocks);
+                if (releaseWarmup > 0)
+                {
+                    for (int i = 0; i < releaseWarmup; i++)
+                        output.Render(Block, buffer);
+                    Measure(output, buffer, shape, noteCount, "release-steady", blocks);
+                }
             }
         }
         finally

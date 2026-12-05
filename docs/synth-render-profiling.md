@@ -672,3 +672,77 @@ dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release \
   --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
   --logger 'console;verbosity=normal' | tee recursive-synth-profile-warm.txt
 ```
+
+### P0-B / P0-C results and P1 focused diagnostics (2026-12-05)
+
+P0-B HEAD 1ce06a619eb6 passed CI 47540003141. Owner supplied
+recursive-synth-profile-warm.txt (.NET 10.0.15, Ubuntu 26.04,
+16 logical CPUs, 256-frame/48 kHz mono, 256 held warm-up blocks,
+128 measured blocks). All 25 cases (including idle) passed.
+
+| Shape | Held 1 | Held 2 | Held 3 | Release 1 | Release 2 | Release 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| multi | .197 | .243 | .368 | — | — | — |
+| instrument | .185 | .302 | .472 | 1.448 | 2.532 | .519 |
+| synth-source | .320 | .400 | .627 | — | — | — |
+| instrument-source | .254 | .437 | .405 | 1.854 | 3.522 | .920 |
+| multiply | .273 | .528 | .590 | 1.601 | 3.670 | 1.164 |
+
+Idle median .046 ms, 14768 bytes/block, nearly identical to all
+active allocation measurements (~14736–14881 bytes/block).
+Allocation largely shared, not explained by graph complexity.
+Full graph Release/held ratios 5.86, 6.95 and 1.97; three-note
+Release is much faster than two-note Release, likewise direct
+Instrument Release .519 vs 2.532. Separate Release-specific
+tiered JIT/PGO remains a strong hypothesis, not a measured cause.
+Full three-note Release p95 1.203 ms, max 1.303, 0/128 missed
+nominal budget. Owner's actual editor retest: three held notes now
+fit, but releasing them causes a flood of audio underruns; five held
+notes fit and sixth incurs ~30 underruns/sec. Unknown actual sample
+rate, speaker layout, device/producer quantum and random phase.
+Unpaced 1–3 note benchmark does not reproduce the full device load.
+
+P1 source audit: FmSynthSound.RenderMultiChildFrame computes the
+single oscillator's release end during each released constituent
+frame. RenderMultiConstituent immediately calls GetEndFrameExclusive
+again for that same child; GetBaseEndFrameExclusive traverses
+HasSustainRelease before its single-oscillator release branch and
+converts the Off timestamp again. Each constituent also reprojects
+the parent Off coordinate and inherited end. These are plausible
+hotspots, not yet attributed CPU samples. Preserve inherited release
+age, random phase offsets, live transitions, exact exclusive EOF and
+no per-sample allocations. Inspect held and released call stacks
+before broad caching or reordering lifecycle checks.
+
+P1 measurement-only harness: optional 1–8 note counts, random phase
+switch, separately timed first Off block, early Release and optional
+steady Release after additional warm-up. Default matrix remains
+1–3 notes (with Off-boundary diagnostics). 1024 max extra release
+warm-up plus two 512-block measurements stays inside the authored
+~12 s release at 48 kHz. Keep the warmed and early observations
+separate. Use separate processes and disable tiering to distinguish
+JIT changes from DSP work (diagnostic only; not production setting).
+Build once, then:
+
+```sh
+dotnet build Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release
+for n in 3 5 6; do
+  DOTNET_TieredCompilation=0 HERESY_RECURSIVE_PROFILE_NOTES=$n \
+    HERESY_RECURSIVE_PROFILE_WARMUP=256 \
+    HERESY_RECURSIVE_PROFILE_BLOCKS=128 \
+    HERESY_RECURSIVE_PROFILE_RELEASE_WARMUP=256 \
+    HERESY_RECURSIVE_PROFILE_CASE=multiply \
+    dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj \
+      -c Release --no-build --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+      --logger 'console;verbosity=normal'
+done | tee recursive-synth-profile-fixed-jit.txt
+```
+
+Repeat with default tiering if needed; optional random phase 1
+reproduces phase offsets. For isolated CPU samples use the earlier
+perf/JIT map instructions, select multiply or instrument, 3 notes,
+and HERESY_RECURSIVE_PROFILE_PHASE=release; use 512 blocks and 512
+release warm-up to emphasize releasing work. The process still
+renders held history, so inspect caller stacks and compare a separate
+held-only run rather than calling the whole trace release-only.
+No production changes in this slice.
