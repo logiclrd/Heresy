@@ -928,3 +928,86 @@ using P1 instructions above (held, first Off, early and
 warmed Release); compare default tiering and profile callers
 before optimizing. Allocation elimination does not resolve
 original Release/device capacity complaint.
+
+### P1d / P1-A result — fixed-JIT baseline and physical discrepancy
+
+Exact HEAD 57465020a18e passed CI 47584103878. Owner supplied
+recursive-synth-profile-fixed-jit.txt: three separate processes,
+.NET 10.0.15, Ubuntu 26.04, 16 logical CPUs, 48 kHz mono,
+256-frame quantum, 256 held/256 Release warm-up blocks,
+128 measured blocks per steady phase, randomized phase off,
+DOTNET_TieredCompilation=0. All three test runs passed, all
+1152 steady blocks (294912 frames) allocated zero managed
+producer-thread bytes and stayed inside the nominal 5.333 ms
+budget. Median milliseconds:
+
+| Notes | Held | First Off block | Early Release | Warm Release |
+|---:|---:|---:|---:|---:|
+| 3 | .401 | 10.084 | .918 | .930 |
+| 5 | .668 | 11.299 | 1.526 | 1.514 |
+| 6 | .785 | 10.813 | 1.823 | 1.811 |
+
+Warm Release/held ratios 2.32/2.27/2.31; linear scaling, nearly
+unchanged after Release warm-up, so sustained extra work is real
+in this fixture independently of tiered compilation. First Off
+allocations 320 bytes/note (960/1600/1920); every first Off block
+exceeded budget. One-time spike is mostly count-independent,
+compatible with initial JIT of release-only paths even with
+tiering disabled (not proved; first-use preparation/scheduling
+may contribute). Not evidence that steady DSP is over budget.
+
+Owner retested actual Synth audition after allocation changes:
+audible improvement / slower underrun accumulation, but same
+threshold (3 releasing notes or 6 held). Allocation optimization
+is worthwhile but does not solve original issue. Six held notes
+consume ~14.7% nominal benchmark budget; three releasing notes
+~17.4%. No claim that actual device shares benchmark cost.
+Potential differences: app build configuration, authored graph,
+pitch/phase, sample rate/layout, actual quantum/callback demand,
+producer scheduling and FIR/Multi control adoption/queueing.
+The unpaced fixture uses identical pitch notes and neutral mono
+configuration, no live edits. Actual SDL default ring capacity
+2048, max producer quantum 256; requests can split at ring
+wrap/free-space boundaries. Source.Render timing excludes
+AdoptPreparedFirControls and QueuePendingFirControls, as well as
+ring/wake overhead; cannot infer total producer CPU from that
+counter alone.
+
+### P2-A — Actual device attribution before renderer changes
+
+Use existing C5 opt-in device CSV recorder (no new production code).
+See synth-live-pr12-c5e-device-playbook.md. Fresh file per process.
+Use same original song and output settings, no graph edits during
+measured intervals, Release app build and normal tiering first.
+If earlier manual test was Debug, record that difference rather
+than treating it as equivalent to the Release benchmark.
+
+```sh
+export HERESY_C5_AUDIO_CSV="$PWD/recursive-synth-device-$(date +%Y%m%d-%H%M%S).csv"
+dotnet run --project Heresy/Heresy.csproj -c Release
+```
+
+Warm original graph and F8. Observe idle ~5s; five concurrent
+held notes ~8s, sixth ~8s, F8 and idle ~5s; three simultaneous
+held notes ~5s then release all, listen during authored tail
+(~12s or actual duration); repeat the held/release trial once
+without changing graph to separate first-use effects. F8 between
+trials. Use actual note gestures that retain 5/6 distinct voices,
+not adjacent Latch replacement. For Release use Hold mode and
+simultaneous key release (or other genuine Note Off); do not
+substitute F8/Cut. Record rough UTC or elapsed times of changes,
+underrun count deltas, graph settings/random phase, audio output
+configuration and whether original manual run was Debug/Release.
+Exit normally for stop record. Send CSV and phase notes.
+
+Interpret deltas within stationary intervals: actual source.Render
+elapsed per rendered frame vs 1/sample rate, over-budget blocks,
+ring occupancy, callback requested frames and underruns. Source
+Render over budget under actual graph -> profile actual PCM
+thread/callers; if source.Render comfortably under budget while
+ring empties -> measure full producer quantum incl control passes,
+wakeup/callback demand and scheduling. Neither sampled ring
+minimum nor nominal callback duration is exact hardware timing.
+Avoid inferring causal release bottleneck from count ratios alone.
+Prioritize actual measured bottleneck before release-lifetime
+fast path or broad caching. Keep zero-allocation fixture invariant.
