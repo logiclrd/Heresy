@@ -293,6 +293,31 @@ Exact-head CI pending; a passing stress run increases confidence
 but does not explain the earlier failures. Desktop qualification
 remains deferred while reviewing the investigation evidence.
 
+## R3d qualification — assertion false positive isolated
+
+CI 47473097890 failed exactly four cases, all in the same NUnit
+collection assertion. The synthetic control, original Continue
+fixture and both dirty-buffer stress variants (first iteration)
+passed every independent numerical and scalar check. The synthetic
+control's complete prefix consisted of twenty exact 0.5f values,
+yet NUnit 4.3.2 rejected:
+
+```csharp
+float[] pcm = Enumerable.Repeat(.5f, 20)
+    .Concat(Enumerable.Repeat(1f, 80)).ToArray();
+Assert.That(pcm.Take(20), Is.All.EqualTo(.5f).Within(1e-6));
+```
+
+This reproduces the original failure without executing the renderer;
+it is evidence of an assertion false positive, not PCM corruption.
+The exact internal framework cause is not established. Remove the
+unreliable collection constraints from this oracle, retain the
+independent finite-value/error comparisons and every scalar check,
+and retain all 240 stress renders. The earlier run aborted each
+stress case at iteration zero, so full stress qualification remains
+pending. No production changes or tolerance changes. Desktop testing
+can resume after the exact-head full suite and stress cases pass.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

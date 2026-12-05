@@ -290,7 +290,7 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
             At(20, new StartNoteCommand(instrumentId)),
             At(100, new SetNoteVolumeCommand(1)));
         // Check the original failing partition BEFORE any additional
-        // rendering or pool activity, retaining the original assertions.
+        // rendering or pool activity, retaining the original PCM oracle.
         AssertContinuePcm(Render(document, notes, 100, [7, 19, 1], out _),
             "original partition");
         AssertContinuePcm(Render(document, notes, 100, [100], out _), "whole");
@@ -299,8 +299,8 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
 
     private static void AssertContinuePcm(float[] pcm, string context)
     {
-        // Independent numerical oracle: distinguish a PCM mismatch from
-        // a collection-constraint failure. Reject NaN and Infinity.
+        // Independent numerical oracle: reject NaN and Infinity and
+        // report the exact first mismatching frame.
         int mismatch = Array.FindIndex(pcm, 0, 20,
             v => !float.IsFinite(v) || Math.Abs(v - .5f) > 1e-6);
         if (mismatch < 0)
@@ -313,20 +313,16 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
             Assert.That(pcm[frame], Is.EqualTo(frame < 20 ? .5f : 1f).Within(1e-6),
                 $"{context}: scalar frame {frame}");
 
-        // These are precisely the original two collection constraints.
-        // If they fail after both numerical checks pass, report the
-        // complete slice, not NUnit's abbreviated first ten entries.
-        Assert.That(pcm.Take(20), Is.All.EqualTo(.5f).Within(1e-6),
-            $"{context}: prefix collection, scalar oracle passed: {string.Join(", ", pcm.Take(20).Select(v => v.ToString("R")))}");
-        Assert.That(pcm.Skip(20), Is.All.EqualTo(1f).Within(1e-6),
-            $"{context}: suffix collection, scalar oracle passed: {string.Join(", ", pcm.Skip(20).Select(v => v.ToString("R")))}");
+        // NUnit 4.3.2's original Is.All.EqualTo(...).Within(...)
+        // constraint failed even for a synthetic exact LINQ slice in
+        // CI 47473097890. Keep the independent and scalar checks above;
+        // do not use that collection constraint as a PCM oracle.
     }
 
     [Test]
-    public void AuthoredContinueCollectionConstraintControl()
+    public void AuthoredContinueNumericalOracleControl()
     {
-        // Same concrete array type and LINQ iterators as the regression,
-        // without executing any production renderer.
+        // Known-good PCM, without executing any production renderer.
         float[] pcm = Enumerable.Repeat(.5f, 20).Concat(Enumerable.Repeat(1f, 80)).ToArray();
         AssertContinuePcm(pcm, "synthetic control");
     }
