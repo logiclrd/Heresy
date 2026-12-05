@@ -3354,8 +3354,13 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			"Both former logical notes still have audible descendants.");
 		whole.Source.Render(490, pcm.AsSpan(290, 490));
 		Assert.That(whole.Timeline.RetainedDisplacedSourceProducerCount, Is.Zero);
-		Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
-		Assert.That(PreparedRegistrationCount(whole), Is.Zero);
+		// Cut retires the private PCM note immediately. Off stops the
+		// flattened event producer and its bare direct notes, but the
+		// private Pattern still has its own 6-row timeline (120..840).
+		bool off = action == TrackerPastNoteAction.Off;
+		Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount,
+			Is.EqualTo(off ? 1 : 0));
+		Assert.That(PreparedRegistrationCount(whole), Is.EqualTo(off ? 1 : 0));
 		whole.Source.Render(820, pcm.AsSpan(780));
 		for (int pos = 0; pos < chunks.Length;)
 		{
@@ -3368,11 +3373,18 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			Assert.That(chunks, Is.EqualTo(pcm).Within(1e-6f));
 			Assert.That(pcm[285], Is.EqualTo(3f).Within(1e-5f),
 				"Both old logical notes, migrated voice, current note and sibling sound.");
-			Assert.That(pcm[340], Is.EqualTo(1f).Within(1e-5f));
-			Assert.That(pcm[510], Is.EqualTo(1f).Within(1e-5f),
-				"Neither old producer nor its private descendant starts the later note.");
+			Assert.That(pcm[340], Is.EqualTo(off ? 1.5f : 1f).Within(1e-5f),
+				"Only Off preserves the old private PCM voice.");
+			Assert.That(pcm[510], Is.EqualTo(off ? 2f : 1f).Within(1e-5f),
+				"The flattened producer cannot start a later note, but an Off-passive private descendant can.");
+			Assert.That(pcm[839], Is.EqualTo(off ? 2f : 1f).Within(1e-5f));
+			Assert.That(pcm[840], Is.EqualTo(1f).Within(1e-5f),
+				"The private Pattern reaches its own natural end at frame 840.");
 			Assert.That(pcm[^1], Is.Zero.Within(1e-6f));
+			Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
+			Assert.That(PreparedRegistrationCount(whole), Is.Zero);
 			Assert.That(chunked.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
+			Assert.That(PreparedRegistrationCount(chunked), Is.Zero);
 			Assert.That(chunked.Timeline.RetainedDisplacedSourceProducerCount, Is.Zero);
 		});
 	}

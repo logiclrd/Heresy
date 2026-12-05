@@ -3,7 +3,7 @@
 Status: **R3d — private PCM lifecycle boundary (revised owner contract)**.
 R0 baseline PCM assertions passed, but the test incorrectly expected a live
 voice at its exclusive retirement boundary; R1a corrects the observation
-boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI failed one authored Continue test. Its propagation contract was superseded by the owner before desktop signoff; R3d revises that contract and the related test fixtures. R3d CI pending. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
+boundary without changing the PCM oracle. Independent terminal voice release implemented. Owner passed R2-A–E using F6 and manual row playback, and additionally verified the same basic cases with a Synth as the Instrument's underlying source. R2a CI had one obsolete pitch-only Instrument expectation; R2b updates it. Owner passed R2-F and R2-G. R2b CI failed only on the retrigger PCM oracle, which omitted the established anti-click residue; R3a corrects that oracle. R3a CI passed (47291196259). Owner passed R3-A–D with both Data and Script Instruments and confirmed explicit Off still releases when NNA is Cut. R3b CI passed (47338805382); owner passed R3-E–H and confirmed an Instrument's NNA is occluded when it is a constituent of a Synth voice. R3c CI failed one authored Continue test. Its propagation contract was superseded by the owner before desktop signoff; R3d revises that contract and the related test fixtures. R3d CI failed three cases (47467960740). Desktop testing intentionally deferred. Base: merged PR #95, `259ad8066265031ff5d9eca2546ef8ecf85b819f`.
 Owner contract: [issue #93](https://github.com/logiclrd/Heresy/issues/93)
 and [NNA Fade clarification](https://github.com/logiclrd/Heresy/issues/93#issuecomment-7313613810).
 
@@ -232,6 +232,32 @@ Direct PCM Off and NNA Off have no intrinsic release effect. A
 direct PCM source without an authored explicit Fade duration has no
 newly invented fade duration. Existing direct Sample/Synth Off
 behavior and flattened event-source propagation are unchanged.
+
+## R3d qualification follow-up
+
+CI 47467960740 compiled and ran the suite. Three failures remained:
+two strict/relaxed variants of the deferred flattened past-Off test
+and the pre-existing authored Continue overlap test.
+
+The flattened fixture contains a direct private Pattern voice with no
+Instrument release configuration. After the flattened past-Off at
+300 ms, its enclosing flattened event producer is stopped, but the
+private PCM producer must still emit its own row-3 event at outer
+frame 480 and reach its natural input completion at frame 840.
+Its registration and displaced scope remain live at frame 780, then
+must be reclaimed. Cut retains the previous immediate retirement
+expectation. Updated the intermediate and terminal ownership/PCM
+assertions, keeping strict/relaxed and block-size equivalence.
+
+The authored Continue test also failed before the R3d semantic change.
+The CI failure truncated the actual PCM sequence, so its first
+incorrect frame is not yet established. Preserve the exact numerical
+expectation and original [7,19,1] partition; additionally compare a
+whole block and single-frame render, checking every frame with
+explicit diagnostic values. Do not relax this test or attribute the
+failure to an obsolete contract until the failing frame is identified.
+No production code changes in this diagnostic follow-up. Desktop
+acceptance remains on hold until exact-head CI is green.
 
 ## Proposed implementation rules requiring explicit treatment
 

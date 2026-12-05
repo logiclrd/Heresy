@@ -288,9 +288,20 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
             At(20, new StartNoteCommand(instrumentId)),
             At(100, new SetNoteVolumeCommand(1)));
+        // Preserve the original expected waveform and the exact chunk
+        // partition that failed in R3c/R3d. Report the first incorrect
+        // frame (and reference PCM), rather than an abbreviated sequence.
         float[] pcm = Render(document, notes, 100, [7, 19, 1], out _);
-        Assert.That(pcm.Take(20), Is.All.EqualTo(.5f).Within(1e-6));
-        Assert.That(pcm.Skip(20), Is.All.EqualTo(1f).Within(1e-6));
+        float[] whole = Render(document, notes, 100, [100], out _);
+        float[] single = Render(document, notes, 100, [1], out _);
+        for (int frame = 0; frame < pcm.Length; frame++)
+        {
+            float expected = frame < 20 ? .5f : 1f;
+            Assert.That(pcm[frame], Is.EqualTo(expected).Within(1e-6),
+                $"frame {frame}: partitioned={pcm[frame]:R}, whole={whole[frame]:R}, single={single[frame]:R}");
+            Assert.That(whole[frame], Is.EqualTo(expected).Within(1e-6), $"whole frame {frame}");
+            Assert.That(single[frame], Is.EqualTo(expected).Within(1e-6), $"single frame {frame}");
+        }
     }
 
     [TestCase(false)]
