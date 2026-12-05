@@ -432,6 +432,33 @@ tests exercise both back routes, invalid row draft reprojection,
 valid zero correction, and focused border equality in light/dark
 themes. Exact-head CI and desktop visual qualification pending.
 
+## R4d — selected Script Instrument tone leave decision
+
+R4c exact-head CI 47484616669 passed; owner confirmed R4-P
+through R4-W passed. A selected Script Instrument tone with an
+unapplied form now prompts on Document or unhandled Escape:
+Update Tone, Discard Changes, Cancel. Prompt before validating
+the tone. Cancel (also title-bar dismissal) preserves all drafts,
+returns focus, and leaves authored state untouched. Discard restores
+the selected tone's authored form, does not validate or publish its
+draft, and continues the ordinary back action. Update uses the same
+validation, selected-tone history transaction and document publication
+as Update selected; on failure focus the offending field and retain
+the diagnostic and draft. On success the update is one authored
+history operation. Modal continuation verifies document revision,
+selected tone identity and the staged form before update/discard.
+
+Separate Instrument-wide Fade remains an auto-commit field with
+its own dismissal validation. Separate expression drafts continue
+through the existing script-source prompt. An insertion form with
+no selected tone is not automatically added on departure; the
+selected-tone prompt does not apply to it. The prompt is scoped to
+the two editor back routes, not arbitrary document replacement or
+tone-list selection changes. Added headless coverage of Cancel,
+window-close cancellation, invalid pitch/Fade Update, invalid
+Discard, clean departure, valid Update, revision count and Undo.
+CI pending.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

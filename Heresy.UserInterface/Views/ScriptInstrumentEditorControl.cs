@@ -64,6 +64,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     private bool _loadingFilter;
     private bool _refreshingFilterRows;
     private bool _closingEditor;
+    private UnsavedToneChangesDialog? _toneCloseDialog;
     private readonly ListBox _tones;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
@@ -385,12 +386,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             return _definition.ToneSpecifications.Count - 1;
         }));
         Button update = new() { Content = "Update selected" };
-        update.Click += (_, _) => Execute(() => EditToneHistory(() =>
-        {
-            int index = SelectedIndex();
-            UpdateTone();
-            return index;
-        }, update: true));
+        update.Click += (_, _) => TryUpdateSelectedTone();
         Button remove = new() { Content = "Remove selected" };
         remove.Click += (_, _) => Execute(() => EditToneHistory(() =>
         {
@@ -637,42 +633,152 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
             || TryApplyNna(_nnaExpression.Text ?? string.Empty, saveSource: true);
     }
 
-    private void RequestClose()
+    private void RejectToneInput(Control field, string? diagnostic)
     {
-        if (_historyEnded || _closingEditor || _activeFilterDialog is not null) return;
+        field.Focus();
+        _message.Text = diagnostic;
+    }
+
+    private bool TryUpdateSelectedTone()
+    {
+        // Validate only when Update is explicitly requested, and focus
+        // the particular failing field rather than the first changed one.
+        if (_tones.SelectedItem is not ToneRow)
+        {
+            RejectToneInput(_tones, "Select a tone first.");
+            return false;
+        }
+        if ((_sound.SelectedItem as Choice)?.Id is not ObjectId source
+            || !_workspace.Document.TryGet(source, out SongObject? sound)
+            || !PatternSourceCatalog.IsSoundSource(sound!.Kind))
+        {
+            RejectToneInput(_sound, "Choose a valid sound source.");
+            return false;
+        }
+        if (!double.TryParse(_ratio.Text, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double ratio)
+            || !double.IsFinite(ratio) || ratio <= 0)
+        {
+            RejectToneInput(_ratio, "Pitch multiplier must be a positive finite number.");
+            return false;
+        }
+        try { InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(_toneNnaFade.Text); }
+        catch (Exception error)
+        {
+            RejectToneInput(_toneNnaFade, error.Message);
+            return false;
+        }
+        for (int i = 0; i < _envelopes.Length; i++)
+        {
+            if (Envelope(i) is ObjectId id &&
+                (!_workspace.Document.TryGet(id, out SongObject? envelope) || envelope is not EnvelopeDefinition))
+            {
+                RejectToneInput(_envelopes[i], "Choose a valid envelope.");
+                return false;
+            }
+        }
+        if (_toneFilter is { } filter &&
+            (!_workspace.Document.TryGet(filter.DefinitionId, out SongObject? definition)
+                || !ReferenceEquals(definition, filter.Definition)))
+        {
+            RejectToneInput(_filter, "Choose a valid tone Filter.");
+            return false;
+        }
+        try { SelectedToneNna().Validate(); }
+        catch (Exception error)
+        {
+            RejectToneInput(_toneNna, error.Message);
+            return false;
+        }
+
+        Control target = ControlFor(ChangedToneField() ?? HistoryField.ToneList);
+        try
+        {
+            EditToneHistory(() =>
+            {
+                int index = SelectedIndex();
+                UpdateTone();
+                return index;
+            }, update: true);
+            _message.Text = "Script Instrument updated.";
+            _changed("Updated script Instrument " + _definition.Name);
+            return true;
+        }
+        catch (Exception error)
+        {
+            RejectToneInput(target, error.Message);
+            return false;
+        }
+    }
+
+    private async void RequestClose()
+    {
+        if (_historyEnded || _closingEditor || _toneCloseDialog is not null || _activeFilterDialog is not null) return;
         _closingEditor = true;
         try
         {
-            void Reject(TextBox field, string? diagnostic)
+            if (ChangedToneField() is not null && SelectedToneIndex is int index)
             {
-                field.Focus();
-                _message.Text = diagnostic;
+                if (TopLevel.GetTopLevel(this) is not Window owner)
+                    throw new InvalidOperationException("Open the Script Instrument editor in a window to resolve tone changes.");
+                VerifyInstrument();
+                if ((uint)index >= (uint)_definition.ToneSpecifications.Count)
+                    throw new InvalidOperationException("The selected tone no longer exists.");
+                ToneSpecification tone = _definition.ToneSpecifications[index];
+                var form = CaptureToneForm(clone: true);
+                uint revision = _historyDocument.DocumentRevision;
+                var focused = owner.FocusManager?.GetFocusedElement() as Control;
+                var dialog = new UnsavedToneChangesDialog(index);
+                _toneCloseDialog = dialog;
+                UnsavedChangesChoice? choice;
+                try { choice = await dialog.ShowDialog<UnsavedChangesChoice?>(owner); }
+                finally { _toneCloseDialog = null; }
+                if (_historyEnded) return;
+                if (choice is not (UnsavedChangesChoice.Save or UnsavedChangesChoice.Discard))
+                {
+                    focused?.Focus();
+                    return;
+                }
+
+                VerifyInstrument();
+                if (!ReferenceEquals(TopLevel.GetTopLevel(this), owner)
+                    || _historyDocument.DocumentRevision != revision
+                    || SelectedToneIndex != index
+                    || (uint)index >= (uint)_definition.ToneSpecifications.Count
+                    || !ReferenceEquals(tone, _definition.ToneSpecifications[index])
+                    || !SameToneForm(form, CaptureToneForm()))
+                    throw new InvalidOperationException(
+                        "The selected tone changed while the dialog was open. Review it before leaving.");
+
+                if (choice == UnsavedChangesChoice.Discard)
+                {
+                    // Discard only the selected-tone form, not expression
+                    // drafts. This is not an authored/history mutation.
+                    _historyProjecting = true;
+                    try
+                    {
+                        PopulateSelection();
+                        RememberToneBaseline();
+                    }
+                    finally { _historyProjecting = false; }
+                    NotifyInstrumentHistory();
+                }
+                else if (!TryUpdateSelectedTone())
+                    return;
             }
 
+            // The independent instrument-wide auto-commit Fade is not
+            // part of the selected-tone discard decision.
             if (HasNnaFadeDraft && !TryApplyNna(_definition.NnaExpression, saveSource: false))
             {
-                Reject(_nnaFadeMilliseconds, _message.Text);
+                RejectToneInput(_nnaFadeMilliseconds, _message.Text);
                 return;
             }
-
-            // The selected-tone form still has an explicit Add/Update
-            // transaction. Reject malformed drafts without implicitly
-            // applying the form or saving a script expression.
-            if (!double.TryParse(_ratio.Text, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double ratio)
-                || !double.IsFinite(ratio) || ratio <= 0)
-            {
-                Reject(_ratio, "Pitch multiplier must be a positive finite number.");
-                return;
-            }
-            try { InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(_toneNnaFade.Text); }
-            catch (Exception error)
-            {
-                Reject(_toneNnaFade, error.Message);
-                return;
-            }
+            // No selected tone: the insertion form is not an authored
+            // tone. It is abandoned without implicitly adding a tone.
             _close();
         }
+        catch (Exception error) { _message.Text = error.Message; }
         finally { _closingEditor = false; }
     }
 
@@ -680,7 +786,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     {
         // Focus loss caused by history projection or teardown is not an edit.
         if (!_historyReady || _historyEnded || _historyProjecting || _historyMutating
-            || _activeFilterDialog is not null || !HasNnaFadeDraft) return;
+            || _closingEditor || _activeFilterDialog is not null || !HasNnaFadeDraft) return;
         TryApplyNna(_definition.NnaExpression, saveSource: false);
     }
 
