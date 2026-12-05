@@ -69,15 +69,3 @@ public interface IStreamingFiniteSound : ISound { }
 /// <summary>A PCM producer with no intrinsic Note Off transition. Its
 /// consumer may still apply its own release envelope or amplitude fade.</summary>
 public interface INoteOffPassiveSound : ISound { }
-
-/// <summary>Private recursive sound receiving a parent's reconstructed
-/// lifecycle at an exact source boundary. Not an authored script API.</summary>
-public interface IInheritedLifecycleSound : ISound
-{
-	/// <summary>At a control boundary only, project a stopped child's
-	/// known audio end (including descendants), in invocation coordinates.
-	/// Unknown DSP tails must remain unknown.</summary>
-	long? GetKnownStoppedEndFrameExclusive();
-	void InheritRelease(long invocationFrame, long elapsedReleaseFrames, bool includeTargetEvents);
-	void InheritFade(long invocationFrame, long elapsedFadeFrames, bool newNoteDisplacement, bool includeTargetEvents);
-}

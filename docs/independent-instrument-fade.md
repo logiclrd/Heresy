@@ -459,6 +459,33 @@ window-close cancellation, invalid pitch/Fade Update, invalid
 Discard, clean departure, valid Update, revision count and Undo.
 CI pending.
 
+## R5a — retire superseded private lifecycle plumbing
+
+R4d exact-head CI 47485546113 passed; owner confirmed R4-X
+through R4-AC passed. The owner-approved private PCM contract
+(R3d) renders the inherited lifecycle interface obsolete. Remove
+IInheritedLifecycleSound, stopped-descendant end projection,
+and inherited EndInput/Fade reconstruction arguments. Keep
+the ordinary session EndInput path, including final release
+and indefinite-source retirement, and the nonrecursive
+RequestFadeOfActiveVoices overloads (including elapsed fade).
+Native seek still reconstructs the ordinary child timeline.
+
+Private producer tracking now handles Cut only: retain displaced
+non-Cut invocations and existing identity/registration retirement,
+skip private scope/past/broadcast Off and Fade without constructing
+no-op affected lists. Retain producer-side Cut scheduling and
+cancellation; removing the Cut tracker itself would require a
+separate ownership proof. No change to the renderer's ordinary
+Off/Fade/Cut or flattened event routing. The sequencing engineering
+log explicitly identifies its older inherited-release descriptions
+as historical. Existing recursive lifetime, native seek, past-note,
+registration reclamation and export tests are the regression gate.
+
+CI pending. Further qualification of live-edited Synth Source
+volume release transitions and nested Multi/replay remains separate;
+do not claim full issue completion on the basis of this cleanup.
+
 ## Proposed implementation rules requiring explicit treatment
 
 These are implementation proposals, not additional owner-approved semantics.

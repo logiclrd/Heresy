@@ -654,9 +654,10 @@ rather than attempting to implement them a second time.
   **rejects** other initial pitch/playback-speed multipliers rather than playing
   incorrect audio. Child pitch trajectory/time-warp and parent row-time
   effects need a precise mapping.
-- An early parent Note Off currently bounds the mixdown voice; fully
-  propagating Note Off into active nested child voices and allowing their
-  individual finite releases is unfinished.
+- Parent Note Off is intentionally passive for a private PCM mixdown.
+  Its internal authored events and natural end remain independent of
+  the enclosing voice's release/fade (issue #93). This is distinct
+  from flattened event-source lifecycle propagation.
 - Scripted children, nested reference graph expansion and sound compilation
   should eventually be **prepared outside the realtime audio callback**.
   The present on-demand resolver path does not yet guarantee that; avoid

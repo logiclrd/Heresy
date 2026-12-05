@@ -444,32 +444,13 @@ public sealed class PreparedIncrementalPlaybackFactory
 		}
 
 
-		void Schedule(TrackedMixdown voice, long frame,
-			NoteDisplacementAction action, bool newNoteDisplacement = false)
-		{
-			switch (action)
-			{
-				case NoteDisplacementAction.Cut:
-					voice.Sound.ScheduleCut(frame);
-					break;
-				case NoteDisplacementAction.Continue:
-					break;
-				case NoteDisplacementAction.Off:
-					// Off acts on the renderer voice, not its private PCM producer.
-					break;
-				case NoteDisplacementAction.Fade:
-					// Fade is applied once by the renderer voice.
-					break;
-			}
-		}
-
 		void ReplacePhysical(int channel, long playbackOwner, long frame)
 		{
 			if (!physicalVoices.Remove((playbackOwner, channel), out TrackedMixdown? old))
 				return;
-			Schedule(old, frame, old.Displacement,
-				newNoteDisplacement: true);
-			if (old.Displacement != NoteDisplacementAction.Cut)
+			if (old.Displacement == NoteDisplacementAction.Cut)
+				old.Sound.ScheduleCut(frame);
+			else
 				displacedVoices.Add(old);
 		}
 
@@ -477,40 +458,34 @@ public sealed class PreparedIncrementalPlaybackFactory
 		{
 			if (!scopedVoices.Remove((owner, id), out TrackedMixdown? old))
 				return;
-			Schedule(old, frame, old.Displacement,
-				newNoteDisplacement: true);
-			if (old.Displacement != NoteDisplacementAction.Cut)
+			if (old.Displacement == NoteDisplacementAction.Cut)
+				old.Sound.ScheduleCut(frame);
+			else
 				displacedVoices.Add(old);
 		}
 
 		void ApplyPrivateScopeControl(long scopeId, long frame,
-			NoteDisplacementAction action, bool newNoteDisplacement = true)
+			NoteDisplacementAction action)
 		{
-			if (action == NoteDisplacementAction.Continue)
+			// The flattened logical note can contain private PCM voices.
+			// Only Cut retires their production. Off and Fade remain
+			// renderer-owned and must not alter the internal timeline.
+			if (action != NoteDisplacementAction.Cut)
 				return;
-			// A flattened source is a *logical note*: Off/Cut/Fade must
-			// reach private renderers hosted by any descendant, including
-			// a tone selected through several Instrument layers and a
-			// private note displaced by NNA. Physical host indices are
-			// not sufficient to express that ownership.
 			TrackedMixdown[] affected = physicalVoices.Values
 				.Concat(scopedVoices.Values).Concat(displacedVoices)
 				.Where(v => v.EnclosingSourceScopes.Contains(scopeId))
 				.Distinct().ToArray();
 			foreach (TrackedMixdown voice in affected)
-				Schedule(voice, frame, action,
-					newNoteDisplacement: newNoteDisplacement);
-			if (action == NoteDisplacementAction.Cut)
-			{
-				foreach (var pair in physicalVoices.ToArray())
-					if (pair.Value.EnclosingSourceScopes.Contains(scopeId))
-						physicalVoices.Remove(pair.Key);
-				foreach (var pair in scopedVoices.ToArray())
-					if (pair.Value.EnclosingSourceScopes.Contains(scopeId))
-						scopedVoices.Remove(pair.Key);
-				displacedVoices.RemoveAll(
-					v => v.EnclosingSourceScopes.Contains(scopeId));
-			}
+				voice.Sound.ScheduleCut(frame);
+			foreach (var pair in physicalVoices.ToArray())
+				if (pair.Value.EnclosingSourceScopes.Contains(scopeId))
+					physicalVoices.Remove(pair.Key);
+			foreach (var pair in scopedVoices.ToArray())
+				if (pair.Value.EnclosingSourceScopes.Contains(scopeId))
+					scopedVoices.Remove(pair.Key);
+			displacedVoices.RemoveAll(
+				v => v.EnclosingSourceScopes.Contains(scopeId));
 		}
 
 		void CancelPrivateScope(long scopeId)
@@ -519,7 +494,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		timeline.ScopeCanceled += CancelPrivateScope;
 
 		void ApplyPrivatePastScope(long scopeId, long frame, NoteDisplacementAction action)
-			=> ApplyPrivateScopeControl(scopeId, frame, action, newNoteDisplacement: false);
+			=> ApplyPrivateScopeControl(scopeId, frame, action);
 		session.FlattenedPastApplied += ApplyPrivatePastScope;
 
 		void ProcessControl(ChannelTarget target, long owner,
@@ -541,7 +516,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 					ReplacePhysical(channel, playbackOwner, frame);
 					return;
 				}
-				if (command is ApplyPastNoteActionCommand past)
+				if (command is ApplyPastNoteActionCommand { Action: TrackerPastNoteAction.Cut })
 				{
 					for (int p = displacedVoices.Count - 1; p >= 0; p--)
 					{
@@ -550,17 +525,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 							|| prior.PhysicalChannel != channel
 							|| prior.PhysicalPlaybackOwner != playbackOwner)
 							continue;
-						NoteDisplacementAction action = past.Action switch
-						{
-							TrackerPastNoteAction.Cut => NoteDisplacementAction.Cut,
-							TrackerPastNoteAction.Off => NoteDisplacementAction.Off,
-							TrackerPastNoteAction.Fade => NoteDisplacementAction.Fade,
-							_ => throw new InvalidOperationException(
-								"Unsupported past-note lifecycle operation."),
-						};
-						Schedule(prior, frame, action);
-						if (action == NoteDisplacementAction.Cut)
-							displacedVoices.RemoveAt(p);
+						prior.Sound.ScheduleCut(frame);
+						displacedVoices.RemoveAt(p);
 					}
 				}
 				if (!physicalVoices.TryGetValue((playbackOwner, channel),
@@ -568,9 +534,6 @@ public sealed class PreparedIncrementalPlaybackFactory
 					return;
 				switch (command)
 				{
-					case NoteOffCommand:
-						// The renderer handles Off; the private producer remains independent.
-						break;
 					case NoteCutCommand:
 						active.Sound.ScheduleCut(frame);
 						physicalVoices.Remove((playbackOwner, channel));
@@ -585,34 +548,22 @@ public sealed class PreparedIncrementalPlaybackFactory
 			if (target.Kind == ChannelTargetKind.Virtual)
 			{
 				var key = (owner, target.VirtualIdentity);
-				if (command is ApplyPastNoteActionCommand past)
+				if (command is ApplyPastNoteActionCommand { Action: TrackerPastNoteAction.Cut })
 				{
-					NoteDisplacementAction action = past.Action switch
-					{
-						TrackerPastNoteAction.Cut => NoteDisplacementAction.Cut,
-						TrackerPastNoteAction.Off => NoteDisplacementAction.Off,
-						TrackerPastNoteAction.Fade => NoteDisplacementAction.Fade,
-						_ => throw new InvalidOperationException(
-							"Unsupported virtual past-note lifecycle operation."),
-					};
 					for (int p = displacedVoices.Count - 1; p >= 0; p--)
 					{
 						TrackedMixdown prior = displacedVoices[p];
 						if (prior.VirtualIdentity != target.VirtualIdentity
 							|| prior.VirtualOwner != owner)
 							continue;
-						Schedule(prior, frame, action);
-						if (action == NoteDisplacementAction.Cut)
-							displacedVoices.RemoveAt(p);
+						prior.Sound.ScheduleCut(frame);
+						displacedVoices.RemoveAt(p);
 					}
 				}
 				if (!scopedVoices.TryGetValue(key, out TrackedMixdown? active))
 					return;
 				switch (command)
 				{
-					case NoteOffCommand:
-						// The renderer handles Off; the private producer remains independent.
-						break;
 					case NoteCutCommand:
 						active.Sound.ScheduleCut(frame);
 						scopedVoices.Remove(key);
@@ -626,7 +577,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 
 			if ((target.Kind is ChannelTargetKind.AllVirtual
 				or ChannelTargetKind.AllVirtualInScope)
-				&& (command is NoteOffCommand or NoteCutCommand))
+				&& command is NoteCutCommand)
 			{
 				foreach (var pair in scopedVoices.ToArray())
 				{
@@ -634,13 +585,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 						&& pair.Key.Owner != owner
 						|| pair.Value.StartFrame >= frame)
 						continue;
-					if (command is NoteOffCommand)
-						{ } // Off has no private producer action.
-					else
-					{
-						pair.Value.Sound.ScheduleCut(frame);
-						scopedVoices.Remove(pair.Key);
-					}
+					pair.Value.Sound.ScheduleCut(frame);
+					scopedVoices.Remove(pair.Key);
 				}
 				// AllVirtual includes migrated NNA voices, whereas
 				// AllVirtualInScope intentionally does not.
@@ -651,13 +597,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 						if (previous.VirtualIdentity is null
 							|| previous.StartFrame >= frame)
 							continue;
-						if (command is NoteOffCommand)
-							{ } // Off has no private producer action.
-						else
-						{
-							previous.Sound.ScheduleCut(frame);
-							displacedVoices.RemoveAt(p);
-						}
+						previous.Sound.ScheduleCut(frame);
+						displacedVoices.RemoveAt(p);
 					}
 			}
 		}
