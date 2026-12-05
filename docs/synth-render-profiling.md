@@ -887,3 +887,44 @@ filter/tail/scheduler cases remain to audit.
 Repeat warmed producer matrix after CI, preferably fixed tiering
 for 3/5/6 full graph as documented above. Target zero for quiet
 idle and warm held/releasing paths without musical events.
+
+### P1c result / P1d steady-state allocation invariant
+
+Exact HEAD 0522f1e623ee passed CI 47582462017. Owner's
+recursive-synth-profile-final-maps.txt (.NET 10.0.15, Ubuntu
+26.04, 16 logical CPUs, 48 kHz mono, 256-frame blocks,
+256 warm-up, 128 measured, random phase off, default tiering):
+all 25 steady phases (idle, 15 held, 9 Release) measured zero
+producer-thread managed bytes across 3200 blocks / 819200 frames.
+Idle 14768 -> 432 -> 96 -> 0 bytes/block across the four
+implementations, eliminating 2,769,000 bytes/sec at 48 kHz.
+All measured PCM peaks identical to P1b; finite/non-silent
+checks passed, idle zero. Nine Off-boundary blocks allocated
+296–960 bytes and all fit the nominal budget. Four steady
+blocks exceeded nominal budget (one direct Multi held,
+one direct Instrument Release, two Instrument Source Release),
+despite zero measured allocations. Not actual SDL underruns.
+Full Multiply held/Release medians (1, 2, 3 notes):
+.227/1.529, .458/3.364, .412/.825 ms. Direct 3-note Instrument
+held/Release .358/.444 ms. Tiering, CPU frequency, scheduling
+and other run-to-run variables not controlled; no causal
+throughput improvement claimed from these comparisons.
+
+P1d: enforce zero measured producer-thread allocations in the
+existing production-factory profile for idle, held, continuing
+Release and optional warmed Release. Off-boundary intentionally
+excluded; creation, musical event processing, retirement and
+structural capacity changes have distinct contracts. Default
+held warm-up now 256 blocks, matching successful owner profile;
+default 12 measured blocks per phase, no timing assertions or
+allocation retries. Scope is these warmed, event-free Synth
+fixtures, not every renderer state or device callback. Pool
+misses, active private mixdowns, host Filter bus expansion,
+live revision publication, and dynamic scheduling require
+separate qualification. CI pending.
+
+Next: obtain fixed-JIT isolated 3/5/6-note Multiply measurements
+using P1 instructions above (held, first Off, early and
+warmed Release); compare default tiering and profile callers
+before optimizing. Allocation elimination does not resolve
+original Release/device capacity complaint.

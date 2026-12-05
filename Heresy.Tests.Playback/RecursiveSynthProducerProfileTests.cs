@@ -23,10 +23,11 @@ public sealed class RecursiveSynthProducerProfileTests
 {
     private const int Rate = 48000;
     private const int Block = 256;
-    private const int DefaultWarmup = 16;
+    private const int DefaultWarmup = 256;
 
     // Opt-in longer runs / per-shape sampling use the same fixture as CI.
     // Timing is an observation, not a correctness budget or a device test.
+    // Allocation-free warmed, event-free rendering is a correctness invariant.
     [Test]
     public void ProfileRecursiveSourceLayers()
     {
@@ -229,5 +230,11 @@ public sealed class RecursiveSynthProducerProfileTests
             $"first half mean ms={firstHalf:F3}, last half mean ms={lastHalf:F3}, "+
             $"render-thread allocated bytes={allocated}, bytes/block={(double)allocated / blocks:F1}, peak={peak:R}, " +
             $"sampled collection peaks={peakCounts}");
+        // Event delivery has a different allocation contract. This block
+        // includes actual Note Off commands, not just release advancement.
+        // No timing assertions and no retries that could hide allocations.
+        if (phase != "off-boundary")
+            Assert.That(allocated, Is.Zero,
+                $"{shape}, {notes} notes, {phase}: warmed steady producer allocated managed memory.");
     }
 }
