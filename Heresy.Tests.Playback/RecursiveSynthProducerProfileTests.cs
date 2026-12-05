@@ -22,7 +22,7 @@ public sealed class RecursiveSynthProducerProfileTests
 {
     private const int Rate = 48000;
     private const int Block = 256;
-    private const int Warmup = 16;
+    private const int DefaultWarmup = 16;
 
     // Opt-in longer runs / per-shape sampling use the same fixture as CI.
     // Timing is an observation, not a correctness budget or a device test.
@@ -40,6 +40,7 @@ public sealed class RecursiveSynthProducerProfileTests
             throw new ArgumentException("Unknown recursive profile case: " + selected);
         int notes = ReadInt("HERESY_RECURSIVE_PROFILE_NOTES", 0, 0, 3);
         int blocks = ReadInt("HERESY_RECURSIVE_PROFILE_BLOCKS", 12, 1, 512);
+        int warmup = ReadInt("HERESY_RECURSIVE_PROFILE_WARMUP", DefaultWarmup, 16, 2048);
         string? phase = Environment.GetEnvironmentVariable("HERESY_RECURSIVE_PROFILE_PHASE");
         if (!string.IsNullOrEmpty(phase) && phase != "held" && phase != "release")
             throw new ArgumentException("Profile phase must be held or release.");
@@ -49,7 +50,10 @@ public sealed class RecursiveSynthProducerProfileTests
         TestContext.Progress.WriteLine(
             $"Recursive Synth profile: {RuntimeInformation.FrameworkDescription}, " +
             $"{RuntimeInformation.OSDescription}, logical CPUs={Environment.ProcessorCount}, " +
-            $"rate={Rate}, mono, block={Block}, warmup={Warmup}, measured={blocks}");
+            $"rate={Rate}, mono, block={Block}, warmup={warmup}, measured={blocks}");
+        // Empty live session measures shared transport/producer overhead.
+        if (string.IsNullOrWhiteSpace(selected) && phase != "release")
+            Profile("multi", 0, blocks, "held", false, warmup);
         foreach (int count in Enumerable.Range(1, 3))
         {
             if (notes != 0 && count != notes)
@@ -63,7 +67,7 @@ public sealed class RecursiveSynthProducerProfileTests
                 bool releases = shape is "instrument" or "instrument-source" or "multiply";
                 if (phase == "release" && !releases)
                     continue;
-                Profile(shape, count, blocks, phase, releases);
+                Profile(shape, count, blocks, phase, releases, warmup);
             }
         }
     }
@@ -79,7 +83,7 @@ public sealed class RecursiveSynthProducerProfileTests
     }
 
     private static void Profile(string shape, int noteCount, int blocks,
-        string? phase, bool releases)
+        string? phase, bool releases, int warmup)
     {
         SongDocument document = new();
         ObjectId multi = document.AllocateObjectId();
@@ -146,10 +150,10 @@ public sealed class RecursiveSynthProducerProfileTests
                 live.EnqueueLiveEvent(ChannelTarget.Virtual(300 + (uint)i),
                     [new StartNoteCommand(source)]);
             float[] buffer = new float[Block];
-            for (int i = 0; i < Warmup; i++)
+            for (int i = 0; i < warmup; i++)
                 output.Render(Block, buffer);
             if (phase != "release")
-                Measure(output, buffer, shape, noteCount, "held", blocks);
+                Measure(output, buffer, noteCount == 0 ? "idle" : shape, noteCount, "held", blocks);
             else
                 // Align the release origin to the same held age as an ordinary run.
                 for (int i = 0; i < blocks; i++)
@@ -181,17 +185,25 @@ public sealed class RecursiveSynthProducerProfileTests
             long beforeAllocation = GC.GetAllocatedBytesForCurrentThread();
             long before = Stopwatch.GetTimestamp();
             output.Render(Block, buffer);
-            elapsed[block] = Stopwatch.GetElapsedTime(before).TotalMilliseconds;
+            long after = Stopwatch.GetTimestamp();
             allocated += GC.GetAllocatedBytesForCurrentThread() - beforeAllocation;
+            elapsed[block] = Stopwatch.GetElapsedTime(before, after).TotalMilliseconds;
+            // Keep the scan outside measurement without allocating an NUnit
+            // constraint and formatted message for every successful sample.
             foreach (float value in buffer)
             {
-                Assert.That(float.IsFinite(value), Is.True,
-                    $"{shape}, {phase}, block {block}");
+                if (!float.IsFinite(value))
+                    Assert.Fail($"{shape}, {phase}, block {block}: non-finite PCM");
                 peak = Math.Max(peak, Math.Abs(value));
             }
         }
-        Assert.That(peak, Is.GreaterThan(1e-5), "Silence is not a throughput baseline.");
+        if (notes == 0)
+            Assert.That(peak, Is.Zero, "Idle control must not sound.");
+        else
+            Assert.That(peak, Is.GreaterThan(1e-5), "Silence is not a throughput baseline.");
         double budget = 1000.0 * Block / Rate;
+        double firstHalf = elapsed.Take(Math.Max(1, blocks / 2)).Average();
+        double lastHalf = elapsed.Skip(blocks / 2).Average();
         Array.Sort(elapsed);
         double median = (elapsed[(blocks - 1) / 2] + elapsed[blocks / 2]) / 2;
         double p95 = elapsed[(int)Math.Ceiling(blocks * 0.95) - 1];
@@ -201,6 +213,7 @@ public sealed class RecursiveSynthProducerProfileTests
             $"median ms={median:F3}, p95 ms={p95:F3}, max ms={elapsed[^1]:F3}, " +
             $"mean us/output frame={elapsed.Sum() * 1000 / (blocks * Block):F3}, " +
             $"over budget={elapsed.Count(ms => ms > budget)}/{blocks}, " +
-            $"render-thread allocated bytes={allocated}, peak={peak:R}");
+            $"first half mean ms={firstHalf:F3}, last half mean ms={lastHalf:F3}, "+
+            $"render-thread allocated bytes={allocated}, bytes/block={(double)allocated / blocks:F1}, peak={peak:R}");
     }
 }

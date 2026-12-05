@@ -625,3 +625,50 @@ separate from uninstrumented timing. No conclusions about a bottleneck
 until measurements; compare nested Source Render/end queries and
 lifetime propagation against direct Multi. Subsequent PCM correctness
 and device qualification remain required.
+
+### P0-A target desktop baseline (2026-12-05)
+
+Owner supplied recursive-synth-profile.txt: .NET 10.0.15, Ubuntu
+26.04, 16 logical CPUs, 48 kHz mono, 256-frame blocks, warmup 16,
+128 measured blocks per phase. All 24 cases passed; CI at
+5da85a3466a4 also passed (47539151632). Median ms/block:
+
+| Shape | Held 1 | Held 2 | Held 3 | Release 1 | Release 2 | Release 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| multi | 1.066 | .284 | .420 | — | — | — |
+| instrument | 1.064 | .291 | .442 | 2.297 | .336 | .485 |
+| synth-source | .269 | .442 | .674 | — | — | — |
+| instrument-source | .200 | .309 | .465 | .475 | .581 | .891 |
+| multiply | .253 | .499 | .613 | .531 | .723 | 1.054 |
+
+Full three-note held/release p95 .625/1.091 ms, max .799/2.574 ms,
+zero blocks over 5.333 ms in either case. The original desktop
+overload is NOT reproduced. Three individual missed nominal budgets
+in 3072 measured blocks: one-note instrument held and release,
+two-note multiply release. Not evidence of actual underruns.
+Initial one-note direct Multi/Instrument much slower than later
+two/three-note cases; strongly suspect tiered JIT/warm-up, not
+proven. All measured cases report about 1.9 MB / 128 blocks
+(~14.8–14.9 KB/block), with small systematic note-count variation,
+not isolated recursive DSP allocation evidence. The old per-sample
+NUnit constraint and message were outside measured Render delta
+but could create significant garbage and disturb timing.
+
+P0-B: add configurable warm-up, idle live-session control, first/last
+half timing, allocation per block, and nonallocating successful PCM
+validation scan outside Render. No production modifications. Repeat
+with warmed histories and check whether shared transport allocation
+persists without notes. Run a fresh physical comparison with original
+song/settings, actual concurrent held vs releasing voices and
+audio underrun/status diagnostics before choosing optimization.
+Record whether phase randomization was enabled, output sample rate,
+speaker layout, buffer, and whether problem depends on editing or
+cold/warm audition. Benchmark uses randomized phase off; original supersaw settings
+not known. Do not treat the benchmark as a realtime-device guarantee.
+
+```sh
+HERESY_RECURSIVE_PROFILE_WARMUP=256 HERESY_RECURSIVE_PROFILE_BLOCKS=128 \
+dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release \
+  --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+  --logger 'console;verbosity=normal' | tee recursive-synth-profile-warm.txt
+```
