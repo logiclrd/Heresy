@@ -81,17 +81,17 @@
   implemented. Envelope bindings are tracked next.
   `ChannelOutputFilterRenderingTests` check nonlinear after-sum behavior,
   combined-owner PCM, NNA forks, finite tails and child-scope cancellation.
-- **Nested private-source release is not an outer-sample release.**
-  When the parent Instrument Note Off ends private Sequence input,
-  the child `PlaybackSession.EndInput` requests Note Off on its own
-  active voices. A bare child Sample stops immediately, even if the
-  outer Instrument still has an audible release envelope. A child
-  Instrument-selected Sample with its own volume envelope can
-  continue its *own* finite release; outer and inner envelope gains
-  compose independently, including delayed S77/S78 pause/resume.
-  Natural child PCM end still limits both. `NestedInstrumentPrivateReleaseIntersectionTests`
-  cover repeated Off, NNA Off, zero/nonzero release, private Pattern/
-  Sequence natural producer retirement, and PCM chunk invariance.
+- **Private Pattern/Sequence PCM sources have no intrinsic Note Off.**
+  Revised in issue #93: an Instrument's Off affects its own envelopes
+  and independent fade, but the selected private PCM producer continues
+  generating its ordinary authored events. Fade is applied once by the
+  enclosing voice; neither Off nor Fade is injected into the private
+  session. The child's own authored lifecycle/natural completion
+  remains in force. Flattened event composition still propagates
+  lifecycle actions to its actual descendant voices, stopping at a
+  private PCM boundary. Cut/retirement disposes the private producer.
+  Seeking reconstructs ordinary child playback, not inherited Off/Fade.
+  See independent-instrument-fade.md for the qualification status.
 - **Root physical notes also retain their originating Pattern cursor.**
   All top-level Patterns use physical playback owner zero; that
   shared owner is insufficient to identify a root's own voices
@@ -113,23 +113,20 @@
   production-path regressions; future gaps need specific counterexamples.
 - **Zero-length release finishes synchronously.** Physical and
   explicitly targeted virtual Instrument-selected samples with
-  zero-duration volume release retire during Note Off or EndInput,
+  a composed zero-duration release (including independent Fade) retire during Note Off or EndInput,
   not at the next PCM block. Displaced NNA-Off voices which have
-  completed their volume envelope at the displacement frame are
+  reached their composed release/fade end at the displacement frame are
   not added to the virtual voice pool. Bare-sample NNA migration
   remains unchanged; physical/targeted virtual channels use the
   composed source/fade/envelope end for immediate cleanup.
-- **Instrument sample releases respect the effective volume envelope.**
-  Recursive Instrument binding still resolves to the terminal
-  `SampleSound`, but configures its own invocation's sample state
-  to continue past Note Off if the final selected tone has a volume
-  envelope. The original source Note Off timestamp and the voice's
-  envelope release both occur; the sample does not stop prematurely.
-  This applies through nested Instrument selection, delayed
-  S77/S78 envelope pause/resume, and NNA-Off migration. Bare PCM
-  notes and Instrument tones with no volume envelope retain their
-  previous immediate Note Off, and finite PCM can still run out
-  naturally. Tests verify the separate per-invocation behavior.
+- **Instrument sample releases respect the effective Volume and independent Fade.**
+  Recursive Instrument binding resolves the terminal `SampleSound`, with
+  the invocation's bound release duration and Indefinite source Off
+  allowing PCM through its normal Volume release and nonzero-endpoint
+  secondary Fade. Without Volume, Fade starts at Off. Bare Samples
+  retain immediate Definite Off. Natural PCM exhaustion still wins;
+  S77/S78, NNA-Off migration and repeated Off preserve the proper
+  release clocks. See [independent Instrument Fade](independent-instrument-fade.md).
 - Advanced mixed-rate tracker timing and script/effect
   cross-interactions have their own completed production regressions.
   Baseline recursive playback, flattened ownership
@@ -655,9 +652,10 @@ rather than attempting to implement them a second time.
   **rejects** other initial pitch/playback-speed multipliers rather than playing
   incorrect audio. Child pitch trajectory/time-warp and parent row-time
   effects need a precise mapping.
-- An early parent Note Off currently bounds the mixdown voice; fully
-  propagating Note Off into active nested child voices and allowing their
-  individual finite releases is unfinished.
+- Parent Note Off is intentionally passive for a private PCM mixdown.
+  Its internal authored events and natural end remain independent of
+  the enclosing voice's release/fade (issue #93). This is distinct
+  from flattened event-source lifecycle propagation.
 - Scripted children, nested reference graph expansion and sound compilation
   should eventually be **prepared outside the realtime audio callback**.
   The present on-demand resolver path does not yet guarantee that; avoid

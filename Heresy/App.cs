@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml.Styling;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 
@@ -29,6 +31,22 @@ public sealed class App : Application
 	{
 		ArgumentNullException.ThrowIfNull(styles);
 		styles.Add(new FluentTheme());
+
+		// Match TextBox focus treatment on the ComboBox body, not its popup.
+		foreach (string part in new[] { "Background", "HighlightBackground" })
+		{
+			styles.Add(new Style(x => x.OfType<ComboBox>().Class(":focus-within")
+				.Not(y => y.Class(":disabled")).Template().OfType<Border>().Name(part))
+			{
+				Setters =
+				{
+					new Setter(Border.BorderBrushProperty,
+						new DynamicResourceExtension("TextControlBorderBrushFocused")),
+					new Setter(Border.BorderThicknessProperty,
+						new DynamicResourceExtension("TextControlBorderThemeThicknessFocused")),
+				},
+			});
+		}
 
 		// AvaloniaEdit requires its own Fluent control templates. Without
 		// these styles the scripted Pattern/Sequence editor takes up layout

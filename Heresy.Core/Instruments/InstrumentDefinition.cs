@@ -14,8 +14,8 @@ public sealed class InstrumentDefinition : InstrumentDefinitionBase
     public InstrumentNnaOverride NnaOverride { get; set; } =
         InstrumentNnaOverride.UseToneNna;
 
-    /// <summary>Duration used only if the blanket NNA is Fade.</summary>
-    public TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
+    /// <summary>Independent Instrument-wide default; existing NNA Fade also uses it.</summary>
+    public override TimeSpan NnaFadeDuration { get; set; } = TimeSpan.FromMilliseconds(100);
 
     public override InstrumentNnaSetting ResolveNna(
         double pitchMultiplier, ToneSpecification selectedTone,
@@ -26,11 +26,12 @@ public sealed class InstrumentDefinition : InstrumentDefinitionBase
             throw new ArgumentOutOfRangeException(nameof(NnaOverride));
         InstrumentNnaSetting resolved = NnaOverride switch
         {
-            InstrumentNnaOverride.UseToneNna => selectedTone.Nna,
+            InstrumentNnaOverride.UseToneNna => selectedTone.Nna.Action == InstrumentNnaAction.Fade
+                ? InstrumentNnaSetting.Fade(ResolveReleaseFadeDuration(selectedTone)) : selectedTone.Nna,
             InstrumentNnaOverride.Cut => new(InstrumentNnaAction.Cut),
             InstrumentNnaOverride.Continue => new(InstrumentNnaAction.Continue),
             InstrumentNnaOverride.Off => new(InstrumentNnaAction.Off),
-            InstrumentNnaOverride.Fade => new(InstrumentNnaAction.Fade, NnaFadeDuration),
+            InstrumentNnaOverride.Fade => new(InstrumentNnaAction.Fade, ResolveReleaseFadeDuration(selectedTone)),
             _ => throw new InvalidOperationException(),
         };
         resolved.Validate();

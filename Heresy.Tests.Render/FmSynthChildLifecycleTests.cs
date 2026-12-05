@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 
 using Heresy.Core.Assets;
+using Heresy.Core.Envelopes;
 using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
 using Heresy.Core.Instruments;
@@ -194,6 +195,110 @@ public sealed class FmSynthChildLifecycleTests
         synth.Render(context, state, 1, pcm.Length, pcm);
         Assert.That(pcm, Is.EqualTo(new float[] { 1f / 3, 0, 0, 0, 0 }).Within(1e-6));
         Assert.That(synth.GetEndFrameExclusive(context, state), Is.EqualTo(2));
+    }
+
+    [TestCase(1, false, false, 0)]
+    [TestCase(2, false, false, 0)]
+    [TestCase(2, true, false, 0)]
+    [TestCase(2, true, false, 2)]
+    [TestCase(2, true, false, 7)]
+    [TestCase(2, true, false, 11)]
+    [TestCase(2, true, false, 14)]
+    [TestCase(2, true, true, 0)]
+    [TestCase(2, true, true, 2)]
+    [TestCase(2, true, true, 7)]
+    public void IndependentInstrumentFadeThroughMultiAndRecursiveSourceReplaysAtOriginalClock(
+        int multiDepth, bool wrapInSource, bool zeroEndpoint, int elapsed)
+    {
+        const int rate = 1000, off = 8, release = 4, fade = 6, length = 25;
+        Registry registry = new();
+        // Nonconstant PCM makes a release-clock/native-readhead mixup
+        // observable, unlike a constant waveform. Detune and phase offsets
+        // are deliberately disabled: compensated Multi must be unity gain.
+        float[] cycle = [0.25f, 0.5f, 0.75f, 1.0f];
+        registry.Add(SampleId, MakeSample(cycle, rate, loop: true));
+        double endpoint = zeroEndpoint ? 0.0 : 0.5;
+        NodeEnvelopeDefinition definition = new(EnvelopeId, "Release");
+        definition.ReplaceCurve([
+            new(TimeSpan.Zero, 1.0),
+            new(TimeSpan.FromMilliseconds(release), endpoint),
+        ], 0, 0, EnvelopeSustainLoopMode.Forward);
+        registry.AddEnvelope(EnvelopeId, new NodeEnvelopeCurve(definition));
+        InstrumentDefinition instrument = new(InstrumentId, "Independent Fade")
+            { NnaFadeDuration = TimeSpan.FromMilliseconds(fade) };
+        instrument.ToneSpecifications.Add(new ToneSpecification
+            { SourceId = SampleId, VolumeEnvelopeId = EnvelopeId });
+        instrument.ToneTable.Add(0);
+        registry.Add(InstrumentId, new InstrumentSound(instrument, registry, registry));
+
+        List<FmSynthNode> nodes = [new FmSoundSourceNode(0, InstrumentId, C4)];
+        for (int i = 1; i <= multiDepth; i++)
+            nodes.Add(new FmMultiNode(i, i - 1, voiceCount: 2, detune: 0,
+                randomizePhase: false, gainCompensation: true));
+        FmSynthSound synth = MakeSynth(registry, nodes.ToArray(), multiDepth);
+        if (wrapInSource)
+        {
+            ObjectId nestedId = (ObjectId)67U;
+            registry.Add(nestedId, synth);
+            synth = MakeSynth(registry, [new FmSoundSourceNode(0, nestedId, C4)]);
+        }
+
+        RenderContext context = Mono(rate);
+        // The inclusive final node is followed by an exclusive completion
+        // frame. Release age is reconstructed independently of PCM position.
+        int completionAge = release + 1;
+        int end = Math.Max(off,
+            off + completionAge + (zeroEndpoint ? 0 : fade) - elapsed);
+        float Expected(int frame)
+        {
+            if (frame < off)
+                return cycle[frame % cycle.Length];
+            if (frame >= end)
+                return 0;
+            int age = frame - off + elapsed;
+            double volume = 1 + (endpoint - 1) * Math.Min(1.0, age / (double)release);
+            double fadeGain = zeroEndpoint ? 1 :
+                1 - Math.Clamp((age - completionAge) / (double)fade, 0, 1);
+            return (float)(cycle[frame % cycle.Length] * volume * fadeGain);
+        }
+
+        void Check(float[] actual, int start, string scenario)
+        {
+            for (int i = 0; i < actual.Length; i++)
+                Assert.That(actual[i], Is.EqualTo(Expected(start + i)).Within(1e-6),
+                    $"{scenario}, absolute frame {start + i}");
+        }
+
+        foreach (int block in new[] { length, 1, 3, 7 })
+        {
+            SoundState state = synth.CreateState();
+            float[] pcm = new float[length];
+            synth.Render(context, state, 0, off, pcm.AsSpan(0, off));
+            state.NoteOffTime = TimeSpan.FromMilliseconds(off);
+            state.ElapsedReleaseFrames = elapsed;
+            // A Multi child can publish its finite end on the first
+            // released frame rather than at the parent's Off boundary.
+            for (int pos = off; pos < length;)
+            {
+                int count = Math.Min(block, length - pos);
+                synth.Render(context, state, pos, count, pcm.AsSpan(pos, count));
+                pos += count;
+            }
+            Check(pcm, 0, $"live block {block}");
+            Assert.That(synth.GetEndFrameExclusive(context, state), Is.EqualTo(end));
+
+            // Rebuild the same original note after it has already ended,
+            // from held, releasing and (where applicable) secondary Fade
+            // coordinates. Replay is explicitly an off-PCM operation.
+            foreach (int target in new[] { 0, off - 1, off + 1, end - 1, end })
+            {
+                synth.PrepareReplay(context, state, targetFrame: target);
+                float[] replay = new float[length - target];
+                synth.Render(context, state, target, replay.Length, replay);
+                Check(replay, target, $"replay block {block}, target {target}");
+                Assert.That(synth.GetEndFrameExclusive(context, state), Is.EqualTo(end));
+            }
+        }
     }
 
     [Test]

@@ -1906,7 +1906,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 	}
 
 	[Test]
-	public void ParentNoteOffTerminatesPrivateInputAtItsOwnMusicalFrame()
+	public void ParentNoteOffDoesNotTerminatePrivatePcmInput()
 	{
 		SongDocument document = new();
 		ObjectId sampleId = document.AllocateObjectId();
@@ -1947,9 +1947,10 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			"A one-frame parent render must advance its child by one frame.");
 		float[] remaining = new float[120];
 		plan.Source.Render(remaining.Length, remaining);
-		Assert.That(childSession.InputEnded, Is.True,
-			"Parent Off must release private input when rendering reaches its frame.");
-		Assert.That(childSession.NextFrame, Is.EqualTo(120L));
+		Assert.That(childSession.InputEnded, Is.False,
+			"Parent Off has no meaning to a PCM Pattern source.");
+		Assert.That(childSession.NextFrame, Is.EqualTo(121L));
+		Assert.That(remaining[^1], Is.EqualTo(.5f).Within(1e-6));
 	}
 
 	[Test]
@@ -2030,7 +2031,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 	}
 
 	[Test]
-	public void NnaNoteOffReleasesOldPrivateInputButNotReplacement()
+	public void NnaNoteOffDoesNotReleaseDirectPrivatePcm()
 	{
 		SongDocument document = new();
 		ObjectId sampleId = document.AllocateObjectId();
@@ -2062,16 +2063,16 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] output = new float[130];
 		plan.Source.Render(output.Length, output);
 		Assert.That(output[110], Is.EqualTo(0.5f).Within(1e-5f));
-		Assert.That(output[125], Is.EqualTo(0.5f).Within(1e-5f));
-		// NNA Off applies to the previous private input as well as the
-		// parent-renderer voice; only the new direct sample survives.
+		Assert.That(output[125], Is.EqualTo(1f).Within(1e-5f));
+		// The displaced direct mixdown continues naturally; Off has
+		// no source-internal meaning.
 		Assert.That(plan.Session.VirtualVoices
 			.Where(voice => voice.Sound.GetType().Name == "PreparedRecursiveMixdownSound")
 			.All(voice => voice.SoundState.NoteOffTime.HasValue), Is.True);
 	}
 
 	[Test]
-	public void NnaFadeRequestsFadeOnChildPrivateVoicesAtDisplacement()
+	public void NnaFadeDoesNotRequestFadeOnPrivateChildVoices()
 	{
 		SongDocument document = new();
 		ObjectId sampleId = document.AllocateObjectId();
@@ -2109,7 +2110,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		PlaybackSession childSession =
 			(PlaybackSession)privateSession.GetValue(privateSound)!;
 		Assert.That(childSession.GetChannelState(0).CurrentVoice?
-			.IsNoteFadeRequested, Is.True);
+			.IsNoteFadeRequested, Is.False);
+		Assert.That(childSession.InputEnded, Is.False);
 	}
 
 	[Test]
@@ -2486,7 +2488,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void FlattenedInstigatorOffReleasesIndirectPrivateSequenceInput(
+	public void FlattenedInstigatorOffRespectsPrivatePcmBoundary(
 		bool instrumentSelected)
 	{
 		SongDocument document = new();
@@ -2576,15 +2578,14 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		Assert.That(childSession.InputEnded, Is.False);
 		float[] afterOff = new float[70];
 		plan.Source.Render(afterOff.Length, afterOff);
-		Assert.That(childSession.InputEnded, Is.True,
-			"Flattened Note Off must stop private Sequence input even when "
-			+ "the private sound is selected through nested Instruments.");
-		Assert.That(afterOff[40], Is.EqualTo(0.5f).Within(1e-5f),
-			"The unrelated parent host voice must remain audible.");
+		Assert.That(childSession.InputEnded, Is.False,
+			"Flattened Off reaches the private PCM voice, not its child session.");
+		Assert.That(afterOff[40], Is.EqualTo(instrumentSelected ? .8f : 1f).Within(1e-5f),
+			"The unrelated host continues; only the outer Instrument fades.");
 	}
 
 	[Test]
-	public void IndirectPrivateVirtualNnaContinueAndPastNoteOffReleaseOnlyOldInput()
+	public void IndirectPrivateVirtualPastNoteOffFadesOuterVoiceOnly()
 	{
 		SongDocument document = new();
 		ObjectId sample = document.AllocateObjectId();
@@ -2643,11 +2644,10 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 
 		float[] after = new float[140];
 		plan.Source.Render(after.Length, after);
-		Assert.That(privateSession.InputEnded, Is.True,
-			"Virtual S71 on the displaced recursive voice must release its "
-			+ "private input, not only its parent renderer voice.");
-		Assert.That(after[130], Is.EqualTo(0.5f).Within(1e-5f),
-			"The newer virtual note must remain audible after old input releases.");
+		Assert.That(privateSession.InputEnded, Is.False,
+			"Virtual S71 acts on the displaced outer Instrument only.");
+		Assert.That(after[130], Is.EqualTo(.945f).Within(1e-5f),
+			"The newer virtual note remains at .5 while the old fades.");
 	}
 
 	[TestCase(false)]
@@ -2718,19 +2718,16 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		if (fade)
 		{
 			Assert.That(childSession.GetChannelState(0).CurrentVoice?
-				.IsNoteFadeRequested, Is.True,
-				"S76 on the flattened instigator must reach the private "
-				+ "Instrument-selected renderer, not only the outer voice.");
-			// Fade stops the private *producer* while retaining existing
-			// voices to complete their normal fade. It must not generate
-			// the child Pattern's future row-2 note during the tail.
+				.IsNoteFadeRequested, Is.False,
+				"S76 attenuates the Instrument voice, not the private child.");
+			// The PCM source is still generating its own events.
 			object privatePlayback = privateVoice.Sound.GetType().GetField(
 				"_playback", BindingFlags.NonPublic | BindingFlags.Instance)!
 				.GetValue(privateVoice.Sound)!;
 			var stream = (PreparedIncrementalAudioSource)privatePlayback
 				.GetType().GetProperty("Source")!.GetValue(privatePlayback)!;
-			Assert.That(stream.IsComplete, Is.True,
-				"A source-level Fade must stop new private note generation.");
+			Assert.That(stream.IsComplete, Is.False,
+				"An outer Fade must not stop the private producer.");
 			Assert.That(childSession.InputEnded, Is.False,
 				"Fade must not impose Note Off or Cut on the already fading voices.");
 		}
@@ -3357,8 +3354,13 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			"Both former logical notes still have audible descendants.");
 		whole.Source.Render(490, pcm.AsSpan(290, 490));
 		Assert.That(whole.Timeline.RetainedDisplacedSourceProducerCount, Is.Zero);
-		Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
-		Assert.That(PreparedRegistrationCount(whole), Is.Zero);
+		// Cut retires the private PCM note immediately. Off stops the
+		// flattened event producer and its bare direct notes, but the
+		// private Pattern still has its own 6-row timeline (120..840).
+		bool off = action == TrackerPastNoteAction.Off;
+		Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount,
+			Is.EqualTo(off ? 1 : 0));
+		Assert.That(PreparedRegistrationCount(whole), Is.EqualTo(off ? 1 : 0));
 		whole.Source.Render(820, pcm.AsSpan(780));
 		for (int pos = 0; pos < chunks.Length;)
 		{
@@ -3371,11 +3373,18 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			Assert.That(chunks, Is.EqualTo(pcm).Within(1e-6f));
 			Assert.That(pcm[285], Is.EqualTo(3f).Within(1e-5f),
 				"Both old logical notes, migrated voice, current note and sibling sound.");
-			Assert.That(pcm[340], Is.EqualTo(1f).Within(1e-5f));
-			Assert.That(pcm[510], Is.EqualTo(1f).Within(1e-5f),
-				"Neither old producer nor its private descendant starts the later note.");
+			Assert.That(pcm[340], Is.EqualTo(off ? 1.5f : 1f).Within(1e-5f),
+				"Only Off preserves the old private PCM voice.");
+			Assert.That(pcm[510], Is.EqualTo(off ? 2f : 1f).Within(1e-5f),
+				"The flattened producer cannot start a later note, but an Off-passive private descendant can.");
+			Assert.That(pcm[839], Is.EqualTo(off ? 2f : 1f).Within(1e-5f));
+			Assert.That(pcm[840], Is.EqualTo(1f).Within(1e-5f),
+				"The private Pattern reaches its own natural end at frame 840.");
 			Assert.That(pcm[^1], Is.Zero.Within(1e-6f));
+			Assert.That(whole.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
+			Assert.That(PreparedRegistrationCount(whole), Is.Zero);
 			Assert.That(chunked.Session.RetainedDisplacedFlattenedSourceCount, Is.Zero);
+			Assert.That(PreparedRegistrationCount(chunked), Is.Zero);
 			Assert.That(chunked.Timeline.RetainedDisplacedSourceProducerCount, Is.Zero);
 		});
 	}

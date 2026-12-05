@@ -43,7 +43,7 @@ public static class ScriptInstrumentDocumentEditor
         TimeSpan fadeDuration)
     {
         ValidateOwner(workspace, definition);
-        if (fadeDuration <= TimeSpan.Zero)
+        if (fadeDuration < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(fadeDuration));
         var diagnostics = ScriptCompiler.AnalyzeInstrumentNnaSource(expression);
         if (diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error))
@@ -91,7 +91,7 @@ public static class ScriptInstrumentDocumentEditor
         ValidateOwner(workspace, definition);
         ValidateSource(source);
         ValidatePitchExpression(pitchExpression);
-        if (nnaFadeDuration <= TimeSpan.Zero)
+        if (nnaFadeDuration < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(nnaFadeDuration));
         var diagnostics = ScriptCompiler.AnalyzeInstrumentNnaSource(nnaExpression);
         if (diagnostics.Any(d => d.Severity == ScriptDiagnosticSeverity.Error))

@@ -112,6 +112,21 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// Volume envelope may silence this branch before other releases end.
 		public long? PostGainSilenceEnd { get; set; }
 
+		// Independent release fade in the owning graph's frame coordinates.
+		// A SourceVoice has no mutable envelope pause clock: its invocation
+		// and the retained envelope offset are the authoritative coordinates.
+		public long? ReleaseFadeStart { get; set; }
+
+		public double ReleaseFadeGain(long frame, int sampleRate)
+		{
+			if (ReleaseFadeStart is not long start || frame < start
+				|| Invocation.Configuration.ReleaseFadeDuration is not TimeSpan duration)
+				return 1.0;
+			Int128 elapsed = ((Int128)frame - start) * TimeSpan.TicksPerSecond;
+			Int128 length = (Int128)duration.Ticks * sampleRate;
+			return elapsed >= length ? 0.0 : 1.0 - (double)elapsed / (double)length;
+		}
+
 		// The Instrument invocation's Sample/PitchTrajectory remain physically
 		// owned by the original note. Only an independently frozen node Volume
 		// function can be replaced in the first bounded live-edit case.
@@ -1392,7 +1407,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			return true;
 		if (previous.NewNotePolicy != revised.NewNotePolicy
 			|| previous.NoteFadeDuration != revised.NoteFadeDuration
-			|| previous.NewNoteFadeDuration != revised.NewNoteFadeDuration)
+			|| previous.NewNoteFadeDuration != revised.NewNoteFadeDuration
+			|| previous.ReleaseFadeDuration != revised.ReleaseFadeDuration)
 			return false;
 		EnvelopeConfigurationSnapshot a = previous.Envelopes;
 		EnvelopeConfigurationSnapshot b = revised.Envelopes;
@@ -3081,7 +3097,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 	private static bool HasSourceSustainRelease(SourceVoice source)
 	{
 		EnvelopeConfigurationSnapshot curves = source.Invocation.Configuration.Envelopes;
-		return source.ActiveVolumeEnvelope?.HasSustainLoop == true
+		return source.Invocation.Configuration.ReleaseFadeDuration.HasValue
+			|| source.ActiveVolumeEnvelope?.HasSustainLoop == true
 			|| curves.Pitch?.HasSustainLoop == true
 			|| curves.Panning?.HasSustainLoop == true
 			|| curves.Filter?.HasSustainLoop == true;
@@ -3118,6 +3135,13 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 					offFrame, sampleRate), offFrame, state.ElapsedReleaseFrames));
 			if (state.Sources[i] is { } source)
 			{
+				if (source.Invocation.Configuration.ReleaseFadeDuration.HasValue)
+				{
+					// The Instrument branch has its own post-gain deadline;
+					// non-volume releases cannot extend a silent branch.
+					Include(GetChildSourceSilenceEnd(state, i));
+					continue;
+				}
 				EnvelopeConfigurationSnapshot curves =
 					source.Invocation.Configuration.Envelopes;
 				long envelopeOff = checked(offFrame + source.EnvelopeFrameOffset);
@@ -3132,7 +3156,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				}
 				IncludeSource(source.ActiveVolumeEnvelope);
 				// An edited shorter Volume release cannot erase the previous
-				// audible gain during its in-flight 64-frame crossfade.
+				// audible gain during its in-flight 100 ms crossfade.
 				if (source.GetOutgoingVolumeReleaseEnd(envelopeOff, sampleRate)
 					is long outgoingVolumeEnd)
 					latest = Math.Max(latest, outgoingVolumeEnd);
@@ -4541,7 +4565,12 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		if (voice.ActiveVolumeEnvelope is not null)
 			mono[0] *= (float)voice.EvaluateVolume(
 				frame, volumeFrame, sampleRate, released);
-		return mono[0];
+		// Reconstructed release age can project Fade's start before the
+		// synthetic Off coordinate. During replay the held prefix must
+		// still sound held: that age applies only from the actual Off.
+		return released.HasValue
+			? mono[0] * voice.ReleaseFadeGain(frame, sampleRate)
+			: mono[0];
 	}
 
 	private void PrepareChildRender(
@@ -4610,6 +4639,16 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			? noteRelease - TimeSpan.FromSeconds(
 				(double)voice.StartFrame / context.Configuration.SampleRate)
 			: null;
+		// The outgoing Volume curve is discarded when its live transition
+		// finishes. Keep the release boundary already projected for this
+		// same Off, even when a later block no longer sees that curve.
+		// A different Off origin or reconstructed release age is a new
+		// projection; graph restart/replay creates new SourceVoice state.
+		bool sameRelease = childNoteOff.HasValue
+			&& voice.Invocation.State.NoteOffTime == childNoteOff
+			&& voice.Invocation.State.ElapsedReleaseFrames == state.ElapsedReleaseFrames;
+		long? previousFadeStart = sameRelease ? voice.ReleaseFadeStart : null;
+		long? previousSilenceEnd = sameRelease ? voice.PostGainSilenceEnd : null;
 		if (voice.Invocation.State.NoteOffTime != childNoteOff)
 			voice.Invocation.State.NoteOffTime = childNoteOff;
 		voice.Invocation.State.ElapsedReleaseFrames = state.ElapsedReleaseFrames;
@@ -4630,7 +4669,44 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// source is provably silent even if Pitch/Filter envelopes are
 		// still releasing. A nonzero terminal gain must not cut it.
 		voice.PostGainSilenceEnd = null;
-		if (state.NoteOffTime.HasValue
+		voice.ReleaseFadeStart = null;
+		if (childNoteOff.HasValue
+			&& voice.Invocation.Configuration.ReleaseFadeDuration is TimeSpan duration
+			&& voice.ActiveVolumeEnvelope?.IsZeroAfterCompletion != true)
+		{
+			int rate = context.Configuration.SampleRate;
+			long off = checked(FrameTime.Ceiling(childNoteOff.Value, rate)
+				+ voice.EnvelopeFrameOffset);
+			IEnvelopeCurve? volume = voice.ActiveVolumeEnvelope;
+			long? end;
+			if (volume is null)
+				end = off;
+			else
+			{
+				long? heldEnd = volume.GetEndActiveFrameExclusiveWithoutNoteOff(rate);
+				end = heldEnd.HasValue && off >= heldEnd.Value
+					? off : volume.GetEndActiveFrameExclusiveAfterNoteOff(off, rate);
+			}
+			if (end is long completion)
+			{
+				// Do not clamp elapsed release to the present Off boundary:
+				// a reconstructed child may already be midway through Fade.
+				long start = checked(completion - voice.EnvelopeFrameOffset
+					+ voice.StartFrame - state.ElapsedReleaseFrames);
+				if (voice.GetOutgoingVolumeReleaseEnd(off, rate) is long outgoingEnd)
+					start = Math.Max(start, outgoingEnd);
+				if (previousFadeStart is long projectedStart)
+					start = Math.Max(start, projectedStart);
+				voice.ReleaseFadeStart = start;
+				// An already exhausted inherited Fade may project its end
+				// before Off as well. Do not silence the held replay prefix.
+				long graphOff = checked(off - voice.EnvelopeFrameOffset
+					+ voice.StartFrame);
+				voice.PostGainSilenceEnd = Math.Max(graphOff,
+					checked(start + FrameTime.Ceiling(duration, rate)));
+			}
+		}
+		else if (childNoteOff.HasValue
 			&& voice.ActiveVolumeEnvelope?.IsZeroAfterCompletion == true)
 		{
 			long off = checked(FrameTime.Ceiling(childNoteOff!.Value,
@@ -4645,6 +4721,8 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 				if (voice.GetOutgoingVolumeReleaseEnd(off,
 					context.Configuration.SampleRate) is long outgoingEnd)
 					silence = Math.Max(silence, outgoingEnd);
+				if (previousSilenceEnd is long projectedEnd)
+					silence = Math.Max(silence, projectedEnd);
 				voice.PostGainSilenceEnd = silence;
 				childEnd = childEnd.HasValue
 					? Math.Min(childEnd.Value, silence) : silence;

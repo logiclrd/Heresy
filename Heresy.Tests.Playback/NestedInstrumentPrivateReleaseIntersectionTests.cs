@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -53,20 +54,13 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         {
             Assert.That(big[0], Is.EqualTo(0.5f).Within(1e-6f));
             Assert.That(big[10], Is.EqualTo(0.5f).Within(1e-6f));
-            Assert.That(big[19], Is.EqualTo(privateSequence
-                ? 0.352625f : 0.3875f).Within(1e-6f));
-            Assert.That(big[20], Is.EqualTo(privateSequence
-                ? 0.3375f : 0.375f).Within(1e-6f));
-            Assert.That(big[49], Is.EqualTo(privateSequence
-                ? 0.22875f : 0.375f).Within(1e-6f),
-                "S77 holds the outer envelope; a private leaf's own " +
-                "release still advances during the pause and repeated Off.");
-            Assert.That(big[50], Is.EqualTo(privateSequence
-                ? 0.225f : 0.375f).Within(1e-6f));
-            Assert.That(big[51], Is.EqualTo(privateSequence
-                ? 0.213875f : 0.3625f).Within(1e-6f));
-            Assert.That(big[79], Is.EqualTo(privateSequence
-                ? 0.003875f : 0.0125f).Within(1e-6f));
+            Assert.That(big[19], Is.EqualTo(0.3875f).Within(1e-6f));
+            Assert.That(big[20], Is.EqualTo(0.375f).Within(1e-6f));
+            Assert.That(big[49], Is.EqualTo(0.375f).Within(1e-6f),
+                "S77 holds the outer envelope; the private leaf remains held.");
+            Assert.That(big[50], Is.EqualTo(0.375f).Within(1e-6f));
+            Assert.That(big[51], Is.EqualTo(0.3625f).Within(1e-6f));
+            Assert.That(big[79], Is.EqualTo(0.0125f).Within(1e-6f));
             Assert.That(big[80], Is.Zero.Within(1e-6f),
                 "Resume must finish the original 40-ms release at frame 80.");
             Assert.That(big[110], Is.Zero.Within(1e-6f));
@@ -106,20 +100,25 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         });
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
     public void NnaOffReleasesOldNestedInstrumentAndDelaysSecondEnvelope(
-        bool privateSequence)
+        bool privateSequence, bool authoredNna)
     {
         SongDocument document = CreateSong(privateSequence,
             sourceFrames: 220, releaseMilliseconds: 40,
             out ObjectId instrumentId, out _);
+        if (authoredNna)
+            ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+                InstrumentNnaOverride.Off;
         NoteSchedule notes = Schedule(
             At(0, new StartNoteCommand(instrumentId)),
-            At(20,
-                new SetCurrentVoiceDisplacementActionCommand(
-                    NoteDisplacementAction.Off),
-                new StartNoteCommand(instrumentId)),
+            At(20, authoredNna
+                ? [new StartNoteCommand(instrumentId)]
+                : [new SetCurrentVoiceDisplacementActionCommand(NoteDisplacementAction.Off),
+                    new StartNoteCommand(instrumentId)]),
             At(30, new NoteOffCommand()),
             At(40, new ApplyTrackerEnvelopeControlCommand(
                 TrackerEnvelopeControlTarget.Volume, false)),
@@ -136,19 +135,13 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
             Assert.That(whole[19], Is.EqualTo(0.5f).Within(1e-6f));
             Assert.That(whole[20], Is.EqualTo(1f).Within(1e-6f),
                 "NNA Off must begin releasing the old Instrument note.");
-            Assert.That(whole[30], Is.EqualTo(privateSequence
-                ? 0.8375f : 0.875f).Within(1e-6f));
-            Assert.That(whole[40], Is.EqualTo(privateSequence
-                ? 0.5375f : 0.625f).Within(1e-6f));
-            Assert.That(whole[49], Is.EqualTo(privateSequence
-                ? 0.401375f : 0.5125f).Within(1e-6f));
-            Assert.That(whole[60], Is.EqualTo(privateSequence
-                ? 0.2625f : 0.375f).Within(1e-6f),
+            Assert.That(whole[30], Is.EqualTo(0.875f).Within(1e-6f));
+            Assert.That(whole[40], Is.EqualTo(0.625f).Within(1e-6f));
+            Assert.That(whole[49], Is.EqualTo(0.5125f).Within(1e-6f));
+            Assert.That(whole[60], Is.EqualTo(0.375f).Within(1e-6f),
                 "The old NNA tail finishes without truncating the new one.");
-            Assert.That(whole[70], Is.EqualTo(privateSequence
-                ? 0.225f : 0.375f).Within(1e-6f));
-            Assert.That(whole[99], Is.EqualTo(privateSequence
-                ? 0.003875f : 0.0125f).Within(1e-6f));
+            Assert.That(whole[70], Is.EqualTo(0.375f).Within(1e-6f));
+            Assert.That(whole[99], Is.EqualTo(0.0125f).Within(1e-6f));
             Assert.That(whole[100], Is.Zero.Within(1e-6f));
             Assert.That(quiescent, Is.True);
         });
@@ -254,7 +247,7 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
     }
 
     [Test]
-    public void PrivateChildBareSampleStillEndsOnItsOwnInputNoteOff()
+    public void PrivateChildBareSampleIgnoresOuterNoteOff()
     {
         SongDocument document = CreateSong(
             privateSequence: true, sourceFrames: 220,
@@ -278,12 +271,181 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
         Assert.Multiple(() =>
         {
             Assert.That(output[9], Is.EqualTo(0.5f).Within(1e-6f));
-            Assert.That(output[10], Is.Zero.Within(1e-6f),
-                "The child's bare Sample must not inherit the enclosing "
-                + "Instrument's release policy across the private boundary.");
-            Assert.That(output[60], Is.Zero.Within(1e-6f));
+            Assert.That(output[10], Is.EqualTo(.5f).Within(1e-6f));
+            Assert.That(output[60], Is.EqualTo(.25f).Within(1e-6f),
+                "The private Sample supplies PCM throughout the outer release.");
+            Assert.That(output[80], Is.Zero.Within(1e-6f));
             Assert.That(quiescent, Is.True);
         });
+    }
+
+    [Test]
+    public void AuthoredContinueKeepsOldPrivateProducerAndVoiceAlive()
+    {
+        SongDocument document = CreateSong(true, 220, 40,
+            out ObjectId instrumentId, out _);
+        ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+            InstrumentNnaOverride.Continue;
+        var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+            At(20, new StartNoteCommand(instrumentId)),
+            At(100, new SetNoteVolumeCommand(1)));
+        // Check the original failing partition BEFORE any additional
+        // rendering or pool activity, retaining the original PCM oracle.
+        AssertContinuePcm(Render(document, notes, 100, [7, 19, 1], out _),
+            "original partition");
+        AssertContinuePcm(Render(document, notes, 100, [100], out _), "whole");
+        AssertContinuePcm(Render(document, notes, 100, [1], out _), "single");
+    }
+
+    private static void AssertContinuePcm(float[] pcm, string context)
+    {
+        // Independent numerical oracle: reject NaN and Infinity and
+        // report the exact first mismatching frame.
+        int mismatch = Array.FindIndex(pcm, 0, 20,
+            v => !float.IsFinite(v) || Math.Abs(v - .5f) > 1e-6);
+        if (mismatch < 0)
+            mismatch = Array.FindIndex(pcm, 20, 80,
+                v => !float.IsFinite(v) || Math.Abs(v - 1f) > 1e-6);
+        if (mismatch >= 0)
+            Assert.Fail($"{context}: PCM mismatch at frame {mismatch}, " +
+                $"expected {(mismatch < 20 ? .5f : 1f):R}, actual {pcm[mismatch]:R}");
+        for (int frame = 0; frame < pcm.Length; frame++)
+            Assert.That(pcm[frame], Is.EqualTo(frame < 20 ? .5f : 1f).Within(1e-6),
+                $"{context}: scalar frame {frame}");
+
+        // NUnit 4.3.2's original Is.All.EqualTo(...).Within(...)
+        // constraint failed even for a synthetic exact LINQ slice in
+        // CI 47473097890. Keep the independent and scalar checks above;
+        // do not use that collection constraint as a PCM oracle.
+    }
+
+    [Test]
+    public void AuthoredContinueNumericalOracleControl()
+    {
+        // Known-good PCM, without executing any production renderer.
+        float[] pcm = Enumerable.Repeat(.5f, 20).Concat(Enumerable.Repeat(1f, 80)).ToArray();
+        AssertContinuePcm(pcm, "synthetic control");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AuthoredContinueRepeatedRendersWithDirtyBuffers(bool reuseFixture)
+    {
+        int[][] partitions = [[7, 19, 1], [100], [1], [19, 1, 7], [20, 1, 79]];
+        SongDocument? document = null;
+        NoteSchedule? notes = null;
+        for (int iteration = 0; iteration < 24; iteration++)
+        {
+            if (!reuseFixture || document is null)
+            {
+                document = CreateSong(true, 220, 40, out ObjectId instrumentId, out _);
+                ((InstrumentDefinition)document.Objects[instrumentId]).NnaOverride =
+                    InstrumentNnaOverride.Continue;
+                notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+                    At(20, new StartNoteCommand(instrumentId)),
+                    At(100, new SetNoteVolumeCommand(1)));
+            }
+
+            // Interleave other real playback plans, including private
+            // and terminal release paths, to vary predecessor state and
+            // exercise disposal/registration cleanup in the same process.
+            SongDocument preceding = CreateSong(iteration % 2 == 0,
+                220, 40, out ObjectId precedingId, out _);
+            var precedingNotes = Schedule(At(0, new StartNoteCommand(precedingId)),
+                At(10, new NoteOffCommand()));
+            Render(preceding, precedingNotes, 130, partitions[iteration % partitions.Length], out _);
+
+            for (int variant = 0; variant < partitions.Length; variant++)
+            {
+                float sentinel = (iteration + variant) % 2 == 0 ? float.NaN : -12345.25f;
+                PoisonPcmPool(sentinel);
+                int[] blocks = partitions[(variant + iteration) % partitions.Length];
+                float[] actual = Render(document, notes!, 100, blocks, out _, initialPcm: sentinel);
+                AssertContinuePcm(actual, $"iteration {iteration}, reused fixture {reuseFixture}, " +
+                    $"partition {string.Join("/", blocks)}, sentinel {sentinel:R}");
+            }
+        }
+    }
+
+    private static void PoisonPcmPool(float sentinel)
+    {
+        // Rent several buffers from each relevant size bucket BEFORE
+        // returning any of them, then dirty their entire capacities.
+        // ArrayPool does not promise a particular future rental; this is
+        // deliberate pressure, not a claim that all rentals are poisoned.
+        float[][] rented = new float[36][];
+        for (int i = 0; i < rented.Length; i++)
+            rented[i] = ArrayPool<float>.Shared.Rent(16 << (i / 6));
+        for (int i = rented.Length - 1; i >= 0; i--)
+        {
+            Array.Fill(rented[i], sentinel);
+            ArrayPool<float>.Shared.Return(rented[i], clearArray: false);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void IndependentOuterFadeDoesNotReleasePrivateChild(bool privateSequence)
+    {
+        SongDocument document = CreateSong(privateSequence, 220, 20,
+            out ObjectId instrumentId, out _, leafReleaseMilliseconds: 100);
+        var outer = (InstrumentDefinition)document.Objects[instrumentId];
+        outer.NnaFadeDuration = TimeSpan.FromMilliseconds(40);
+        var envelope = (NodeEnvelopeDefinition)document.Objects[
+            outer.ToneSpecifications[0].VolumeEnvelopeId!.Value];
+        envelope.ReplaceCurve([new(TimeSpan.Zero, 1.0),
+            new(TimeSpan.FromMilliseconds(20), .5)], 0, 0, EnvelopeSustainLoopMode.Forward);
+        var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+            At(10, new NoteOffCommand()));
+        float[] whole = Render(document, notes, 130, [130], out bool quiescent);
+        float[] split = Render(document, notes, 130, [1, 5, 17], out _);
+        Assert.That(split, Is.EqualTo(whole).Within(1e-6));
+        for (int frame = 0; frame < whole.Length; frame++)
+        {
+            int age = Math.Max(0, frame - 10);
+            double outerGain = 1 - Math.Min(age, 20) / 40.0;
+            double fadeGain = Math.Clamp(1 - (frame - 31) / 40.0, 0, 1);
+            double innerGain = 1;
+            Assert.That(whole[frame], Is.EqualTo(.5 * outerGain * fadeGain * innerGain)
+                .Within(1e-6), $"frame {frame}");
+        }
+        Assert.That(quiescent, Is.True);
+    }
+
+    [TestCase(InstrumentNnaOverride.Off)]
+    [TestCase(InstrumentNnaOverride.Fade)]
+    [TestCase(InstrumentNnaOverride.Continue)]
+    public void DisplacedPrivatePatternStillProducesLaterAuthoredNote(
+        InstrumentNnaOverride action)
+    {
+        SongDocument document = CreateSong(true, 400, 40,
+            out ObjectId instrumentId, out ObjectId sampleId);
+        var outer = (InstrumentDefinition)document.Objects[instrumentId];
+        outer.NnaOverride = action;
+        outer.NnaFadeDuration = TimeSpan.FromMilliseconds(300);
+        outer.ToneSpecifications[0] = new ToneSpecification
+        { SourceId = outer.ToneSpecifications[0].SourceId };
+        var child = document.Objects.Values.OfType<DataPatternDefinition>()
+            .Single(p => p.Name == "Private leaf");
+        child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sampleId);
+        ObjectId later = document.AllocateObjectId();
+        document.Add(SampleDefinition.CreateImported(later, "Later marker", "marker.wav",
+            Wave(8192, 400)));
+        child.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(later);
+        ObjectId silence = document.AllocateObjectId();
+        document.Add(SampleDefinition.CreateImported(silence, "Silence", "silent.wav",
+            Wave(0, 400)));
+        var notes = Schedule(At(0, new StartNoteCommand(instrumentId)),
+            At(10, new StartNoteCommand(silence)),
+            At(350, new SetNoteVolumeCommand(1)));
+        float[] pcm = Render(document, notes, 350, [1, 7, 17], out _);
+        double Gain(int frame) => action == InstrumentNnaOverride.Continue
+            ? 1 : Math.Clamp(1 - (frame - 10) / 300.0, 0, 1);
+        Assert.That(pcm[100], Is.EqualTo(.5 * Gain(100)).Within(1e-6));
+        // Row 1 of the private Pattern begins at frame 120. Allow its
+        // normal anti-click tail to decay before checking the marker.
+        Assert.That(pcm[130], Is.EqualTo(.25 * Gain(130)).Within(1e-6));
+        Assert.That(pcm[320], Is.EqualTo(.25 * Gain(320)).Within(1e-6));
     }
 
     private static SongDocument CreateSong(
@@ -304,11 +466,8 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
             {
                 RowCount = 4, ChannelCount = 1,
             };
-            // Private end-input sends Note Off to the child's *own*
-            // voices. A bare Sample stops on that Off regardless of the
-            // enclosing Instrument's volume envelope. Give the leaf its
-            // own finite release so it can tail while the outer envelope
-            // is paused/resumed. The two envelopes compose independently.
+            // Only the private Pattern's own Off/natural input end
+            // releases this leaf. The outer Instrument never injects Off.
             ObjectId leafEnvelopeId = doc.AllocateObjectId();
             doc.Add(ReleaseEnvelope(leafEnvelopeId,
                 leafReleaseMilliseconds));
@@ -377,11 +536,13 @@ public sealed class NestedInstrumentPrivateReleaseIntersectionTests
                 positionalImportance: 0)]));
 
     private static float[] Render(SongDocument doc, NoteSchedule notes,
-        int frames, int[] blocks, out bool quiescent)
+        int frames, int[] blocks, out bool quiescent, float? initialPcm = null)
     {
         using PreparedIncrementalPlaybackPlan plan =
             Factory().CreateAdHoc(SongDocumentSnapshot.Create(doc), notes);
         float[] pcm = new float[frames];
+        if (initialPcm.HasValue)
+            Array.Fill(pcm, initialPcm.Value);
         for (int frame = 0, n = 0; frame < frames; n++)
         {
             int count = Math.Min(blocks[n % blocks.Length], frames - frame);

@@ -343,6 +343,50 @@ public sealed class EnvelopePlaybackTests
 				.Within(1e-6));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NnaFadeMultipliesContinuingSustainWithoutEnteringRelease(bool scripted)
+	{
+		const int rate = 4;
+		ObjectId oldId = (ObjectId)10U, newId = (ObjectId)11U;
+		IEnvelopeCurve envelope;
+		if (scripted)
+		{
+			envelope = new ScriptEnvelopeCurve(
+				(time, release) => release < 0
+					? 0.25 + 0.75 * (time <= 1 ? time : 2 - time)
+					: 0.05, TimeSpan.FromSeconds(2));
+		}
+		else
+		{
+			var definition = new NodeEnvelopeDefinition((ObjectId)1U, "Varying sustain");
+			definition.ReplaceCurve(
+				[new(TimeSpan.Zero, 0.25), new(TimeSpan.FromSeconds(1), 1.0),
+					new(TimeSpan.FromSeconds(2), 0.0)],
+				0, 1, EnvelopeSustainLoopMode.PingPong);
+			envelope = new NodeEnvelopeCurve(definition);
+		}
+		var old = new ConstantSound(1, new EnvelopeConfigurationSnapshot(Volume: envelope),
+			NewNotePolicy.Fade(TimeSpan.FromSeconds(1)));
+		var silent = new ConstantSound(0, EnvelopeConfigurationSnapshot.Empty);
+		PlaybackSession session = Session(rate, Schedule(
+			Event(Frame(0, rate), new StartNoteCommand(oldId)),
+			Event(Frame(2, rate), new StartNoteCommand(newId))),
+			new TestResolver((oldId, old), (newId, silent)));
+
+		float[] first = new float[5];
+		session.Render(0, first.Length, first);
+		Assert.That(first, Is.EqualTo(new[] { 0.25f, 0.4375f, 0.625f,
+			0.8125f * 0.75f, 1.0f * 0.5f }).Within(1e-6));
+		Assert.That(session.VirtualVoices, Has.Count.EqualTo(1));
+		Assert.That(session.VirtualVoices[0].SoundState.NoteOffTime, Is.Null);
+		Assert.That(session.VirtualVoices[0].FadeEndFrameExclusive, Is.EqualTo(6));
+		float[] last = new float[3];
+		session.Render(5, last.Length, last);
+		Assert.That(last, Is.EqualTo(new[] { 0.8125f * 0.25f, 0f, 0f }).Within(1e-6));
+		Assert.That(session.VirtualVoices, Is.Empty);
+	}
+
 	private static NodeEnvelopeCurve Curve(
 		(double TimeSeconds, double Value)[] points, int sustainIndex)
 	{
@@ -413,18 +457,21 @@ public sealed class EnvelopePlaybackTests
 	{
 		private readonly float _value;
 		private readonly EnvelopeConfigurationSnapshot _envelopes;
+		private readonly NewNotePolicy _policy;
 
 		public ConstantSound(
 			float value,
-			EnvelopeConfigurationSnapshot envelopes)
+			EnvelopeConfigurationSnapshot envelopes,
+			NewNotePolicy? policy = null)
 		{
 			_value = value;
 			_envelopes = envelopes;
+			_policy = policy ?? NewNotePolicy.Cut;
 		}
 
 		public NoteConfigurationSnapshot SnapshotNoteConfiguration()
 			=> new(
-				NewNotePolicy.Cut,
+				_policy,
 				envelopes: _envelopes);
 
 		public SoundState CreateState()

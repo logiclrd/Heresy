@@ -305,11 +305,11 @@ public sealed class NodeEnvelopePlaybackTests
 			"All completed release lifecycles must retire");
 	}
 
-	[TestCase(EnvelopeSustainLoopMode.Forward, true)]
-	[TestCase(EnvelopeSustainLoopMode.PingPong, true)]
-	[TestCase(EnvelopeSustainLoopMode.None, false)]
-	public void InstrumentPitchReleaseKeepsUnsustainedNestedSynthAlive(
-		EnvelopeSustainLoopMode loop, bool hasRelease)
+	[TestCase(EnvelopeSustainLoopMode.Forward)]
+	[TestCase(EnvelopeSustainLoopMode.PingPong)]
+	[TestCase(EnvelopeSustainLoopMode.None)]
+	public void InstrumentFadeKeepsUnsustainedNestedSynthAliveWithoutVolumeEnvelope(
+		EnvelopeSustainLoopMode loop)
 	{
 		SongDocument song = new();
 		ObjectId envelopeId = song.AllocateObjectId();
@@ -344,11 +344,12 @@ public sealed class NodeEnvelopePlaybackTests
 		using PreparedIncrementalPlaybackPlan plan = factory.Create(song, patternId);
 		float[] pcm = new float[320];
 		plan.Source.Render(pcm.Length, pcm);
-		Assert.That(pcm.Skip(75).Take(30).Any(v => Math.Abs(v) > 0.1f),
-			Is.EqualTo(hasRelease),
-			"Pitch-only sustain must protect the unlooped child source");
-		Assert.That(pcm.Skip(250), Is.All.EqualTo(0f).Within(1e-6f),
-			"Pitch release completion or a Definite cut must end the note");
+		Assert.That(Math.Abs(pcm[75]), Is.GreaterThan(0.1f),
+			"Independent Fade keeps the source audible with or without pitch sustain");
+		Assert.That(Math.Abs(pcm[105]), Is.LessThan(Math.Abs(pcm[75])),
+			"With no Volume envelope the gain is already falling");
+		Assert.That(pcm.Skip(200), Is.All.EqualTo(0f).Within(1e-6f),
+			"The independent 100 ms Fade, not the pitch envelope, bounds the voice");
 	}
 
 	[TestCase(0.0, false)]
@@ -414,6 +415,77 @@ public sealed class NodeEnvelopePlaybackTests
 		plan.Source.Render(220, pcm.AsSpan(100, 220));
 		Assert.That(pcm.Skip(250), Is.All.Zero,
 			"the remaining Pitch release eventually retires");
+	}
+
+	[TestCase(false, false)]
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	[TestCase(true, true)]
+	public void SynthInstrumentSourceIndependentReleaseFadeMatchesDirectInstrument(
+		bool volumeEnvelope, bool scripted)
+	{
+		SongDocument song = new();
+		ObjectId sampleId = song.AllocateObjectId();
+		var sample = SampleDefinition.CreateImported(sampleId, "PCM", "constant.wav", ConstantSample());
+		sample.Loop = new SampleLoop(SampleLoopMode.Forward, 0, 400);
+		song.Add(sample);
+		ObjectId? volumeId = null;
+		if (volumeEnvelope)
+		{
+			volumeId = song.AllocateObjectId();
+			var volume = new NodeEnvelopeDefinition(volumeId.Value, "Nonzero release");
+			volume.ReplaceCurve([new(TimeSpan.Zero, 1.0), new(TimeSpan.FromMilliseconds(20), 0.5)],
+				0, 0, EnvelopeSustainLoopMode.Forward);
+			song.Add(volume);
+		}
+		ObjectId instrumentId = song.AllocateObjectId();
+		var tone = new ToneSpecification { SourceId = sampleId, VolumeEnvelopeId = volumeId };
+		if (scripted)
+		{
+			var instrument = new ScriptInstrumentDefinition(instrumentId, "Script")
+			{ Source = "0", NnaFadeDuration = TimeSpan.FromMilliseconds(40) };
+			instrument.ToneSpecifications.Add(tone);
+			song.Add(instrument);
+		}
+		else
+		{
+			var instrument = new InstrumentDefinition(instrumentId, "Data")
+			{ NnaFadeDuration = TimeSpan.FromMilliseconds(40) };
+			instrument.ToneSpecifications.Add(tone);
+			instrument.ToneTable.Add(0);
+			song.Add(instrument);
+		}
+		ObjectId synthId = song.AllocateObjectId();
+		song.Add(new FmSynthDefinition(synthId, "Graph Source",
+			new FmSynthGraph([new FmSoundSourceNode(0, instrumentId, FmMultiNode.NeutralFrequencyHz)], 0)));
+		ObjectId MakePattern(ObjectId id)
+		{
+			ObjectId patternId = song.AllocateObjectId();
+			song.Add(new ScriptPatternDefinition(patternId, "Release")
+			{
+				RowCount = 4, ChannelCount = 1,
+				Source = $"Note(0, 0, _O({id.Value})); Off(0.5, 0);",
+			});
+			return patternId;
+		}
+		ObjectId directId = MakePattern(instrumentId), graphId = MakePattern(synthId);
+		var factory = new PreparedIncrementalPlaybackFactory(new RenderConfiguration(1000,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		using var direct = factory.Create(song, directId);
+		using var graph = factory.Create(song, graphId);
+		using var split = factory.Create(song, graphId);
+		float[] expected = new float[240], actual = new float[240], chunked = new float[240];
+		direct.Source.Render(expected.Length, expected);
+		graph.Source.Render(actual.Length, actual);
+		for (int i = 0; i < chunked.Length; i += 3)
+			split.Source.Render(3, chunked.AsSpan(i, 3));
+		Assert.That(expected[0], Is.EqualTo(.5f).Within(1e-6));
+		Assert.That(expected.Skip(75).Take(20).Any(x => x > .01f), Is.True);
+		Assert.That(expected.Skip(180), Is.All.Zero);
+		Assert.That(actual, Is.EqualTo(expected).Within(1e-6));
+		Assert.That(chunked, Is.EqualTo(expected).Within(1e-6));
+		Assert.That(graph.Session.GetChannelState(0).CurrentVoice, Is.Null);
+		Assert.That(split.Session.GetChannelState(0).CurrentVoice, Is.Null);
 	}
 
 	private static byte[] ConstantSample(bool ramp = false)

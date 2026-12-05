@@ -14,16 +14,20 @@ public sealed record NoteConfigurationSnapshot
 		NewNotePolicy newNotePolicy,
 		TimeSpan? noteFadeDuration = null,
 		TimeSpan? newNoteFadeDuration = null,
-		EnvelopeConfigurationSnapshot? envelopes = null)
+		EnvelopeConfigurationSnapshot? envelopes = null,
+		TimeSpan? releaseFadeDuration = null)
 	{
 		ValidateOptionalDuration(
 			noteFadeDuration,
 			nameof(noteFadeDuration));
 		ValidateOptionalDuration(
 			newNoteFadeDuration,
-			nameof(newNoteFadeDuration));
+			nameof(newNoteFadeDuration), allowZero: true);
+
+		ValidateOptionalDuration(releaseFadeDuration, nameof(releaseFadeDuration), allowZero: true);
 
 		NewNotePolicy = newNotePolicy;
+		ReleaseFadeDuration = releaseFadeDuration;
 		NoteFadeDuration = noteFadeDuration;
 		NewNoteFadeDuration =
 			newNoteFadeDuration
@@ -47,6 +51,11 @@ public sealed record NoteConfigurationSnapshot
 	/// </summary>
 	public TimeSpan? NoteFadeDuration { get; }
 
+	/// <summary>Independent automatic Note Off release duration. Captured
+	/// at binding; null preserves source-specific legacy Off behavior.
+	/// The voice renderer will consume this in the release lifecycle slice.</summary>
+	public TimeSpan? ReleaseFadeDuration { get; }
+
 	/// <summary>
 	/// Optional duration available when the current voice's NNA is overridden
 	/// to Fade (for example by tracker S76). If the source's default NNA is
@@ -59,10 +68,10 @@ public sealed record NoteConfigurationSnapshot
 
 	private static void ValidateOptionalDuration(
 		TimeSpan? duration,
-		string parameterName)
+		string parameterName, bool allowZero = false)
 	{
 		if (duration.HasValue
-			&& duration.Value <= TimeSpan.Zero)
+			&& (duration.Value < TimeSpan.Zero || (!allowZero && duration.Value == TimeSpan.Zero)))
 		{
 			throw new ArgumentOutOfRangeException(parameterName);
 		}

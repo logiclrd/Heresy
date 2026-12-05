@@ -2,6 +2,11 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -24,7 +29,113 @@ namespace Heresy.Tests.UserInterface;
 public sealed class InstrumentNnaEditorControlTests
 {
     [AvaloniaTest]
-    public void DataInstrumentOverrideIsAtomicValidatedAndDetectsStaleEditors()
+    public async Task InvalidHeaderFadeBlocksBothBackRoutesAndReturnsFocus()
+    {
+        foreach (bool scripted in new[] { false, true })
+        {
+            var workspace = new DocumentWorkspace();
+            int closed = 0;
+            InstrumentDefinitionBase definition = scripted
+                ? ScriptInstrumentDocumentEditor.Create(workspace, "Script")
+                : InstrumentDocumentEditor.CreateInstrument(workspace, "Data");
+            Control editor = definition is ScriptInstrumentDefinition script
+                ? new ScriptInstrumentEditorControl(workspace, script, () => closed++, _ => { })
+                : new InstrumentEditorControl(workspace, (InstrumentDefinition)definition, () => closed++, _ => { });
+            var window = new Window { Width = 1800, Height = 1400, Content = editor };
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                TextBox fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
+                Control other = scripted ? Field<TextBox>(editor, "_nnaExpression")
+                    : Field<ComboBox>(editor, "_nnaOverride");
+                uint revision = workspace.Document.AudioRevision;
+                Assert.That(fade.Focus(), Is.True);
+                fade.Text = "-1";
+                Assert.That(other.Focus(), Is.True);
+                // Clicking the actual Document button must not discard
+                // the invalid draft after its first lost-focus failure.
+                Button back = editor.GetVisualDescendants().OfType<Button>()
+                    .First(b => b.Content?.ToString()?.Contains("Document", StringComparison.Ordinal) == true);
+                back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.That(closed, Is.Zero);
+                Assert.That(fade.IsFocused, Is.True);
+                Assert.That(fade.Text, Is.EqualTo("-1"));
+                Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
+                Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+
+                // Invoke the registered unhandled-Escape back action, as
+                // the MainWindow does after child controls handle input.
+                var registry = typeof(InstrumentEditorControl).Assembly
+                    .GetType("Heresy.UserInterface.Views.EditorBackNavigation")!;
+                Action escape = (Action)registry.GetMethod("GetAction",
+                    BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [editor])!;
+                escape();
+                Assert.That(closed, Is.Zero);
+                Assert.That(fade.IsFocused, Is.True);
+                fade.Text = "0";
+                escape();
+                Assert.That(closed, Is.EqualTo(1));
+                Assert.That(definition.NnaFadeDuration, Is.EqualTo(TimeSpan.Zero));
+                Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task InvalidToneFadeSurvivesRowRebuildAndPreventsDismissal()
+    {
+        var workspace = new DocumentWorkspace();
+        var definition = InstrumentDocumentEditor.CreateInstrument(workspace, "Tone");
+        int closed = 0;
+        var editor = new InstrumentEditorControl(workspace, definition, () => closed++, _ => { });
+        var window = new Window { Width = 1800, Height = 850, Content = editor };
+        window.Show();
+        try
+        {
+            var list = Field<ListBox>(editor, "_rows");
+            var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+            async Task Drain()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            TextBox Fade()
+                => ((StackPanel)(visible[new(84, 5)].TryGetTarget(out Border? cell)
+                    ? cell!.Child! : throw new InvalidOperationException("Tone row not realized.")))
+                    .Children.OfType<TextBox>().Single();
+            list.ScrollIntoView(1);
+            await Drain();
+            var fade = Fade();
+            Assert.That(fade.Focus(), Is.True);
+            fade.Text = "-7";
+            Assert.That(Field<TextBox>(editor, "_nnaFadeMilliseconds").Focus(), Is.True);
+            // Simulate virtualization/template replacement with an actual
+            // projection refresh, not merely an unchanged TextBox.
+            typeof(InstrumentEditorControl).GetMethod("RefreshRows",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [null]);
+            await Drain();
+            Invoke(editor, "RequestClose");
+            await Drain();
+            Assert.That(closed, Is.Zero);
+            fade = Fade();
+            Assert.That(fade.Text, Is.EqualTo("-7"));
+            Assert.That(fade.IsFocused, Is.True);
+            Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
+            fade.Text = "0";
+            Invoke(editor, "RequestClose");
+            Assert.That(closed, Is.EqualTo(1));
+            Assert.That(Field<InstrumentToneGridModel>(editor, "_model").Rows
+                .Single(row => row.Index == 84).Cells.Nna.FadeDuration, Is.EqualTo(TimeSpan.Zero));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void DataInstrumentFadeIsIndependentValidatedAndDetectsStaleEditors()
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
@@ -33,35 +144,32 @@ public sealed class InstrumentNnaEditorControlTests
         ComboBox action = Field<ComboBox>(editor, "_nnaOverride");
         TextBox fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
         Assert.That(action.SelectedItem, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
-        Assert.That(fade.IsVisible, Is.False);
-        uint revision = workspace.Document.AudioRevision;
-
-        action.SelectedItem = InstrumentNnaOverride.Fade;
         Assert.That(fade.IsVisible, Is.True);
+        uint revision = workspace.Document.AudioRevision;
         fade.Text = "invalid";
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("positive finite"));
+        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
 
         fade.Text = "27.5";
-        Invoke(editor, "ApplyNnaOverride");
-        Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Fade));
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
         Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(27.5)));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
         InstrumentDocumentEditor.SetNnaOverride(workspace, instrument,
             InstrumentNnaOverride.Off, TimeSpan.FromMilliseconds(90));
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Off));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
         Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("Reopen"));
     }
 
     [AvaloniaTest]
-    public void InstrumentContinueSelectorPublishesImmediatelyButFadeWaitsForValidDuration()
+    public void AllInstrumentNnaActionsPublishIndependentlyOfFadeDraft()
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
@@ -84,26 +192,28 @@ public sealed class InstrumentNnaEditorControlTests
             Is.EqualTo(InstrumentNnaOverride.Continue),
             "a new playback snapshot should see the selection immediately");
 
-        action.SelectedItem = InstrumentNnaOverride.Fade;
-        Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue),
-            "Fade needs a valid duration before it can be published");
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
         fade.Text = "not a duration";
-        Invoke(editor, "ApplyNnaOverride");
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
+        action.SelectedItem = InstrumentNnaOverride.Fade;
+        Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Fade),
+            "NNA selection must use the committed duration, not the invalid draft");
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 2));
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 2));
         Assert.That(Field<TextBlock>(editor, "_message").Text,
-            Does.Contain("positive finite"));
+            Does.Contain("nonnegative finite"));
 
         fade.Text = "32.5";
-        Invoke(editor, "ApplyNnaOverride");
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Fade));
         Assert.That(instrument.NnaFadeDuration,
             Is.EqualTo(TimeSpan.FromMilliseconds(32.5)));
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 2));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 3));
         action.SelectedItem = InstrumentNnaOverride.Continue;
         Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 3));
-        Assert.That(changed, Is.EqualTo(3));
+        Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(32.5)));
+        Assert.That(fade.IsVisible, Is.True);
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 4));
+        Assert.That(changed, Is.EqualTo(4));
     }
 
     [AvaloniaTest]
@@ -124,7 +234,7 @@ public sealed class InstrumentNnaEditorControlTests
         action.SelectedItem = InstrumentNnaAction.Fade;
         Assert.That(fade.IsVisible, Is.True);
         Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
-            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(100))));
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Fade)));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(baseline));
         Assert.That(instrument.ToneSpecifications, Is.Empty);
 
@@ -176,12 +286,25 @@ public sealed class InstrumentNnaEditorControlTests
         Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna.Action,
             Is.EqualTo(InstrumentNnaAction.Off));
         action.SelectedItem = InstrumentNnaAction.Fade;
+        fade.Text = "-1";
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("nonnegative finite"));
+        Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Fade)));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
         fade.Text = "0";
         fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("positive finite"));
         Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
-            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(100))));
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
+            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.Zero)));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
+        action.SelectedItem = InstrumentNnaAction.Continue;
+        Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Continue, TimeSpan.Zero)));
+        fade.Text = "";
+        fade.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(model.Rows.Single(x => x.Index == 0).Cells.Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Continue)));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 5));
         Assert.That(model.Rows.Single(x => x.Index == 1).Cells.Nna.Action,
             Is.EqualTo(InstrumentNnaAction.Inherit));
     }
@@ -219,6 +342,8 @@ public sealed class InstrumentNnaEditorControlTests
             (ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
         ComboBox toneAction = Field<ComboBox>(editor, "_toneNna");
         TextBox toneFade = Field<TextBox>(editor, "_toneNnaFade");
+        Assert.That(toneFade.IsVisible, Is.True);
+        Assert.That(toneFade.Text, Is.Empty);
         toneAction.SelectedItem = InstrumentNnaAction.Fade;
         toneFade.Text = "35";
         Invoke(editor, "AddTone");
@@ -233,8 +358,8 @@ public sealed class InstrumentNnaEditorControlTests
         rows.SelectedItem = rows.ItemsSource!.Cast<object>().Single();
         toneAction.SelectedItem = InstrumentNnaAction.Off;
         Invoke(editor, "UpdateTone");
-        Assert.That(instrument.ToneSpecifications[0].Nna.Action,
-            Is.EqualTo(InstrumentNnaAction.Off));
+        Assert.That(instrument.ToneSpecifications[0].Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.FromMilliseconds(35))));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
         string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "script-nna-ui.hm.json");
         var roundTrip = SongDocumentJson.Deserialize(
@@ -242,7 +367,18 @@ public sealed class InstrumentNnaEditorControlTests
         var restored = (ScriptInstrumentDefinition)roundTrip.Objects[instrument.Id];
         Assert.That(restored.NnaExpression, Is.EqualTo(expression.Text));
         Assert.That(restored.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(47)));
-        Assert.That(restored.ToneSpecifications[0].Nna.Action, Is.EqualTo(InstrumentNnaAction.Off));
+        Assert.That(restored.ToneSpecifications[0].Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.FromMilliseconds(35))));
+
+        Invoke(editor, "RefreshRows");
+        rows.SelectedItem = rows.ItemsSource!.Cast<object>().Single();
+        toneFade.Text = "";
+        toneAction.SelectedItem = InstrumentNnaAction.Fade;
+        Invoke(editor, "UpdateTone");
+        Assert.That(instrument.ToneSpecifications[0].Nna,
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Fade)));
+        Assert.That(instrument.ResolveNna(1, instrument.ToneSpecifications[0]),
+            Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(47))));
     }
 
     [AvaloniaTest]
@@ -265,14 +401,18 @@ public sealed class InstrumentNnaEditorControlTests
     }
 
     [Test]
-    public void FadeEditorRejectsNonFiniteOrZeroDurations()
+    public void FadeEditorAcceptsZeroAndRejectsInvalidDurations()
     {
-        foreach (string invalid in new[] { "", "0", "-3", "NaN", "Infinity", "1e999" })
+        Assert.That(InstrumentNnaEditorValues.ParseFadeMilliseconds("0"), Is.EqualTo(TimeSpan.Zero));
+        foreach (string invalid in new[] { "", "-3", "NaN", "Infinity", "1e999" })
             Assert.Throws<ArgumentException>(() =>
                 InstrumentNnaEditorValues.ParseFadeMilliseconds(invalid));
-        Assert.That(InstrumentNnaEditorValues.ToneSetting(
-                InstrumentNnaAction.Inherit, "invalid").Action,
-            Is.EqualTo(InstrumentNnaAction.Inherit));
+        Assert.Throws<ArgumentException>(() => InstrumentNnaEditorValues.ToneSetting(
+                InstrumentNnaAction.Inherit, "invalid"));
+        Assert.That(InstrumentNnaEditorValues.ToneSetting(InstrumentNnaAction.Fade, ""),
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Fade)));
+        Assert.That(InstrumentNnaEditorValues.ToneSetting(InstrumentNnaAction.Off, "0"),
+            Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.Zero)));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             InstrumentNnaEditorValues.ToneSetting((InstrumentNnaAction)900, "3"));
     }

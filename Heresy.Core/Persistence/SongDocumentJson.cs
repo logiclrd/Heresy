@@ -771,9 +771,9 @@ public static class SongDocumentJson
                             ? fade.Deserialize<TimeSpan>(JsonOptions)
                             : TimeSpan.FromMilliseconds(100),
                     };
-                    if (scripted.NnaFadeDuration <= TimeSpan.Zero)
+                    if (scripted.NnaFadeDuration < TimeSpan.Zero)
                         throw new InvalidDataException(
-                            "Script Instrument NNA Fade duration must be positive.");
+                            "Script Instrument Fade duration must be nonnegative.");
 					scripted.ToneSpecifications.AddRange(
 						ReadToneSpecifications(node, document, restoreHistoryFilter));
 					return scripted;
@@ -794,7 +794,7 @@ public static class SongDocumentJson
                                 : TimeSpan.FromMilliseconds(100),
                         };
                     if (!Enum.IsDefined(instrument.NnaOverride)
-                        || instrument.NnaFadeDuration <= TimeSpan.Zero)
+                        || instrument.NnaFadeDuration < TimeSpan.Zero)
                         throw new InvalidDataException("Invalid Instrument NNA override.");
 
 					List<ToneSpecification> tones =

@@ -7,6 +7,13 @@
 > requires nondecreasing raw positions; strict mode remains the default.
 > See [the Script Pattern ordering contract](script-programmability.md#script-pattern-ordering-modes-issue-52-pr-69).
 >
+> **Issue #93 update (December 2026):** A private Pattern/Sequence
+> is a PCM source, not a flattened event producer. Parent Off and Fade
+> do not stop or release its internal timeline. The containing voice
+> owns its release and gain; Cut retires consumption. Historical
+> descriptions of propagated private release/fade below are superseded
+> by [the revised contract](independent-instrument-fade.md#r3d--revised-owner-contract-events-versus-pcm).
+>
 > This is a chronological engineering log, **not** a list of open
 > architectural work. The first 30+ milestones describe intermediate
 > experiments and must be read in the context of their later corrections.

@@ -151,6 +151,41 @@ public sealed class ScriptInstrumentPersistenceTests
             Is.EqualTo("InstrumentNnaAction.Inherit"));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void IndependentNonFadeToneDurationRoundTripsAndSnapshotsForBothKinds(bool zero)
+    {
+        SongDocument document = new();
+        ObjectId dataId = document.AllocateObjectId(), scriptId = document.AllocateObjectId();
+        var data = new InstrumentDefinition(dataId, "Data") { NnaFadeDuration = zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(77) };
+        var script = new ScriptInstrumentDefinition(scriptId, "Script") { NnaFadeDuration = zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(57) };
+        var dataTone = new ToneSpecification { SourceId = (ObjectId)91001U,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Off, zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(23)) };
+        var scriptTone = new ToneSpecification { SourceId = dataId,
+            Nna = new InstrumentNnaSetting(InstrumentNnaAction.Inherit, zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(41)) };
+        data.ToneSpecifications.Add(dataTone);
+        data.ToneTable.Add(0);
+        script.ToneSpecifications.Add(scriptTone);
+        document.Add(data);
+        document.Add(script);
+        string path = Path.Combine(Path.GetTempPath(), "independent-fade.hm.json");
+        var restored = SongDocumentJson.Deserialize(SongDocumentJson.Serialize(document, path), path);
+        var snapshot = SongDocumentSnapshot.Create(document).Document;
+        foreach (var copy in new[] { restored, snapshot })
+        {
+            var copiedData = (InstrumentDefinition)copy.Objects[dataId];
+            var copiedScript = (ScriptInstrumentDefinition)copy.Objects[scriptId];
+            Assert.That(copiedData.NnaFadeDuration, Is.EqualTo(data.NnaFadeDuration));
+            Assert.That(copiedScript.NnaFadeDuration, Is.EqualTo(script.NnaFadeDuration));
+            Assert.That(copiedData.ToneSpecifications[0].Nna, Is.EqualTo(dataTone.Nna));
+            Assert.That(copiedScript.ToneSpecifications[0].Nna, Is.EqualTo(scriptTone.Nna));
+            Assert.That(copiedData.ResolveReleaseFadeDuration(copiedData.ToneSpecifications[0]),
+                Is.EqualTo(zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(23)));
+            Assert.That(copiedScript.ResolveReleaseFadeDuration(copiedScript.ToneSpecifications[0]),
+                Is.EqualTo(zero ? TimeSpan.Zero : TimeSpan.FromMilliseconds(41)));
+        }
+    }
+
     [Test]
     public void InvalidSavedNnaIsRejectedBeforeSnapshotCanRender()
     {

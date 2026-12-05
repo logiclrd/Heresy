@@ -406,7 +406,7 @@ public sealed partial class ScriptInstrumentEditorControl
             RefreshChoices();
             _ratio.Text = "1";
             _toneNna.SelectedItem = InstrumentNnaAction.Inherit;
-            _toneNnaFade.Text = "100";
+            _toneNnaFade.Text = "";
             _loadedToneNna = default;
         }
         RememberToneBaseline();

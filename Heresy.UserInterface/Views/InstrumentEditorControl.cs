@@ -37,7 +37,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private static readonly int[] ColumnWidths =
 		[66, 114, 196, 108, 140, 190, 145, 145, 145, 145, 250];
 	private static readonly string[] Headings =
-		["", "", "Source", "Pitch", "", "NNA / fade (ms)", "Volume", "Pitch", "Panning", "Filter", "Tone Filter"];
+		["", "", "Source", "Pitch", "", "Fade (ms) / NNA", "Volume", "Pitch", "Panning", "Filter", "Tone Filter"];
 
 	private readonly DocumentWorkspace _workspace;
 	private readonly InstrumentDefinition _instrument;
@@ -77,6 +77,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private int _rowGeneration;
 	private string? _headerTarget;
 	private readonly ConditionalWeakTable<TextBox, Func<string?>> _textBaselines = new();
+	private readonly ConditionalWeakTable<TextBox, Action> _commitOnClose = new();
+	private readonly Dictionary<InstrumentToneGridSelection.Cell, (string Text, string Error)> _invalidRowDrafts = [];
+	private bool _closingEditor;
 	private sealed record HistoryEntry(InstrumentToneGridModel.HistoryState State,
 		InstrumentToneGridSelection.Row? Anchor, InstrumentToneGridSelection.Row? Extent,
 		InstrumentToneGridSelection.Cell? Cell, string? Header);
@@ -172,11 +175,14 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			string? previousText = previousTextBox?.Text;
 			var previousCell = _selection.Focused;
 			string? previousHeader = HeaderTarget;
+			bool previousNna = ToneNnaFocused;
 			bool previousFade = previousTextBox is not null && previousCell?.Column == 5
 				&& _rows.IsKeyboardFocusWithin;
 			_headerTarget = previousHeader;
 			_replaying = true;
 			if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+			// An explicit history replay can replace authored values, but
+			// must not silently discard a still-invalid draft in another row.
 			_loadedNnaOverride = _instrument.NnaOverride;
 			_loadedNnaFade = _instrument.NnaFadeDuration;
 			_nnaOverride.SelectedItem = _loadedNnaOverride;
@@ -201,7 +207,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					{
 						if (_ended || generation != _rowGeneration || _selection.Focused != cell
 							|| !_rows.IsKeyboardFocusWithin) return;
-						FocusSelectedCell(cell);
+						FocusSelectedCell(cell, previousNna && previousCell == cell);
 						if (previousFade && previousCell == cell
 							&& _visibleCells.TryGetValue(cell, out var reference)
 							&& reference.TryGetTarget(out Border? target) && target.Child is Panel panel
@@ -249,20 +255,13 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		_divisions = NumberBox(instrument.Divisions);
 		_offset = NumberBox(instrument.Offset);
 		_nnaOverride = new ComboBox { Width = 155, ItemsSource = Enum.GetValues<InstrumentNnaOverride>(), SelectedItem = instrument.NnaOverride };
-		_nnaFadeMilliseconds = new TextBox { Width = 78, Text = InstrumentNnaEditorValues.FormatMilliseconds(instrument.NnaFadeDuration), IsVisible = instrument.NnaOverride == InstrumentNnaOverride.Fade };
+		_nnaFadeMilliseconds = new TextBox { Width = 78, Text = InstrumentNnaEditorValues.FormatMilliseconds(instrument.NnaFadeDuration) };
 		_loadedNnaOverride = instrument.NnaOverride;
 		_loadedNnaFade = instrument.NnaFadeDuration;
 		_nnaOverride.SelectionChanged += (_, _) =>
 		{
-			bool fade = _nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
-			_nnaFadeMilliseconds.IsVisible = fade;
-			// These choices are complete without a separate numeric input.
-			// Commit on selection, just like individual tone NNA cells:
-			// otherwise an uncommitted Continue appears selected while
-			// playback still uses the previously persisted Cut policy.
-			// Fade remains explicitly applied after its duration is valid.
-			if (!_replaying && !fade && _nnaOverride.SelectedItem is InstrumentNnaOverride)
-				ApplyNnaOverride();
+			if (!_replaying && _nnaOverride.SelectedItem is InstrumentNnaOverride)
+				ApplyNnaAction();
 		};
 		_nnaOverride.ItemTemplate = new FuncDataTemplate<InstrumentNnaOverride>(
 			(action, _) => new TextBlock { Text = action == InstrumentNnaOverride.UseToneNna
@@ -301,7 +300,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private Control BuildContent()
 	{
 		Button back = new() { Content = "← Document", MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, _close);
+		EditorBackNavigation.Bind(this, back, RequestClose);
 		TextBlock title = new()
 		{
 			Text = _instrument.Name,
@@ -329,23 +328,17 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		lookup.Children.Add(_offset);
 		lookup.Children.Add(apply);
 		StackPanel nnaHeader = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(10, 2) };
+		nnaHeader.Children.Add(Label("Fade (ms)"));
+		nnaHeader.Children.Add(_nnaFadeMilliseconds);
+		_nnaFadeMilliseconds.LostFocus += (_, _) => ApplyNnaOverride();
+		_nnaFadeMilliseconds.KeyDown += (_, e) =>
+		{
+			if (e.Key != Key.Enter) return;
+			ApplyNnaOverride();
+			e.Handled = true;
+		};
 		nnaHeader.Children.Add(Label("Instrument NNA"));
 		nnaHeader.Children.Add(_nnaOverride);
-		TextBlock nnaFadeLabel = Label("Fade (ms)");
-		nnaFadeLabel.IsVisible = _nnaFadeMilliseconds.IsVisible;
-		_nnaOverride.SelectionChanged += (_, _) =>
-			nnaFadeLabel.IsVisible = _nnaFadeMilliseconds.IsVisible;
-		nnaHeader.Children.Add(nnaFadeLabel);
-		nnaHeader.Children.Add(_nnaFadeMilliseconds);
-		Button applyNna = new() { Content = "Apply Fade" };
-		applyNna.Click += (_, _) => ApplyNnaOverride();
-		FocusScopedDefaultButton.Bind(applyNna, _nnaFadeMilliseconds);
-		applyNna.IsVisible =
-			_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
-		_nnaOverride.SelectionChanged += (_, _) =>
-			applyNna.IsVisible =
-				_nnaOverride.SelectedItem is InstrumentNnaOverride.Fade;
-		nnaHeader.Children.Add(applyNna);
 
 		Grid headers = NewColumns();
 		headers.Margin = new Thickness(6, 2);
@@ -377,7 +370,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		{
 			Text = "One grid, highest note first. Source-less rows stay as editor-only drafts. "
 				+ "Pitch is the offset in Instrument divisions (Divisions × log₂(multiplier)). "
-				+ "Instrument NNA changes immediately except Fade, which needs Apply Fade. "
+				+ "Instrument NNA changes immediately; Fade commits on focus loss or Enter. Blank tone Fade inherits the Instrument duration. "
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
 				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
@@ -505,16 +498,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		TextBox toneFade = new()
 		{
 			Width = 81,
-			Text = InstrumentNnaEditorValues.FormatMilliseconds(
-				cells.Nna.FadeDuration ?? TimeSpan.FromMilliseconds(100)),
-			IsVisible = cells.Nna.Action == InstrumentNnaAction.Fade,
+			Text = InstrumentNnaEditorValues.FormatOptionalFadeMilliseconds(cells.Nna.FadeDuration),
+			PlaceholderText = "Default",
 		};
 		CompactRowComboBox(toneNna);
 		CompactRowTextBox(toneFade);
 		StackPanel toneNnaCell = new()
 		{
 			Orientation = Orientation.Horizontal, Spacing = 3,
-			Children = { toneNna, toneFade },
+			Children = { toneFade, toneNna },
 		};
 		At(grid, toneNnaCell, 5);
 
@@ -531,7 +523,8 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 		bool CommitField(
 			int column,
-			Func<InstrumentToneGridCells, InstrumentToneGridCells> update)
+			Func<InstrumentToneGridCells, InstrumentToneGridCells> update,
+			bool preserveDraftOnFailure = false)
 		{
 			try
 			{
@@ -577,8 +570,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			catch (Exception ex)
 			{
 				_message.Text = ex.Message;
-				// Core and all drafts stayed unchanged on failed batch.
-				RefreshRows(index);
+				// A numeric draft must remain available for correction.
+				// Other failed batch edits still reproject the authored state.
+				if (!preserveDraftOnFailure) RefreshRows(index);
 				return false;
 			}
 		}
@@ -612,13 +606,20 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 		void CommitPitch()
 		{
-			if (!CurrentRow() || pitch.Text == lastCommittedPitchText)
+			if (!CurrentRow()) return;
+			var draftCell = new InstrumentToneGridSelection.Cell(index, 3);
+			if (pitch.Text == lastCommittedPitchText)
+			{
+				_invalidRowDrafts.Remove(draftCell);
 				return;
+			}
 			if (!double.TryParse(pitch.Text, NumberStyles.Float,
 				CultureInfo.CurrentCulture, out double displayOffset)
 				|| !double.IsFinite(displayOffset))
 			{
-				_message.Text = "Pitch must be a finite offset in instrument divisions.";
+				const string error = "Pitch must be a finite offset in instrument divisions.";
+				_invalidRowDrafts[draftCell] = (pitch.Text ?? "", error);
+				_message.Text = error;
 				return;
 			}
 			try
@@ -629,14 +630,19 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 					InstrumentToneNoteNotation.MultiplierFromDisplayPitch(
 						displayOffset, _instrument.Divisions);
 				if (!CommitField(3, old =>
-					old with { PitchMultiplier = multiplier }))
+					old with { PitchMultiplier = multiplier }, preserveDraftOnFailure: true))
+				{
+					_invalidRowDrafts[draftCell] = (pitch.Text ?? "", _message.Text ?? "Pitch could not be committed.");
 					return;
+				}
 				lastCommittedPitchText = pitch.Text;
+				_invalidRowDrafts.Remove(draftCell);
 				RefreshNearest(displayOffset / _instrument.Divisions);
 				NotifyHistory();
 			}
 			catch (Exception ex)
 			{
+				_invalidRowDrafts[draftCell] = (pitch.Text ?? "", ex.Message);
 				_message.Text = ex.Message;
 			}
 		}
@@ -644,38 +650,89 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		string? lastCommittedFadeText = toneFade.Text;
 		BindTextHistory(pitch, () => lastCommittedPitchText);
 		BindTextHistory(toneFade, () => lastCommittedFadeText);
-		void CommitToneNna()
+
+		// Keep invalid numeric text independently of recycled row controls.
+		// A later attempt to leave the editor can realize and focus it again.
+		void TrackNumericDraft(TextBox field, int column, Action validate)
 		{
+			var cell = new InstrumentToneGridSelection.Cell(index, column);
+			if (_invalidRowDrafts.TryGetValue(cell, out var invalid))
+				field.Text = invalid.Text;
+			field.PropertyChanged += (_, change) =>
+			{
+				if (change.Property != TextBox.TextProperty || !CurrentRow()) return;
+				try
+				{
+					validate();
+					_invalidRowDrafts.Remove(cell);
+				}
+				catch (Exception error)
+				{
+					_invalidRowDrafts[cell] = (field.Text ?? "", error.Message);
+				}
+			};
+		}
+		TrackNumericDraft(pitch, 3, () =>
+		{
+			if (!double.TryParse(pitch.Text, NumberStyles.Float,
+				CultureInfo.CurrentCulture, out double value) || !double.IsFinite(value))
+				throw new ArgumentException("Pitch must be a finite offset in instrument divisions.");
+			InstrumentToneNoteNotation.MultiplierFromDisplayPitch(value, _instrument.Divisions);
+		});
+		TrackNumericDraft(toneFade, 5, () => InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(toneFade.Text));
+		if (entryIndex is not null)
+		{
+			TextBox entry = entryIndex;
+			TrackNumericDraft(entry, 0, () =>
+			{
+				if (!string.IsNullOrWhiteSpace(entry.Text) &&
+					(!int.TryParse(entry.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int value) || value < 0))
+					throw new ArgumentException("Tone index must be a nonnegative integer.");
+			});
+		}
+		_commitOnClose.Add(pitch, CommitPitch);
+		_commitOnClose.Add(toneFade, CommitToneFade);
+		void CommitToneFade()
+		{
+			if (!CurrentRow()) return;
+			var draftCell = new InstrumentToneGridSelection.Cell(index, 5);
+			if (toneFade.Text == lastCommittedFadeText)
+			{
+				_invalidRowDrafts.Remove(draftCell);
+				return;
+			}
 			try
 			{
-				InstrumentNnaAction action = (InstrumentNnaAction)toneNna.SelectedItem!;
-				InstrumentNnaSetting setting = InstrumentNnaEditorValues.ToneSetting(
-					action, toneFade.Text);
-				if (CommitField(5, old => old with { Nna = setting }))
+				TimeSpan? duration = InstrumentNnaEditorValues.ParseOptionalFadeMilliseconds(toneFade.Text);
+				if (CommitField(5, old => old with { Nna = old.Nna with { FadeDuration = duration } }, preserveDraftOnFailure: true))
+				{
 					lastCommittedFadeText = toneFade.Text;
+					_invalidRowDrafts.Remove(draftCell);
+				}
+				else
+					_invalidRowDrafts[draftCell] = (toneFade.Text ?? "", _message.Text ?? "Fade could not be committed.");
 				NotifyHistory();
 			}
-			catch (Exception ex) { _message.Text = ex.Message; }
+			catch (Exception ex)
+			{
+				_invalidRowDrafts[draftCell] = (toneFade.Text ?? "", ex.Message);
+				_message.Text = ex.Message;
+			}
 		}
 
 		toneNna.SelectionChanged += (_, _) =>
 		{
-			toneFade.IsVisible = toneNna.SelectedItem is InstrumentNnaAction.Fade;
-			CommitToneNna();
+			if (toneNna.SelectedItem is InstrumentNnaAction action)
+			{
+				CommitField(5, old => old with { Nna = old.Nna with { Action = action } });
+				NotifyHistory();
+			}
 		};
-		toneFade.LostFocus += (_, _) =>
-		{
-			// Focus parking is not an edit. Only an actual fade draft
-			// should publish or change the edit target selection.
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade
-				&& toneFade.Text != lastCommittedFadeText)
-				CommitToneNna();
-		};
+		toneFade.LostFocus += (_, _) => CommitToneFade();
 		toneFade.KeyDown += (_, e) =>
 		{
 			if (e.Key != Key.Enter) return;
-			if (toneNna.SelectedItem is InstrumentNnaAction.Fade)
-				CommitToneNna();
+			CommitToneFade();
 			e.Handled = true;
 		};
 
@@ -848,7 +905,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						|| toneNna.IsDropDownOpen)
 						return;
 					int? enteredIndex = _model.EntryIndex;
-					if (enteredIndex is null)
+					if (enteredIndex is null || _invalidRowDrafts.Keys.Any(cell => cell.ToneIndex is null))
 						return;
 					try
 					{
@@ -869,7 +926,94 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return border;
 	}
 
+	private void RequestClose()
+	{
+		if (_ended || _closingEditor || _nestedFilterOpen) return;
+		_closingEditor = true;
+		try
+		{
+			// Escape does not move focus, so explicitly commit the current
+			// valid auto-commit draft before ending the history session.
+			if (_nnaFadeMilliseconds.Text != InstrumentNnaEditorValues.FormatMilliseconds(_loadedNnaFade))
+			{
+				if (!ApplyNnaFields(applyFade: true))
+				{
+					string? error = _message.Text;
+					_nnaFadeMilliseconds.Focus();
+					_message.Text = error;
+					return;
+				}
+			}
+			if (FocusedText is TextBox field && _commitOnClose.TryGetValue(field, out Action? commit))
+				commit();
+			if (_invalidRowDrafts.Count != 0)
+			{
+				var invalid = _invalidRowDrafts.First();
+				int position = InstrumentToneGridSelection.RowPosition(_projectedRows, invalid.Key.ToneIndex);
+				_message.Text = invalid.Value.Error;
+				if (position < 0)
+				{
+					// Structural edits can remove a formerly projected row.
+					// Focus the lookup rather than silently close the editor.
+					_divisions.Focus();
+					_message.Text = "Restore the previous grid lookup to correct the invalid tone draft.";
+					return;
+				}
+				_selection.BeginAt(invalid.Key, _projectedRows);
+				_rows.SelectedIndex = position;
+				_rows.ScrollIntoView(position);
+				RefreshSelectionVisuals();
+				void FocusInvalid()
+				{
+					if (_ended) return;
+					FocusSelectedCell(invalid.Key);
+					_message.Text = invalid.Value.Error;
+				}
+				if (_visibleCells.TryGetValue(invalid.Key, out var reference) && reference.TryGetTarget(out _))
+					FocusInvalid();
+				else
+					Dispatcher.UIThread.Post(FocusInvalid, DispatcherPriority.Loaded);
+				return;
+			}
+			// Lookup still has an explicit Apply button; validate bad drafts
+			// on dismissal without publishing a valid unapplied lookup edit.
+			try
+			{
+				if (!double.TryParse(_divisions.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double divisions)
+					|| !double.IsFinite(divisions) || divisions <= 0)
+				{
+					_divisions.Focus();
+					_message.Text = "Divisions must be a positive finite number.";
+					return;
+				}
+				if (!int.TryParse(_offset.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out int offset))
+				{
+					_offset.Focus();
+					_message.Text = "Offset must be an integer.";
+					return;
+				}
+				if (InstrumentToneGridProjection.RegularExclusiveEnd(divisions, offset) > InstrumentToneGridProjection.MaxRegularRows)
+					throw new InvalidOperationException("The tone-grid range is too large.");
+			}
+			catch (Exception error)
+			{
+				_divisions.Focus();
+				_message.Text = error.Message;
+				return;
+			}
+			_close();
+		}
+		finally { _closingEditor = false; }
+	}
+
 	private void ApplyNnaOverride()
+	{
+		if (_ended || _replaying || _nestedFilterOpen) return;
+		ApplyNnaFields(applyFade: true);
+	}
+	private void ApplyNnaAction() => ApplyNnaFields(applyFade: false);
+
+	private bool ApplyNnaFields(bool applyFade)
 	{
 		try
 		{
@@ -877,20 +1021,29 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				|| _instrument.NnaFadeDuration != _loadedNnaFade)
 				throw new InvalidOperationException(
 					"Instrument NNA changed elsewhere. Reopen this editor to reload before applying.");
-			InstrumentNnaOverride action = (InstrumentNnaOverride)_nnaOverride.SelectedItem!;
-			TimeSpan duration = action == InstrumentNnaOverride.Fade
+			InstrumentNnaOverride action = applyFade ? _loadedNnaOverride
+				: (InstrumentNnaOverride)_nnaOverride.SelectedItem!;
+			TimeSpan duration = applyFade
 				? InstrumentNnaEditorValues.ParseFadeMilliseconds(_nnaFadeMilliseconds.Text)
 				: _loadedNnaFade;
+			if (action == _loadedNnaOverride && duration == _loadedNnaFade)
+			{
+				if (applyFade) _nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(duration);
+				return true;
+			}
 			EditHistory(() => InstrumentDocumentEditor.SetNnaOverride(
 				_workspace, _instrument, action, duration),
-				HeaderTarget ?? (action == InstrumentNnaOverride.Fade ? "fade" : "nna"));
+				applyFade ? "fade" : "nna");
 			_loadedNnaOverride = _instrument.NnaOverride;
 			_loadedNnaFade = _instrument.NnaFadeDuration;
+			if (applyFade)
+				_nnaFadeMilliseconds.Text = InstrumentNnaEditorValues.FormatMilliseconds(_loadedNnaFade);
 			NotifyHistory();
 			_message.Text = "Instrument NNA updated.";
 			_changed("Updated Instrument NNA in " + _instrument.Name);
+			return true;
 		}
-		catch (Exception ex) { _message.Text = ex.Message; }
+		catch (Exception ex) { _message.Text = ex.Message; return false; }
 	}
 
 	private void ApplyLookup()
@@ -1062,9 +1215,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			_offset.Text = _instrument.Offset.ToString(
 				CultureInfo.CurrentCulture);
 			InstrumentToneGridRow[] projected = _model.Rows.ToArray();
+			// An explicit lookup/history edit can remove an empty row from
+			// the projection. Only still-existing rows retain their drafts.
+			foreach (var key in _invalidRowDrafts.Keys.ToArray())
+				if (InstrumentToneGridSelection.RowPosition(projected, key.ToneIndex) < 0)
+					_invalidRowDrafts.Remove(key);
 			_projectedRows = projected;
 			_selection.Reconcile(projected);
 			bool restoreFocus = _rows.IsKeyboardFocusWithin;
+			bool restoreNna = ToneNnaFocused;
 			var focusedCell = _selection.Focused;
 			bool previousMove = _movingGridFocus;
 			_movingGridFocus = true;
@@ -1087,7 +1246,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						Dispatcher.UIThread.Post(() =>
 						{
 							if (!_ended && _rows.IsKeyboardFocusWithin && _selection.Focused == cell)
-								FocusSelectedCell(cell);
+								FocusSelectedCell(cell, restoreNna);
 						}, DispatcherPriority.Loaded);
 					}
 				}
@@ -1240,7 +1399,9 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				if (_selection.Focused == cell && (focused is null
 					|| _rows.IsKeyboardFocusWithin || focused is ComboBoxItem))
 				{
-					FocusSelectedCell(cell);
+					// Return to the actual popup owner, not the first
+					// control in its shared cell (Fade precedes NNA).
+					if (!box.Focus()) FocusSelectedCell(cell, cell.Column == 5);
 				}
 				if (refresh.HasValue)
 					RefreshRows(refresh);
@@ -1256,8 +1417,17 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		};
 	}
 
-	private static Control PreferredFocusControl(Border cell)
+	private bool ToneNnaFocused => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Visual visual
+		&& new[] { visual }.Concat(visual.GetVisualAncestors()).OfType<ComboBox>().Any(box =>
+			box.GetVisualAncestors().OfType<Border>().Any(border =>
+				border.Tag is InstrumentToneGridSelection.Cell { Column: 5 }));
+
+	private static Control PreferredFocusControl(Border cell, bool preferNna = false)
 	{
+		if (preferNna && cell.Tag is InstrumentToneGridSelection.Cell { Column: 5 }
+			&& cell.Child is StackPanel nnaPanel
+			&& nnaPanel.Children.OfType<ComboBox>().FirstOrDefault() is ComboBox nna)
+			return nna;
 		if (cell.Child is TextBox or ComboBox or Button)
 			return (Control)cell.Child;
 		if (cell.Child is StackPanel panel)
@@ -1267,7 +1437,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return cell;
 	}
 
-	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell)
+	private bool FocusSelectedCell(InstrumentToneGridSelection.Cell cell, bool preferNna = false)
 	{
 		if (_visibleCells.TryGetValue(cell, out var reference)
 			&& reference.TryGetTarget(out Border? target))
@@ -1277,7 +1447,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 			_movingGridFocus = true;
 			try
 			{
-				return PreferredFocusControl(target).Focus() || target.Focus();
+				return PreferredFocusControl(target, preferNna).Focus() || target.Focus();
 			}
 			finally { _movingGridFocus = wasMoving; }
 		}
@@ -1363,6 +1533,22 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				input.CaretIndex, input.Text?.Length ?? 0,
 				input.SelectionStart != input.SelectionEnd, columnDelta))
 			return false;
+		// Fade and NNA share the row-selection identity of column 5,
+		// but are separate focus stops. Respect text caret boundaries above.
+		bool onNna = column == 5 && route.OfType<ComboBox>().Any();
+		bool preferNna = column == 5 && rowDelta != 0 && onNna;
+		if (current is not null && column == 5 && e.Key is Key.Left or Key.Right)
+		{
+			if (columnDelta == 1 && !onNna)
+			{
+				columnDelta = 0;
+				preferNna = true;
+			}
+			else if (columnDelta == -1 && onNna)
+				columnDelta = 0;
+		}
+		else if (e.Key == Key.Left && column + columnDelta == 5)
+			preferNna = true;
 		int nextRow = position + rowDelta, nextColumn = column + columnDelta;
 		if ((uint)nextRow >= (uint)_projectedRows.Length
 			|| (uint)nextColumn >= InstrumentToneGridSelection.ColumnCount)
@@ -1419,7 +1605,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				// dispatcher round trip. If realization is pending, a
 				// repeated key must still act on the pending logical cell.
 				_pendingGridCell = next;
-				if (FocusSelectedCell(next))
+				if (FocusSelectedCell(next, preferNna))
 					_pendingGridCell = null;
 				else
 					Dispatcher.UIThread.Post(() =>
@@ -1427,7 +1613,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						if (_pendingGridCell != next) return;
 						_pendingGridCell = null;
 						if (_selection.Focused == next && _rows.IsKeyboardFocusWithin)
-							FocusSelectedCell(next);
+							FocusSelectedCell(next, preferNna);
 					}, DispatcherPriority.Loaded);
 			}
 		}

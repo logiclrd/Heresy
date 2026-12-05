@@ -296,6 +296,7 @@ public sealed class InstrumentSound : ISound
 
 	private readonly Func<double, ToneSpecification?> _selectTone;
     private readonly Func<double, ToneSpecification, InstrumentNnaSetting> _selectNna;
+	private readonly Func<ToneSpecification, TimeSpan?> _selectReleaseFade;
 	private readonly ISoundResolver _soundResolver;
 	private readonly IEnvelopeCurveResolver _envelopeResolver;
 
@@ -305,7 +306,8 @@ public sealed class InstrumentSound : ISound
 		IEnvelopeCurveResolver envelopeResolver)
         : this(pitch => SelectTone(definition, pitch),
             soundResolver, envelopeResolver,
-            (pitch, tone) => definition.ResolveNna(pitch, tone))
+            (pitch, tone) => definition.ResolveNna(pitch, tone),
+            tone => definition.ResolveReleaseFadeDuration(tone))
 	{
 		ArgumentNullException.ThrowIfNull(definition);
 		// Capture the entire data-driven tone lookup once, outside PCM.
@@ -321,11 +323,13 @@ public sealed class InstrumentSound : ISound
 		Func<double, ToneSpecification?> selectTone,
         ISoundResolver soundResolver,
         IEnvelopeCurveResolver envelopeResolver,
-        Func<double, ToneSpecification, InstrumentNnaSetting>? selectNna = null)
+        Func<double, ToneSpecification, InstrumentNnaSetting>? selectNna = null,
+        Func<ToneSpecification, TimeSpan?>? selectReleaseFade = null)
     {
 		_selectTone = selectTone
             ?? throw new ArgumentNullException(nameof(selectTone));
         _selectNna = selectNna ?? ((_, tone) => tone.Nna);
+        _selectReleaseFade = selectReleaseFade ?? (tone => tone.Nna.FadeDuration);
 		_soundResolver = soundResolver
 			?? throw new ArgumentNullException(nameof(soundResolver));
 		_envelopeResolver = envelopeResolver
@@ -403,17 +407,29 @@ public sealed class InstrumentSound : ISound
             InstrumentNnaAction.Continue => NewNotePolicy.Continue,
             InstrumentNnaAction.Off => NewNotePolicy.Off,
             InstrumentNnaAction.Fade => NewNotePolicy.Fade(
-                selectedNna.FadeDuration!.Value),
+                selectedNna.FadeDuration ?? _selectReleaseFade(tone)
+                    ?? childInvocation.Configuration.ReleaseFadeDuration
+                    ?? childInvocation.Configuration.NewNoteFadeDuration
+                    ?? TimeSpan.FromMilliseconds(100)),
             _ => throw new ArgumentOutOfRangeException(nameof(selectedNna)),
         };
-        TimeSpan? selectedFadeDuration = selectedNna.Action == InstrumentNnaAction.Fade
-            ? selectedNna.FadeDuration
-            : childInvocation.Configuration.NewNoteFadeDuration;
+        // Action inheritance and duration resolution are separate. Even
+        // when the selected action is inherited, an outer authored duration
+        // is the effective Instrument fade for Off and NNA/S76 displacement.
+        TimeSpan? releaseFadeDuration = _selectReleaseFade(tone)
+            ?? childInvocation.Configuration.ReleaseFadeDuration;
+        TimeSpan? selectedFadeDuration = releaseFadeDuration
+            ?? (selectedNna.Action == InstrumentNnaAction.Fade
+                ? selectedNna.FadeDuration
+                : childInvocation.Configuration.NewNoteFadeDuration);
+        if (resolvedPolicy.Action == NewNoteAction.Fade && selectedFadeDuration is TimeSpan fade)
+            resolvedPolicy = NewNotePolicy.Fade(fade);
         NoteConfigurationSnapshot configuration =
             new(resolvedPolicy,
                 childInvocation.Configuration.NoteFadeDuration,
                 selectedFadeDuration,
-                envelopes);
+                envelopes,
+                releaseFadeDuration: releaseFadeDuration);
 
 		// Compose tone DSP from the selected terminal source outward. Do not
 		// change the terminal ISound or its SoundState: native source-frame

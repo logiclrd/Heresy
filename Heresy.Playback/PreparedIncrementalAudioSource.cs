@@ -115,16 +115,9 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	public int RenderLogical(int frameCount, Span<float> destination)
 		=> RenderCore(frameCount, destination, stopAtLogicalEnd: true);
 
-	/// <summary>
-	/// End private child sequencing now, retaining its existing sounding
-	/// voices and their normal end-input release/tail behavior. Called by
-	/// the parent on this same PCM worker, at the exact musical boundary.
-	/// </summary>
-	/// <summary>Stop the private note producer without releasing or cutting
-	/// voices that already exist. Used for source-level Fade: the parent
-	/// controls the audible fade, while existing private voices keep their
-	/// fade envelopes and future source notes never begin.</summary>
-	public void StopProducing()
+	/// <summary>Stop this session's event production before its own
+	/// end-of-input release/tail processing. Not a parent voice control.</summary>
+	private void StopProducing()
 	{
 		if (_inputStopped)
 			return;
@@ -137,14 +130,12 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		FlushRetiredScopes();
 	}
 
-	public void EndInput() => EndInput(0, reconstructing: false);
-
-	internal void EndInput(long elapsedReleaseFrames, bool reconstructing, bool includeTargetEvents = true)
+	public void EndInput()
 	{
 		if (_session.InputEnded)
 			return;
 		StopProducing();
-		_session.EndInput(elapsedReleaseFrames, reconstructing, includeTargetEvents);
+		_session.EndInput();
 		_session.CutIndefiniteActiveVoicesAfterEndInput();
 	}
 

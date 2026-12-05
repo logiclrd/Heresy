@@ -187,6 +187,43 @@ Do not reintroduce completed-task checklists here.
   and make any actual reorder one normal graph edit/Undo step. An
   already-ordered input list should be a no-op.
 
+- [ ] **Allow compatible live Envelope value edits during Release.**
+  Owner proposes admitting edits that preserve the release duration
+  while retaining older frozen curves for incompatible edits. Start
+  conservatively with a lifetime-equivalence predicate: same effective
+  sustain mode/boundary timestamps, final timestamp and zero/nonzero
+  terminal policy. Ordinary intermediate node timestamps may change
+  along with values; mouse edits cannot reliably move on only one
+  axis. HasSameFrozenTimelineAs is stricter and must not be reused
+  unchanged for this admission rule. Preserve Note Off origin and elapsed release,
+  independent Instrument Fade projection and native/Filter history.
+  Smooth compatible changes within remaining audible lifetime, without
+  introducing a nonzero discontinuity at the existing retirement
+  boundary or resurrecting a retired voice. Audit graph audible-path
+  classification independently of bounded-output fade eligibility,
+  Instrument-bound Volume vs graph Envelope migration, Script curves,
+  nested Multi and old/current generation status. Retain incompatible
+  release timelines for old voices; new notes take current definitions.
+  The proposal does not authorize changing existing behavior until
+  this migration contract and PCM regressions are established.
+
+- [ ] **Profile recursive Synth Source audition throughput.**
+  Owner observed only two concurrent preview notes before exceeding
+  the frame-processing budget with an outer Multiply of an Envelope
+  and Source selecting a Script Instrument, whose Volume envelope
+  binds an inner Oscillator -> Multi x7 Synth. Reproduce against a
+  direct inner Synth, direct Instrument, outer Source-only and full
+  Multiply graph at equal sample rate/block size/constituent count;
+  compare held and releasing voices and one/two/three notes.
+  Inspect nested one-frame Render, GetEndFrameExclusive,
+  PrepareChildRender, GetBaseEndFrameExclusive, HasSustainRelease
+  and Multi child evaluation inclusive/exclusive costs before
+  optimizing. Capture producer timing, allocations, underruns and
+  machine/configuration, not just nominal realtime capacity. Preserve
+  exact PCM, lifetime, live-edit, replay and natural EOF semantics.
+  See [Synth profiling](synth-render-profiling.md) and the #93 log.
+  No measured cause or universal capacity bound yet.
+
 ## Script objects and editor UX
 
 - [ ] **Revisit Instrument model, common tone editor, and procedural

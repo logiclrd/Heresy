@@ -278,7 +278,7 @@ public sealed class DeferredFlattenedVirtualOwnershipTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void DiscardedPrefetchReclaimsReleasedFilterWithoutStartingVoice(bool stopProducing)
+    public void DiscardedPrefetchReclaimsReleasedFilterWithoutStartingVoice(bool endInput)
     {
         var identity = new VirtualChannelIdentity(7, 1);
         var target = ChannelTarget.Virtual(identity);
@@ -295,10 +295,11 @@ public sealed class DeferredFlattenedVirtualOwnershipTests
         using PreparedIncrementalAudioSource pcm = new(timeline, Session());
         Assert.That(Render(pcm, 10, [10]), Is.All.EqualTo(0f));
         Assert.That(pcm.Session.RetainedScopedVirtualFilterCount, Is.EqualTo(1));
-        if (stopProducing)
-            pcm.StopProducing();
+        if (endInput)
+            pcm.EndInput(); // Stops production and flushes discarded prefetch ownership.
         else
             Assert.That(pcm.Cancel(root), Is.True);
+        Assert.That(pcm.Session.InputEnded, Is.EqualTo(endInput));
         Assert.That(Render(pcm, 250, [11, 3, 17]), Is.All.EqualTo(0f));
         Assert.That(pcm.Session.RetainedScopedVirtualFilterCount, Is.Zero);
         Assert.That(pcm.Session.RetiringVirtualFilterCount, Is.Zero);

@@ -414,6 +414,98 @@ public sealed class FmSynthMultiSourceLiveVolumeTests
                 "an incompatible selected Sample must reject both Volume changes while the independent Constant edit still adopts");
     }
 
+    // edit at frame 20, Off at 30; 100 ms live transition ends at 120.
+    // Release includes the endpoint frame; the independent 40 ms fade
+    // starts only when the revised release and outgoing contribution end.
+    [TestCase(0.25, 0.5, 40, 120, 160)]
+    [TestCase(0.0, 0.5, 40, 71, 111)]
+    [TestCase(0.25, 0.0, 40, 120, 120)]
+    [TestCase(0.0, 0.0, 40, 71, 71)]
+    [TestCase(0.25, 0.5, 130, 161, 201)]
+    public void IndependentInstrumentReleaseKeepsProjectedBoundaryAfterVolumeTransition(
+        double oldEnd, double newEnd, int revisedRelease, int fadeStart, int end)
+    {
+        const int rate = 1000, edit = 20, off = 30, oldRelease = 20, fade = 40;
+        ObjectId sampleId = (ObjectId)8130U, instrumentId = (ObjectId)8131U,
+            envelopeId = (ObjectId)8132U;
+        SampleDefinition sampleDefinition = new(sampleId, "Constant PCM",
+            new ExternalAssetReference("release-transition.wav"))
+        {
+            Loop = new SampleLoop(SampleLoopMode.Forward, 0, 400),
+        };
+        SampleSound sample = new(sampleDefinition,
+            new MemorySampleData(rate, 1, Enumerable.Repeat(0.5f, 400).ToArray()));
+        OneSourceResolver samples = new(sampleId, sample);
+
+        FmSynthSound Build(double held, double endpoint, int release)
+        {
+            NodeEnvelopeDefinition curve = new(envelopeId, "Volume");
+            curve.ReplaceCurve([
+                new(TimeSpan.Zero, held),
+                new(TimeSpan.FromMilliseconds(release), endpoint),
+            ], 0, 0, EnvelopeSustainLoopMode.Forward);
+            OneEnvelopeResolver envelopes = new(envelopeId, new NodeEnvelopeCurve(curve));
+            Heresy.Core.Instruments.InstrumentDefinition definition =
+                new(instrumentId, "Release Instrument")
+                { NnaFadeDuration = TimeSpan.FromMilliseconds(fade) };
+            definition.ToneSpecifications.Add(new Heresy.Core.Instruments.ToneSpecification
+                { SourceId = sampleId, VolumeEnvelopeId = envelopeId });
+            definition.ToneTable.Add(0);
+            var instrument = new Heresy.Render.Instruments.InstrumentSound(
+                definition, samples, envelopes);
+            return new(new FmSynthGraph([
+                new FmSoundSourceNode(1, instrumentId, FmMultiNode.NeutralFrequencyHz),
+            ], 1), envelopes, soundResolver: new OneSourceResolver(instrumentId, instrument),
+                enableLiveMultiExpansion: true);
+        }
+
+        RenderContext context = new(new RenderConfiguration(rate, [
+            new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0),
+        ]));
+        // The analytic oracle is independent of the renderer's lifetime
+        // projection and asserts every PCM sample, not just a reference mix.
+        double Gain(double held, double endpoint, int duration, int frame)
+            => held + (endpoint - held) * Math.Clamp((frame - off) / (double)duration, 0, 1);
+
+        foreach (int block in new[] { 256, 1, 7, 31 })
+        {
+            FmSynthSound before = Build(0.8, oldEnd, oldRelease);
+            FmSynthSound after = Build(0.6, newEnd, revisedRelease);
+            SoundState state = before.CreateState();
+            before.Render(context, state, 0, edit, new float[edit]);
+            before.TryPrepareRunningState(after, state).Should().BeTrue();
+            before.CommitPreparedRunningState(after, state);
+            after.Render(context, state, edit, off - edit, new float[off - edit]);
+            state.NoteOffTime = TimeSpan.FromMilliseconds(off);
+            after.GetEndFrameExclusive(context, state).Should().Be(end);
+
+            float[] actual = new float[end + 8 - off];
+            for (int offset = 0; offset < actual.Length;)
+            {
+                int count = Math.Min(block, actual.Length - offset);
+                after.Render(context, state, off + offset, count,
+                    actual.AsSpan(offset, count));
+                offset += count;
+                // Repeated boundary queries and block preparations may not
+                // forget the old curve's contribution after it is discarded.
+                after.GetEndFrameExclusive(context, state).Should().Be(end);
+            }
+            for (int i = 0; i < actual.Length; i++)
+            {
+                int frame = off + i;
+                double t = Math.Clamp((frame - edit) / 100.0, 0, 1);
+                double w = t * t * (3 - 2 * t);
+                double gain = Gain(0.8, oldEnd, oldRelease, frame) * (1 - w)
+                    + Gain(0.6, newEnd, revisedRelease, frame) * w;
+                double releaseGain = newEnd == 0 ? 1 :
+                    1 - Math.Clamp((frame - fadeStart) / (double)fade, 0, 1);
+                float expected = frame >= end ? 0 : (float)(0.5 * gain * releaseGain);
+                actual[i].Should().BeApproximately(expected, 2e-6f,
+                    $"frame {frame}, render block size {block}, exclusive end {end}");
+            }
+        }
+    }
+
     private sealed class TwoSourceResolver(
         ObjectId firstId, ISound first, ObjectId secondId, ISound second)
         : ISoundResolver

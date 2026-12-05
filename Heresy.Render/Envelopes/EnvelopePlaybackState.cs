@@ -96,6 +96,30 @@ public sealed class EnvelopePlaybackState
 				+ remaining);
 	}
 
+	/// <summary>Unclamped release completion on the current active-clock
+	/// segment, including elapsed reconstruction beyond that boundary.
+	/// Unlike ordinary retirement queries this is a pure projection and
+	/// may precede the observation frame.</summary>
+	internal long? ProjectReleaseCompletionFrame(long absoluteFrame)
+	{
+		TimelineSegment segment = FindSegment(absoluteFrame);
+		if (segment.NoteOffActiveFrame is not long off)
+			return null;
+		long? heldEnd = _curve.GetEndActiveFrameExclusiveWithoutNoteOff(_sampleRate);
+		// A non-sustaining curve which completed while held has no
+		// release traversal left. Begin the secondary ramp at Off itself,
+		// not one extra terminal-node sample later.
+		long? end = heldEnd.HasValue && off >= heldEnd.Value
+			? off : _curve.GetEndActiveFrameExclusiveAfterNoteOff(off, _sampleRate);
+		if (!end.HasValue)
+			return null;
+		long active = GetActiveFrame(segment, absoluteFrame);
+		if (!segment.Enabled && active < end.Value)
+			return null;
+		long origin = segment.Enabled ? absoluteFrame : segment.AbsoluteStartFrame;
+		return checked(origin + (end.Value - active));
+	}
+
 	/// <summary>First absolute frame beyond the curve's natural or released
 	/// endpoint, or null when sustaining, paused or unbounded. Read-only
 	/// observation does not emit a lifecycle action.</summary>

@@ -15,6 +15,7 @@ using Avalonia.VisualTree;
 using Heresy.Core.Instruments;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -32,6 +33,130 @@ public sealed class ScriptInstrumentLocalHistoryTests
     {
         window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
         window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+    }
+
+    [AvaloniaTest]
+    public async Task LeavingDirtySelectedTonePromptsBeforeValidationAndUsesNormalUpdateHistory()
+    {
+        var work = new DocumentWorkspace();
+        var instrument = ScriptInstrumentDocumentEditor.Create(work, "Tone prompt");
+        var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
+        ScriptInstrumentDocumentEditor.AddTone(work, instrument, source.Id);
+        int closed = 0;
+        var editor = new ScriptInstrumentEditorControl(work, instrument, () => closed++, _ => { });
+        Window window = new() { Content = editor, Width = 1500, Height = 1400 };
+        window.Show();
+        try
+        {
+            async Task Drain()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            await Drain();
+            var rows = Field<ListBox>(editor, "_tones");
+            rows.SelectedIndex = 0;
+            var ratio = Field<TextBox>(editor, "_ratio");
+            var fade = Field<TextBox>(editor, "_toneNnaFade");
+            var selector = Field<TextBox>(editor, "_expression");
+            var message = Field<TextBlock>(editor, "_message");
+            var back = editor.GetVisualDescendants().OfType<Button>()
+                .Single(b => Equals(b.Content, "← Document"));
+            var registry = typeof(ScriptInstrumentEditorControl).Assembly
+                .GetType("Heresy.UserInterface.Views.EditorBackNavigation")!;
+            var escape = (Action)registry.GetMethod("GetAction",
+                BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [editor])!;
+            uint revision = work.Document.AudioRevision;
+
+            async Task<UnsavedToneChangesDialog> Open(bool keyboard)
+            {
+                if (keyboard) escape(); else Click(back);
+                await Drain();
+                var dialog = Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog");
+                Assert.That(dialog, Is.Not.Null);
+                Assert.That(closed, Is.Zero);
+                return dialog!;
+            }
+
+            async Task Choose(UnsavedToneChangesDialog dialog, string caption)
+            {
+                Click(dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, caption)));
+                await Drain();
+                Assert.That(Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog"), Is.Null);
+            }
+
+            // Invalid text is irrelevant to Cancel (including the title
+            // bar close, which has no affirmative dialog result).
+            ratio.Text = "invalid";
+            Assert.That(ratio.Focus(), Is.True);
+            var prompt = await Open(keyboard: true);
+            await Choose(prompt, "_Cancel");
+            Assert.That(ratio.Text, Is.EqualTo("invalid"));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(closed, Is.Zero);
+            prompt = await Open(keyboard: false);
+            prompt.Close();
+            await Drain();
+            Assert.That(ratio.Text, Is.EqualTo("invalid"));
+            Assert.That(closed, Is.Zero);
+
+            // Update is the only decision that validates the selected tone.
+            prompt = await Open(keyboard: true);
+            await Choose(prompt, "_Update Tone");
+            Assert.That(closed, Is.Zero);
+            Assert.That(ratio.IsFocused, Is.True);
+            Assert.That(message.Text, Does.Contain("positive finite"));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+
+            ratio.Text = "1.5";
+            fade.Text = "-3";
+            prompt = await Open(keyboard: false);
+            await Choose(prompt, "_Update Tone");
+            Assert.That(closed, Is.Zero);
+            Assert.That(fade.IsFocused, Is.True);
+            Assert.That(message.Text, Does.Contain("nonnegative finite"));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+
+            // Discard resets only the selected tone. A separate expression
+            // draft must survive for the existing script-source leave guard.
+            selector.Text = "0";
+            prompt = await Open(keyboard: true);
+            await Choose(prompt, "_Discard Changes");
+            Assert.That(closed, Is.EqualTo(1));
+            Assert.That(ratio.Text, Is.EqualTo("1"));
+            Assert.That(fade.Text, Is.Empty);
+            Assert.That(selector.Text, Is.EqualTo("0"));
+            Assert.That(instrument.ToneSpecifications[0].PitchMultiplier, Is.EqualTo(1));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+
+            // Keep the editor attached with the test's close callback.
+            // A clean tone needs no prompt; a subsequent real edit does.
+            closed = 0;
+            escape();
+            Assert.That(closed, Is.EqualTo(1));
+            Assert.That(Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog"), Is.Null);
+            closed = 0;
+            ratio.Text = "1.5";
+            fade.Text = "0";
+            prompt = await Open(keyboard: false);
+            await Choose(prompt, "_Update Tone");
+            Assert.That(closed, Is.EqualTo(1));
+            Assert.That(instrument.ToneSpecifications[0].PitchMultiplier, Is.EqualTo(1.5));
+            Assert.That(instrument.ToneSpecifications[0].Nna.FadeDuration, Is.EqualTo(TimeSpan.Zero));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            Assert.That(selector.Text, Is.EqualTo("0"));
+            Assert.That(instrument.Source, Is.EqualTo("-1"));
+            editor.ReplayHistory(false);
+            Assert.That(instrument.ToneSpecifications[0].PitchMultiplier, Is.EqualTo(1));
+            Assert.That(instrument.ToneSpecifications[0].Nna.FadeDuration, Is.Null);
+            Assert.That(selector.Text, Is.EqualTo("0"));
+        }
+        finally
+        {
+            Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog")?.Close();
+            window.Close();
+        }
     }
 
     [AvaloniaTest]
@@ -125,8 +250,10 @@ public sealed class ScriptInstrumentLocalHistoryTests
             Assert.That(instrument.ToneSpecifications.Count, Is.EqualTo(1));
             Assert.That(rows.SelectedIndex, Is.Zero);
             selector.Text = "0";
+            Assert.That(fade.Focus(), Is.True);
             fade.Text = "250";
-            Click(Button("Apply NNA fade"));
+            Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(100)));
+            Assert.That(ratio.Focus(), Is.True);
             Assert.That(instrument.Source, Is.EqualTo("-1"));
             Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(250)));
             ratio.Text = "1.5";

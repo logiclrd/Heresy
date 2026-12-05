@@ -424,39 +424,6 @@ public sealed class PlaybackSession
 		}
 	}
 
-	/// <summary>Conservative end bound for a stopped producer, when all
-	/// current voices have known lifetimes and no detached DSP tails remain.
-	/// Called at reconstruction boundaries, not per PCM frame.</summary>
-	public long? GetKnownStoppedAudioEndFrameExclusive()
-	{
-		if (_nextEventIndex < _schedule.Count || _displacedOutputTails.Count != 0
-			|| _outputSpeakerFilters is not null || _physicalOutputFilters.Count != 0
-			|| _targetedVirtualOutputFilters.Count != 0 || _scopedVirtualOutputFilters.Count != 0)
-			return null;
-		long end = _nextFrame;
-		bool Include(PlaybackVoice? voice)
-		{
-			if (voice is null) return true;
-			// A displaced voice can feed a separately owned output filter
-			// whose tail outlasts the underlying sound's completion.
-			if (voice.DisplacedOutputFilterState is not null) return false;
-			long? bound = GetEffectiveVoiceEndFrameExclusive(voice, _nextFrame,
-				projectStoppedChildren: true);
-			if (!bound.HasValue) return false;
-			end = Math.Max(end, bound.Value);
-			return true;
-		}
-		foreach (PlaybackChannelState channel in _channels.Values)
-			if (channel.AntiClickTail.IsActive || !Include(channel.CurrentVoice)) return null;
-		foreach (PlaybackChannelState channel in _targetedVirtualChannels.Values)
-			if (channel.AntiClickTail.IsActive || !Include(channel.CurrentVoice)) return null;
-		foreach (PlaybackChannelState channel in _scopedVirtualChannels.Values)
-			if (channel.AntiClickTail.IsActive || !Include(channel.CurrentVoice)) return null;
-		foreach (PlaybackVoice voice in _virtualVoices)
-			if (!Include(voice)) return null;
-		return end;
-	}
-
 	public bool HasIndefiniteActiveVoices
 	{
 		get
@@ -1000,18 +967,16 @@ public sealed class PlaybackSession
 
 	/// <summary>
 	/// Request normal note-fade semantics for voices presently active in
-	/// this session. A recursive private-clock owner invokes this at its
-	/// prepared frame when the parent applies an NNA/past-note Fade.
-	/// No sequencing work is performed here.
+	/// this session. Private PCM sources are not recursively instructed
+	/// to fade their own voices. No sequencing work is performed here.
 	/// </summary>
 	public void RequestFadeOfActiveVoices(bool newNoteDisplacement = false)
 		=> RequestFadeOfActiveVoices(newNoteDisplacement, elapsedFadeFrames: 0);
 
-	/// <summary>Apply an inherited, already-progressing fade at the current
-	/// boundary, without moving the child's note onset or source playhead.
-	/// The fade duration is still selected from each bound voice's policy.</summary>
-	public void RequestFadeOfActiveVoices(bool newNoteDisplacement, long elapsedFadeFrames,
-		bool reconstructing = false, bool includeTargetEvents = true)
+	/// <summary>Apply an already-progressing fade at the current boundary
+	/// without moving the voice's note onset or source playhead.
+	/// The duration is selected from each bound voice's policy.</summary>
+	public void RequestFadeOfActiveVoices(bool newNoteDisplacement, long elapsedFadeFrames)
 	{
 		if (elapsedFadeFrames < 0)
 			throw new ArgumentOutOfRangeException(nameof(elapsedFadeFrames));
@@ -1023,9 +988,6 @@ public sealed class PlaybackSession
 				newNoteDisplacement ? voice.Configuration.NewNoteFadeDuration
 					: voice.Configuration.NoteFadeDuration,
 				elapsedFadeFrames);
-			if (reconstructing && voice.Sound is IInheritedLifecycleSound recursive)
-				recursive.InheritFade(_nextFrame - voice.StartFrame, elapsedFadeFrames,
-					newNoteDisplacement, includeTargetEvents);
 		}
 		foreach (PlaybackChannelState channel in _channels.Values)
 			Fade(channel.CurrentVoice);
@@ -1037,14 +999,10 @@ public sealed class PlaybackSession
 			Fade(voice);
 	}
 
-	public void EndInput() => EndInput(0, reconstructing: false);
-
-	/// <summary>End input with an inherited elapsed release, including
-	/// recursively stopping private descendants at the selected boundary.</summary>
-	public void EndInput(long elapsedReleaseFrames, bool reconstructing, bool includeTargetEvents = true)
+	/// <summary>End this session's own input, releasing its active voices.
+	/// Private PCM sources retain their independent internal timeline.</summary>
+	public void EndInput()
 	{
-		if (elapsedReleaseFrames < 0)
-			throw new ArgumentOutOfRangeException(nameof(elapsedReleaseFrames));
 		if (_inputEnded)
 			return;
 
@@ -1058,9 +1016,7 @@ public sealed class PlaybackSession
 		void Release(PlaybackVoice? voice)
 		{
 			if (voice is null) return;
-			voice.ApplyNoteOff(_nextFrame, SampleRate, elapsedReleaseFrames);
-			if (reconstructing && voice.Sound is IInheritedLifecycleSound recursive)
-				recursive.InheritRelease(_nextFrame - voice.StartFrame, elapsedReleaseFrames, includeTargetEvents);
+			voice.ApplyNoteOff(_nextFrame, SampleRate);
 		}
 
 		foreach (PlaybackChannelState channel in _channels.Values)
@@ -1899,6 +1855,7 @@ public sealed class PlaybackSession
 							_context.Configuration.SampleRate);
 
 						if (cutIndefiniteAfterNoteOff
+							&& voice.Sound is not INoteOffPassiveSound
 							&& !GetEffectiveVoiceEndFrameExclusive(
 								voice,
 								eventFrame).HasValue)
@@ -3599,6 +3556,14 @@ public sealed class PlaybackSession
 						? oldVoice.Configuration.NewNoteFadeDuration
 						: oldVoice.Configuration.NewNotePolicy.FadeDuration;
 
+				if (fadeDuration == TimeSpan.Zero)
+				{
+					// A zero-length displacement Fade is a Cut, including
+					// the ordinary anti-click tail, without entering Release.
+					oldVoice.AddCutTo(channel.AntiClickTail);
+					oldVoice.CancelPendingLivePreparation();
+					break;
+				}
 				oldVoice.RequestNoteFade(
 					eventFrame,
 					_context.Configuration.SampleRate,
@@ -4409,6 +4374,7 @@ public sealed class PlaybackSession
 			volume *= voice.GetNoteVolume(absoluteFrame)
 				* voice.GetVolumeEnvelopeValue(absoluteFrame)
 				* voice.OverallVolume
+				* voice.GetReleaseFadeGain(absoluteFrame)
 				* voice.GetFadeGain(
 					absoluteFrame,
 					_context.Configuration.SampleRate);
@@ -4450,17 +4416,12 @@ public sealed class PlaybackSession
 
 	private long? GetEffectiveVoiceEndFrameExclusive(
 		PlaybackVoice voice,
-		long absoluteFrame,
-		bool projectStoppedChildren = false)
+		long absoluteFrame)
 	{
 		long? soundEndRelative =
 			voice.Sound.GetEndFrameExclusive(
 				_context,
 				voice.SoundState);
-		if (projectStoppedChildren && voice.Sound is IInheritedLifecycleSound privateChild
-			&& privateChild.GetKnownStoppedEndFrameExclusive() is long childEnd)
-			soundEndRelative = soundEndRelative.HasValue
-				? Math.Min(soundEndRelative.Value, childEnd) : childEnd;
 		if (voice.SoundState.NaturalEndFrameExclusive is long naturalEnd)
 			soundEndRelative = soundEndRelative.HasValue
 				? Math.Min(soundEndRelative.Value, naturalEnd) : naturalEnd;
@@ -4478,7 +4439,12 @@ public sealed class PlaybackSession
 		// not the earliest one. A child with its own sustain lifecycle must
 		// also finish; an unsustained child simply supplies PCM until the
 		// enclosing release ends or its natural EOF occurs.
+		// An independent release fade owns the outer volume lifetime;
+		// the old local-sustain retirement bound would truncate it.
+		// Natural/source-internal exhaustion remains authoritative.
+		long? releaseFadeEnd = voice.UpdateReleaseFadeProjection(absoluteFrame);
 		if (voice.SoundState.NoteOffTime.HasValue
+			&& !voice.Configuration.ReleaseFadeDuration.HasValue
 			&& voice.HasLocalReleaseLifecycle)
 		{
 			long? localEnd = voice.GetLocalReleaseCompletionFrameExclusive(
@@ -4497,6 +4463,11 @@ public sealed class PlaybackSession
 			else
 				effectiveEndAbsolute = null; // An active release has no finite end.
 		}
+
+		if (releaseFadeEnd.HasValue)
+			effectiveEndAbsolute = effectiveEndAbsolute.HasValue
+				? Math.Min(effectiveEndAbsolute.Value, releaseFadeEnd.Value)
+				: releaseFadeEnd.Value;
 
 		if (voice.FadeEndFrameExclusive.HasValue)
 		{
