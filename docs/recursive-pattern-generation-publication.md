@@ -310,3 +310,42 @@ publication, avoid full-grid comparison for single cell edits where
 possible; other object types and song metadata still need immutable
 representations or bounded prepared-base bridge. D1a CI was running
 at start; D1b1 exact-head CI pending, no local build/desktop test.
+
+### D1b2a — real authoring commit points and lazy per-object revision HEAD
+
+SongDocument.CaptureDataPatternRevision validates attachment and captures
+an immutable Pattern revision on the authoring thread, outside transactions.
+Each mutable DataPatternDefinition caches only its latest revision;
+frozen values never reference the mutable editor object. Unchanged
+captures are constant-time (document ID lookup, cached reference) with
+no allocation. MarkPatternNoteFieldsChanged / MarkDataPatternChanged
+overloads record precise single-cell or whole-Pattern changes while
+preserving existing document/audio/preparation revision semantics.
+PatternDocumentEditor routes note, Source, Volume, masked entry and
+clear-note/effect edits through precise markers; row shift and layout
+through whole-Pattern markers. Legacy unspecified markers (including
+effect/clipboard operations, local history replay, imports, metadata)
+invalidate already-captured Patterns conservatively, even for visual-only
+changes. No work is done to capture until the authoring caller asks.
+
+Multiple committed edits of one cell coalesce until a revision is needed.
+One dirty address uses WithCell without a grid scan; multiple addresses
+or broader edits compare the affected grid once and share unchanged
+contents. Generic markers may refresh all cached Patterns; no cache
+exists in new documents until first capture. The mutable editor remains
+the source of truth during migration. Direct API mutations must still
+issue the existing document change notification; capturing inside
+Changed callbacks / incomplete transactions is not supported.
+Grid membership counts detect mutable cells shared across addresses
+or Patterns; precise editor operations fall back to broad invalidation
+when mutating an aliased cell. No change to NoteChanged bounds behavior.
+Undo replay captures a new forward revision, never rewinds a link.
+
+Tests exercise real editor operations, unchanged-capture allocation,
+coalesced precise/multi-cell edits, generic effect changes, layout and
+history restore, metadata and removal, cross-Pattern mutable aliasing.
+D1b1 CI was still running at start; D1b2a exact-head CI pending.
+No local build, no desktop-visible behavior and no renderer integration.
+Next D1b2b: connect these object HEADs into a complete logical song
+revision (initial prepared base for non-Pattern types), with atomic
+capture of row + view and expression preparation, then D2 timeline.
