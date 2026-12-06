@@ -1,9 +1,9 @@
 # #94 — Recursive Data Pattern definition publication
 
-Status: D0 revised design, 2026-12-05. Base main c13128484201
+Status: D1a revision primitive, 2026-12-05. Base main c13128484201
 (PR #98 merged). Owner approved concurrent generations on #94.
-No runtime changes in D0. Decisions below define the proposed
-contract; implementation slices qualify them before wider use.
+D1a introduces standalone Core revision primitives and tests only.
+Existing mutable SongDocument and playback behavior are unchanged.
 
 ## Reproduction and acceptance objective
 
@@ -124,44 +124,34 @@ revision ownership; visual-only edits need not create a playback revision.
 
 ## Representation and publication
 
-Use a detached immutable Data Pattern content object, initially reusing
-existing raw translator on private copied definition or captured row
-storage (no public mutable PatternCell escape). Include dimensions,
-note/source/volume, effect order and complete effect payload. Copy
-only changed Pattern contents, share immutable values. Use an immutable full-song lookup view backed by
-structurally shared ObjectId-to-definition storage (a frozen base with
-a complete persistent replacement map is sufficient for #94). An
-ObjectId resolves identically to that revision's full song catalog,
-not to a guessed reachable subset. HEAD replacement is atomic at the
-authoring commit boundary; producer consumption remains ordered with
-the captured gesture. Prefer bounded lookup depth, no predecessor
-chain requiring old revision roots to survive, and share unchanged
-definition references. A shallow copy of the map of references on
-edit may be an acceptable initial implementation if measured; a
-persistent map is an alternative, not a reason to copy authored
-contents. Unchanged generations/definitions share references. No cloning whole
-SongDocument, recompiling unrelated scripts, decoding samples or
-rebuilding FmSynthSound on a gesture. No per-frame lookup or generation
-allocation; lookups at invocation/row/event boundaries only.
+Use copy-on-edit object revisions and song catalog revisions. An
+object owns a strong, initially-null, forward Superseder reference;
+editing creates a new detached immutable value and commits a successor
+on the authoring thread. A song revision owns a complete catalog of
+pinned object revision references and immutable song-level metadata.
+The song itself has a forward Superseder. Authoring requests HEAD with
+songHead = songHead.AdvanceToHead(): follow existing song successors,
+scan current catalog members for their object HEADs, and only if any
+changed, shallow-copy the map once and publish a new song successor.
+An unchanged advance returns the same reference without allocating.
+Taking a snapshot of already-current HEAD requires only a reference
+assignment. Membership/metadata edits explicitly supersede the song;
+add/remove cannot be inferred from object links. No dependency analysis,
+whole-song serialization/deserialization, script recompile or PCM copy
+on unchanged snapshots. A definition lookup reads its pinned value
+directly and never follows superseders.
 
-Track changed IDs / content versions at classified authoring edits,
-not merely global AudioRevision. D1 must inventory all callers of
-MarkPatternNoteFieldsChanged/MarkDataPatternChanged including paste,
-resize, row shift, local Undo/Redo and direct API edits; preserve
-conservative fallback for unclassified callers. No reliance on only
-note-change notifications. Transaction rollback/document replacement
-must not publish stale identities. Capture row and view from the same
-authoring state before awaiting; rapid G1/G2/G3 gestures are distinct
-even during cold preparation. Reuse cached detached definitions when
-unchanged; a changed pattern may initially cost a bounded grid copy.
-Do not omit the edited root Pattern or any other object on a
-reachability assumption: each revision is logically complete. Measure
-root edit/capture cost; if necessary introduce row-level structural
-sharing within the Pattern rather than whole-grid copies per note.
-Unchanged gestures reuse HEAD; multiple edits may be coalesced only
-when no queued gesture or owner needs the intermediate revision.
-No unbounded revision-history cache. No requirement to publish purely
-visual metadata; no preparation reset on ordinary Data Pattern edits.
+Only authoring code may mutate the superseder links or advance HEAD,
+between completed transactions. Stale edit attempts must not fork a
+chain; Undo/Redo creates new forward revisions, not reversed links.
+Capture row and revision from one authoring state before awaiting;
+rapid gestures keep their exact revisions. Actual authoring migration
+must ensure complete immutability of nested grids/cells/effect lists,
+tree metadata and every object payload; do not wrap mutable SongObject
+instances and claim they are immutable. Fine-grained Pattern copy-on-write
+may be needed for frequent note entry, qualify cost independently.
+D1b audits classified edits, transaction/rollback, current mutable
+snapshot consumers and revision metadata. No root reachability shortcuts.
 
 Parametric effects: prepare any newly referenced expression off producer
 using immutable delegates keyed by expression text, retain old prepared
@@ -209,38 +199,29 @@ back into playback. A song may contain recursive Source relationships;
 these do not create revision-owner reference cycles. Existing musical
 cycle/depth checks still apply independently.
 
-Reference counting of revision roots is sufficient. HEAD owns one
-reference. Additional owners are queued/captured gestures, accepted or
-offered manual rows, deferred/pending events, ordinary invocation
-frames, and private voices/replay factories that can outlive a parent
-cursor. A nested borrower may share its parent's ownership only if
-its lifetime is provably contained; otherwise it needs an independent
-pin. Acquire before transfer/publication, release after the receiver
-has acquired or consumed the reference. Cancellation, failed
-preparation, abandoned offers, natural retirement, F8 and document
-replacement must balance ownership. One owner crossing thread
-boundaries requires safe reference-count operations or an equivalent
-owner-thread handoff; no locks in lookup or render loops.
+Use ordinary managed references, not explicit reference counts.
+HEAD, queued gestures/offers, pending events, running invocations and
+private replay factories own references for their actual lifetimes.
+Forward superseder chains intentionally retain intermediate values
+while an old root remains reachable. No backward links, registry or
+history list. Ordinary editor history must not accidentally pin an
+unbounded chain; persistent manual sessions can outlive audible notes.
+Immutable Sample PCM/resources are shared across parameter-only edits.
+Accept temporary intermediate retention as a deliberate simplicity
+trade-off; revisit if measured workloads demonstrate a problem.
 
-When HEAD advances, release its old reference. At zero owners, the
-old revision root can be retired; shared immutable definitions/assets
-remain alive through the other roots which still reference them.
-No revision-to-predecessor ownership chain, permanent registry or
-history list. For managed objects ordinary strong references already
-provide this lifetime behavior, with GC handling shared contents.
-Explicit root pin counts/leases are appropriate where deterministic
-retirement, diagnostics or disposable resources actually require them;
-do not duplicate GC with per-object manual counting. D1 should choose
-a concrete owner/pin API and qualify release/transfer behavior, rather
-than assume every lookup needs an acquire/release. No refcount
-increments per sample, per DSP iteration, or per ordinary object
-lookup, no per-frame retirement scan and no synchronous expensive
-cleanup on PCM. Scope IDs remain as today. Use explicit ownership
-probes or weak references for tests, not exact GC timing assertions.
+Opportunistic path halving on authoring HEAD traversal: if a visited
+node's successor has a successor, replace its link with that successor
+and continue. This does not change pinned content or introduce backward
+links. Dormant playback snapshots are not traversed or compressed.
+No work in render/lookup loops, no separate maintenance scan, no
+reference-count manipulation. Explicitly test forward links, no stale
+fork, old catalog lookup, sharing and unchanged-path allocation.
 
 ## Implementation slices and gates
 
-D1 — authoring capture and preparation: detached content equivalence
+D1a — standalone revision/catalog primitives, forward supersession,
+path halving and deterministic Core tests. D1b — authoring capture and preparation: detached content equivalence
 and mutation isolation; edit identity/version tracking, cached changed
 definitions, row+view pairing, expression compilation/failure contract.
 Tests across edit classes, resize, Undo/Redo, script cache sharing,
@@ -287,7 +268,18 @@ Desktop acceptance matrix:
 - Root note entry/chord, 4/8 effect memory, early/exact row timing and
   other channels remain continuous; ordinary frozen F6/offline unchanged.
 
-D0 explicitly leaves implementation open: concrete persistent catalog and
-Pattern storage representation, revision/pin API migration and prepared
-evaluator ownership need D1 review.
+D1a establishes ObjectRevision<T> and SongRevision<TDefinition,TMetadata>.
+Payload immutability is a contract, not enforced by generic wrappers.
+D1b must establish concrete immutable production payloads, migrate edits
+and settle prepared evaluator ownership. Existing SongDocumentSnapshot
+remains unchanged; D1a does not yet fix #94.
 Do not merge design alone; issue #94 remains open until qualified.
+
+### D1a qualification
+
+Tests cover unchanged HEAD identity and zero allocations, multiple object
+edits before song advance, shared unchanged definitions, one-link path
+halving on both levels, exact old lookup, membership/metadata edits,
+rejected stale forks and invalid membership without partial publication.
+Core code only; no desktop acceptance test yet. D0 CI #47592030430 passed.
+D1a exact-head CI pending; no local build performed.
