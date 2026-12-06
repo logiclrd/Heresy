@@ -178,7 +178,10 @@ public sealed class SongPlaybackTransport
 	// also observes Stop/explicit playback invalidation before the gate
 	// becomes available, including during cold source preparation.
 	private sealed record ManualAuditionOwner(SongDocument Document,
-		ManualPatternPlaybackRequest Request, CancellationTokenSource Input);
+		ManualPatternPlaybackRequest Request, CancellationTokenSource Input)
+	{
+		public PreparedManualSongRevision? LastPrepared { get; set; }
+	}
 	private ManualAuditionOwner? _manualAudition;
 
 	private void ResetManualAudition()
@@ -345,10 +348,11 @@ public sealed class SongPlaybackTransport
 	{
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
 			sequenceId, sequenceEntryIndex, capture);
-		// Capture before the asynchronous gate: later edits may replace even
-		// the very same cell while this gesture awaits cold preparation.
-		capture ??= ((DataPatternDefinition)document.Objects[patternId]).CaptureRow(row, selectedChannel);
-		uint revision = document.ManualPreparationRevision;
+		// Capture both row and complete view before the asynchronous gate.
+		// The gesture may await cold preparation while any Pattern changes.
+		ManualPatternRowCapture gesture = document.CaptureManualPatternRow(patternId, row,
+			selectedChannel, sequenceId, sequenceEntryIndex, capture);
+		uint revision = gesture.Revision.Metadata.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
 		await _commandGate.WaitAsync().ConfigureAwait(false);
@@ -362,12 +366,31 @@ public sealed class SongPlaybackTransport
 				&& existing.Request.SequenceId == sequenceId
 				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
 				&& existing.Request.Snapshot.ManualPreparationRevision == revision
+				&& ReferenceEquals(existing.Request.InitialGesture?.Revision.Metadata, gesture.Revision.Metadata)
 				&& !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
-				await _controller.SendManualRowAsync(existing.Request, row,
-					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue), selectedChannel,
-					patternId, sequenceEntryIndex, capture)
+				// The command gate preserves gesture order even if a new
+				// expression takes time to compile. No producer compilation.
+				var prepared = gesture.Revision.GetPreparedResource<PreparedManualSongRevision>();
+				if (prepared is null)
+				{
+					var previous = existing.LastPrepared
+						?? existing.Request.InitialGesture?.Revision.GetPreparedResource<PreparedManualSongRevision>();
+					await PrepareAsync(document, existing.Request.Snapshot, async () =>
+					{
+						prepared = await Task.Run(() => _sourceFactory is PlaybackRequestAudioSourceFactory factory
+							? factory.PrepareManualRevision(existing.Request, gesture, previous)
+							: PreparedManualSongRevision.Prepare(gesture.Revision, previous))
+							.ConfigureAwait(false);
+					}).ConfigureAwait(false);
+				}
+				if (epoch.IsCancellationRequested || existing.Input.IsCancellationRequested
+					|| revision != document.ManualPreparationRevision)
+					return;
+				existing.LastPrepared = prepared;
+				await _controller.SendManualRowAsync(existing.Request, gesture,
+					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue))
 					.ConfigureAwait(false);
 				return;
 			}
@@ -381,9 +404,8 @@ public sealed class SongPlaybackTransport
 			var input = CancellationTokenSource.CreateLinkedTokenSource(epoch);
 			try
 			{
-				var request = ManualPatternPlaybackRequest.Create(document, patternId, row,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue), selectedChannel,
-					sequenceId, sequenceEntryIndex, capture);
+				var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture,
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue));
 				_manualAudition = new(document, request, input);
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);
@@ -392,6 +414,8 @@ public sealed class SongPlaybackTransport
 					ResetManualAudition();
 					return;
 				}
+				if (_manualAudition is { } installed)
+					installed.LastPrepared = gesture.Revision.GetPreparedResource<PreparedManualSongRevision>();
 				PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
 				lock (_positionGate)
 					_diagnosticRequest = request;

@@ -466,6 +466,10 @@ public sealed class SongPlaybackTransportTests
 		var pattern = AddManualPattern(document);
 		var cell = pattern.Grid.GetOrCreateCell(0, 0);
 		cell.Note = new StartPatternNote((ObjectId)42U, 1);
+		var child = AddManualPattern(document);
+		var childCell = child.Grid.GetOrCreateCell(0, 0);
+		childCell.Note = new StartPatternNote((ObjectId)43U);
+		childCell.Volume = .5;
 		var factory = new ManualFactory { BlockFirst = true };
 		var backend = new TestBackend();
 		using var transport = new SongPlaybackTransport(backend, factory);
@@ -476,19 +480,31 @@ public sealed class SongPlaybackTransportTests
 		{
 			Assert.That(factory.Entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
 			cell.Note = new StartPatternNote((ObjectId)42U, 2);
+			childCell.Volume = .25;
 			document.MarkPatternNoteFieldsChanged();
 			second = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin + 10, selectedChannel: 0);
 			cell.Note = new StartPatternNote((ObjectId)42U, 3);
+			childCell.Volume = .125;
 			cell.Effects.Add(new RetriggerPatternEffect(0x22));
 			document.MarkDataPatternChanged();
 			third = transport.AuditionPatternRowAsync(document, pattern.Id, 0, inputTimestamp: origin + 20, selectedChannel: 0);
 			cell.Note = new PatternNoteCut();
+			childCell.Volume = 0;
 			document.MarkDataPatternChanged();
 		}
 		finally { factory.Release.Set(); }
 		await Task.WhenAll(first, second, third);
 		factory.Requests.Should().ContainSingle();
 		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		var gestures = new[] { request.InitialGesture! }.Concat(factory.Sources[0].Gestures).ToArray();
+		gestures.Select(g => g.Revision.Objects[child.Id].Value.CaptureRow(0)
+			.EnumerateRawSteps(new SequencingContext()).OfType<RawPatternStep.Emit>()
+			.SelectMany(e => e.Note.Commands).OfType<StartNoteCommand>().Single().Volume)
+			.Should().Equal(.5, .25, .125);
+		Assert.That(gestures[1].Revision.Metadata, Is.SameAs(gestures[0].Revision.Metadata));
+		Assert.That(gestures[2].Revision.Metadata, Is.SameAs(gestures[0].Revision.Metadata));
+		Assert.That(gestures[1].Revision.GetPreparedResource<PreparedManualSongRevision>(), Is.Not.Null);
+		Assert.That(gestures[2].Revision.GetPreparedResource<PreparedManualSongRevision>(), Is.Not.Null);
 		var captures = new[] { request.InitialCapture! }.Concat(factory.Sources[0].Captures.Select(c => c!)).ToArray();
 		captures.Select(c => c.EnumerateRawSteps(new SequencingContext())
 			.OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
@@ -570,6 +586,35 @@ public sealed class SongPlaybackTransportTests
 		backend.OpenCount.Should().Be(2);
 	}
 
+
+	[Test]
+	public async Task InvalidNewManualExpressionRetiresSessionWithoutDeliveringTheRow()
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		using var transport = new SongPlaybackTransport(new TestBackend(), factory);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		var cell = pattern.Grid.GetOrCreateCell(1, 0);
+		cell.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+			TimeSpan.FromSeconds(1), "rowTime + missing"));
+		document.MarkDataPatternChanged(pattern, 1, 0);
+		Func<Task> failed = () => transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+		await failed.Should().ThrowAsync<InvalidOperationException>();
+		factory.Sources[0].Gestures.Should().BeEmpty();
+		factory.Sources[0].Disposed.Should().BeTrue();
+		request.InitialTiming!.Value.Cancellation.IsCancellationRequested.Should().BeTrue();
+		transport.CurrentPlaybackSnapshot.IsActive.Should().BeFalse();
+
+		cell.Effects.Clear();
+		cell.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+			TimeSpan.FromSeconds(1), "-0.5"));
+		document.MarkDataPatternChanged(pattern, 1, 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+		factory.Requests.Should().HaveCount(2);
+	}
+
 	private sealed class ManualFactory : IBackgroundPlaybackSourceFactory
 	{
 		public List<PlaybackRequest> Requests { get; } = [];
@@ -592,13 +637,14 @@ public sealed class SongPlaybackTransportTests
 		}
 	}
 
-	private sealed class ManualSource : IManualPatternAudioOutputSource, ILiveAudioOutputSource, IDisposable
+	private sealed class ManualSource : IRevisionManualPatternAudioOutputSource, ILiveAudioOutputSource, IDisposable
 	{
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
 		public List<int?> SelectedChannels { get; } = [];
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
 		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
+		public List<ManualPatternRowCapture> Gestures { get; } = [];
 		public bool FailDelivery { get; set; }
 		public bool Disposed { get; private set; }
 		public void Dispose() => Disposed = true;
@@ -613,6 +659,12 @@ public sealed class SongPlaybackTransportTests
 			SelectedChannels.Add(selectedChannel);
 			Occurrences.Add((patternId, sequenceEntryIndex));
 			Captures.Add(capture);
+		}
+		public void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
+		{
+			EnqueueManualRow(gesture.Row.Row, timing, gesture.Row.SelectedChannel,
+				gesture.Row.PatternId, gesture.SequenceEntryIndex, gesture.Row);
+			Gestures.Add(gesture);
 		}
 		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands) { }
 		public void Render(int frameCount, Span<float> destination) => destination.Clear();

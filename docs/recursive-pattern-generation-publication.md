@@ -517,3 +517,39 @@ to revised expression text; verify stale invalid expressions in the
 base do not prevent valid current revision playback; assert published
 preparation reuse and failure isolation. Exact-head CI pending; no
 local build or desktop qualification.
+
+### D4a — production manual transport publication
+
+D3b CI #47601540788 passed, including corrected rewind and expression
+PCM tests. SongPlaybackTransport now captures ManualPatternRowCapture
+(row, exact revision, occurrence/mask) synchronously before its gate.
+Initial request is created from the captured detached base, not the
+live document after awaiting. Revision-aware request and output interface
+carry the exact gesture through controller request identity and FIFO
+RowAction. The initial row uses the same enqueue path before device
+attachment. Old low-level unversioned APIs remain for legacy callers.
+No separate revision publication message, no producer preparation.
+
+Compatible existing owner requires same base identity and old request
+compatibility checks. Later revisions prepare on a background task
+inside the serialized transport gate; reuse last prepared map, publish
+progress through the existing reporter, skip already prepared maps.
+Recheck cancellation and incompatible revision after preparation.
+Enqueue rejects missing preparation, wrong epoch/root/occurrence and
+unversioned rows in a version-aware request. Failure preserves existing
+session retirement/cancellation policy, no stale fallback row. Initial
+cold preparation uses revision-aware factory and its existing progress
+callbacks. Snapshot counters describe the detached base; the immutable
+Pattern catalog is authoritative for each gesture. The exact installed
+request retains its initial gesture for session identity/diagnostics;
+this can retain its forward chain until the session retires. Review
+retention in D5. No full song cloning per compatible gesture.
+
+Tests extend cold gated edits to check nested Pattern pins, expression
+failure retirement, and actual request FIFO PCM for both flattened and
+private Child, rejecting unprepared delivery and ignoring later unqueued
+edits. Existing controller/legacy request paths unchanged. Production
+4/8 and note/chord audition now use revision-aware transport. D4a
+exact-head CI pending; no local build or desktop qualification.
+Next verify CI and qualify actual editor paths/diagnostics, then D5
+allocation and desktop regression tests.

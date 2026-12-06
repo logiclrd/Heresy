@@ -63,6 +63,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			state => Volatile.Write(ref _preparation, state),
 			state => Volatile.Write(ref _completedPreparation, state));
 	}
+	// Called on a background preparation task while the transport owns
+	// the command gate. Never called by Render or the native callback.
+	internal PreparedManualSongRevision PrepareManualRevision(
+		ManualPatternPlaybackRequest request, ManualPatternRowCapture gesture,
+		PreparedManualSongRevision? previous)
+	{
+		using var progress = BeginPreparation(request.Snapshot, includeSequencing: false);
+		var prepared = PreparedManualSongRevision.Prepare(gesture.Revision, previous,
+			progress.ExpressionPreparation);
+		progress.Complete();
+		return prepared;
+	}
+
 	// F6-only presentation metadata. Enqueue values, not per-row/per-call
 	// closures, while the incremental cursor is looking ahead.
 	private readonly record struct QueuedEditorPatternPosition(
@@ -169,6 +182,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					repeatPattern: pattern.Repeat,
 					instrumentedPatternId: pattern.EditorCallsiteSession.HasValue
 						? pattern.PatternId : null),
+				ManualPatternPlaybackRequest { InitialGesture: { } gesture } manual =>
+					factory.CreateRevisionAware(gesture.Revision, manual.SequenceId ?? manual.PatternId,
+						manual.InitialSequenceEntryIndex, manual.InitialTiming?.Cancellation ?? default),
 				ManualPatternPlaybackRequest manual => factory.Create(
 					manual.Snapshot, manual.SequenceId ?? manual.PatternId, manualPattern: true,
 					manualSequenceEntryIndex: manual.InitialSequenceEntryIndex),
@@ -413,8 +429,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		try
 		{
 			if (request is ManualPatternPlaybackRequest initial)
-				live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
-					initial.PatternId, initial.InitialSequenceEntryIndex, initial.InitialCapture);
+			{
+				if (initial.InitialGesture is { } gesture)
+					live.EnqueueRevisionRow(gesture, initial.InitialTiming);
+				else
+					live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
+						initial.PatternId, initial.InitialSequenceEntryIndex, initial.InitialCapture);
+			}
 		}
 		catch
 		{
@@ -474,7 +495,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
-		ManualPatternPlaybackRequest? manualRequest) : ITimedLiveAudioOutputSource, IManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		ManualPatternPlaybackRequest? manualRequest) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -482,7 +503,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record NoteAction(LivePlaybackEvent Event,
 			LiveEventTiming? Timing) : LiveAction;
 		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel,
-			ObjectId PatternId, int? SequenceEntryIndex, DataPatternDefinition.CapturedRow? Capture) : LiveAction;
+			ObjectId PatternId, int? SequenceEntryIndex, DataPatternDefinition.CapturedRow? Capture,
+			ManualPatternRowCapture? Gesture = null) : LiveAction;
 
 		private static LiveEventTiming? InputTiming(LiveAction action) => action switch
 		{
@@ -542,6 +564,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			if (manualRequest is not { } request)
 				throw new InvalidOperationException("The playback request is not a manual Pattern.");
+			if (request.InitialGesture is not null)
+				throw new InvalidOperationException("A revision-aware request requires a captured revision with every row.");
 			if (request.SequenceId.HasValue && !patternId.HasValue)
 				throw new ArgumentException("A Sequence delivery requires explicit Pattern identity.", nameof(patternId));
 			ObjectId pattern = patternId ?? request.PatternId;
@@ -552,6 +576,26 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			ManualPatternPlaybackRequest.ValidateDelivery(plan.Snapshot.Document, pattern, row,
 				selectedChannel, request.SequenceId, sequenceEntryIndex, capture);
 			_commands.Enqueue(new RowAction(row, timing, selectedChannel, pattern, sequenceEntryIndex, capture));
+		}
+
+		public void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
+		{
+			ArgumentNullException.ThrowIfNull(gesture);
+			if (manualRequest is not { InitialGesture: { } initial } request)
+				throw new InvalidOperationException("The playback request is not a revision-aware manual Pattern.");
+			if (!ReferenceEquals(initial.Revision.Metadata, gesture.Revision.Metadata)
+				|| request.SequenceId != gesture.SequenceId
+				|| (!request.SequenceId.HasValue && request.PatternId != gesture.Row.PatternId))
+				throw new ArgumentException("Row does not belong to the installed compatible manual request.", nameof(gesture));
+			// This is the enqueue thread, not the PCM producer. Reject
+			// missing preparation before the gesture becomes a FIFO entry.
+			_ = PreparedManualSongRevision.Require(gesture.Revision);
+			var row = gesture.Row;
+			ManualPatternPlaybackRequest.ValidateDelivery(plan.Snapshot.Document,
+				row.PatternId, row.Row, row.SelectedChannel, gesture.SequenceId,
+				gesture.SequenceEntryIndex, row);
+			_commands.Enqueue(new RowAction(row.Row, timing, row.SelectedChannel,
+				row.PatternId, gesture.SequenceEntryIndex, row, gesture));
 		}
 
 		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound preparedSound)
@@ -634,7 +678,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
+						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId,
+							row.SequenceEntryIndex, row.Capture, row.Gesture?.Revision);
 						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,

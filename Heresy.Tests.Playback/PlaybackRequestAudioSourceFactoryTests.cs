@@ -836,6 +836,52 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		render.Should().Throw<OperationCanceledException>();
 	}
 
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RevisionRequestQueuePreservesOldAndNewChildContents(bool mixdown)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sustain");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+		{ RowCount = 8, ChannelCount = 1 };
+		var cell = child.Grid.GetOrCreateCell(1, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = .5;
+		document.Add(child);
+		var parent = new DataPatternDefinition(document.AllocateObjectId(), "Parent")
+		{ RowCount = 4, ChannelCount = 2 };
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(child.Id, mixdown: mixdown);
+		parent.Grid.GetOrCreateCell(1, 1).Note = new StartPatternNote(child.Id, mixdown: mixdown);
+		document.Add(parent);
+		var first = document.CaptureManualPatternRow(parent.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(first);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, rate * 2).ToArray())));
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IRevisionManualPatternAudioOutputSource)source;
+		source.Render(60, new float[60]);
+		cell.Volume = .25;
+		document.MarkPatternNoteFieldsChanged(child, 1, 0);
+		var second = document.CaptureManualPatternRow(parent.Id, 1);
+		Action unprepared = () => rows.EnqueueRevisionRow(second);
+		unprepared.Should().Throw<InvalidOperationException>();
+		_ = PreparedManualSongRevision.Prepare(second.Revision, PreparedManualSongRevision.Prepare(first.Revision));
+		rows.EnqueueRevisionRow(second);
+		// An unqueued third authoring state cannot replace the queued pin.
+		cell.Volume = 0;
+		document.MarkPatternNoteFieldsChanged(child, 1, 0);
+		_ = document.CaptureManualSongRevision();
+		float[] pcm = new float[150];
+		source.Render(pcm.Length, pcm);
+		pcm[59].Should().BeApproximately(0f, 1e-6f);
+		pcm[70].Should().BeApproximately(.25f, 1e-6f);
+		pcm[130].Should().BeApproximately(.375f, 1e-6f);
+	}
+
 	[Test]
 	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
 	{
