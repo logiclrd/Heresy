@@ -35,11 +35,13 @@ public sealed class PreparedManualSongRevision
 	/// inventories and previous delegates. Failure produces no partial
 	/// prepared revision; the caller owns delivery/cancellation policy.</summary>
 	public static PreparedManualSongRevision Prepare(ManualCatalog revision,
-		PreparedManualSongRevision? previous = null)
+		PreparedManualSongRevision? previous = null, Action<bool>? expressionPreparation = null)
 	{
 		ArgumentNullException.ThrowIfNull(revision);
+		if (revision.GetPreparedResource<PreparedManualSongRevision>() is { } ready)
+			return ready;
 		if (ReferenceEquals(previous?.Revision, revision))
-			return previous!;
+			return revision.PublishPreparedResource(previous!);
 		if (!ReferenceEquals(previous?.Revision.Metadata, revision.Metadata))
 			previous = null;
 
@@ -62,16 +64,27 @@ public sealed class PreparedManualSongRevision
 					evaluators.Add(source, existing);
 					continue;
 				}
-				var compiled = ScriptCompiler.CompileParametric(source);
-				if (!compiled.Success || compiled.Program is null)
-					throw new InvalidOperationException("Parametric expression failed to compile: "
-						+ string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
-				evaluators.Add(source, compiled.Program.Evaluate);
+				expressionPreparation?.Invoke(true);
+				try
+				{
+					var compiled = ScriptCompiler.CompileParametric(source);
+					if (!compiled.Success || compiled.Program is null)
+						throw new InvalidOperationException("Parametric expression failed to compile: "
+							+ string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+					evaluators.Add(source, compiled.Program.Evaluate);
+				}
+				finally { expressionPreparation?.Invoke(false); }
 			}
 		}
 
-		return new(revision, expressions, evaluators);
+		return revision.PublishPreparedResource(new PreparedManualSongRevision(revision, expressions, evaluators));
 	}
+
+	/// <summary>Producer-side lookup of already published preparation.
+	/// No compilation, lock, HEAD traversal or fallback to another revision.</summary>
+	internal static PreparedManualSongRevision Require(ManualCatalog revision)
+		=> revision.GetPreparedResource<PreparedManualSongRevision>()
+			?? throw new InvalidOperationException("Song revision was not prepared before delivery.");
 
 	/// <summary>Lookup only; no compilation or mutation on producer.</summary>
 	public Func<double, double, double> GetParametricEvaluator(string source)

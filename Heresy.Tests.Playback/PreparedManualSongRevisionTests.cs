@@ -27,6 +27,8 @@ public sealed class PreparedManualSongRevisionTests
 		var original = first.GetParametricEvaluator("elapsedSeconds + 1");
 		Assert.That(original(2, 0), Is.EqualTo(3));
 		Assert.That(PreparedManualSongRevision.Prepare(first.Revision, first), Is.SameAs(first));
+		Assert.That(PreparedManualSongRevision.Prepare(first.Revision), Is.SameAs(first));
+		Assert.That(first.Revision.GetPreparedResource<PreparedManualSongRevision>(), Is.SameAs(first));
 
 		cell.Effects.Add(Effect("rowTime * 2"));
 		song.MarkDataPatternChanged(pattern, 0, 0);
@@ -37,8 +39,11 @@ public sealed class PreparedManualSongRevisionTests
 		cell.Effects.Clear();
 		cell.Effects.Add(Effect("rowTime + missing"));
 		song.MarkDataPatternChanged(pattern, 0, 0);
+		var invalid = song.CaptureManualSongRevision();
+		Assert.That(invalid.GetPreparedResource<PreparedManualSongRevision>(), Is.Null);
 		Assert.Throws<InvalidOperationException>(() =>
-			PreparedManualSongRevision.Prepare(song.CaptureManualSongRevision(), second));
+			PreparedManualSongRevision.Prepare(invalid, second));
+		Assert.That(invalid.GetPreparedResource<PreparedManualSongRevision>(), Is.Null);
 		Assert.That(second.GetParametricEvaluator("rowTime * 2")(0, 3), Is.EqualTo(6));
 	}
 }

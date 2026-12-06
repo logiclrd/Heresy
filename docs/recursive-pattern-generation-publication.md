@@ -483,3 +483,37 @@ obsolete base Pattern expressions, and qualify changed expression
 PCM. Do not activate the revision-aware entry point in transport
 until that work is complete. D2b2 CI still running at start; D3a
 exact-head CI pending; no local build or desktop qualification.
+
+### D3b — immutable evaluator publication and revision-aware binding
+
+D3a CI #47597133000 built and ran the suites. Two new private replay
+cases failed only at the rewind assertion: SetSourceFrameOffset(0)
+does not reset elapsed playhead time. Correct the fixture to use
+IPlaybackSeekableSound.SeekFrame(..., absolute zero); do not change
+production seek semantics. Earlier overlap assertions passed.
+
+SongRevision now owns one optional write-once derived preparation
+resource (typed access, volatile read, compare-exchange publication).
+PreparedManualSongRevision attaches only a fully prepared immutable
+map; failed preparation leaves its slot empty. Successors start with
+an empty slot. No registry, predecessor reference, or map mutation
+during playback; the pin itself keeps its resources alive. Repeated
+preparation of the same revision returns the published resource.
+Compatible new preparation reuses unchanged inventories and delegates
+by text, with optional expression progress notification during compile.
+
+CreateRevisionAware prepares the initial revision on its caller and
+skips the legacy detached-base Pattern expression scan. Transform
+selects the exact event revision's prepared evaluator, including
+inside private child/replay timelines. A missing revision preparation
+is an error, never a fallback to base or HEAD. Legacy unversioned
+plans retain their current expression preparation behavior. D4 must
+prepare each captured revision before enqueueing, in gesture order,
+without blocking the PCM worker or consulting authoring state after
+the capture. Transport is not switched yet.
+
+Tests extend direct/Instrument overlapping PCM and absolute replay
+to revised expression text; verify stale invalid expressions in the
+base do not prevent valid current revision playback; assert published
+preparation reuse and failure isolation. Exact-head CI pending; no
+local build or desktop qualification.

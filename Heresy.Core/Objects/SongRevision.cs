@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 
 namespace Heresy.Core.Objects;
 
@@ -21,6 +22,7 @@ public sealed class SongRevision<TDefinition, TMetadata>
 	where TMetadata : class
 {
 	private readonly Dictionary<ObjectId, ObjectRevision<TDefinition>> _objects;
+	private object? _preparedResource;
 
 	public SongRevision(TMetadata metadata,
 		IEnumerable<KeyValuePair<ObjectId, ObjectRevision<TDefinition>>> objects)
@@ -41,6 +43,30 @@ public sealed class SongRevision<TDefinition, TMetadata>
 	public IReadOnlyDictionary<ObjectId, ObjectRevision<TDefinition>> Objects { get; }
 
 	public SongRevision<TDefinition, TMetadata>? Superseder { get; private set; }
+
+	/// <summary>
+	/// Optional immutable derived preparation, owned by this exact revision.
+	/// A closed revision type has one preparation resource type. Publication
+	/// is write-once and thread-safe; it cannot alter authored data or HEAD.
+	/// A successor starts with an empty slot. No registry or predecessor pin.
+	/// </summary>
+	public TResource? GetPreparedResource<TResource>() where TResource : class
+	{
+		object? resource = Volatile.Read(ref _preparedResource);
+		return resource is null ? null : resource as TResource
+			?? throw new InvalidOperationException("Unexpected revision preparation resource type.");
+	}
+
+	/// <summary>Publish only a fully constructed immutable resource for
+	/// this exact revision, off producer. Concurrent equivalent preparation
+	/// returns the winning resource without replacing it.</summary>
+	public TResource PublishPreparedResource<TResource>(TResource resource) where TResource : class
+	{
+		ArgumentNullException.ThrowIfNull(resource);
+		object? prior = Interlocked.CompareExchange(ref _preparedResource, resource, null);
+		return prior is null ? resource : prior as TResource
+			?? throw new InvalidOperationException("Unexpected revision preparation resource type.");
+	}
 
 	/// <summary>Resolve the exact pinned definition, never the authoring HEAD.</summary>
 	public bool TryGet(ObjectId id, [NotNullWhen(true)] out TDefinition? definition)

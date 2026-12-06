@@ -3931,9 +3931,11 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 	}
 
 
-	[TestCase(false)]
-	[TestCase(true)]
-	public void PrivateMixdownAndInstrumentReplayPinOriginalRevision(bool useInstrument)
+	[TestCase(false, false)]
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	[TestCase(true, true)]
+	public void PrivateMixdownAndInstrumentReplayPinOriginalRevision(bool useInstrument, bool parametric)
 	{
 		SongDocument song = new();
 		ObjectId sample = song.AllocateObjectId();
@@ -3943,7 +3945,11 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		{ RowCount = 8, ChannelCount = 1 };
 		PatternCell later = child.Grid.GetOrCreateCell(1, 0);
 		later.Note = new StartPatternNote(sample);
-		later.Volume = .5;
+		if (parametric)
+			later.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+				TimeSpan.FromSeconds(1), "-0.5"));
+		else
+			later.Volume = .5;
 		song.Add(child);
 
 		ObjectId sourceId = childId;
@@ -3975,9 +3981,21 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 
 		// The old private timeline is already running, but its future
 		// note has not sounded. The new voice must use the changed data.
-		later.Volume = .25;
-		song.MarkPatternNoteFieldsChanged(child, 1, 0);
+		if (parametric)
+		{
+			later.Effects.Clear();
+			later.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+				TimeSpan.FromSeconds(1), "-0.75"));
+			song.MarkDataPatternChanged(child, 1, 0);
+		}
+		else
+		{
+			later.Volume = .25;
+			song.MarkPatternNoteFieldsChanged(child, 1, 0);
+		}
 		var second = song.CaptureManualPatternRow(parent.Id, 1);
+		_ = PreparedManualSongRevision.Prepare(second.Revision,
+			PreparedManualSongRevision.Prepare(first.Revision));
 		plan.Source.DeliverManualRow(1, capture: second.Row, revision: second.Revision);
 		float[] overlapping = new float[150];
 		plan.Source.Render(overlapping.Length, overlapping);
@@ -3988,13 +4006,45 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 
 		// Reconstruct the old private stream from its original revision.
 		// The independent new voice remains audible throughout the rewind.
-		ISourceFrameSeekableSound seekable = (ISourceFrameSeekableSound)old.Sound;
-		seekable.SetSourceFrameOffset(old.SoundState, 0);
+		// SetSourceFrameOffset(0) leaves the running playhead at its
+		// current elapsed time. Use the actual absolute seek operation.
+		var seekable = (IPlaybackSeekableSound)old.Sound;
+		seekable.SeekFrame(new RenderContext(Mono(1000)), old.SoundState,
+			plan.Source.NextFrame, 0, relative: false);
 		float[] replay = new float[140];
 		plan.Source.Render(replay.Length, replay);
 		Assert.That(replay[10], Is.EqualTo(.125f).Within(1e-6f));
 		Assert.That(replay[130], Is.EqualTo(.375f).Within(1e-6f),
 			"Replaying the old child must not adopt the new .25 note volume.");
+	}
+
+
+	[Test]
+	public void RevisionAwareColdPreparationIgnoresObsoleteBaseExpressions()
+	{
+		SongDocument song = new();
+		ObjectId sample = song.AllocateObjectId();
+		song.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", LongWave(16384)));
+		var parent = new DataPatternDefinition(song.AllocateObjectId(), "Parent")
+		{ RowCount = 4, ChannelCount = 1 };
+		var cell = parent.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+			TimeSpan.FromSeconds(1), "rowTime + missing"));
+		song.Add(parent);
+		var obsolete = song.CaptureManualSongRevision();
+		cell.Effects.Clear();
+		cell.Effects.Add(new ParametricPatternEffect(ParametricEffectParameter.GlobalVolume,
+			TimeSpan.FromSeconds(1), "-0.5"));
+		song.MarkDataPatternChanged(parent, 0, 0);
+		var row = song.CaptureManualPatternRow(parent.Id, 0);
+		Assert.That(row.Revision.Metadata, Is.SameAs(obsolete.Metadata));
+		using var plan = new PreparedIncrementalPlaybackFactory(Mono(1000))
+			.CreateRevisionAware(row.Revision, parent.Id);
+		plan.Source.DeliverManualRow(0, capture: row.Row, revision: row.Revision);
+		float[] pcm = new float[30];
+		plan.Source.Render(pcm.Length, pcm);
+		Assert.That(pcm[10], Is.EqualTo(.25f).Within(1e-6f));
 	}
 
 	private static RenderConfiguration Mono(int rate)

@@ -96,14 +96,14 @@ internal sealed class PlaybackSnapshotSoundResolver
 	/// sound identities; no legacy greedy resolver remains.
 	/// </summary>
 	public void PrepareDirectSources(Action<object>? slotPrepared = null,
-		Action<bool>? expressionPreparation = null)
+		Action<bool>? expressionPreparation = null, bool preparePatternExpressions = true)
 	{
 		_slotPrepared = slotPrepared;
 		_expressionPreparation = expressionPreparation;
 		_preparingDirectSources = true;
 		try
 		{
-			PrepareDirectSourcesCore();
+			PrepareDirectSourcesCore(preparePatternExpressions);
 		}
 		finally
 		{
@@ -113,7 +113,7 @@ internal sealed class PlaybackSnapshotSoundResolver
 		}
 	}
 
-	private void PrepareDirectSourcesCore()
+	private void PrepareDirectSourcesCore(bool preparePatternExpressions)
 	{
 		if (_toneFilterPlans is not null)
 		{
@@ -148,12 +148,15 @@ internal sealed class PlaybackSnapshotSoundResolver
 
 		// All data-grid expression sources must compile *before* any PCM work,
 		// including unreachable patterns and private nested invocations.
-		foreach (DataPatternDefinition pattern in _document.Objects.Values
-			.OfType<DataPatternDefinition>())
-			foreach ((_, _, PatternCell cell) in pattern.Grid.EnumerateNonEmptyCells())
-				foreach (ParametricPatternEffect effect in cell.Effects
-					.OfType<ParametricPatternEffect>())
-					PrepareParametricEvaluator(effect.Expression);
+		// Version-aware manual plans prepare the authoritative frozen
+		// catalog instead. The detached base may contain obsolete expressions.
+		if (preparePatternExpressions)
+			foreach (DataPatternDefinition pattern in _document.Objects.Values
+				.OfType<DataPatternDefinition>())
+				foreach ((_, _, PatternCell cell) in pattern.Grid.EnumerateNonEmptyCells())
+					foreach (ParametricPatternEffect effect in cell.Effects
+						.OfType<ParametricPatternEffect>())
+						PrepareParametricEvaluator(effect.Expression);
 
 		foreach (SongObject source in _document.Objects.Values)
 			if (source is EnvelopeDefinition)

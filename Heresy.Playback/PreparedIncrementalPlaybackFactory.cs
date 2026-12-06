@@ -236,14 +236,15 @@ public sealed class PreparedIncrementalPlaybackFactory
 	/// <summary>
 	/// Opt-in revision-aware manual playback. The resolver and compiler
 	/// are built from the same detached compatible base as the row views.
-	/// D3a binds recursive content; new expression preparation is wired
-	/// separately before this entry point is used by transport.
+	/// Initial expression preparation runs here on the preparation caller.
+	/// Later compatible revisions must be prepared before row delivery.
 	/// </summary>
 	public PreparedIncrementalPlaybackPlan CreateRevisionAware(
 		ManualCatalog revision, ObjectId rootSourceId, int? manualSequenceEntryIndex = null,
 		CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(revision);
+		_ = PreparedManualSongRevision.Prepare(revision, expressionPreparation: ExpressionPreparation);
 		return CreateCore(revision.Metadata.CreateDetachedBaseSnapshot(), rootSourceId,
 			cancellationToken: cancellationToken, manualPattern: true,
 			manualSequenceEntryIndex: manualSequenceEntryIndex, revision: revision);
@@ -308,7 +309,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 				_configuration.SampleRate);
 		// Resolve every direct sample/synth/instrument and envelope now so
 		// injected providers and codec-dependent work cannot run in Render.
-		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation);
+		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation,
+			preparePatternExpressions: revision is null);
 
 		SequencingContext sequencingContext = new(cancellation: new SequencingCancellation(cancellationToken));
 		IncrementalRecursiveTimeline timeline =
@@ -796,7 +798,10 @@ public sealed class PreparedIncrementalPlaybackFactory
 					commands[i] = parametric with
 					{
 						CompiledEvaluator =
-							sounds.GetParametricEvaluator(parametric.Expression),
+							revision is null
+								? sounds.GetParametricEvaluator(parametric.Expression)
+								: PreparedManualSongRevision.Require(revision)
+									.GetParametricEvaluator(parametric.Expression),
 					};
 					continue;
 				}
