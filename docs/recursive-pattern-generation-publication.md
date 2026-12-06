@@ -283,3 +283,30 @@ halving on both levels, exact old lookup, membership/metadata edits,
 rejected stale forks and invalid membership without partial publication.
 Core code only; no desktop acceptance test yet. D0 CI #47592030430 passed.
 D1a exact-head CI pending; no local build performed.
+
+### D1b1 — detached Data Pattern content and row-level sharing
+
+FrozenContent is a nested immutable payload of DataPatternDefinition,
+with complete ID/name/colour/dimensions/highlights and private sparse
+rows of detached cells (built-in note/effect records are immutable).
+CaptureFrozenContent(previous) is a transitional author-side adapter:
+compare live grid values, allocate changed cells/rows and reference
+array only when necessary, share unchanged rows and cells, return same
+payload for equal content. Width changes rebuild rows; height changes
+preserve overlapping rows where equal. WithCell is true copy-on-edit
+of one row and the row-reference array, without scanning the grid;
+its caller-supplied mutable cell is copied, and equal edits return this.
+FrozenContent implements replayable raw generator via existing
+translator, not a materialized mutable Pattern or per-cell copying
+on producer. Existing mutable translation/captured row paths unchanged.
+D1b1 tests compare exact raw event order, command values and silent
+cooperation for immediate/deferred Source modes, mutation isolation,
+resize, metadata, object revision integration and unchanged-capture
+allocations. No production editor/transport use yet. Transitional
+capture compares the full grid: O(rows*channels), zero allocations when
+unchanged; do not confuse it with O(1) snapshot pinning once HEAD is
+current. Next D1b2 audit editor commit points and build author-side
+publication, avoid full-grid comparison for single cell edits where
+possible; other object types and song metadata still need immutable
+representations or bounded prepared-base bridge. D1a CI was running
+at start; D1b1 exact-head CI pending, no local build/desktop test.

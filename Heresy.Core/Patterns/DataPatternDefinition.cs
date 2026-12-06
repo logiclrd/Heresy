@@ -12,7 +12,7 @@ namespace Heresy.Core.Patterns;
 /// values and translates them into the same raw NoteEvent representation used
 /// by scripted patterns before the common PatternNoteProcessor runs.
 /// </summary>
-public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePatternGenerator, IReplayableRawPatternNoteGenerator
+public sealed partial class DataPatternDefinition : PatternDefinition, IDeferredSourcePatternGenerator, IReplayableRawPatternNoteGenerator
 {
 	public DataPatternDefinition(ObjectId id, string name) : base(id, name)
 	{
@@ -167,7 +167,8 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 
 	private static IEnumerable<RawPatternStep> EnumerateRawRange(
 		SequencingContext context, int startRow, int? endRowExclusive,
-		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells)
+		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells,
+		PatternCell?[]?[]? frozenRows = null, int? frozenChannelCount = null)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
@@ -178,11 +179,13 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			bool emitted = false;
 			int firstChannel = selectedChannel ?? 0;
 			int endChannel = selectedChannel is int selected ? selected + 1
-				: pattern?.ChannelCount ?? capturedCells!.Length;
+				: frozenChannelCount ?? pattern?.ChannelCount ?? capturedCells!.Length;
 			for (int channel = firstChannel; channel < endChannel; channel++)
 			{
-				PatternCell? cell = capturedCells is not null
-					? capturedCells[channel - firstChannel] : pattern!.Grid[row, channel];
+				PatternCell? cell = frozenRows is not null
+					? frozenRows[row]?[channel]
+					: capturedCells is not null
+						? capturedCells[channel - firstChannel] : pattern!.Grid[row, channel];
 				if (cell is null || cell.IsEmpty)
 					continue;
 				List<NoteCommand> channelCommands = [];
