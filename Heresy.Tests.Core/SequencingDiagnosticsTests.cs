@@ -14,6 +14,46 @@ namespace Heresy.Tests.Core;
 public sealed class SequencingDiagnosticsTests
 {
 	[Test]
+	public void EmptyDiagnosticPollingDoesNotAllocate()
+	{
+		SequencingDiagnosticLog log = new();
+		for (int i = 0; i < 256; i++)
+		{
+			log.TryDequeue(out _);
+			log.Drain();
+		}
+		long before = GC.GetAllocatedBytesForCurrentThread();
+		bool unexpected = false;
+		for (int i = 0; i < 256; i++)
+		{
+			unexpected |= log.TryDequeue(out _);
+			unexpected |= log.Drain().Length != 0;
+		}
+		long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+		Assert.That(unexpected, Is.False);
+		Assert.That(bytes, Is.Zero);
+	}
+
+	[Test]
+	public void IndividualTransferAndBatchDrainPreserveFifoAndReportingCap()
+	{
+		SequencingDiagnosticLog log = new();
+		for (int i = 0; i < 32; i++)
+			log.ReportVirtualOwnershipIssue(i.ToString());
+		Assert.That(log.TryDequeue(out SequencingDiagnostic? first), Is.True);
+		Assert.That(first!.Message, Is.EqualTo("0"));
+		log.ReportVirtualOwnershipIssue("suppressed");
+		log.ReportVirtualOwnershipIssue("also suppressed");
+		var rest = log.Drain();
+		Assert.That(rest.Length, Is.EqualTo(32));
+		for (int i = 0; i < 31; i++)
+			Assert.That(rest[i].Message, Is.EqualTo((i + 1).ToString()));
+		Assert.That(rest[^1].Code, Is.EqualTo(SequencingDiagnosticLog.VirtualOwnershipSuppressionCode));
+		Assert.That(log.TryDequeue(out _), Is.False);
+		Assert.That(log.VirtualOwnershipWarnings, Is.EqualTo(34));
+	}
+
+	[Test]
 	public void EagerRawReceiverPostsWarningPerDroppedNoteAndStillEmitsChronologically()
 	{
 		SequencingContext context = new();

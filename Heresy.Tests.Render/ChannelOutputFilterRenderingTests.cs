@@ -23,6 +23,31 @@ public sealed class ChannelOutputFilterRenderingTests
     private const int Rate = 1000;
     private static readonly ObjectId PulseId = (ObjectId)880U;
 
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(8)]
+    public void ReusedHostBusesRetainNoPriorSegmentPcm(int block)
+    {
+        TestResolver sounds = new();
+        sounds.Add(PulseId, new PulseSound());
+        PlaybackSession session = Session(sounds);
+        session.ConfigurePhysicalChannelOutputFilter(0, Echo(871, 0.001));
+        session.ConfigureVirtualChannelOutputFilter(7, Echo(872, 0.002));
+        session.ConfigureVirtualChannelOutputFilter(7, Echo(873, 0.003),
+            scopedOwner: 12);
+        float[] pcm = new float[8];
+        for (int pass = 0; pass < 4; pass++)
+        {
+            Array.Clear(pcm);
+            session.ApplyLiveEvent(ChannelTarget.Physical(0), [new StartNoteCommand(PulseId)]);
+            session.ApplyLiveEvent(ChannelTarget.Virtual(7), [new StartNoteCommand(PulseId)]);
+            session.ApplyScopedEvent(12, ChannelTarget.Virtual(7), [new StartNoteCommand(PulseId)]);
+            for (int i = 0; i < pcm.Length; i += block)
+                session.Render(session.NextFrame, block, pcm.AsSpan(i, block));
+            Assert.That(pcm, Is.EqualTo(new float[] { 3, 1, 1, 1, 0, 0, 0, 0 }));
+        }
+    }
+
     [Test]
     public void SamePhysicalHostUsesOneOutputFilterAcrossDifferentFlattenedOwners()
     {

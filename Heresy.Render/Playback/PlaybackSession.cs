@@ -139,12 +139,18 @@ public sealed class PlaybackSession
 	// A physical host is identified by its actual output host index, never
 	// its nested Pattern/Sequence playback owner. Scoped virtual channels
 	// use the (owner, virtual ID) pair to avoid cross-cursor aliasing.
-	private readonly SortedDictionary<int, ChannelOutputFilterState>
-		_physicalOutputFilters = [];
-	private readonly SortedDictionary<VirtualChannelIdentity, ChannelOutputFilterState>
-		_targetedVirtualOutputFilters = [];
-	private readonly SortedDictionary<(long Owner, VirtualChannelIdentity Id), ChannelOutputFilterState>
-		_scopedVirtualOutputFilters = [];
+	private readonly OrderedArrayMap<int, ChannelOutputFilterState>
+		_physicalOutputFilters = new(capacity: 8);
+	private readonly OrderedArrayMap<VirtualChannelIdentity, ChannelOutputFilterState>
+		_targetedVirtualOutputFilters = new(capacity: 8);
+	private readonly OrderedArrayMap<(long Owner, VirtualChannelIdentity Id), ChannelOutputFilterState>
+		_scopedVirtualOutputFilters = new(capacity: 8);
+	// Session-owned host-bus bookkeeping. Entries are cleared after each
+	// segment, but dictionary capacity is retained. The rented PCM arrays
+	// belong to the segment only, never to a continuing Filter history.
+	private readonly Dictionary<int, float[]> _physicalHostBuses = [];
+	private readonly Dictionary<VirtualChannelIdentity, float[]> _targetedVirtualHostBuses = [];
+	private readonly Dictionary<(long Owner, VirtualChannelIdentity Id), float[]> _scopedVirtualHostBuses = [];
 	// Only materialized filters with a confirmed final-use barrier enter
 	// this set; no tombstone is kept for unmaterialized or reclaimed IDs.
 	private readonly HashSet<(long Owner, VirtualChannelIdentity Id)> _retiringVirtualFilters = [];
@@ -175,8 +181,8 @@ public sealed class PlaybackSession
 	private readonly NoteSchedule _schedule;
 	private readonly ISoundResolver _soundResolver;
 	private readonly TrackerTickClock _tickClock;
-	private readonly SortedDictionary<(long Owner, int Host), PlaybackChannelState>
-		_channels = [];
+	private readonly OrderedArrayMap<(long Owner, int Host), PlaybackChannelState>
+		_channels = new(capacity: 8);
 	// A completed producer's logical playback channels are reclaimed only
 	// after all its voices (including displaced NNA) and tails finish.
 	private readonly HashSet<long> _retiredPhysicalScopes = [];
@@ -214,12 +220,12 @@ public sealed class PlaybackSession
 	/// Existing descendant voice tails are controlled locally.</summary>
 	public Action<long, long>? FlattenedCompletionStoppedProducer { get; set; }
 
-	private readonly SortedDictionary<VirtualChannelIdentity, PlaybackChannelState> _targetedVirtualChannels = [];
+	private readonly OrderedArrayMap<VirtualChannelIdentity, PlaybackChannelState> _targetedVirtualChannels = new(capacity: 8);
 	// A Pattern's virtual ID is local to its invocation, not a global
-	// playback channel. The legacy live-preview dictionary above remains
-	// unchanged for tracker-key audition.
-	private readonly SortedDictionary<(long Owner, VirtualChannelIdentity Id), PlaybackChannelState>
-		_scopedVirtualChannels = [];
+	// playback channel. The separate live-preview map above continues
+	// to use legacy identities for tracker-key audition.
+	private readonly OrderedArrayMap<(long Owner, VirtualChannelIdentity Id), PlaybackChannelState>
+		_scopedVirtualChannels = new(capacity: 8);
 	private readonly List<PlaybackVoice> _virtualVoices = [];
 
 	// A finished or cut NNA voice may leave residual DSP state on its own
@@ -229,8 +235,8 @@ public sealed class PlaybackSession
 	// Set only while applying one physical event from the coroutine.
 	// Live previews and prebuilt schedules have no cancelable cursor owner.
 	private long? _activePatternCursorId;
-	private readonly SortedDictionary<(long Owner, int Host), ActiveGlobalVolumeSlide>
-		_globalVolumeSlides = [];
+	private readonly OrderedArrayMap<(long Owner, int Host), ActiveGlobalVolumeSlide>
+		_globalVolumeSlides = new(capacity: 8);
 	private readonly PlaybackOperatorCollection _globalOperators = new();
 	private readonly List<ActiveParametricEffect> _nativeGlobal = [];
 
@@ -333,6 +339,13 @@ public sealed class PlaybackSession
 	public double GlobalVolume => _globalVolume;
 
 	public int ActiveGlobalOperatorCount => _globalOperators.Count;
+
+	/// <summary>Producer-owned diagnostic snapshot. Read only on the producer
+	/// thread or while stopped; no publication or sampling occurs implicitly.</summary>
+	public PlaybackCollectionCounts GetCollectionCounts() => new(
+		_channels.Count, _targetedVirtualChannels.Count, _scopedVirtualChannels.Count,
+		_physicalOutputFilters.Count, _targetedVirtualOutputFilters.Count,
+		_scopedVirtualOutputFilters.Count, _globalVolumeSlides.Count);
 
 
 	public bool InputEnded => _inputEnded;
@@ -3594,7 +3607,7 @@ public sealed class PlaybackSession
 	/// all participating voices to one buffer before filtering.</summary>
 	private static void AccumulateHost<TKey>(
 		TKey key, ReadOnlySpan<float> contribution, Span<float> destination,
-		IReadOnlyDictionary<TKey, ChannelOutputFilterState> filters,
+		OrderedArrayMap<TKey, ChannelOutputFilterState> filters,
 		Dictionary<TKey, float[]>? buses, int sampleCount) where TKey : notnull
 	{
 		if (!filters.ContainsKey(key))
@@ -3614,7 +3627,7 @@ public sealed class PlaybackSession
 	}
 
 	private void FlushHostFilters<TKey>(
-		IReadOnlyDictionary<TKey, ChannelOutputFilterState> filters,
+		OrderedArrayMap<TKey, ChannelOutputFilterState> filters,
 		Dictionary<TKey, float[]>? buses,
 		Span<float> destination, int sampleCount,
         long absoluteStartFrame) where TKey : notnull
@@ -3644,6 +3657,7 @@ public sealed class PlaybackSession
 		if (buses is null) return;
 		foreach (float[] buffer in buses.Values)
 			ArrayPool<float>.Shared.Return(buffer);
+		buses.Clear();
 	}
 
 	private void RenderSegment(
@@ -3655,11 +3669,11 @@ public sealed class PlaybackSession
 		int sampleCount = checked(frameCount * outputChannelCount);
 		float[] rented = ArrayPool<float>.Shared.Rent(sampleCount);
 		Dictionary<int, float[]>? physicalBuses =
-			_physicalOutputFilters.Count == 0 ? null : [];
+			_physicalOutputFilters.Count == 0 ? null : _physicalHostBuses;
 		Dictionary<VirtualChannelIdentity, float[]>? virtualBuses =
-			_targetedVirtualOutputFilters.Count == 0 ? null : [];
+			_targetedVirtualOutputFilters.Count == 0 ? null : _targetedVirtualHostBuses;
 		Dictionary<(long Owner, VirtualChannelIdentity Id), float[]>? scopedBuses =
-			_scopedVirtualOutputFilters.Count == 0 ? null : [];
+			_scopedVirtualOutputFilters.Count == 0 ? null : _scopedVirtualHostBuses;
 		bool trackDisplacedSources = _displacedFlattenedSources.Count != 0;
 		if (trackDisplacedSources)
 			_liveDisplacedSourceScopes.Clear();

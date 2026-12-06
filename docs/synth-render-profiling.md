@@ -576,3 +576,474 @@ migrations and pending crossfade behavior.
 
 Record observations in `docs/synth-live-parameter-plan.md`. Keep
 PR #12 draft and the all-properties Synth TODO open.
+
+## Recursive Source / Instrument producer profile — issue #97 (P0)
+
+Owner's #93 observation: Synth -> Script Instrument -> Oscillator/Multi
+x7, with a long Volume release and an outer PingPong multiplier, exceeds
+the frame-processing budget at three concurrent notes. P0 uses the actual
+live request factory with audition headroom, at 48 kHz mono, 256-frame
+blocks (5.333 ms nominal budget), 1/2/3 simultaneously held notes. The
+fixture is a controlled approximation, not the exact original song:
+seven detuned 220 Hz saws, random phase disabled, gain compensated;
+Script Instrument Volume sustains at 0.92 from 37 ms and releases over
+12 seconds; the Multiply arm also uses a 150 ms PingPong envelope with
+a long release. Compare five shapes:
+
+- multi: direct inner Synth
+- instrument: direct Script Instrument selecting inner Synth
+- synth-source: outer Source directly selecting inner Synth
+- instrument-source: outer Source selecting Script Instrument
+- multiply: outer Source multiplied by the PingPong envelope
+
+The bare Synth controls have no release tail. The Instrument arms also
+receive actual queued Off commands and measure the continuing release
+after the first Off block. Each case has independent document, session
+and warm-up. This is a single-thread unpaced PCM producer measurement,
+not device underrun/jitter evidence. Report median, p95, max, mean
+microseconds per output frame, count over nominal budget, managed bytes
+on producer thread, peak PCM, runtime and host configuration. Assert
+finite non-silent PCM; no timing thresholds. No renderer changes.
+
+Run the full matrix on the target desktop after Release build:
+
+```sh
+dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release \
+  --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+  --logger 'console;verbosity=normal' | tee recursive-synth-profile.txt
+```
+
+Default 12 measured blocks per phase; for a longer uninstrumented run
+set HERESY_RECURSIVE_PROFILE_BLOCKS=128 (max 512). Optional
+HERESY_RECURSIVE_PROFILE_CASE selects one of the five names,
+HERESY_RECURSIVE_PROFILE_NOTES=1/2/3 selects note count, and
+HERESY_RECURSIVE_PROFILE_PHASE=held/release selects reported phase.
+For sampling, isolate one shape, use 512 blocks, and follow the JIT
+perf-map instructions above with the Playback test project/filter.
+Release-only still warms up the held history. Keep perf sampling
+separate from uninstrumented timing. No conclusions about a bottleneck
+until measurements; compare nested Source Render/end queries and
+lifetime propagation against direct Multi. Subsequent PCM correctness
+and device qualification remain required.
+
+### P0-A target desktop baseline (2026-12-05)
+
+Owner supplied recursive-synth-profile.txt: .NET 10.0.15, Ubuntu
+26.04, 16 logical CPUs, 48 kHz mono, 256-frame blocks, warmup 16,
+128 measured blocks per phase. All 24 cases passed; CI at
+5da85a3466a4 also passed (47539151632). Median ms/block:
+
+| Shape | Held 1 | Held 2 | Held 3 | Release 1 | Release 2 | Release 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| multi | 1.066 | .284 | .420 | — | — | — |
+| instrument | 1.064 | .291 | .442 | 2.297 | .336 | .485 |
+| synth-source | .269 | .442 | .674 | — | — | — |
+| instrument-source | .200 | .309 | .465 | .475 | .581 | .891 |
+| multiply | .253 | .499 | .613 | .531 | .723 | 1.054 |
+
+Full three-note held/release p95 .625/1.091 ms, max .799/2.574 ms,
+zero blocks over 5.333 ms in either case. The original desktop
+overload is NOT reproduced. Three individual missed nominal budgets
+in 3072 measured blocks: one-note instrument held and release,
+two-note multiply release. Not evidence of actual underruns.
+Initial one-note direct Multi/Instrument much slower than later
+two/three-note cases; strongly suspect tiered JIT/warm-up, not
+proven. All measured cases report about 1.9 MB / 128 blocks
+(~14.8–14.9 KB/block), with small systematic note-count variation,
+not isolated recursive DSP allocation evidence. The old per-sample
+NUnit constraint and message were outside measured Render delta
+but could create significant garbage and disturb timing.
+
+P0-B: add configurable warm-up, idle live-session control, first/last
+half timing, allocation per block, and nonallocating successful PCM
+validation scan outside Render. No production modifications. Repeat
+with warmed histories and check whether shared transport allocation
+persists without notes. Run a fresh physical comparison with original
+song/settings, actual concurrent held vs releasing voices and
+audio underrun/status diagnostics before choosing optimization.
+Record whether phase randomization was enabled, output sample rate,
+speaker layout, buffer, and whether problem depends on editing or
+cold/warm audition. Benchmark uses randomized phase off; original supersaw settings
+not known. Do not treat the benchmark as a realtime-device guarantee.
+
+```sh
+HERESY_RECURSIVE_PROFILE_WARMUP=256 HERESY_RECURSIVE_PROFILE_BLOCKS=128 \
+dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release \
+  --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+  --logger 'console;verbosity=normal' | tee recursive-synth-profile-warm.txt
+```
+
+### P0-B / P0-C results and P1 focused diagnostics (2026-12-05)
+
+P0-B HEAD 1ce06a619eb6 passed CI 47540003141. Owner supplied
+recursive-synth-profile-warm.txt (.NET 10.0.15, Ubuntu 26.04,
+16 logical CPUs, 256-frame/48 kHz mono, 256 held warm-up blocks,
+128 measured blocks). All 25 cases (including idle) passed.
+
+| Shape | Held 1 | Held 2 | Held 3 | Release 1 | Release 2 | Release 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| multi | .197 | .243 | .368 | — | — | — |
+| instrument | .185 | .302 | .472 | 1.448 | 2.532 | .519 |
+| synth-source | .320 | .400 | .627 | — | — | — |
+| instrument-source | .254 | .437 | .405 | 1.854 | 3.522 | .920 |
+| multiply | .273 | .528 | .590 | 1.601 | 3.670 | 1.164 |
+
+Idle median .046 ms, 14768 bytes/block, nearly identical to all
+active allocation measurements (~14736–14881 bytes/block).
+Allocation largely shared, not explained by graph complexity.
+Full graph Release/held ratios 5.86, 6.95 and 1.97; three-note
+Release is much faster than two-note Release, likewise direct
+Instrument Release .519 vs 2.532. Separate Release-specific
+tiered JIT/PGO remains a strong hypothesis, not a measured cause.
+Full three-note Release p95 1.203 ms, max 1.303, 0/128 missed
+nominal budget. Owner's actual editor retest: three held notes now
+fit, but releasing them causes a flood of audio underruns; five held
+notes fit and sixth incurs ~30 underruns/sec. Unknown actual sample
+rate, speaker layout, device/producer quantum and random phase.
+Unpaced 1–3 note benchmark does not reproduce the full device load.
+
+P1 source audit: FmSynthSound.RenderMultiChildFrame computes the
+single oscillator's release end during each released constituent
+frame. RenderMultiConstituent immediately calls GetEndFrameExclusive
+again for that same child; GetBaseEndFrameExclusive traverses
+HasSustainRelease before its single-oscillator release branch and
+converts the Off timestamp again. Each constituent also reprojects
+the parent Off coordinate and inherited end. These are plausible
+hotspots, not yet attributed CPU samples. Preserve inherited release
+age, random phase offsets, live transitions, exact exclusive EOF and
+no per-sample allocations. Inspect held and released call stacks
+before broad caching or reordering lifecycle checks.
+
+P1 measurement-only harness: optional 1–8 note counts, random phase
+switch, separately timed first Off block, early Release and optional
+steady Release after additional warm-up. Default matrix remains
+1–3 notes (with Off-boundary diagnostics). 1024 max extra release
+warm-up plus two 512-block measurements stays inside the authored
+~12 s release at 48 kHz. Keep the warmed and early observations
+separate. Use separate processes and disable tiering to distinguish
+JIT changes from DSP work (diagnostic only; not production setting).
+Build once, then:
+
+```sh
+dotnet build Heresy.Tests.Playback/Heresy.Tests.Playback.csproj -c Release
+for n in 3 5 6; do
+  DOTNET_TieredCompilation=0 HERESY_RECURSIVE_PROFILE_NOTES=$n \
+    HERESY_RECURSIVE_PROFILE_WARMUP=256 \
+    HERESY_RECURSIVE_PROFILE_BLOCKS=128 \
+    HERESY_RECURSIVE_PROFILE_RELEASE_WARMUP=256 \
+    HERESY_RECURSIVE_PROFILE_CASE=multiply \
+    dotnet test Heresy.Tests.Playback/Heresy.Tests.Playback.csproj \
+      -c Release --no-build --filter FullyQualifiedName~RecursiveSynthProducerProfileTests \
+      --logger 'console;verbosity=normal'
+done | tee recursive-synth-profile-fixed-jit.txt
+```
+
+Repeat with default tiering if needed; optional random phase 1
+reproduces phase offsets. For isolated CPU samples use the earlier
+perf/JIT map instructions, select multiply or instrument, 3 notes,
+and HERESY_RECURSIVE_PROFILE_PHASE=release; use 512 blocks and 512
+release warm-up to emphasize releasing work. The process still
+renders held history, so inspect caller stacks and compare a separate
+held-only run rather than calling the whole trace release-only.
+No production changes in this slice.
+
+### P1a — traversal locality / allocation experiment
+
+P1 diagnostic HEAD 789d4e1fabec passed CI 47541538026.
+Idle 14,768 bytes/block is consistent with the .NET 10.0.15
+SortedDictionary enumeration of empty global Volume slides per
+sample (32-byte Stack + 24-byte zero-length array = 14,336 bytes
+per 256 samples, ~97% of idle total). This is a source-based
+attribution pending before/after allocation measurement.
+
+Owner prefers dense ordered arrays over a threaded AVL because
+read frequency and cache locality dominate structural costs.
+Pattern defaults to 8 channels, no positive-count upper cap;
+flattened owners and virtual generations may coexist. Typical sizes
+are not measured. Begin with parallel sorted key/value arrays
+and binary search, overlapping copies, retained capacity, cleared
+removed references. No mutation while span is live. Reserve 8
+global-slide entries initially; expand on structural events only.
+Use existing default tuple ordering. Only global Volume slides
+migrated, not other six SortedDictionary maps. Diagnostic snapshot
+exposes seven cardinalities on producer thread, sampled outside
+timing by profile; maxima at measured block ends only, not exact
+intra-block or whole-song high water. No default UI polling or
+per-sample instrumentation. Full application workloads still need
+measurement.
+
+Randomized differential tests (both comparator directions), reserved
+steady-state read/mutation zero-allocation tests, and idle allocation
+scaling regression. Overall zero allocation remains a goal; the
+idle regression rejects sample-count-proportional allocation, not
+every block-level allocation. Existing Wxx/tempo/PCM tests unchanged.
+
+Opt-in comparative traversal and random remove/reinsert roundtrips
+at 0/8/32/64/128/256/1024/4096 entries; alternate arm order, five
+rounds, warm identical paths, median ns/pass and max bytes/pass.
+SortedList uses indexed Values; all arms verify the same checksum.
+No timing threshold in CI. Run:
+
+```sh
+DOTNET_TieredCompilation=0 dotnet test Heresy.Tests.Render/Heresy.Tests.Render.csproj -c Release \
+  --filter FullyQualifiedName~OrderedArrayMapProfileTests.CompareTraversalAndMutation \
+  --logger 'console;verbosity=normal' | tee ordered-array-map-profile.txt
+```
+
+Repeat the original warmed producer matrix (P0-B), compare idle and
+active allocations, plus sampled collection maxima. P1 fixed-JIT
+release capacity investigation remains separate. No chunked map or
+further migrations until representative measurements warrant them.
+
+### P1a result / P1b channel maps (2026-12-05)
+
+CI 47543619254 SUCCESS on 174a6db53dac. Owner supplied
+recursive-synth-profile-array-map(1).txt and ordered-array-map-profile(1).txt.
+Idle exactly 432 B/block (before 14768; delta 14336 = 256*56),
+median .011 ms (before .046). Direct 1–3-note and recursive
+steady measurements ~400–528 B/block; first Off may allocate
+more (event processing distinct from steady rendering).
+All measured shapes retain nonzero finite PCM, idle zero.
+Prior warm profile three-note Multiply held/release .590/1.164 ms;
+after .572/1.040 ms, different runs with tiering/scheduling noise.
+Three-note direct Instrument release first/last half 2.922/.476 ms,
+strong evidence of a changing execution cost, not proof of JIT
+attribution; fixed-JIT 3/5/6-note profile remains outstanding.
+Sampled peak counts only 0–3 targeted virtual channels, all six
+other maps empty; not representative song cardinalities.
+
+Opt-in fixed-JIT integer map benchmark, median nanoseconds:
+| Count | Tree walk | SortedList walk | Array walk | Tree mutation | SortedList mutation | Array mutation |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 22.6 | .5 | .7 | — | — | — |
+| 8 | 83.5 | 14.7 | 2.4 | 108.9 | 133.2 | 128.7 |
+| 32 | 286.6 | 58.4 | 8.8 | 218.0 | 158.7 | 171.7 |
+| 64 | 528.2 | 116.3 | 15.7 | 289.2 | 174.8 | 180.7 |
+| 128 | 1022.0 | 232.8 | 29.8 | 345.3 | 203.0 | 216.4 |
+| 256 | 2114.9 | 466.4 | 58.7 | 403.7 | 248.7 | 268.9 |
+| 1024 | 8052.5 | 1866.1 | 236.6 | 511.8 | 419.2 | 427.8 |
+| 4096 | 32825.6 | 7425.2 | 943.8 | 632.2 | 869.9 | 863.8 |
+
+Mutation roundtrip = two remove/reinsert pairs + reads, same
+precomputed positions. Tree 56 B empty walk, 104–248 B nonempty,
+96 B per mutation roundtrip; both arrays zero allocation. Array
+walk 32.6–36.0x faster than tree and 6.1–8.0x faster than indexed
+SortedList for nonempty sizes; integer checksum JIT/cache behavior
+not representative of DSP and tuple/reference key/value costs.
+Flat mutation competitive even at 4096; no chunking justified yet.
+
+P1b: migrate the three channel-state maps (physical, targeted
+virtual, scoped virtual) to dense ordered maps, reserve 8 entries
+each, identical Comparer<T>.Default ordering and identity semantics.
+Add concrete pair enumerator and qualify order/checksum/zero
+allocation; Keys/Values retain spans. Existing retirement removes
+after traversal. Preserve exact mixing order, virtual generations,
+scope retirement and remembered channel state. Leave output Filter
+maps unchanged because their helpers use IReadOnlyDictionary; plan
+separate migration and bus scratch review. Predicted six empty
+tree scans/block (three RenderSegment plus three CountOlderAudioVoices)
+account for 336 bytes of 432 idle bytes, residual ~96 B before other
+changes; verify experimentally rather than enforce this estimate.
+No broad zero-allocation assertion yet; remaining diagnostic drains,
+private-mixdown retirement, structural event allocations and other
+render paths still need audit. CI pending.
+
+### P1b result / P1c Filter maps and diagnostic forwarding (2026-12-05)
+
+Exact HEAD 156abd40818d CI 47546219762 passed. Owner supplied
+recursive-synth-profile-channel-maps.txt. Idle exactly 96 B/block,
+down from 432 B/block as predicted; 336 bytes = six empty ordered
+tree enumerations. Compared to original 14768, later active 32
+B/block is 99.78% lower. First active cases 128 B/block, transitional
+instrument-source Release average 90 B/block, then every remaining
+steady case 32 B/block. Consistent with optimization of temporary
+allocations during the run, not an attributed heap trace. First Off
+event allocations 352–992 bytes (separate from steady). Idle median
+.010 ms. Full 3-note held/release medians .700/1.305 ms, vs
+.572/1.040 in previous run; no capacity improvement claimed from
+this variable-tiering run. One of 3072 active measured blocks over
+budget (one-note instrument-source Release), no Off block over.
+Fixture still has only 0–3 targeted virtual channels and empty
+Filter maps, so cannot qualify large real-song cardinalities.
+
+P1c: final three Filter host maps use OrderedArrayMap with same
+ordering. Helpers accept concrete maps rather than IReadOnlyDictionary
+(no interface enumeration/boxing). Retain session-owned Dictionary
+bus bookkeeping across segments, return all rented PCM arrays and
+clear entries in finally; capacity can grow when a new structural
+high-water mark is encountered, not each block. Existing ArrayPool
+PCM ownership unchanged; does not guarantee zero pool misses.
+Add repeat-pulse tests for physical/targeted/scoped host histories
+across blocks 1/2/8. Existing Filter PCM/NNA/scoped tests remain.
+Separately, use SequencingDiagnosticLog.TryDequeue directly into
+the producer's warning queue; empty Drain now explicitly returns
+empty array without allocating a List. Add empty poll allocation and
+FIFO/cap regressions. Skip private retirement snapshots when all
+five collections empty (no change for private PCM in use). These
+are bounded source-based cleanup candidates; exact attribution of
+the remaining 32/96 bytes requires measurement. No steady-state
+zero-allocation claim yet; private nonempty retirement and dynamic
+filter/tail/scheduler cases remain to audit.
+Repeat warmed producer matrix after CI, preferably fixed tiering
+for 3/5/6 full graph as documented above. Target zero for quiet
+idle and warm held/releasing paths without musical events.
+
+### P1c result / P1d steady-state allocation invariant
+
+Exact HEAD 0522f1e623ee passed CI 47582462017. Owner's
+recursive-synth-profile-final-maps.txt (.NET 10.0.15, Ubuntu
+26.04, 16 logical CPUs, 48 kHz mono, 256-frame blocks,
+256 warm-up, 128 measured, random phase off, default tiering):
+all 25 steady phases (idle, 15 held, 9 Release) measured zero
+producer-thread managed bytes across 3200 blocks / 819200 frames.
+Idle 14768 -> 432 -> 96 -> 0 bytes/block across the four
+implementations, eliminating 2,769,000 bytes/sec at 48 kHz.
+All measured PCM peaks identical to P1b; finite/non-silent
+checks passed, idle zero. Nine Off-boundary blocks allocated
+296–960 bytes and all fit the nominal budget. Four steady
+blocks exceeded nominal budget (one direct Multi held,
+one direct Instrument Release, two Instrument Source Release),
+despite zero measured allocations. Not actual SDL underruns.
+Full Multiply held/Release medians (1, 2, 3 notes):
+.227/1.529, .458/3.364, .412/.825 ms. Direct 3-note Instrument
+held/Release .358/.444 ms. Tiering, CPU frequency, scheduling
+and other run-to-run variables not controlled; no causal
+throughput improvement claimed from these comparisons.
+
+P1d: enforce zero measured producer-thread allocations in the
+existing production-factory profile for idle, held, continuing
+Release and optional warmed Release. Off-boundary intentionally
+excluded; creation, musical event processing, retirement and
+structural capacity changes have distinct contracts. Default
+held warm-up now 256 blocks, matching successful owner profile;
+default 12 measured blocks per phase, no timing assertions or
+allocation retries. Scope is these warmed, event-free Synth
+fixtures, not every renderer state or device callback. Pool
+misses, active private mixdowns, host Filter bus expansion,
+live revision publication, and dynamic scheduling require
+separate qualification. CI pending.
+
+Next: obtain fixed-JIT isolated 3/5/6-note Multiply measurements
+using P1 instructions above (held, first Off, early and
+warmed Release); compare default tiering and profile callers
+before optimizing. Allocation elimination does not resolve
+original Release/device capacity complaint.
+
+### P1d / P1-A result — fixed-JIT baseline and physical discrepancy
+
+Exact HEAD 57465020a18e passed CI 47584103878. Owner supplied
+recursive-synth-profile-fixed-jit.txt: three separate processes,
+.NET 10.0.15, Ubuntu 26.04, 16 logical CPUs, 48 kHz mono,
+256-frame quantum, 256 held/256 Release warm-up blocks,
+128 measured blocks per steady phase, randomized phase off,
+DOTNET_TieredCompilation=0. All three test runs passed, all
+1152 steady blocks (294912 frames) allocated zero managed
+producer-thread bytes and stayed inside the nominal 5.333 ms
+budget. Median milliseconds:
+
+| Notes | Held | First Off block | Early Release | Warm Release |
+|---:|---:|---:|---:|---:|
+| 3 | .401 | 10.084 | .918 | .930 |
+| 5 | .668 | 11.299 | 1.526 | 1.514 |
+| 6 | .785 | 10.813 | 1.823 | 1.811 |
+
+Warm Release/held ratios 2.32/2.27/2.31; linear scaling, nearly
+unchanged after Release warm-up, so sustained extra work is real
+in this fixture independently of tiered compilation. First Off
+allocations 320 bytes/note (960/1600/1920); every first Off block
+exceeded budget. One-time spike is mostly count-independent,
+compatible with initial JIT of release-only paths even with
+tiering disabled (not proved; first-use preparation/scheduling
+may contribute). Not evidence that steady DSP is over budget.
+
+Owner retested actual Synth audition after allocation changes:
+audible improvement / slower underrun accumulation, but same
+threshold (3 releasing notes or 6 held). Allocation optimization
+is worthwhile but does not solve original issue. Six held notes
+consume ~14.7% nominal benchmark budget; three releasing notes
+~17.4%. No claim that actual device shares benchmark cost.
+Potential differences: app build configuration, authored graph,
+pitch/phase, sample rate/layout, actual quantum/callback demand,
+producer scheduling and FIR/Multi control adoption/queueing.
+The unpaced fixture uses identical pitch notes and neutral mono
+configuration, no live edits. Actual SDL default ring capacity
+2048, max producer quantum 256; requests can split at ring
+wrap/free-space boundaries. Source.Render timing excludes
+AdoptPreparedFirControls and QueuePendingFirControls, as well as
+ring/wake overhead; cannot infer total producer CPU from that
+counter alone.
+
+### P2-A — Actual device attribution before renderer changes
+
+Use existing C5 opt-in device CSV recorder (no new production code).
+See synth-live-pr12-c5e-device-playbook.md. Fresh file per process.
+Use same original song and output settings, no graph edits during
+measured intervals, Release app build and normal tiering first.
+If earlier manual test was Debug, record that difference rather
+than treating it as equivalent to the Release benchmark.
+
+```sh
+export HERESY_C5_AUDIO_CSV="$PWD/recursive-synth-device-$(date +%Y%m%d-%H%M%S).csv"
+dotnet run --project Heresy/Heresy.csproj -c Release
+```
+
+Warm original graph and F8. Observe idle ~5s; five concurrent
+held notes ~8s, sixth ~8s, F8 and idle ~5s; three simultaneous
+held notes ~5s then release all, listen during authored tail
+(~12s or actual duration); repeat the held/release trial once
+without changing graph to separate first-use effects. F8 between
+trials. Use actual note gestures that retain 5/6 distinct voices,
+not adjacent Latch replacement. For Release use Hold mode and
+simultaneous key release (or other genuine Note Off); do not
+substitute F8/Cut. Record rough UTC or elapsed times of changes,
+underrun count deltas, graph settings/random phase, audio output
+configuration and whether original manual run was Debug/Release.
+Exit normally for stop record. Send CSV and phase notes.
+
+Interpret deltas within stationary intervals: actual source.Render
+elapsed per rendered frame vs 1/sample rate, over-budget blocks,
+ring occupancy, callback requested frames and underruns. Source
+Render over budget under actual graph -> profile actual PCM
+thread/callers; if source.Render comfortably under budget while
+ring empties -> measure full producer quantum incl control passes,
+wakeup/callback demand and scheduling. Neither sampled ring
+minimum nor nominal callback duration is exact hardware timing.
+Avoid inferring causal release bottleneck from count ratios alone.
+Prioritize actual measured bottleneck before release-lifetime
+fast path or broad caching. Keep zero-allocation fixture invariant.
+
+### P2-A — Build-configuration discrepancy resolved / desktop accepted (2026-12-05)
+
+Owner confirmed all preceding manual audition runs had used
+`dotnet run --project=Heresy &` (default Debug), whereas the
+producer profiles were explicitly Release. With
+`dotnet run --project=Heresy --configuration=Release`, the
+same original Synth can sustain latched triads across every
+available octave concurrently without observed underruns.
+Owner clarified that all six simultaneously held notes
+could also be released together without problems: the
+previous wording "in Release mode" meant the notes' Release
+phase, not just the application configuration. Keyboard
+rollover appears to limit simultaneous physical key presses
+to six; that is not a measured renderer polyphony limit.
+Exact latched polyphony and instrumented device counters
+not supplied; no universal capacity or hardware deadline
+claim. Owner's hands-on held and simultaneous Note Off
+qualification accepted for this workload. No additional
+device CSV or repeated acceptance run required.
+
+This resolves the reported Debug-vs-Release discrepancy
+for both held and releasing notes. Prior Debug thresholds
+(six held / three releasing) are not Release capacity limits.
+Allocation fixes are independently valuable and retained,
+with zero steady producer allocation qualified by CI and
+owner profiles. Fixed-JIT Release remains ~2.3x held cost
+in the fixture, comfortably within measured budget through
+six voices. Defer speculative recursive lifetime caching
+and broad hot-path rewrites; revisit only on measured need.
+Use explicit Release configuration in future performance
+qualification. Zero allocation is bounded to the tested
+warmed producer paths, not every possible scheduler,
+Filter, private mixdown, structural event, or device state.
+Issue #97 acceptance complete, pending exact-head CI and
+owner authorization to merge PR #98. No production changes.
