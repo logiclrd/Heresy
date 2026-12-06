@@ -1012,7 +1012,7 @@ Avoid inferring causal release bottleneck from count ratios alone.
 Prioritize actual measured bottleneck before release-lifetime
 fast path or broad caching. Keep zero-allocation fixture invariant.
 
-### P2-A — Build-configuration discrepancy resolved (2026-12-05)
+### P2-A — Build-configuration discrepancy resolved / desktop accepted (2026-12-05)
 
 Owner confirmed all preceding manual audition runs had used
 `dotnet run --project=Heresy &` (default Debug), whereas the
@@ -1020,29 +1020,30 @@ producer profiles were explicitly Release. With
 `dotnet run --project=Heresy --configuration=Release`, the
 same original Synth can sustain latched triads across every
 available octave concurrently without observed underruns.
-All notes the owner could simultaneously press (keyboard
-appears to limit simultaneous key recognition to about six)
-also played in Release mode without issues. Exact latched
-polyphony and device counters not measured; no universal
-capacity or hardware deadline claim. Distinguish keyboard
-rollover from audio voice capacity. Owner has not supplied
-an instrumented device CSV or a separately timed full
-simultaneous Note Off tail in the Release build.
+Owner clarified that all six simultaneously held notes
+could also be released together without problems: the
+previous wording "in Release mode" meant the notes' Release
+phase, not just the application configuration. Keyboard
+rollover appears to limit simultaneous physical key presses
+to six; that is not a measured renderer polyphony limit.
+Exact latched polyphony and instrumented device counters
+not supplied; no universal capacity or hardware deadline
+claim. Owner's hands-on held and simultaneous Note Off
+qualification accepted for this workload. No additional
+device CSV or repeated acceptance run required.
 
-This resolves the observed Debug-vs-Release throughput
-discrepancy for the reported held-note workload. Prior Debug
-threshold (six held / three releasing) is not a Release
-capacity limit. The allocation fixes are independently
-valuable and retained, with zero steady producer allocation
-qualified by CI and the owner's profiles. Fixed-JIT Release
-processing is still ~2.3x held processing in the synthetic
-fixture, but it is comfortably within the measured budget
-through six voices. Do not undertake speculative recursive
-lifetime caching or broader hot-path rewrites merely to
-improve Debug throughput. Recommend a brief explicit
-Release-build Note Off/tail check on the original graph
-before closing issue #97; collect device CSV only if an
-actual Release-build problem remains or quantitative device
-evidence is desired. Use explicit Release configuration for
-future performance qualification; Debug remains useful for
-debugging. No production changes; PR #98 remains unmerged.
+This resolves the reported Debug-vs-Release discrepancy
+for both held and releasing notes. Prior Debug thresholds
+(six held / three releasing) are not Release capacity limits.
+Allocation fixes are independently valuable and retained,
+with zero steady producer allocation qualified by CI and
+owner profiles. Fixed-JIT Release remains ~2.3x held cost
+in the fixture, comfortably within measured budget through
+six voices. Defer speculative recursive lifetime caching
+and broad hot-path rewrites; revisit only on measured need.
+Use explicit Release configuration in future performance
+qualification. Zero allocation is bounded to the tested
+warmed producer paths, not every possible scheduler,
+Filter, private mixdown, structural event, or device state.
+Issue #97 acceptance complete, pending exact-head CI and
+owner authorization to merge PR #98. No production changes.
