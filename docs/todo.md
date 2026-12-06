@@ -208,21 +208,20 @@ Do not reintroduce completed-task checklists here.
   this migration contract and PCM regressions are established.
 
 - [x] **Profile recursive Synth Source audition throughput ([#97](https://github.com/logiclrd/Heresy/issues/97)).**
-  Owner observed only two concurrent preview notes before exceeding
-  the frame-processing budget with an outer Multiply of an Envelope
-  and Source selecting a Script Instrument, whose Volume envelope
-  binds an inner Oscillator -> Multi x7 Synth. Reproduce against a
-  direct inner Synth, direct Instrument, outer Source-only and full
-  Multiply graph at equal sample rate/block size/constituent count;
-  compare held and releasing voices and one/two/three notes.
-  Inspect nested one-frame Render, GetEndFrameExclusive,
-  PrepareChildRender, GetBaseEndFrameExclusive, HasSustainRelease
-  and Multi child evaluation inclusive/exclusive costs before
-  optimizing. Capture producer timing, allocations, underruns and
-  machine/configuration, not just nominal realtime capacity. Preserve
-  exact PCM, lifetime, live-edit, replay and natural EOF semantics.
-  See [Synth profiling](synth-render-profiling.md) and the #93 log.
-  No measured cause or universal capacity bound yet.
+  PR #98: controlled producer profiles and desktop qualification
+  established that the original polyphony complaint was specific to
+  the default Debug build. Explicit Release build sustains latched
+  triads across available octaves and six simultaneous Note Off tails
+  without reported underruns. Independently eliminated measured
+  steady-state producer allocations (14,768 -> 0 bytes/256-frame
+  idle block) using dense ordered maps, reusable host bus bookkeeping,
+  and diagnostic forwarding. CI regression asserts zero allocation
+  for warmed event-free idle, held and releasing fixture paths.
+  Fixed-JIT Release costs approximately 2.3x held but fits the
+  synthetic budget through six notes; further recursive lifetime
+  optimization deferred until measured need. No universal capacity
+  or all-path allocation guarantee. See [Synth profiling](synth-render-profiling.md).
+
 
 ## Script objects and editor UX
 
