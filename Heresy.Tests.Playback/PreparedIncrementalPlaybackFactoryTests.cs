@@ -3930,6 +3930,73 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		Assert.Throws<OperationCanceledException>(() => plan.Source.Render(1, new float[1]));
 	}
 
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PrivateMixdownAndInstrumentReplayPinOriginalRevision(bool useInstrument)
+	{
+		SongDocument song = new();
+		ObjectId sample = song.AllocateObjectId();
+		song.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", LongWave(16384)));
+		ObjectId childId = song.AllocateObjectId();
+		DataPatternDefinition child = new(childId, "Child")
+		{ RowCount = 8, ChannelCount = 1 };
+		PatternCell later = child.Grid.GetOrCreateCell(1, 0);
+		later.Note = new StartPatternNote(sample);
+		later.Volume = .5;
+		song.Add(child);
+
+		ObjectId sourceId = childId;
+		if (useInstrument)
+		{
+			InstrumentDefinition instrument = new(song.AllocateObjectId(), "Instrument");
+			instrument.ToneSpecifications.Add(new ToneSpecification { SourceId = childId });
+			instrument.ToneTable.Add(0);
+			song.Add(instrument);
+			sourceId = instrument.Id;
+		}
+
+		DataPatternDefinition parent = new(song.AllocateObjectId(), "Parent")
+		{ RowCount = 8, ChannelCount = 2 };
+		parent.Grid.GetOrCreateCell(0, 0).Note =
+			new StartPatternNote(sourceId, mixdown: !useInstrument);
+		parent.Grid.GetOrCreateCell(1, 1).Note =
+			new StartPatternNote(sourceId, mixdown: !useInstrument);
+		song.Add(parent);
+
+		var first = song.CaptureManualPatternRow(parent.Id, 0);
+		using var plan = new PreparedIncrementalPlaybackFactory(Mono(1000))
+			.CreateRevisionAware(first.Revision, parent.Id);
+		plan.Source.DeliverManualRow(0, capture: first.Row, revision: first.Revision);
+		float[] initial = new float[60];
+		plan.Source.Render(initial.Length, initial);
+		Assert.That(initial.All(value => MathF.Abs(value) < 1e-6f), Is.True);
+		PlaybackVoice old = plan.Session.GetChannelState(0).CurrentVoice!;
+
+		// The old private timeline is already running, but its future
+		// note has not sounded. The new voice must use the changed data.
+		later.Volume = .25;
+		song.MarkPatternNoteFieldsChanged(child, 1, 0);
+		var second = song.CaptureManualPatternRow(parent.Id, 1);
+		plan.Source.DeliverManualRow(1, capture: second.Row, revision: second.Revision);
+		float[] overlapping = new float[150];
+		plan.Source.Render(overlapping.Length, overlapping);
+		Assert.That(overlapping[59], Is.Zero.Within(1e-6f));
+		Assert.That(overlapping[70], Is.EqualTo(.25f).Within(1e-6f));
+		Assert.That(overlapping[130], Is.EqualTo(.375f).Within(1e-6f));
+		Assert.That(plan.Session.GetChannelState(0).CurrentVoice, Is.SameAs(old));
+
+		// Reconstruct the old private stream from its original revision.
+		// The independent new voice remains audible throughout the rewind.
+		ISourceFrameSeekableSound seekable = (ISourceFrameSeekableSound)old.Sound;
+		seekable.SetSourceFrameOffset(old.SoundState, 0);
+		float[] replay = new float[140];
+		plan.Source.Render(replay.Length, replay);
+		Assert.That(replay[10], Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(replay[130], Is.EqualTo(.375f).Within(1e-6f),
+			"Replaying the old child must not adopt the new .25 note volume.");
+	}
+
 	private static RenderConfiguration Mono(int rate)
 		=> new(rate, [new OutputChannelConfiguration(
 			Vector3.Zero, positionalImportance: 0.0)]);

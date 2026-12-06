@@ -460,3 +460,26 @@ creation/replay and expression evaluator integration are D3. Production
 factory remains on legacy transform until D3; controller/transport
 remain unchanged. D2a CI canceled by superseding commit; D2b1 CI running
 at start. Exact-head CI pending, no local build or desktop qualification.
+
+### D3a — private recursive voice and replay revision binding
+
+PreparedIncrementalPlaybackFactory now offers opt-in CreateRevisionAware
+for manual Pattern/Sequence plans built from the matching privately
+detached compatible base. Existing Create/CreateAdHoc semantics are
+unchanged. The production recursive transform receives the event pin.
+CreatePrivateSound closes over that revision in CreateChildPlayback,
+which passes it to AddRoot for both initial and reconstructed private
+timelines. ResolveTone carries the pin through selected nested
+Instrument/Script Instrument branches into the private leaf. The
+existing cycle checks, private clock/pitch, lifecycle tracking and
+bound voice/replay factory remain unchanged. Every subsequently emitted
+private descendant event inherits its own pinned revision.
+
+Tests exercise simultaneous old/new private sources, direct mixdown and
+Instrument-selected tone, future notes and backward source seek using
+deterministic PCM. New expression-map selection is deliberately not
+wired yet: D3b must supply the exact prepared map, avoid compiling
+obsolete base Pattern expressions, and qualify changed expression
+PCM. Do not activate the revision-aware entry point in transport
+until that work is complete. D2b2 CI still running at start; D3a
+exact-head CI pending; no local build or desktop qualification.
