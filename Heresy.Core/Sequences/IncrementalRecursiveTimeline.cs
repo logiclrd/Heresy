@@ -6,6 +6,10 @@ using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Core.Sequences;
 
 /// <summary>
@@ -26,6 +30,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public ObjectId SourceId { get; } = sourceId;
 		public SequencingContext Context { get; } = context;
 		public long? ParentId { get; } = parentId;
+		public ManualCatalog? Revision { get; init; }
 		public HashSet<long> Children { get; } = [];
 
 		// Pattern frames own one timeline cursor; Sequence frames own an
@@ -57,6 +62,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private readonly Dictionary<long, (long Owner, int Host)> _displacedSourceProducers = [];
 	public int RetainedDisplacedSourceProducerCount => _displacedSourceProducers.Count;
 	private long _nextFrameId;
+	private ManualSongRevisionBase? _revisionBase;
 	private bool _disposed;
 
 	public IncrementalRecursiveTimeline(
@@ -163,18 +169,29 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// <summary>
 	/// Begin a top-level Pattern or data Sequence at the current shared
 	/// musical position. A root may be added while another root is running.
+	/// Optional revision pins Data Pattern content for the entire subtree.
+	/// The resolver/compiler must have been prepared from that revision's
+	/// compatible base; different base epochs require separate timelines.
+	/// Legacy callers retain their existing snapshot behavior.
 	/// </summary>
 	public long AddRoot(ObjectId sourceId, int startOrder = 0,
 		int? startRow = null,
-		Func<SequenceOrderJumpEncounter, bool>? shouldFollowOrderJump = null)
+		Func<SequenceOrderJumpEncounter, bool>? shouldFollowOrderJump = null,
+		ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (startOrder < 0 || startRow < 0)
 			throw new ArgumentOutOfRangeException(nameof(startOrder));
 		if (!_resolver.TryResolve(sourceId, out SongObject? source) || source is null)
 			throw new ArgumentException("Root source could not be resolved.", nameof(sourceId));
-		return AddInvocation(source, _root, null, startOrder, startRow,
-			shouldFollowOrderJump);
+		if (revision is not null && _revisionBase is not null
+			&& !ReferenceEquals(_revisionBase, revision.Metadata))
+			throw new ArgumentException("A timeline cannot mix incompatible song revision bases.", nameof(revision));
+		long invocation = AddInvocation(source, _root, null, startOrder, startRow,
+			shouldFollowOrderJump, revision: revision);
+		if (revision is not null)
+			_revisionBase = revision.Metadata;
+		return invocation;
 	}
 
 	/// <summary>Start an explicitly supplied Data Pattern root, using the
@@ -365,8 +382,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		SequencingContext context, long? parentId,
 		int startOrder = 0, int? startRow = null,
 		Func<SequenceOrderJumpEncounter, bool>? followJump = null,
-		bool manualRoot = false, DataSequenceDefinition? manualSequence = null)
+		bool manualRoot = false, DataSequenceDefinition? manualSequence = null,
+		ManualCatalog? revision = null)
 	{
+		// Every ordinary descendant (including later Sequence orders) inherits
+		// the exact view of its invoker, never the authoring HEAD. Manual row
+		// generation selection is integrated separately.
+		if (parentId is long owner)
+			revision = _frames[owner].Revision;
 		int depth = 0;
 		for (long? id = parentId; id.HasValue;)
 		{
@@ -388,11 +411,20 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			Depth = depth,
 			FollowJump = followJump,
 			ManualSequence = manualSequence,
+			Revision = revision,
 		};
 		switch (source)
 		{
 			case DataPatternDefinition data when manualRoot:
 				frame.PatternId = _timeline.AddManual(data, context);
+				break;
+			case DataPatternDefinition data when revision is not null:
+				if (startOrder != 0)
+					throw new ArgumentOutOfRangeException(nameof(startOrder));
+				if (!revision.TryGet(data.Id, out DataPatternDefinition.FrozenContent? frozen))
+					throw new InvalidOperationException("Data Pattern is missing from the pinned song revision.");
+				frame.PatternId = _timeline.Add(
+					frozen, frozen.RowCount, context, startRow ?? 0);
 				break;
 			case ScriptPatternDefinition script:
 				if (startOrder != 0)
@@ -839,6 +871,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							continue;
 						result = emit with
 						{
+							Revision = frame.Revision,
 							Note = emit.Note with
 							{
 								Commands = retained.ToArray(),

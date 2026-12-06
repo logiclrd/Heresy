@@ -6,6 +6,10 @@ using Heresy.Core.Sequencing;
 using Heresy.Core.Objects;
 using Heresy.Core.Timing;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Core.Patterns;
 
 /// <summary>
@@ -20,6 +24,11 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// <summary>Producer invocation of this event. The recursive
 		/// coordinator uses it for per-invocation child ownership.</summary>
 		public long InvocationId { get; init; } = -1;
+
+		/// <summary>Exact definition view of the recursive event owner.
+		/// Null for legacy frozen playback. Retain with pending events, not
+		/// by looking up an invocation that may already have retired.</summary>
+		public ManualCatalog? Revision { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)

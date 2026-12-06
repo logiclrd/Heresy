@@ -389,3 +389,27 @@ edits, independent cold copies, unchanged-capture allocations and
 expression reuse/failure isolation. Exact-head CI pending; no local
 build or desktop test. Next D2: pinned flattened invocation ownership
 and pending event metadata.
+
+### D2a — pinned ordinary recursive invocation frames
+
+D1b2b CI #47595744875 passed. IncrementalRecursiveTimeline.AddRoot
+now optionally accepts an exact ManualCatalog. Its Invocation frames
+own that revision; ordinary flattened children and future Sequence
+orders inherit it. Object kind/identity and Script compilation still
+use the prepared resolver from the compatible base; Data Pattern
+raw generation and row count use pinned FrozenContent. No authoring
+HEAD traversal or new per-frame work. Different base epochs are
+rejected on one timeline. Caller must supply a resolver/compiler
+prepared from the corresponding base. Legacy roots retain prior
+semantics (null revision). The emitted event carries the revision
+reference even if the invocation later retires.
+
+Deterministic tests exercise overlapping roots whose Child invokes
+Grandchild only after an edit, future Sequence orders (including
+changed Pattern dimensions), old/new event revision identity, and
+subtree cancellation. This slice is an opt-in Core entry point;
+manual root delivery, exact boundary offers/outgoing cleanup,
+deferred/pending event transfer and private PCM are not yet wired.
+Next D2b: associate revision with the accepted manual row rather than
+globally modifying the root frame before coincident work. D2a
+exact-head CI pending; no local build or desktop qualification.
