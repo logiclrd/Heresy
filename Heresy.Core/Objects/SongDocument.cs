@@ -23,7 +23,7 @@ public sealed class SongDocumentChangedEventArgs(
 	public uint AudioRevision { get; } = audioRevision;
 }
 
-public sealed class SongDocument
+public sealed partial class SongDocument
 {
 	private readonly Dictionary<ObjectId, SongObject> _objects = [];
 	private readonly Dictionary<ObjectId, ObjectTombstone> _tombstones = [];

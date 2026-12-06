@@ -349,3 +349,43 @@ No local build, no desktop-visible behavior and no renderer integration.
 Next D1b2b: connect these object HEADs into a complete logical song
 revision (initial prepared base for non-Pattern types), with atomic
 capture of row + view and expression preparation, then D2 timeline.
+
+### D1b2b — compatible song HEAD and atomic row capture
+
+D1b2a CI #47594839032 passed. SongDocument owns an author-side
+ManualCatalog HEAD (SongRevision<FrozenContent, ManualSongRevisionBase>)
+and an author-only membership identity map. The complete logical
+playback view is every pinned Data Pattern plus one private detached
+non-Pattern base. No dependency closure or live SongObject references.
+The base offers an independent cold-preparation copy only; its Data
+Pattern contents are not authoritative. This is a migration bridge,
+not general immutable SongDocument replacement. Non-Pattern audio
+edits, membership/identity changes and root Sequence changes start
+a separate compatibility base, not a cross-epoch superseder.
+Visual metadata outside Data Patterns still uses the frozen base.
+
+CaptureManualSongRevision synchronously captures object HEADs and
+advances the song once. Unchanged compatible capture scans object
+references, returns the same root, allocates nothing. Changed
+compatible capture never serializes/clones the whole song.
+CaptureManualPatternRow pairs the exact revision with a row from
+its frozen content. Supplied chord captures preserve their mask
+and must match every included frozen cell and dimensions. Sequence
+occurrence validation uses the pinned base. D4 will capture the pair
+before the transport async gate; no queue changes yet.
+
+PreparedManualSongRevision builds immutable expression maps off
+producer. Same revision returns same prepared object; compatible
+previous view shares unchanged Pattern inventories and delegates by
+expression text. Failure produces no prepared view; old remains usable.
+No permanent compilation registry; removed expressions are kept only
+by views needing them. D3/D4 must integrate these delegates, avoid
+redundant cold compilation, report failure and enforce ordered
+cancellation. Existing producer/factory paths unchanged.
+
+Tests cover old/new row and catalog consistency, exact chord masks
+and rejection of stale captures, incompatible membership/Sequence
+edits, independent cold copies, unchanged-capture allocations and
+expression reuse/failure isolation. Exact-head CI pending; no local
+build or desktop test. Next D2: pinned flattened invocation ownership
+and pending event metadata.

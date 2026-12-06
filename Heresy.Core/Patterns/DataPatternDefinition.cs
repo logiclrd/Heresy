@@ -109,6 +109,7 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 	public sealed class CapturedRow
 	{
 		private readonly PatternCell?[] _cells;
+		private readonly HashSet<int>? _included;
 
 		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel,
 			HashSet<int>? included = null)
@@ -122,6 +123,7 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 			RowCount = pattern.RowCount;
 			ChannelCount = pattern.ChannelCount;
 			SelectedChannel = selectedChannel;
+			_included = included;
 			_cells = new PatternCell?[selectedChannel.HasValue ? 1 : ChannelCount];
 			int first = selectedChannel ?? 0;
 			for (int i = 0; i < _cells.Length; i++)
@@ -140,6 +142,34 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 				copy.Effects.AddRange(cell.Effects);
 				_cells[i] = copy;
 			}
+		}
+
+		// The frozen row's privately owned cells are never modified.
+		internal CapturedRow(ObjectId patternId, int row, int rowCount,
+			int channelCount, int? selectedChannel, PatternCell?[]? frozenRow)
+		{
+			PatternId = patternId;
+			Row = row;
+			RowCount = rowCount;
+			ChannelCount = channelCount;
+			SelectedChannel = selectedChannel;
+			_cells = new PatternCell?[selectedChannel.HasValue ? 1 : channelCount];
+			if (frozenRow is not null)
+				Array.Copy(frozenRow, selectedChannel ?? 0, _cells, 0, _cells.Length);
+		}
+
+		internal bool MatchesFrozenRow(PatternCell?[]? row)
+		{
+			int first = SelectedChannel ?? 0;
+			for (int i = 0; i < _cells.Length; i++)
+			{
+				int channel = first + i;
+				if (_included is not null && !_included.Contains(channel))
+					continue;
+				if (!FrozenContent.SameCell(_cells[i], row?[channel]))
+					return false;
+			}
+			return true;
 		}
 
 		public ObjectId PatternId { get; }

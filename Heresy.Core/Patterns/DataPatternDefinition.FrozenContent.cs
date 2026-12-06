@@ -127,10 +127,43 @@ public sealed partial class DataPatternDefinition
 			=> EnumerateRawRange(context, 0, RowCount, null, null, null,
 				_rows, ChannelCount);
 
+		/// <summary>Capture a row of this exact revision. Share only
+		/// privately owned frozen cells; never consult the live grid.</summary>
+		public CapturedRow CaptureRow(int row, int? selectedChannel = null)
+		{
+			if ((uint)row >= (uint)RowCount)
+				throw new ArgumentOutOfRangeException(nameof(row));
+			if (selectedChannel is int channel && (uint)channel >= (uint)ChannelCount)
+				throw new ArgumentOutOfRangeException(nameof(selectedChannel));
+			return new CapturedRow(Id, row, RowCount, ChannelCount,
+				selectedChannel, _rows[row]);
+		}
+
+		internal void ValidateCapture(CapturedRow capture, int row, int? selectedChannel)
+		{
+			capture.ValidateIdentity(Id, row, selectedChannel);
+			if ((uint)row >= (uint)RowCount || capture.RowCount != RowCount
+				|| capture.ChannelCount != ChannelCount
+				|| !capture.MatchesFrozenRow(_rows[row]))
+				throw new InvalidOperationException("Captured row does not match the pinned Pattern revision.");
+		}
+
+		/// <summary>All authored expressions, regardless of reachability.</summary>
+		public IEnumerable<string> EnumerateParametricExpressions()
+		{
+			foreach (PatternCell?[]? row in _rows)
+				if (row is not null)
+					foreach (PatternCell? cell in row)
+						if (cell is not null)
+							foreach (PatternEffect effect in cell.Effects)
+								if (effect is ParametricPatternEffect parametric)
+									yield return parametric.Expression;
+		}
+
 		private static PatternCell? NonEmpty(PatternCell? cell)
 			=> cell is { IsEmpty: false } ? cell : null;
 
-		private static bool SameCell(PatternCell? left, PatternCell? right)
+		internal static bool SameCell(PatternCell? left, PatternCell? right)
 		{
 			if (left is null || right is null)
 				return ReferenceEquals(left, right);
