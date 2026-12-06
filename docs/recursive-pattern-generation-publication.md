@@ -1,6 +1,6 @@
 # #94 — Recursive Data Pattern definition publication
 
-Status: D0 design proposal, 2026-12-05. Base main c13128484201
+Status: D0 revised design, 2026-12-05. Base main c13128484201
 (PR #98 merged). Owner approved concurrent generations on #94.
 No runtime changes in D0. Decisions below define the proposed
 contract; implementation slices qualify them before wider use.
@@ -67,12 +67,24 @@ old and new invocations sounding concurrently, not session reset.
 
 ## Semantic contract (proposed D0)
 
-A generation is an immutable view of Data Pattern definitions within one
-compatible prepared session, **not** a new PlaybackSession, voice generation,
+A generation is a complete logical immutable **song revision**, not
+a per-Pattern dependency closure, a new PlaybackSession, voice generation,
 ObjectId, scope, virtual-channel identity or script compilation generation.
-The immutable prepared base contains all other object definitions and
-cached sound/script resources. Only Data Pattern musical content changes
-are published here; incompatible edits keep existing reset rules.
+Every definition lookup originating from an invocation is relative to its
+pinned revision. The authoring side has a current HEAD; an edit commits a
+new logical revision while earlier revisions remain available to their
+owners. No dependency/reachability analysis or pre-resolution of possible
+recursive references is required, including dynamic Script selections.
+
+The initial publication scope of #94 remains Data Pattern musical content
+within one compatible prepared session. Other object definitions and
+prepared resources are shared unchanged from that session's frozen base.
+The representation must admit broader song revisions later without
+requiring a dependency graph, but #94 does not make arbitrary edits
+publication-compatible. Existing incompatible-edit reset policy, ordinary
+frozen playback, and explicit Synth live-parameter semantics remain intact.
+Authoring history and document revisions are separate from live playback
+revision ownership; visual-only edits need not create a playback revision.
 
 1. Each accepted manual root gesture captures its authored row AND the
    corresponding complete recursive definition view on the authoring
@@ -116,10 +128,18 @@ Use a detached immutable Data Pattern content object, initially reusing
 existing raw translator on private copied definition or captured row
 storage (no public mutable PatternCell escape). Include dimensions,
 note/source/volume, effect order and complete effect payload. Copy
-only changed Pattern contents, share immutable values. Use a shallow
-immutable mapping from ObjectId to detached definition for each distinct
-catalog generation (base + replacements, no unbounded parent chain).
-Unchanged generations/definitions share references. No cloning whole
+only changed Pattern contents, share immutable values. Use an immutable full-song lookup view backed by
+structurally shared ObjectId-to-definition storage (a frozen base with
+a complete persistent replacement map is sufficient for #94). An
+ObjectId resolves identically to that revision's full song catalog,
+not to a guessed reachable subset. HEAD replacement is atomic at the
+authoring commit boundary; producer consumption remains ordered with
+the captured gesture. Prefer bounded lookup depth, no predecessor
+chain requiring old revision roots to survive, and share unchanged
+definition references. A shallow copy of the map of references on
+edit may be an acceptable initial implementation if measured; a
+persistent map is an alternative, not a reason to copy authored
+contents. Unchanged generations/definitions share references. No cloning whole
 SongDocument, recompiling unrelated scripts, decoding samples or
 rebuilding FmSynthSound on a gesture. No per-frame lookup or generation
 allocation; lookups at invocation/row/event boundaries only.
@@ -134,11 +154,12 @@ must not publish stale identities. Capture row and view from the same
 authoring state before awaiting; rapid G1/G2/G3 gestures are distinct
 even during cold preparation. Reuse cached detached definitions when
 unchanged; a changed pattern may initially cost a bounded grid copy.
-Avoid copying a standalone manual root grid just to deliver its
-edited row if proven unreachable as recursive descendant under existing
-cycle rules; do not assume this optimization for manual Sequence or
-dynamic script references. Measure root edit cost; if necessary
-introduce row-level structural sharing, not a whole-song clone.
+Do not omit the edited root Pattern or any other object on a
+reachability assumption: each revision is logically complete. Measure
+root edit/capture cost; if necessary introduce row-level structural
+sharing within the Pattern rather than whole-grid copies per note.
+Unchanged gestures reuse HEAD; multiple edits may be coalesced only
+when no queued gesture or owner needs the intermediate revision.
 No unbounded revision-history cache. No requirement to publish purely
 visual metadata; no preparation reset on ordinary Data Pattern edits.
 
@@ -179,15 +200,43 @@ immutable assets. Do not cache private invocation state by object ID.
 Fresh root row views apply equally to explicit mixdown and inferred
 generated-virtual private recursion.
 
-Lifetime: latest author-side view, queued row/offer/deferred/pending
-event, active invocation, private voice and replay factory are the
-only necessary reference owners. Retire as their existing owners
-retire; no permanent generation registry, history list or per-frame
-refcount scans. Cancellation/F8 and document replacement release queued
-references and detach old session; do not reuse view across incompatible
-preparation. Scope IDs remain as today. Track retained view counts in
-tests using weak-reference or explicit ownership probes, not timing/GC
-sensitive assertions about exact collection moment.
+## Revision ownership and reclamation
+
+Owner clarification: references from playback into song data are
+one-way. SongObject references to other song objects remain ObjectIds
+resolved against the pinned catalog, not ownership links from data
+back into playback. A song may contain recursive Source relationships;
+these do not create revision-owner reference cycles. Existing musical
+cycle/depth checks still apply independently.
+
+Reference counting of revision roots is sufficient. HEAD owns one
+reference. Additional owners are queued/captured gestures, accepted or
+offered manual rows, deferred/pending events, ordinary invocation
+frames, and private voices/replay factories that can outlive a parent
+cursor. A nested borrower may share its parent's ownership only if
+its lifetime is provably contained; otherwise it needs an independent
+pin. Acquire before transfer/publication, release after the receiver
+has acquired or consumed the reference. Cancellation, failed
+preparation, abandoned offers, natural retirement, F8 and document
+replacement must balance ownership. One owner crossing thread
+boundaries requires safe reference-count operations or an equivalent
+owner-thread handoff; no locks in lookup or render loops.
+
+When HEAD advances, release its old reference. At zero owners, the
+old revision root can be retired; shared immutable definitions/assets
+remain alive through the other roots which still reference them.
+No revision-to-predecessor ownership chain, permanent registry or
+history list. For managed objects ordinary strong references already
+provide this lifetime behavior, with GC handling shared contents.
+Explicit root pin counts/leases are appropriate where deterministic
+retirement, diagnostics or disposable resources actually require them;
+do not duplicate GC with per-object manual counting. D1 should choose
+a concrete owner/pin API and qualify release/transfer behavior, rather
+than assume every lookup needs an acquire/release. No refcount
+increments per sample, per DSP iteration, or per ordinary object
+lookup, no per-frame retirement scan and no synchronous expensive
+cleanup on PCM. Scope IDs remain as today. Use explicit ownership
+probes or weak references for tests, not exact GC timing assertions.
 
 ## Implementation slices and gates
 
@@ -238,6 +287,7 @@ Desktop acceptance matrix:
 - Root note entry/chord, 4/8 effect memory, early/exact row timing and
   other channels remain continuous; ordinary frozen F6/offline unchanged.
 
-D0 explicitly leaves implementation open: concrete detached representation,
-revision API migration and prepared evaluator ownership need D1 review.
+D0 explicitly leaves implementation open: concrete persistent catalog and
+Pattern storage representation, revision/pin API migration and prepared
+evaluator ownership need D1 review.
 Do not merge design alone; issue #94 remains open until qualified.
