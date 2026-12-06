@@ -413,3 +413,29 @@ deferred/pending event transfer and private PCM are not yet wired.
 Next D2b: associate revision with the accepted manual row rather than
 globally modifying the root frame before coincident work. D2a
 exact-head CI pending; no local build or desktop qualification.
+
+### D2b1 — revision-aware manual row scheduling
+
+Opt-in AddManualRoot/AddManualSequenceRoot accept the compatible revision;
+the manual frame itself does not retain an invocation-wide content pin.
+Manual row validation/delivery/offer take the exact CapturedRow and
+revision together, validate pinned cell contents/dimensions and base
+identity, reject mixed legacy/version-aware input. The cursor owns
+incoming revision in the early-replacement or natural-boundary offer
+tuple, not the currently executing row. DeliverRow installs it only
+after prior cleanup; FinishRow clears the active row pin when parked.
+Withdrawal discards only the offer. Emitted raw, timing, retrigger,
+repeat and cleanup events retain active row revision. Deferred wall
+notes capture revision when queued, not when delivered; queued timing
+events capture the active cursor revision when created. Recursive
+coordinator uses event revision (ordinary frames fall back to their
+pinned view), passes it explicitly to newly started children. Existing
+children are unchanged. Legacy null revision path stays supported.
+No changes yet to PreparedIncrementalAudioSource event transfer or
+factory/transport. Timing-only synthesized cross-tempo commands can
+have no row revision when owner already parked; these do not initiate
+recursive starts. Tests exercise early/natural boundary, coincident old
+child output, withdrawn offer, mismatched captured row and cancellation.
+D2a CI still running at start; D2b1 CI pending, no local build or
+desktop qualification. Next audit pending/deferred playback event
+transfer and private replay preparation.

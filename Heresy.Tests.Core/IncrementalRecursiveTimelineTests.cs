@@ -1480,6 +1480,103 @@ public sealed class IncrementalRecursiveTimelineTests
 		Assert.That(starts[0].Note.Commands.OfType<StartNoteCommand>().Single().Volume, Is.EqualTo(.25));
 	}
 
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ManualRootPublishesIncomingRevisionWithoutChangingRunningChild(bool naturalBoundary)
+	{
+		SongDocument song = new();
+		DataPatternDefinition parent = Pattern(1, 4);
+		DataPatternDefinition child = Pattern(2, 5);
+		song.Add(parent);
+		song.Add(child);
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(child.Id);
+		parent.Grid.GetOrCreateCell(1, 1).Note = new StartPatternNote(child.Id);
+		child.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote((ObjectId)99U);
+		child.Grid[1, 0]!.Volume = .5;
+		var first = song.CaptureManualPatternRow(parent.Id, 0);
+		var resolver = new Resolver(first.Revision.Metadata.CreateDetachedBaseSnapshot()
+			.Document.Objects.Values.ToArray());
+		using IncrementalRecursiveTimeline timeline = new(new SequencingContext(), resolver);
+		long root = timeline.AddManualRoot(parent.Id, first.Revision);
+		timeline.DeliverManualRow(root, 0, capture: first.Row, revision: first.Revision);
+		List<IncrementalPatternTimelineStep.Emit> events = [];
+		void Through(int ms)
+		{
+			while (timeline.TryStepThrough(TimeSpan.FromMilliseconds(ms), out var step))
+				if (step is IncrementalPatternTimelineStep.Emit emit)
+					events.Add(emit);
+		}
+
+		Through(60);
+		child.Grid[1, 0]!.Volume = .25;
+		song.MarkPatternNoteFieldsChanged(child, 1, 0);
+		var second = song.CaptureManualPatternRow(parent.Id, 1);
+		if (naturalBoundary)
+		{
+			Assert.That(timeline.OfferManualRowAtBoundary(root, 1, TimeSpan.FromMilliseconds(119),
+				TimeSpan.FromMilliseconds(120), capture: second.Row, revision: second.Revision), Is.True);
+			Through(120);
+			Assert.That(timeline.WithdrawManualRowOffer(root), Is.False);
+		}
+		else
+			timeline.DeliverManualRow(root, 1, capture: second.Row, revision: second.Revision);
+		Through(600);
+		var starts = events.Where(e => e.Note.Commands.OfType<StartNoteCommand>().Any()).ToArray();
+		Assert.That(starts.Length, Is.EqualTo(2));
+		Assert.That(starts[0].Revision, Is.SameAs(first.Revision));
+		Assert.That(starts[0].Note.Target, Is.EqualTo(ChannelTarget.Physical(0)));
+		Assert.That(starts[0].Note.Commands.OfType<StartNoteCommand>().Single().Volume, Is.EqualTo(.5));
+		Assert.That(starts[1].Revision, Is.SameAs(second.Revision));
+		Assert.That(starts[1].Note.Target, Is.EqualTo(ChannelTarget.Physical(1)));
+		Assert.That(starts[1].Note.Commands.OfType<StartNoteCommand>().Single().Volume, Is.EqualTo(.25));
+		Assert.That(timeline.Cancel(root), Is.True);
+	}
+
+	[Test]
+	public void WithdrawnManualOfferDoesNotPublishItsRevision()
+	{
+		SongDocument song = new();
+		DataPatternDefinition parent = Pattern(1, 4);
+		song.Add(parent);
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote((ObjectId)99U);
+		parent.Grid.GetOrCreateCell(1, 1).Note = new StartPatternNote((ObjectId)98U);
+		var first = song.CaptureManualPatternRow(parent.Id, 0);
+		var resolver = new Resolver(first.Revision.Metadata.CreateDetachedBaseSnapshot()
+			.Document.Objects.Values.ToArray());
+		using IncrementalRecursiveTimeline timeline = new(new SequencingContext(), resolver);
+		long root = timeline.AddManualRoot(parent.Id, first.Revision);
+		timeline.DeliverManualRow(root, 0, capture: first.Row, revision: first.Revision);
+		List<IncrementalPatternTimelineStep.Emit> events = [];
+		void Through(int ms)
+		{
+			while (timeline.TryStepThrough(TimeSpan.FromMilliseconds(ms), out var step))
+				if (step is IncrementalPatternTimelineStep.Emit emit)
+					events.Add(emit);
+		}
+		Through(60);
+		parent.Grid[1, 1]!.Volume = .25;
+		song.MarkPatternNoteFieldsChanged(parent, 1, 1);
+		var abandoned = song.CaptureManualPatternRow(parent.Id, 1);
+		Assert.That(timeline.OfferManualRowAtBoundary(root, 1, TimeSpan.FromMilliseconds(119),
+			TimeSpan.FromMilliseconds(120), capture: abandoned.Row, revision: abandoned.Revision), Is.True);
+		Assert.That(timeline.WithdrawManualRowOffer(root), Is.True);
+		Through(120);
+		parent.Grid[1, 1]!.Volume = .75;
+		song.MarkPatternNoteFieldsChanged(parent, 1, 1);
+		var latest = song.CaptureManualPatternRow(parent.Id, 1);
+		Assert.Throws<InvalidOperationException>(() =>
+			timeline.DeliverManualRow(root, 1, capture: abandoned.Row, revision: latest.Revision));
+		timeline.DeliverManualRow(root, 1, capture: latest.Row, revision: latest.Revision);
+		Through(360);
+		var starts = events.Where(e => e.Note.Commands.OfType<StartNoteCommand>().Any()).ToArray();
+		Assert.That(starts.Length, Is.EqualTo(2));
+		Assert.That(starts[0].Revision, Is.SameAs(first.Revision));
+		Assert.That(starts[1].Revision, Is.SameAs(latest.Revision));
+		Assert.That(starts[1].Note.Commands.OfType<StartNoteCommand>().Single().Volume, Is.EqualTo(.75));
+		Assert.That(events.Any(e => ReferenceEquals(e.Revision, abandoned.Revision)), Is.False);
+	}
+
 	private static DataPatternDefinition Pattern(uint id, int rows)
 		=> new((ObjectId)id, "Pattern")
 		{

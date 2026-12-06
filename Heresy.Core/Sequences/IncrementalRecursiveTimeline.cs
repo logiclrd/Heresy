@@ -31,6 +31,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public SequencingContext Context { get; } = context;
 		public long? ParentId { get; } = parentId;
 		public ManualCatalog? Revision { get; init; }
+		public bool RevisionAwareManual { get; init; }
 		public HashSet<long> Children { get; } = [];
 
 		// Pattern frames own one timeline cursor; Sequence frames own an
@@ -196,25 +197,40 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Start an explicitly supplied Data Pattern root, using the
 	/// same recursive invocation ownership as ordinary playback.</summary>
-	public long AddManualRoot(ObjectId sourceId)
+	public long AddManualRoot(ObjectId sourceId, ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_resolver.TryResolve(sourceId, out SongObject? source)
 			|| source is not DataPatternDefinition pattern)
 			throw new ArgumentException("A manual root requires a Data Pattern.", nameof(sourceId));
-		return AddInvocation(pattern, _root, null, manualRoot: true);
+		ValidateRevisionBase(revision);
+		long invocation = AddInvocation(pattern, _root, null, manualRoot: true, revision: revision);
+		if (revision is not null)
+			_revisionBase = revision.Metadata;
+		return invocation;
 	}
 
 	/// <summary>A manual Data Sequence is one parked Pattern cursor with a
 	/// stable Sequence owner. No automatic orders are entered or primed.</summary>
-	public long AddManualSequenceRoot(ObjectId sequenceId, int initialOrder)
+	public long AddManualSequenceRoot(ObjectId sequenceId, int initialOrder, ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_resolver.TryResolve(sequenceId, out SongObject? source)
 			|| source is not DataSequenceDefinition sequence)
 			throw new ArgumentException("Manual Sequence playback requires a Data Sequence.", nameof(sequenceId));
 		DataPatternDefinition pattern = ResolveManualOccurrence(sequence, initialOrder, null);
-		return AddInvocation(pattern, _root, null, manualRoot: true, manualSequence: sequence);
+		ValidateRevisionBase(revision);
+		long invocation = AddInvocation(pattern, _root, null, manualRoot: true, manualSequence: sequence, revision: revision);
+		if (revision is not null)
+			_revisionBase = revision.Metadata;
+		return invocation;
+	}
+
+	private void ValidateRevisionBase(ManualCatalog? revision)
+	{
+		if (revision is not null && _revisionBase is not null
+			&& !ReferenceEquals(_revisionBase, revision.Metadata))
+			throw new ArgumentException("A timeline cannot mix incompatible song revision bases.", nameof(revision));
 	}
 
 	private DataPatternDefinition ResolveManualOccurrence(DataSequenceDefinition sequence,
@@ -232,10 +248,13 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	private DataPatternDefinition ResolveManualRow(long invocationId, int row,
 		int? selectedChannel, ObjectId? patternId, int? sequenceEntryIndex,
-		DataPatternDefinition.CapturedRow? capture)
+		DataPatternDefinition.CapturedRow? capture, ManualCatalog? revision = null)
 	{
 		RequireRootPatternCursor(invocationId);
 		Invocation frame = _frames[invocationId];
+		if (frame.RevisionAwareManual != (revision is not null))
+			throw new ArgumentException("Manual delivery revision must match the root's revision mode.", nameof(revision));
+		ValidateRevisionBase(revision);
 		DataPatternDefinition pattern;
 		if (frame.ManualSequence is { } sequence)
 		{
@@ -253,6 +272,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				throw new ArgumentException("Delivery must belong to the original Data Pattern.", nameof(patternId));
 			pattern = direct;
 		}
+		if (revision is not null)
+		{
+			if (capture is null || !revision.TryGet(pattern.Id, out DataPatternDefinition.FrozenContent? frozen))
+				throw new ArgumentException("Revision-aware delivery requires its exact captured row.", nameof(capture));
+			frozen.ValidateCapture(capture, row, selectedChannel);
+		}
 		if (capture is not null)
 		{
 			capture.ValidateIdentity(pattern.Id, row, selectedChannel);
@@ -266,8 +291,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	public void ValidateManualRow(long invocationId, int row, int? selectedChannel,
-		ObjectId? patternId, int? sequenceEntryIndex, DataPatternDefinition.CapturedRow? capture = null)
-		=> ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture);
+		ObjectId? patternId, int? sequenceEntryIndex, DataPatternDefinition.CapturedRow? capture = null,
+		ManualCatalog? revision = null)
+		=> ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 
 	private long RequireRootPatternCursor(long invocationId)
 	{
@@ -281,21 +307,21 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through, int? selectedChannel = null,
 		ObjectId? patternId = null, int? sequenceEntryIndex = null,
-		DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition.CapturedRow? capture = null, ManualCatalog? revision = null)
 		=> _timeline.OfferManualRowAtBoundary(RequireRootPatternCursor(invocationId),
 			row, after, through, selectedChannel,
-			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture),
-			sequenceEntryIndex, capture);
+			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision),
+			sequenceEntryIndex, capture, revision);
 
 	public bool WithdrawManualRowOffer(long invocationId)
 		=> _timeline.WithdrawManualRowOffer(RequireRootPatternCursor(invocationId));
 
 	public void DeliverManualRow(long invocationId, int row, int? selectedChannel = null,
 		ObjectId? patternId = null, int? sequenceEntryIndex = null,
-		DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition.CapturedRow? capture = null, ManualCatalog? revision = null)
 		=> _timeline.DeliverManualRow(RequireRootPatternCursor(invocationId), row, selectedChannel,
-			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture),
-			sequenceEntryIndex, capture);
+			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision),
+			sequenceEntryIndex, capture, revision);
 
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);
@@ -385,11 +411,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		bool manualRoot = false, DataSequenceDefinition? manualSequence = null,
 		ManualCatalog? revision = null)
 	{
-		// Every ordinary descendant (including later Sequence orders) inherits
-		// the exact view of its invoker, never the authoring HEAD. Manual row
-		// generation selection is integrated separately.
+		// A flattened start passes the emitting row's exact revision.
+		// Sequence order acquisition inherits the Sequence frame's pin.
 		if (parentId is long owner)
-			revision = _frames[owner].Revision;
+			revision ??= _frames[owner].Revision;
 		int depth = 0;
 		for (long? id = parentId; id.HasValue;)
 		{
@@ -411,7 +436,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			Depth = depth,
 			FollowJump = followJump,
 			ManualSequence = manualSequence,
-			Revision = revision,
+			Revision = manualRoot ? null : revision,
+			RevisionAwareManual = manualRoot && revision is not null,
 		};
 		switch (source)
 		{
@@ -663,6 +689,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							EditorPatternActionBegan?.Invoke(frame.SourceId,
 								authoredRow,
 								emit.Time, callsite);
+						ManualCatalog? eventRevision = emit.Revision ?? frame.Revision;
 						List<NoteCommand> retained = [];
 						foreach (NoteCommand authored in emit.Note.Commands)
 						{
@@ -859,7 +886,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							});
 							try
 							{
-								AddInvocation(source, child, frame.Id);
+								AddInvocation(source, child, frame.Id, revision: eventRevision);
 							}
 							catch
 							{
@@ -871,7 +898,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							continue;
 						result = emit with
 						{
-							Revision = frame.Revision,
+							Revision = eventRevision,
 							Note = emit.Note with
 							{
 								Commands = retained.ToArray(),

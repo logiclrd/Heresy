@@ -117,9 +117,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 		private readonly IIncrementalRawPatternNoteGenerator _generator;
 		private readonly DataPatternDefinition? _manualPattern;
-		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture)? _nextManualRow;
+		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, ManualCatalog? Revision)? _nextManualRow;
 		private double? _earlyEndTick;
-		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, TimeSpan After, TimeSpan Through)? _boundaryOffer;
+		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, TimeSpan After, TimeSpan Through, ManualCatalog? Revision)? _boundaryOffer;
 		private IEnumerator<RawPatternStep> _source;
 		private readonly Action<long, VirtualChannelIdentity> _finalUse;
 		private VirtualChannelRetirementTracker? _virtualRetirement;
@@ -189,6 +189,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public bool Complete => _manualPattern is null && Row >= RowCount;
 		public bool Parked { get; private set; }
 		public bool IsManual => _manualPattern is not null;
+		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
 		public (ObjectId PatternId, int? Order)? ManualOccurrence { get; private set; }
 
@@ -197,7 +198,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		// the incoming row. Data Patterns do not own generated virtual
 		// leases, so discarding unvisited raw events needs no lease replay.
 		public void EndEarlyForDelivery(int row, double tick, int? selectedChannel,
-			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture)
+			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture,
+			ManualCatalog? revision)
 		{
 			if (!IsManual || !_inRow || _nextManualRow.HasValue)
 				throw new InvalidOperationException("Drain the previous manual row delivery before replacing it.");
@@ -206,7 +208,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				throw new InvalidOperationException("Manual boundary lies outside the current row.");
 			if (_readyTiming.Count != 0)
 				throw new InvalidOperationException("Resolve the current row's initial timing before replacing it.");
-			_nextManualRow = (pattern, row, selectedChannel, order, capture);
+			_nextManualRow = (pattern, row, selectedChannel, order, capture, revision);
 			_earlyEndTick = tick;
 			_eventIndex = _rowEvents.Count;
 			_repeated.Clear();
@@ -219,14 +221,15 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		// if that endpoint belongs to its current PCM frame. Do not
 		// predict the endpoint through not-yet-processed tempo changes.
 		public bool OfferBoundaryRow(int row, TimeSpan after, TimeSpan through, int? selectedChannel,
-			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture)
+			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture,
+			ManualCatalog? revision)
 		{
 			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
 			if (_boundaryOffer.HasValue || _nextManualRow.HasValue)
 				throw new InvalidOperationException("A manual row delivery is already pending.");
 			if (!_inRow)
 				return false;
-			_boundaryOffer = (pattern, row, selectedChannel, order, capture, after, through);
+			_boundaryOffer = (pattern, row, selectedChannel, order, capture, after, through, revision);
 			return true;
 		}
 
@@ -238,7 +241,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		}
 
 		public void DeliverRow(int row, double tick, int? selectedChannel,
-			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture)
+			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture,
+			ManualCatalog? revision)
 		{
 			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
 			if (!Parked)
@@ -246,6 +250,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			_source.Dispose();
 			// The outgoing row has already completed its cleanup using its
 			// own dimensions. Only now adopt the incoming row's bounds.
+			RowRevision = revision;
 			RowCount = capture?.RowCount ?? pattern.RowCount;
 			ManualOccurrence = (pattern.Id, order);
 			_source = (capture is not null
@@ -805,18 +810,19 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				_deferredLoopCleanup.Clear();
 				_wrapCleanup.Clear();
 				Parked = true;
+				RowRevision = null;
 				// Only an explicit delivery can acquire a new root row.
 				// Finish cleanup before its tick-zero commands run.
 				if (_nextManualRow is { } next)
 				{
 					_nextManualRow = null;
-					DeliverRow(next.Row, DueTick, next.SelectedChannel, next.Pattern, next.Order, next.Capture);
+					DeliverRow(next.Row, DueTick, next.SelectedChannel, next.Pattern, next.Order, next.Capture, next.Revision);
 				}
 				else if (_boundaryOffer is { } offer
 					&& elapsed > offer.After && elapsed <= offer.Through)
 				{
 					_boundaryOffer = null;
-					DeliverRow(offer.Row, DueTick, offer.SelectedChannel, offer.Pattern, offer.Order, offer.Capture);
+					DeliverRow(offer.Row, DueTick, offer.SelectedChannel, offer.Pattern, offer.Order, offer.Capture, offer.Revision);
 				}
 				return PatternFlowControl.None;
 			}
@@ -1149,7 +1155,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
-		bool IsResolved = false, double? RowEndTick = null);
+		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1375,14 +1381,15 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through, int? selectedChannel,
-		DataPatternDefinition? pattern = null, int? order = null, DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition? pattern = null, int? order = null, DataPatternDefinition.CapturedRow? capture = null,
+		ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (through < after || through < Elapsed)
 			throw new ArgumentOutOfRangeException(nameof(through));
 		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
-		return cursor.OfferBoundaryRow(row, after, through, selectedChannel, pattern, order, capture);
+		return cursor.OfferBoundaryRow(row, after, through, selectedChannel, pattern, order, capture, revision);
 	}
 
 	public bool WithdrawManualRowOffer(long invocationId)
@@ -1397,17 +1404,18 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		=> DeliverManualRow(invocationId, row, null);
 
 	public void DeliverManualRow(long invocationId, int row, int? selectedChannel,
-		DataPatternDefinition? pattern = null, int? order = null, DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition? pattern = null, int? order = null, DataPatternDefinition.CapturedRow? capture = null,
+		ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
 		if (cursor.Parked)
 		{
-			cursor.DeliverRow(row, _tick, selectedChannel, pattern, order, capture);
+			cursor.DeliverRow(row, _tick, selectedChannel, pattern, order, capture, revision);
 			return;
 		}
-		cursor.EndEarlyForDelivery(row, _tick, selectedChannel, pattern, order, capture);
+		cursor.EndEarlyForDelivery(row, _tick, selectedChannel, pattern, order, capture, revision);
 		// Synthetic tracker wall deadlines are row-scoped. Independently
 		// authored fixed-wall events have the ordinary persistence rule.
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
@@ -1712,6 +1720,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				result = new IncrementalPatternTimelineStep.Emit(note, _tick, Elapsed)
 				{
 					InvocationId = nextWall.Owner.Sequence,
+					Revision = nextWall.Revision,
 				};
 				return true;
 			}
@@ -2316,6 +2325,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			new IncrementalPatternTimelineStep.Emit(resolved, _tick, Elapsed)
 			{
 				InvocationId = invocationId,
+				Revision = _active.FirstOrDefault(c => c.Sequence == invocationId)?.RowRevision,
 			});
 	}
 
@@ -2504,6 +2514,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				emittedTiming, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
@@ -2576,7 +2587,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				_delayed.Add(new DeferredNote(current,
 					raw with { Offset = MusicalTime.Zero },
-					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++));
+					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision));
 				current.ConsumeEvent();
 				return false;
 			}
@@ -2640,6 +2651,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			result = new IncrementalPatternTimelineStep.Emit(emitted, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
@@ -2734,7 +2746,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick));
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2745,6 +2757,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			result = new IncrementalPatternTimelineStep.Emit(emitted, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
@@ -2759,6 +2772,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			result = new IncrementalPatternTimelineStep.Emit(emitted, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
@@ -2776,6 +2790,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			result = new IncrementalPatternTimelineStep.Emit(emitted, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
@@ -2790,6 +2805,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			result = new IncrementalPatternTimelineStep.Emit(emitted, _tick, Elapsed)
 			{
 				InvocationId = current.Sequence,
+				Revision = current.RowRevision,
 			};
 			return true;
 		}
