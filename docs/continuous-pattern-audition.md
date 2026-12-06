@@ -1159,3 +1159,11 @@ mutate prepared definitions in place. Separate design/TODO recorded;
 owner decision on whether to include it before merge remains open.
 Retired recursive producers are also outside terminal Q recall.
 No local build, exact-head CI pending, no merge authorization.
+
+### #94 D0 — generation publication design
+
+Owner confirmed the cross-editor stale Child reproduction and explicitly
+approved simultaneous old/new invocations. See [generation publication
+design](recursive-pattern-generation-publication.md) for proposed transitive
+pinning, exact row-boundary publication, private replay ownership and
+qualification slices. Design only; no runtime behavior changed.
