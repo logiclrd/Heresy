@@ -9,6 +9,10 @@ using Heresy.Render.Playback;
 using Heresy.Render.Realtime;
 using Heresy.Render.Timing;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Playback;
 
 /// <summary>
@@ -21,7 +25,8 @@ namespace Heresy.Playback;
 public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSource, ICooperativeRenderStop, IDisposable
 {
 	private const int MaximumStepsPerRender = 1_000_000;
-	private sealed record PendingEvent(long Frame, long Owner, NoteEvent Note);
+	private sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
+		ManualCatalog? Revision);
 
 	private readonly IncrementalRecursiveTimeline _timeline;
 	private readonly SequencingCancellation? _cancellation;
@@ -30,6 +35,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly bool _endInputAtNaturalCompletion;
 	private readonly Action? _repeatRoot;
 	private readonly Func<NoteEvent, long, long, NoteEvent>? _transform;
+	private readonly Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? _revisionTransform;
 	private readonly Action? _afterRender;
 	private readonly long? _manualRoot;
 	private Action<long>? _editorTraceBoundary;
@@ -61,14 +67,18 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		Action? repeatRoot = null,
 		Action? afterRender = null,
 		SequencingCancellation? cancellation = null,
-		long? manualRoot = null)
+		long? manualRoot = null,
+		Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? prepareRevisionEvent = null)
 	{
 		_timeline = timeline ?? throw new ArgumentNullException(nameof(timeline));
 		_session = session ?? throw new ArgumentNullException(nameof(session));
 		_validateNote = validatePreparedNote;
 		_endInputAtNaturalCompletion = endInputAtNaturalCompletion;
 		_repeatRoot = repeatRoot;
+		if (prepareEvent is not null && prepareRevisionEvent is not null)
+			throw new ArgumentException("Specify only one event transformation callback.", nameof(prepareRevisionEvent));
 		_transform = prepareEvent;
+		_revisionTransform = prepareRevisionEvent;
 		_afterRender = afterRender;
 		_cancellation = cancellation;
 		_manualRoot = manualRoot;
@@ -165,13 +175,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// only; this is not a UI or device-callback entry point.</summary>
 	public void DeliverManualRow(int row, int? selectedChannel = null,
 		ObjectId? patternId = null, int? sequenceEntryIndex = null,
-		DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition.CapturedRow? capture = null, ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_manualRoot is not long root || _inputStopped || _complete
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
-		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture);
+		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 		long frame = _session.NextFrame;
 		// If the natural boundary falls in this frame's ceiling interval,
 		// accept the delivery at that exact musical timestamp. Rounding
@@ -180,7 +190,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// next row participates in the normal shared-clock arbitration.
 		bool offered = frame > 0 && _timeline.OfferManualRowAtBoundary(root, row,
 			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
-			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel, patternId, sequenceEntryIndex, capture);
+			FrameTime.FrameStartTime(frame, Format.SampleRate), selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 		if (offered)
 		{
 			bool unused;
@@ -190,7 +200,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				return;
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
-		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture);
+		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 
@@ -208,7 +218,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			new Heresy.Core.Timing.MusicalTime(
 				FrameTime.FrameStartTime(frame, Format.SampleRate), 0),
 			target, commands);
-		NoteEvent prepared = _transform?.Invoke(raw, frame, -1) ?? raw;
+		NoteEvent prepared = TransformEvent(raw, frame, -1, null);
 		_session.ApplyLiveEvent(prepared.Target, prepared.Commands);
 	}
 
@@ -369,7 +379,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 						"The recursive event fell behind the PCM render head.");
 				_lastEventFrame = frame;
 				_pendingEvent = new PendingEvent(
-					frame, emit.InvocationId, emit.Note);
+					frame, emit.InvocationId, emit.Note, emit.Revision);
 				return;
 			}
 			// An Emit can contain both Begin and Cut, and the timeline
@@ -391,6 +401,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			"Recursive generation exceeded the per-render step budget.");
 	}
 
+	// Revision-aware consumers receive the pin stored with the event.
+	// A legacy callback retains its original signature and behavior.
+	private NoteEvent TransformEvent(NoteEvent note, long frame, long owner, ManualCatalog? revision)
+		=> _revisionTransform is not null
+			? _revisionTransform(note, frame, owner, revision)
+			: _transform?.Invoke(note, frame, owner) ?? note;
+
 	private void ApplyPendingEvent(PendingEvent next, long now)
 	{
 		_pendingEvent = null;
@@ -398,8 +415,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		try
 		{
 			_validateNote?.Invoke(next.Note);
-			NoteEvent note = _transform?.Invoke(next.Note, now, next.Owner)
-				?? next.Note;
+			NoteEvent note = TransformEvent(next.Note, now, next.Owner, next.Revision);
 			_session.ApplyScopedEvent(
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
@@ -509,6 +525,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_disposed)
 			return;
 		_disposed = true;
+		_pendingEvent = null;
+		_deferredStep = null;
 		_timeline.ScopeRetired -= OnScopeRetired;
 		_timeline.VirtualChannelFinalUse -= OnVirtualChannelFinalUse;
 		_timeline.ScopeCanceled -= OnScopeCanceled;

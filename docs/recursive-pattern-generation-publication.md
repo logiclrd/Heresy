@@ -439,3 +439,24 @@ child output, withdrawn offer, mismatched captured row and cancellation.
 D2a CI still running at start; D2b1 CI pending, no local build or
 desktop qualification. Next audit pending/deferred playback event
 transfer and private replay preparation.
+
+### D2b2 — revision transfer across renderer lookahead
+
+PreparedIncrementalAudioSource now forwards revision on manual row
+validation, natural-boundary offer and fallback delivery. The deferred
+timeline step already owns its revision; PendingEvent now retains that
+pin when converting the Emit to a frame deadline. An optional
+revision-aware event transform receives the exact pin at application
+rather than consulting the current song or invocation. Legacy transforms
+retain their existing signature; specifying both is rejected. Direct
+live events have no authored row revision. Cancellation/stop paths
+discard pending/deferred events as before; Dispose clears both slots.
+No new per-sample work; one reference in the existing pending record.
+
+Tests cover ordinary lookahead, editor boundary deferral/resumption,
+cancellation and manual row delivery at the source boundary. Tests
+observe transform inputs, not actual recursive PCM; private mixdown
+creation/replay and expression evaluator integration are D3. Production
+factory remains on legacy transform until D3; controller/transport
+remain unchanged. D2a CI canceled by superseding commit; D2b1 CI running
+at start. Exact-head CI pending, no local build or desktop qualification.
