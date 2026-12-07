@@ -644,3 +644,91 @@ acquisition runs allocated zero bytes across 1024 repetitions
 (3.51 / 3.25 us per acquisition respectively). Timing observations
 only, no device or UI-history performance claim. Corrected private
 fixture CI pending.
+
+### D5a qualification result (2026-12-07)
+
+Corrected fixture commit 17d84885c5f8 passed exact-head CI
+#47762638655, including both Release and Linux ARM64 jobs.
+User independently ran the filtered Release profile: all five
+tests passed. Duplicate logger lines counted once.
+
+User workstation, 32 Patterns x 8 channels, unchanged expression:
+| Rows | Capture B/gesture | Capture us | Prepare B/gesture | Prepare us | Unchanged B/1024 | Unchanged us |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 2272 | 9.01 | 3264 | 8.05 | 0 | 6.99 |
+| 1024 | 9952 | 8.19 | 3264 | 13.75 | 0 | 8.33 |
+
+User producer, 48 kHz mono, 256 frames, 256 warmup, 32 measured:
+| Shape | Total B | B/block | Median ms | Max ms | Peak / min block peak |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Idle | 0 | 0 | .010 | .017 | 0 / 0 |
+| Direct | 0 | 0 | .076 | .117 | .25 / .25 |
+| Private | 12624 | 394.5 | .242 | .259 | .25 / .25 |
+
+Corrected CI independently measured exactly the same allocations,
+and nonzero held PCM in every direct/private block. CI medians
+idle .001 ms, direct .015 ms, private .077 ms. Capture/preparation
+5.44/6.52 us (64 rows), 6.02/13.66 us (1024 rows);
+unchanged HEAD 3.74/3.54 us. No real-time threshold assertions.
+
+Authoring allocations scale as expected for the row reference array
+(960 additional rows * 8 bytes = 7680 bytes); the measured combined
+capture/preparation time is 17.06/21.94 us on the user's workstation.
+These are not whole-editor or hardware audio latency measurements.
+Private allocation ~74 kB/s at this block size is a follow-up profiling
+target, not attributed to revision propagation without a comparative
+baseline. No reason to replace the current data structure based on
+these measurements. D5a passed; desktop qualification remains.
+
+### D5b desktop acceptance
+
+Use Release, existing audio configuration, no F8 or audition of a
+different root between the specified old/new gestures. Stop between
+independent cases. Save a disposable test song if convenient.
+
+D5-B1: original #94 repro. Child arpeggiates a triad on three
+channels; explicit OFF on all at row 9. Parent invokes Child at
+row 0 and a fourth higher at row 12; an unrelated long sustained
+note in another Parent channel keeps the audition active.
+8 on Parent row 0; switch to Child and change middle note volume
+to 00 without auditioning Child; return to Parent and 8 row 12.
+Hear root/fifth only for the new Child, with unrelated audio
+uninterrupted. F8 and repeat row 12: same edited triad.
+
+D5-B2: overlapping flattened invocations. Use slow tempo and a
+long Child with a clearly audible later note (e.g. a delayed third
+or distinct pitch) far enough in the future for editor switching.
+Parent channel A starts Child, edit future Child note before it
+sounds, return and start Child on B using 4 or 8. Existing A
+plays its original future note, B plays the edited note; neither
+restarts the unrelated sustained voice. Prefer distinct parent
+pitches to distinguish A/B. Repeat with a Child invoking a
+Grandchild later, editing the Grandchild instead of the Child.
+
+D5-B3: repeat B2 with explicit private mixdown and then with a
+Data/Script Instrument tone selecting the Child. Old and new
+private voices retain their respective revisions. If using a seek
+or retrigger effect, rewind the original private voice without
+starting a fresh authored note: old contents replay; newer voice
+unaffected. Actual source seek/replay already covered by D3 PCM
+tests; report if desktop controls make this impractical.
+
+D5-B4: edit a Child, audition from Parent, Undo/Redo in Child
+(without auditioning there), return to Parent for each new start.
+Use Child editor's local history without closing/reopening between
+the edit and Undo where necessary; alternatively use a self-contained
+Parent edit and audition between Undo/Redo. Old invocation remains
+unchanged; new starts reflect latest committed state. Verify note
+entry and chord masks, 4 vs 8 and Skip, including repeated Sequence
+occurrence if available.
+
+D5-B5: use a valid parametric effect in a Child, change the
+expression while old Child runs; next Parent start uses new
+expression and old voice retains original one. Invalid expression
+if editor permits committing it: report error and retire session,
+not deliver stale row; correct it and resume. F8 during cold
+preparation must prevent queued input from reviving playback.
+Ordinary F6/offline playback uses newly authored song; check
+incompatible sound/Sequence edit still follows existing reset policy.
+No new underruns or UI lag in normal rapid note entry (Release).
+Desktop results pending, do not merge until user approval.
