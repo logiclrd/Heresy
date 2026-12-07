@@ -553,3 +553,33 @@ edits. Existing controller/legacy request paths unchanged. Production
 exact-head CI pending; no local build or desktop qualification.
 Next verify CI and qualify actual editor paths/diagnostics, then D5
 allocation and desktop regression tests.
+
+### D4b — editor callback qualification
+
+D4a exact-head CI #47694582737 passed (Release build/test and Linux
+ARM64 codec validation). Audited PatternEditorControl 4/8 and entered
+note/chord paths: each callback runs synchronously before its first
+await, after the authored edit completes. Cursor/Skip/focus changes
+precede the acknowledgement; MainWindow invokes the manual transport
+directly, and LazySongPlaybackTransport forwards synchronously.
+Pattern editor leaving commits pending volume/title and flushes
+history; no explicit stop is part of switching editors. Local Undo
+and Redo restore via existing change notification and do not rewind
+the revision chain. No production editor changes required by this audit.
+
+Extended existing headless Avalonia keydown tests to capture exact
+ManualPatternRowCapture at the same callback boundary as production:
+4/8 with a changed Child while both acknowledgements are pending;
+note entry and chord masks in a repeated Sequence occurrence, comparing
+pre-entry/first/second immutable views. The focused keyboard Undo/Redo
+test captures each revision and checks forward supersession, unchanged
+pinned events and compatibility base identity. Transport and renderer
+are independently covered by D4a, not instantiated by these editor tests.
+
+D4b exact-head CI pending; no local desktop or hardware audio result.
+Next D5a: measure revision capture/preparation and steady producer
+allocation; audit initial-request retention and cold-base lifetime.
+Then D5b physical acceptance, including Issue #94 original repro,
+old/new overlapping flattened and private sources, future child notes,
+F8, seek/retrigger, chord masks, Undo/Redo and preparation failures.
+Do not mark issue closed or PR ready until qualification is complete.
