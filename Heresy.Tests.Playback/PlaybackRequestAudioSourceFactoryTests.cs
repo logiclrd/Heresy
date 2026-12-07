@@ -920,7 +920,14 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		ObjectId sample = AddSample(document, "Long constant");
 		ObjectId sourceId = sample;
 		if (shape == "private")
+		{
+			// A one-row private Pattern ends its input at 120 ms, releasing
+			// the bare Sample well before the 1.365 s warmup finishes.
+			// Keep the private timeline alive for the entire measurement.
 			sourceId = AddPatternWithNote(document, sample);
+			((DataPatternDefinition)document.Objects[sourceId]).RowCount = 64;
+			document.MarkDataPatternChanged();
+		}
 		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual")
 		{ RowCount = 8, ChannelCount = 1 };
 		if (shape != "idle")
@@ -939,7 +946,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			output.Render(block, pcm);
 		double[] times = new double[measured];
 		long allocated = 0;
-		float peak = 0;
+		float peak = 0, minimumBlockPeak = float.PositiveInfinity;
 		for (int i = 0; i < measured; i++)
 		{
 			Array.Clear(pcm);
@@ -949,18 +956,22 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			long end = Stopwatch.GetTimestamp();
 			allocated += GC.GetAllocatedBytesForCurrentThread() - bytes;
 			times[i] = Stopwatch.GetElapsedTime(start, end).TotalMilliseconds;
+			float blockPeak = 0;
 			foreach (float value in pcm)
-				peak = Math.Max(peak, Math.Abs(value));
+				blockPeak = Math.Max(blockPeak, Math.Abs(value));
+			peak = Math.Max(peak, blockPeak);
+			minimumBlockPeak = Math.Min(minimumBlockPeak, blockPeak);
 		}
 		Array.Sort(times);
 		TestContext.Progress.WriteLine($"Manual revision producer: shape={shape}, blocks={measured}, " +
 			$"bytes={allocated}, bytes/block={(double)allocated / measured:F1}, " +
-			$"median ms={(times[15] + times[16]) / 2:F3}, max ms={times[^1]:F3}, peak={peak:R}");
+			$"median ms={(times[15] + times[16]) / 2:F3}, max ms={times[^1]:F3}, peak={peak:R}, min block peak={minimumBlockPeak:R}");
 		Assert.That(float.IsFinite(peak), Is.True);
 		if (shape == "idle")
 			Assert.That(peak, Is.Zero);
 		else
-			Assert.That(peak, Is.GreaterThan(0f));
+			Assert.That(minimumBlockPeak, Is.GreaterThan(0f),
+				"Every measured block must contain held audio, not retired or silent playback.");
 		// Private recursive retirement has pre-existing allocation paths;
 		// measure them rather than claim a universal allocation invariant.
 		if (shape != "private")

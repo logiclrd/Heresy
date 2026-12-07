@@ -621,3 +621,26 @@ dotnet test Heresy.Tests.Playback -c Release --filter
 --logger "console;verbosity=normal"
 (on one command line). D5a1 exact-head CI pending. Next examine
 actual measurements and failures, then physical acceptance.
+
+### D5a1 fixture correction
+
+CI #47762018708 failed only ProfileRevisionAwareManualProducer("private"),
+as did the user's local run. The fixture used AddPatternWithNote, which
+creates a one-row private Pattern. Its natural EndInput releases the
+bare Sample at 120 ms, long before the 65,536-frame (1.365 s) warmup.
+Extend the private Pattern to 64 rows (7.68 s at default timing);
+the 8 s Sample and Pattern both outlast the full 73,728-frame (1.536 s)
+warmup/measurement interval. Require nonzero peak in EVERY measured
+held block, not merely one block. No production playback change or
+relaxation of the allocation/silence assertions.
+
+Initial CI measurements (not device or user hardware measurements):
+idle 0 B/32 blocks, median 0.002 ms; direct 0 B/32 blocks, median
+0.020 ms. Discard silent private data. Authoring 32 Patterns x 8
+channels: 64 rows capture 2272 B/gesture, 5.20 us; preparation 3264
+B/gesture, 8.51 us; 1024 rows capture 9952 B/gesture, 6.52 us;
+preparation 3264 B/gesture, 19.04 us. Both unchanged HEAD + preparation
+acquisition runs allocated zero bytes across 1024 repetitions
+(3.51 / 3.25 us per acquisition respectively). Timing observations
+only, no device or UI-history performance claim. Corrected private
+fixture CI pending.
