@@ -583,3 +583,41 @@ Then D5b physical acceptance, including Issue #94 original repro,
 old/new overlapping flattened and private sources, future child notes,
 F8, seek/retrigger, chord masks, Undo/Redo and preparation failures.
 Do not mark issue closed or PR ready until qualification is complete.
+
+### D5a1 — revision lifetime and measurement fixtures
+
+D4b CI was still running at start. Lifetime audit found two unnecessary
+roots: the factory diagnostics map retained the disposed manual request
+and live source until another request was created, and the authoring
+base/membership cache retained obsolete objects until the next capture.
+Manual source Dispose now removes its exact map entry and clears its
+queued/pending actions; obsolete disposal cannot remove a replacement.
+No change to ordinary F6 natural-completion diagnostics. Incompatible
+authoring changes drop the base and membership references at change
+notification, even when no further gesture occurs. Existing playback
+pins remain valid. Tests check the actual ownership slots and factory
+lookup, without depending on GC scheduling or WeakReference timing.
+During active manual playback the installed initial request still
+intentionally retains its first gesture and forward chain. This is
+the accepted forward-link tradeoff, not an unbounded global registry;
+the complete authoring model remains a future migration. Cold base
+snapshot clones are still present during initial preparation only.
+
+Measurement fixtures: 32 Patterns x 64/1024 rows x 8 channels, sparse
+notes and one unchanged parametric expression, 64 warmed single-cell
+edit/capture/prepare iterations. Report capture and preparation bytes
+and time separately; no timing assertion. Require same delegate/base
+and zero allocations for 1024 warmed unchanged HEAD + prepared-map
+acquisitions. This does not include UI history or controller Task
+overhead. Producer profile: 48 kHz mono 256-frame blocks, 256 warmup,
+32 measured, parked manual idle/direct/private sustained sample.
+Report allocation and timing, assert finite non-silent held PCM and
+zero warmed idle/direct allocation; private retirement paths are
+measurement-only (known existing allocation sites). No device
+latency claim. CI is the first execution; no local .NET or hardware
+measurements. Use Release and normal verbosity test logger:
+dotnet test Heresy.Tests.Playback -c Release --filter
+"FullyQualifiedName~ProfileCompatibleRevisionCaptureAndPreparation|FullyQualifiedName~ProfileRevisionAwareManualProducer"
+--logger "console;verbosity=normal"
+(on one command line). D5a1 exact-head CI pending. Next examine
+actual measurements and failures, then physical acceptance.

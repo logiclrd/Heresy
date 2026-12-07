@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -101,6 +102,35 @@ public sealed class ManualSongRevisionTests
 		var third = song.CaptureManualSongRevision();
 		Assert.That(third.Objects.ContainsKey(pattern.Id), Is.False);
 		Assert.That(first.Revision.Objects.ContainsKey(pattern.Id), Is.True);
+	}
+
+	[Test]
+	public void IncompatibleEditReleasesAuthoringBaseBeforeNextCapture()
+	{
+		SongDocument song = new();
+		var a = AddPattern(song, "A");
+		var b = AddPattern(song, "B");
+		var first = song.CaptureManualSongRevision();
+		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		var head = typeof(SongDocument).GetField("_manualRevisionHead", flags)!;
+		var members = typeof(SongDocument).GetField("_manualRevisionMembers", flags)!;
+		Assert.That(head.GetValue(song), Is.SameAs(first));
+		song.MarkChanged(false);
+		Assert.That(head.GetValue(song), Is.SameAs(first));
+
+		// Even a membership edit explicitly marked non-audio must not
+		// retain removed objects in the authoring identity map.
+		Assert.That(song.Remove(b.Id, affectsAudio: false), Is.True);
+		Assert.That(head.GetValue(song), Is.Null);
+		Assert.That(members.GetValue(song), Is.Null);
+		Assert.That(first.Objects.ContainsKey(b.Id), Is.True);
+		var second = song.CaptureManualSongRevision();
+		Assert.That(second.Objects.ContainsKey(b.Id), Is.False);
+		Assert.That(second.Objects.ContainsKey(a.Id), Is.True);
+		song.MarkChanged(true);
+		Assert.That(head.GetValue(song), Is.Null);
+		Assert.That(members.GetValue(song), Is.Null);
+		Assert.That(second.Objects.ContainsKey(a.Id), Is.True);
 	}
 
 	[Test]

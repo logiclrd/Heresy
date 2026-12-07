@@ -883,6 +883,91 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void DisposedManualRequestIsNotRetainedByFactoryDiagnostics()
+	{
+		SongDocument document = new();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual");
+		document.Add(pattern);
+		var gesture = document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(1000));
+		var old = (IDisposable)factory.Create(request);
+		try
+		{
+			Assert.That(factory.TryGetOlderAudioVoiceCount(request, out _), Is.True);
+		}
+		finally { old.Dispose(); }
+		Assert.That(factory.TryGetOlderAudioVoiceCount(request, out _), Is.False);
+
+		// Disposing an obsolete source must not remove a replacement.
+		var replacement = (IDisposable)factory.Create(request);
+		try
+		{
+			old.Dispose();
+			Assert.That(factory.TryGetOlderAudioVoiceCount(request, out _), Is.True);
+		}
+		finally { replacement.Dispose(); }
+		Assert.That(factory.TryGetOlderAudioVoiceCount(request, out _), Is.False);
+	}
+
+	[TestCase("idle")]
+	[TestCase("direct")]
+	[TestCase("private")]
+	public void ProfileRevisionAwareManualProducer(string shape)
+	{
+		const int rate = 48000, block = 256, warmup = 256, measured = 32;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Long constant");
+		ObjectId sourceId = sample;
+		if (shape == "private")
+			sourceId = AddPatternWithNote(document, sample);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Manual")
+		{ RowCount = 8, ChannelCount = 1 };
+		if (shape != "idle")
+			pattern.Grid.GetOrCreateCell(0, 0).Note =
+				new StartPatternNote(sourceId, mixdown: shape == "private");
+		document.Add(pattern);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(
+			document.CaptureManualPatternRow(pattern.Id, 0));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate * 8).ToArray())));
+		var output = factory.Create(request);
+		using var cleanup = (IDisposable)output;
+		float[] pcm = new float[block];
+		for (int i = 0; i < warmup; i++)
+			output.Render(block, pcm);
+		double[] times = new double[measured];
+		long allocated = 0;
+		float peak = 0;
+		for (int i = 0; i < measured; i++)
+		{
+			Array.Clear(pcm);
+			long bytes = GC.GetAllocatedBytesForCurrentThread();
+			long start = Stopwatch.GetTimestamp();
+			output.Render(block, pcm);
+			long end = Stopwatch.GetTimestamp();
+			allocated += GC.GetAllocatedBytesForCurrentThread() - bytes;
+			times[i] = Stopwatch.GetElapsedTime(start, end).TotalMilliseconds;
+			foreach (float value in pcm)
+				peak = Math.Max(peak, Math.Abs(value));
+		}
+		Array.Sort(times);
+		TestContext.Progress.WriteLine($"Manual revision producer: shape={shape}, blocks={measured}, " +
+			$"bytes={allocated}, bytes/block={(double)allocated / measured:F1}, " +
+			$"median ms={(times[15] + times[16]) / 2:F3}, max ms={times[^1]:F3}, peak={peak:R}");
+		Assert.That(float.IsFinite(peak), Is.True);
+		if (shape == "idle")
+			Assert.That(peak, Is.Zero);
+		else
+			Assert.That(peak, Is.GreaterThan(0f));
+		// Private recursive retirement has pre-existing allocation paths;
+		// measure them rather than claim a universal allocation invariant.
+		if (shape != "private")
+			Assert.That(allocated, Is.Zero);
+	}
+
+	[Test]
 	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
 	{
 		const int rate = 1000;

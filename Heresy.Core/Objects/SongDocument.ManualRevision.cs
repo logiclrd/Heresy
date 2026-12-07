@@ -115,6 +115,17 @@ public sealed partial class SongDocument
 		return _manualRevisionHead;
 	}
 
+	// Called at the completed change-notification boundary. Existing
+	// playback pins stay valid; only the authoring cache is withdrawn.
+	private void ReleaseIncompatibleManualBase()
+	{
+		if (_manualRevisionHead is { } head && !HasCompatibleManualBase(head))
+		{
+			_manualRevisionHead = null;
+			_manualRevisionMembers = null;
+		}
+	}
+
 	private bool HasCompatibleManualBase(ManualCatalog head)
 	{
 		if (head.Metadata.ManualPreparationRevision != ManualPreparationRevision

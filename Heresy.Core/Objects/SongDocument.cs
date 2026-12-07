@@ -390,6 +390,10 @@ public sealed partial class SongDocument
 			if (affectsManualPreparation)
 				ManualPreparationRevision++;
 		}
+		// An incompatible base is no longer the authoring HEAD. Release
+		// it immediately, even if no subsequent audition is initiated.
+		if (changedPattern is null || affectsManualPreparation)
+			ReleaseIncompatibleManualBase();
 		Changed?.Invoke(this, new SongDocumentChangedEventArgs(
 			affectsAudio, DocumentRevision, AudioRevision));
 	}

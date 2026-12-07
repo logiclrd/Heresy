@@ -425,7 +425,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			_ => false,
 		};
 		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally,
-			request as ManualPatternPlaybackRequest);
+			request as ManualPatternPlaybackRequest,
+			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null);
 		try
 		{
 			if (request is ManualPatternPlaybackRequest initial)
@@ -452,6 +453,16 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		}
 		progress.Complete();
 		return live;
+	}
+
+	// Manual requests have no final position timeline or natural completion
+	// diagnostics to retain. Stop/dispose must not leave the initial
+	// gesture and its forward revision chain rooted in this lookup.
+	private void RetireManualSource(PlaybackRequest request, LiveRecursiveSource retired)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out var current) && ReferenceEquals(current, retired))
+				_active.Remove(request);
 	}
 
 	public bool TryTakePlaybackPositionTimeline(PlaybackRequest request,
@@ -495,7 +506,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
-		ManualPatternPlaybackRequest? manualRequest) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -690,6 +701,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		}
 
 		public void RequestStop() => plan.Source.RequestStop();
-		public void Dispose() => plan.Dispose();
+		public void Dispose()
+		{
+			try { plan.Dispose(); }
+			finally
+			{
+				_pendingAction = null;
+				_commands.Clear();
+				onRetired?.Invoke(this);
+			}
+		}
 	}
 }
