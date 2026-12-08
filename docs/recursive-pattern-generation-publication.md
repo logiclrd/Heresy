@@ -749,4 +749,22 @@ Desktop qualification log (2026-12-07):
   completed normally, and fresh audition after F8 used the revised
   definition. The user confirmed all seven acceptance checklist items.
   This is the desktop counterpart of the D2a future-descendant test.
-- D5-B3 through B5: pending.
+- D5-B3a–c: PASS (owner reported all six explicit mixdown, Data
+  Instrument and Script Instrument direct/transitive revision tests
+  passed as specified).
+- D5-B3d: retained private voice replay PASS within #94 scope, based
+  on owner's report that all tests passed except Q01 resurrection
+  after expiration. Owner observed Q01 retriggers while the private
+  voice is still playing, but cannot resurrect it after either
+  natural completion or CUT. The desktop checklist marked this
+  broader case FAIL; distinguish the live retained replay acceptance
+  from the explicitly excluded retired-producer resurrection.
+  The clock glyph on Q01 is the expected ReplayRequired seek advisory.
+  Retired recursive producer recall was explicitly excluded in the
+  S5c terminal recall contract (continuous-pattern-audition.md) and
+  this issue's revision design. Treat the observed limitation as
+  separate follow-up work, not a demonstrated #94 regression.
+  A future restart contract must retain bounded immutable onset
+  information and appropriate revision ownership without reviving
+  disposed producers. No production change for this observation.
+- D5-B4 and B5: pending.
