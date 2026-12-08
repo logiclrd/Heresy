@@ -742,10 +742,11 @@ Desktop qualification log (2026-12-07):
   nonoverlapping channel span, without F8. Acceptance covers old/new
   future notes and concurrent invocation continuity). No additional
   listening observations were reported.
-- D5-B2b: pending — transitive revision ownership. Leave Child
-  unchanged, edit Grandchild before the older Child first invokes it,
-  then start a second Child. The older invocation must resolve the
-  original Grandchild; the newer invocation must resolve the revised
-  Grandchild, even though neither Grandchild had started at edit time.
+- D5-B2b: PASS (2026-12-08, user reported all specified tests passed).
+  Child unchanged; Grandchild edited before either invocation began.
+  The older Child subsequently played the original Grandchild's E-4,
+  the newer Child's E-5 was silent, both G notes played, invocations
+  completed normally, and fresh audition after F8 used the revised
+  definition. The user confirmed all seven acceptance checklist items.
   This is the desktop counterpart of the D2a future-descendant test.
 - D5-B3 through B5: pending.
