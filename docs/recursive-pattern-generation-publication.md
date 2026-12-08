@@ -733,4 +733,19 @@ incompatible sound/Sequence edit still follows existing reset policy.
 No new underruns or UI lag in normal rapid note entry (Release).
 Desktop results pending, do not merge until user approval.
 
-Desktop qualification log (2026-12-07): D5-B1: PASS (user reported original #94 reproduction passed). D5-B2 through B5 pending.
+Desktop qualification log (2026-12-07):
+
+- D5-B1: PASS (user reported original #94 reproduction passed).
+- D5-B2a: PASS (user reported overlapping flattened Child invocations
+  passed as specified: edit the delayed middle note's Volume to 00
+  before it sounds, then start a second Child an octave higher on a
+  nonoverlapping channel span, without F8. Acceptance covers old/new
+  future notes and concurrent invocation continuity). No additional
+  listening observations were reported.
+- D5-B2b: pending — transitive revision ownership. Leave Child
+  unchanged, edit Grandchild before the older Child first invokes it,
+  then start a second Child. The older invocation must resolve the
+  original Grandchild; the newer invocation must resolve the revised
+  Grandchild, even though neither Grandchild had started at edit time.
+  This is the desktop counterpart of the D2a future-descendant test.
+- D5-B3 through B5: pending.
