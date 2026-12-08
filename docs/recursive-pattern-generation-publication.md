@@ -773,3 +773,16 @@ Desktop qualification log (2026-12-07):
   occurrences. No additional observations reported.
 - D5-B5: pending — expression preparation, cancellation, ordinary
   playback compatibility, incompatible reset and Release responsiveness.
+
+### D5-B5 preflight — parametric dialog layout correction
+
+Owner reported that the native Parametric expression insertion dialog
+clips its inputs at the right edge, blocking B5a–d. The long expression
+guidance was in the shared Auto-sized label column. Place that guidance
+and its input on separate full-width rows, keep short scalar fields in
+two columns, stretch parametric inputs, provide modest additional dialog
+space and wrap diagnostic text. Applies to creation and editing; other
+effect form dimensions and effect semantics are unchanged. Added headless
+layout coverage at configured client size for both modes and switching
+types. No physical retest or local build yet; CI and owner validation
+remain pending. D5-B5 qualification remains open.

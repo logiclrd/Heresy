@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -107,6 +108,64 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			Is.EqualTo(clicked.Result.Result!.Effect));
 		Assert.That(keyboard.Result.Result.Effect,
 			Is.EqualTo(new SetSpeedPatternEffect(8)));
+	}
+
+	[AvaloniaTest]
+	public void ParametricFieldsFitDialogInBothCreationAndEditingModes()
+	{
+		using (Modal creation = new())
+		{
+			creation.TypeSelector.SelectedItem =
+				((IEnumerable<NativePatternEffectChoice>)creation.TypeSelector.ItemsSource!)
+				.Single(choice => choice.Kind == NativePatternEffectKind.Parametric);
+			AssertParametricLayout(creation);
+			// Switching types must rebuild the compact form, not leave stale
+			// column spans or dimensions from the expression editor.
+			creation.TypeSelector.SelectedItem =
+				((IEnumerable<NativePatternEffectChoice>)creation.TypeSelector.ItemsSource!)
+				.Single(choice => choice.Kind == NativePatternEffectKind.Speed);
+			Assert.That(Grid.GetColumnSpan(creation.Input("ticksPerRow")), Is.EqualTo(1));
+			Assert.That(creation.Dialog.Width, Is.EqualTo(520));
+			creation.TypeSelector.SelectedItem =
+				((IEnumerable<NativePatternEffectChoice>)creation.TypeSelector.ItemsSource!)
+				.Single(choice => choice.Kind == NativePatternEffectKind.Parametric);
+			AssertParametricLayout(creation);
+		}
+		using Modal editing = new(new ParametricPatternEffect(
+			ParametricEffectParameter.NoteVolume, TimeSpan.FromSeconds(3),
+			"-0.04 * elapsedSeconds"));
+		AssertParametricLayout(editing);
+	}
+
+	private static void AssertParametricLayout(Modal modal)
+	{
+		// Lay out the actual dialog content at its configured client size.
+		// This is a geometry test, not merely a check that controls exist.
+		Grid root = (Grid)modal.Dialog.Content!;
+		Size client = new(modal.Dialog.Width, modal.Dialog.Height);
+		root.Measure(client);
+		root.Arrange(new Rect(client));
+		Grid form = modal.Form;
+		TextBox expression = modal.Input("expression");
+		TextBlock guidance = form.Children.OfType<TextBlock>()
+			.Single(label => label.Text!.StartsWith("C# delta expression",
+				StringComparison.Ordinal));
+		Assert.Multiple(() =>
+		{
+			Assert.That(form.Bounds.Width, Is.LessThanOrEqualTo(client.Width - 36 + 1));
+			Assert.That(Grid.GetColumnSpan(guidance), Is.EqualTo(2));
+			Assert.That(Grid.GetColumnSpan(expression), Is.EqualTo(2));
+			Assert.That(Grid.GetRow(expression), Is.EqualTo(Grid.GetRow(guidance) + 1));
+			Assert.That(expression.Bounds.Width, Is.GreaterThan(form.Bounds.Width * .9));
+			foreach (string key in new[] { "parameter", "duration", "expression", "commit" })
+			{
+				Control input = modal.FieldInput(key);
+				Assert.That(input.Bounds.Width, Is.GreaterThanOrEqualTo(100), key);
+				Assert.That(input.Bounds.X, Is.GreaterThanOrEqualTo(-1), key);
+				Assert.That(input.Bounds.Right, Is.LessThanOrEqualTo(form.Bounds.Width + 1), key);
+				Assert.That(input.Bounds.Height, Is.GreaterThan(0), key);
+			}
+		});
 	}
 
 	[AvaloniaTest]
@@ -431,8 +490,11 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			Result = Dialog.ShowDialog<NativePatternEffectEditResult?>(_owner);
 		}
 
-		public TextBox Input(string key) =>
-			(TextBox)Field<Dictionary<string, Control>>("_inputs")[key];
+		public Control FieldInput(string key) =>
+			Field<Dictionary<string, Control>>("_inputs")[key];
+
+		public TextBox Input(string key) => (TextBox)FieldInput(key);
+		public Grid Form => Field<Grid>("_form");
 
 		public TextBlock Message => Field<TextBlock>("_message");
 		public StackPanel Assistant => Field<StackPanel>("_assistant");
