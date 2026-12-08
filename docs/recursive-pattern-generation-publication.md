@@ -732,3 +732,5 @@ Ordinary F6/offline playback uses newly authored song; check
 incompatible sound/Sequence edit still follows existing reset policy.
 No new underruns or UI lag in normal rapid note entry (Release).
 Desktop results pending, do not merge until user approval.
+
+Desktop qualification log (2026-12-07): D5-B1: PASS (user reported original #94 reproduction passed). D5-B2 through B5 pending.
