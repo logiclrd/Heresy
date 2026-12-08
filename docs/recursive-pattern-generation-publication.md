@@ -767,4 +767,9 @@ Desktop qualification log (2026-12-07):
   A future restart contract must retain bounded immutable onset
   information and appropriate revision ownership without reviving
   disposed producers. No production change for this observation.
-- D5-B4 and B5: pending.
+- D5-B4a–f: PASS (owner explicitly confirmed all six desktop cases):
+  Undo, Redo, 4/8 revision acquisition and channel masks, note
+  entry and Skip, atomic chord entry, and repeated Data Sequence
+  occurrences. No additional observations reported.
+- D5-B5: pending — expression preparation, cancellation, ordinary
+  playback compatibility, incompatible reset and Release responsiveness.
