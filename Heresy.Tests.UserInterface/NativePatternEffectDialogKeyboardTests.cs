@@ -149,9 +149,11 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		root.Arrange(new Rect(client));
 		Grid form = modal.Form;
 		TextBox expression = modal.Input("expression");
-		TextBox expectedFont = new();
-		ScriptEditorFonts.ApplyTo(expectedFont);
-		Assert.That(expression.FontFamily, Is.EqualTo(expectedFont.FontFamily));
+		// The fallback must be the attached dialog's themed font, not
+		// the default of a detached TextBox on a headless machine.
+		var expectedFont = ScriptEditorFonts.SelectedFamily
+			?? modal.Input("duration").FontFamily;
+		Assert.That(expression.FontFamily, Is.EqualTo(expectedFont));
 		TextBlock guidance = form.Children.OfType<TextBlock>()
 			.Single(label => label.Text!.StartsWith("C# delta expression",
 				StringComparison.Ordinal));

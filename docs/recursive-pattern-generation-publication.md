@@ -1,9 +1,10 @@
 # #94 — Recursive Data Pattern definition publication
 
-Status: D1a revision primitive, 2026-12-05. Base main c13128484201
-(PR #98 merged). Owner approved concurrent generations on #94.
-D1a introduces standalone Core revision primitives and tests only.
-Existing mutable SongDocument and playback behavior are unchanged.
+Status: D0–D5 implementation and owner desktop qualification complete.
+PR #99 remains draft; final exact-head CI and explicit merge approval
+are required. The chronological log below records implementation slices
+and superseded proposals. See playback-snapshots.md and
+continuous-pattern-audition.md for the current contract.
 
 ## Reproduction and acceptance objective
 
@@ -808,3 +809,30 @@ Heresy.Core.Sequencing for ParametricEffectParameter; add that import.
 No playback changes in this slice. Exact-head CI pending; owner UI
 polish retest and final review remain. No claim of artifact-free audio
 under CPU contention; investigate separately from #94.
+
+### Final desktop acceptance and CI fixture correction
+
+Owner confirmed Wall duration formatting and expression font pass.
+All D5 desktop cases are accepted within scope. CI #48193571276 failed
+only the new dialog font assertion: headless font discovery found no
+usable fixed-width family, and the fixture compared a detached default
+TextBox with an attached themed TextBox. Compare to the actual selected
+family if available, otherwise the attached duration input's theme font.
+Geometry assertions and formatting/tick tests are unchanged. This is a
+test-only correction, not a production font-policy change.
+
+Owner additionally clarified that the audible scratchiness is believed
+pre-existing, noticed during the unusually frequent editor transitions
+with sustained notes. OBS captured the interruptions; Audacity waveform
+screenshot shows short coincident dips/gaps in both stereo channels.
+Owner estimates a few milliseconds per interruption; no audio file or
+sample/time scale was supplied for independent measurement. Separate
+continuous AAC high-frequency artifacts on the supersaw were also heard.
+Do not conflate compression distortion with the short interruptions or
+infer a proven backend/SDL/producer cause. No counter increase reported.
+Record as separate follow-up; see TODO. No further playback changes.
+
+Final reconciliation: remove completed #94 and #97 TODO entries, retain
+retired recursive Q recall and audio continuity as separate actionable
+work, update the snapshot and continuous-audition current contracts and
+index. Final exact-head CI pending. No merge authorization yet.

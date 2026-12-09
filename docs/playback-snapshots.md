@@ -1,11 +1,12 @@
 # Playback snapshot freshness and authoring feedback
 
-Heresy's realtime playback consumes an **immutable `SongDocumentSnapshot`**
-captured when each Sequence, Pattern, song or ad-hoc request is created.
-A completed request starts a new musical source on the dedicated PCM worker
-(or reuses the live audition where safe); subsequent authoring changes cannot
-modify the already-running snapshot. The physical output device has its own
-independent lifecycle.
+Heresy's ordinary realtime playback consumes an immutable
+`SongDocumentSnapshot` captured when each Sequence, Pattern, song or
+ad-hoc request is created. A completed request starts a new musical source
+on the dedicated PCM worker (or reuses live audition where safe); authoring
+cannot mutate the frozen snapshot. Manual Data Pattern/Sequence row
+audition additionally captures compatible logical song revisions as
+described below. The physical device has its own independent lifecycle.
 
 ## Separate document and audio revisions
 
@@ -53,6 +54,34 @@ Pattern note/source/volume-only changes when the same document's
 does not advance. Other audio edits, scoped/filtered/recursive starts and
 different authoring document identities retain conservative refresh rules.
 
+## Compatible manual Data Pattern revisions (#94)
+
+Manual 4/8/note/chord gestures synchronously capture the authored row,
+channel mask, occurrence identity and exact logical song revision before
+the asynchronous command gate. Compatible Data Pattern edits publish
+detached immutable contents in a complete catalog view, sharing unchanged
+rows and definitions. Other definition types remain supplied by a shared
+frozen compatible base. Ordinary F6 and export retain their existing
+snapshot contract.
+
+The persistent manual root adopts the captured revision at the accepted
+row boundary, preserving musical/effect state. Ordinary recursive
+invocations pin their own birth revision transitively: future flattened
+descendants, future Sequence orders, pending events, private mixdown
+factories and Instrument-selected recursive tones resolve in that view.
+Retained private voice seek/replay reuses its original view. Retired
+recursive-producer Q resurrection is not supported.
+
+Each revision's parametric expression map is prepared before delivery,
+with unchanged delegates shared where possible. The PCM worker only
+looks up the already-prepared evaluator. Preparation failure or canceled
+input cannot fall back to stale content. Incompatible preparation,
+membership or root Sequence edits and F8 still retire the session.
+Snapshot counters describe the original compatible base, not necessarily
+the age of individual recursive invocations. See
+[continuous Pattern audition](continuous-pattern-audition.md) and
+[revision publication](recursive-pattern-generation-publication.md).
+
 ## Compiled program ownership and live event time
 
 Script Pattern/Sequence definitions own version-local nonpersistent prepared
@@ -77,8 +106,8 @@ replay may remain delayed and cross-cohort spacing need not be preserved.
 Untimestamped programmatic events retain immediate-boundary semantics.
 Explicit Stop/Play invalidate pending input before the transport gate;
 in-flight preparation need not be interrupted, but stale events must not
-subsequently apply. Current 4/8 independent ad-hoc playback semantics are
-unchanged; continuous stepping is tracked in #89.
+subsequently apply. Continuous 4/8 and entered note/chord row acquisition
+is implemented in #89 and revision-aware in #94 as described above.
 
 ## User-facing status
 
@@ -90,7 +119,8 @@ unsaved-file asterisk**:
 - **Playback snapshot is older** after an audio-affecting authoring edit.
   This describes the immutable *base session snapshot*, not proof that
   every sounding note uses an old definition: compatible live Synth
-  edits can already have reached the currently held voices. Since other
+  edits can already have reached held voices, and subsequent manual row
+  gestures can start recursive invocations from newer Data Pattern revisions. Since other
   voices or Sound definitions may still reflect the original snapshot,
   the indicator must not be hidden or the base revision advanced just
   because some Synths were published. Restart playback to refresh the
