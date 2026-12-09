@@ -240,3 +240,59 @@ The elapsed scope time includes UI work, waits, and native transitions,
 not a hardware-observed silence duration. Early returns do not emit a
 completed-editor line. Prior anti-click and idle-accounting limitations
 remain; this is still an experiment, not production acceptance.
+
+## D5-A: committed PCM and producer-owned session overlap
+
+D4-A owner observed no audible glitches; D4-B/C passed, including normal
+shutdown (C7 event dispatch relative to final scope disposal not proven).
+See PR #101 qualification comment; old-mode desktop smoke remains open.
+The approved D5 direction revises explicit stop/replacement: successfully
+submitted SDL PCM is committed, not obsolete. Transitions take effect
+at the render frontier. Preserve the original waveform through a
+raised-cosine, frame-counted output fade rather than a synthetic last-sample
+ramp. Start with 20 ms in transport integration, subject to listening
+qualification; longer fades should not delay onset of the replacement.
+A second replacement can overlap the remaining fades independently.
+Do not append extra PCM beyond the queue target or clear SDL during
+ordinary transitions. Natural completion keeps existing release tails.
+
+### D5-A1: composite primitive (isolated slice)
+
+CompositeAudioOutputSource holds a logical active source and its
+predecessors, each with its own FIR scheduler and independent fade cursor.
+Render mixes actual future waveform, using preallocated scratch and
+raised-cosine coefficients. It renders no frames of a fading member
+past its endpoint. New active audio starts at unity; summed output
+is not normalized. Natural completion retires the active member
+without a second fade. Repeated detach does not restart any fade.
+Owner callbacks use IRenderSourceOwner, not delegates; the composite
+pushes its own replacement from inside Render when its final fading
+member completes. The expected source guards the owner's slot.
+No per-block simplification check in the direct-source path. The owner
+must not allocate, block, or dispose on the render thread; retirement
+transfers source and scheduler together to deferred cleanup. Abandon
+is a quiesced teardown path, not a live cancellation mechanism.
+
+Tests cover actual waveform, overlapping replacements, repeated stop,
+natural completion, independent FIR ownership, teardown, and measured
+zero allocation in composite rendering including collapse. This slice
+deliberately does not change the live SDL or pull paths.
+
+### D5-A2: remaining integration contract
+
+The controller currently disposes outgoing sources immediately after
+ReplaceSource acknowledgement and BufferedAudioOutputSource retires
+their FIR schedulers. Integration must separate logical replacement
+from physical retirement, keep revision ownership and schedulers alive
+through the fade, transfer ownership without double disposal on faults,
+and defer actual cleanup off the PCM producer. Direct source reference
+and scheduler should remain the steady-state path. Current logical
+source remains the target of live/manual events and position/completion;
+old members must not receive newly authored input. Cooperative interruption
+must remain available for a stalled render or shutdown; don't request
+irreversible stop on an ordinary graceful transition. Explicit F8 during
+a temporary device pause must resume consumption of committed PCM/fade
+on scope release without restarting a retired source. No SDL clear on
+normal transition, bounded native queue, idle clock and natural tail
+accounting still need integration/qualification. Until D5-A2 lands,
+D4 runtime semantics remain unchanged.
