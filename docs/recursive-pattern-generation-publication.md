@@ -771,8 +771,14 @@ Desktop qualification log (2026-12-07):
   Undo, Redo, 4/8 revision acquisition and channel masks, note
   entry and Skip, atomic chord entry, and repeated Data Sequence
   occurrences. No additional observations reported.
-- D5-B5: pending — expression preparation, cancellation, ordinary
-  playback compatibility, incompatible reset and Release responsiveness.
+- D5-B5a–g: owner reports all tests passed following the dialog layout
+  correction. Release responsiveness qualification has a caveat:
+  occasional minor audible stuttering/scratchiness under CPU-intensive
+  work (e.g. opening a new Pattern editor during playback), without an
+  increase in the detected underrun counter. No attribution to revision
+  publication, SDL or a specific scheduling layer is established.
+  Track separately as an audio continuity investigation in docs/todo.md.
+  Additional dialog polish requested; final CI and review still pending.
 
 ### D5-B5 preflight — parametric dialog layout correction
 
@@ -786,3 +792,19 @@ effect form dimensions and effect semantics are unchanged. Added headless
 layout coverage at configured client size for both modes and switching
 types. No physical retest or local build yet; CI and owner validation
 remain pending. D5-B5 qualification remains open.
+
+### D5-B5 follow-up — duration formatting and code font
+
+Owner confirmed the corrected layout permits all B5 tests, and requested
+shorter Wall duration text (default G17 displayed 0.10000000000000001)
+and a monospace expression editor. Use the existing Script Envelope
+seconds-field shortest-round-trip R format in the current editor culture,
+without changing parsing or persisted duration semantics. Apply the
+shared ScriptEditorFonts policy only to the parametric expression input.
+Add culture/default and fractional-tick round-trip regressions and
+assert the expression font follows the shared policy in both modes.
+Layout CI #48189769700 failed to compile the new test because it lacked
+Heresy.Core.Sequencing for ParametricEffectParameter; add that import.
+No playback changes in this slice. Exact-head CI pending; owner UI
+polish retest and final review remain. No claim of artifact-free audio
+under CPU contention; investigate separately from #94.

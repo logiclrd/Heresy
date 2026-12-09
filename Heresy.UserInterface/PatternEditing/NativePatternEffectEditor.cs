@@ -184,7 +184,7 @@ public static class NativePatternEffectEditor
 						value.Parameter.ToString(),
 						Enum.GetNames<ParametricEffectParameter>()),
 					Field("duration", "Wall duration (seconds)",
-						Format(value.Duration.TotalSeconds)),
+						value.Duration.TotalSeconds.ToString("R", culture)),
 					Field("expression", "C# delta expression (elapsedSeconds, rowTime; pitch conversions available)",
 						value.Expression),
 					new NativePatternEffectField(

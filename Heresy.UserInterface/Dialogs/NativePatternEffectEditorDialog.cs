@@ -14,6 +14,7 @@ using Avalonia.Layout;
 
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.PatternEditing;
+using Heresy.UserInterface.Views;
 
 namespace Heresy.UserInterface.Dialogs;
 
@@ -235,7 +236,11 @@ public sealed class NativePatternEffectEditorDialog : Window
 						InvalidateFilterWarningAcknowledgement();
 				};
 			if (isParametric)
+			{
 				input.HorizontalAlignment = HorizontalAlignment.Stretch;
+				if (field.Key == "expression")
+					ScriptEditorFonts.ApplyTo(input);
+			}
 			// The long expression guidance must not size the Auto label
 			// column shared by the short scalar fields.
 			AddField(_form, ref row, field.Label, input,

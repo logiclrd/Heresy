@@ -387,6 +387,27 @@ Do not reintroduce completed-task checklists here.
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
 
+## Audio continuity under CPU contention
+
+- [ ] **Investigate audible micro-stutters without counted underruns.**
+  During #94 D5-B5 Release desktop qualification, the owner heard minor
+  scratchiness/tiny interruptions during CPU-intensive activity, notably
+  opening another Pattern editor while music was playing. The displayed
+  underrun counter did not increase. Cause and relationship to #94 are
+  unestablished. Reproduce with a steady audible tone and compare idle
+  playback, editor creation, compilation and controlled CPU contention,
+  preferably against a pre-#94 baseline. Audit what the current underrun
+  counter measures; correlate ring occupancy, producer timing, callback
+  intervals, GC pauses and available SDL/host backend diagnostics.
+  Distinguish producer starvation, late device callbacks, backend xruns,
+  and discontinuities already present in PCM before changing buffering or
+  thread priorities. Keep diagnostics bounded and out of the audio
+  callback's allocating paths. Acceptance: identify the failing layer
+  using reproducible evidence, mitigate confirmed interruptions and verify
+  audible continuity and latency on the owner's device in Release.
+  See [tracker audition latency](tracker-audition-latency.md) and
+  [Synth profiling](synth-render-profiling.md).
+
 ## Conditional improvements
 
 These are contingent on evidence; they are **not** authorization to
