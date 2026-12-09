@@ -25,12 +25,34 @@ public interface IQueuedPcmDestination
 /// System audio callbacks only copy already rendered interleaved float PCM.
 /// Silence on underrun never advances the rendering source's musical clock.
 /// </summary>
-public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposable
+public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposable, IRenderSourceOwner
 {
-	private IAudioOutputSource? _source;
+	private IAudioOutputSource? _source; // producer-owned render slot
+	private IAudioOutputSource? _logicalSource; // current logical input target
+	private FirPreparationScheduler? _logicalScheduler;
+	private readonly int _transitionFadeFrames;
+	private readonly Action? _retirementReady;
+	// Nodes are allocated on the control side, once per installed source.
+	// Producer dictionary is only mutated at source transitions/retirement.
+	// Control list is only accessed under _controlGate.
+	private sealed class OwnedRender(IAudioOutputSource source, FirPreparationScheduler? scheduler)
+	{
+		public readonly IAudioOutputSource Source = source;
+		public readonly FirPreparationScheduler? Scheduler = scheduler;
+		public OwnedRender? NextRetired;
+	}
+	private readonly Dictionary<IAudioOutputSource, OwnedRender> _renderMembers =
+		new(ReferenceEqualityComparer.Instance);
+	private readonly List<OwnedRender> _ownedMembers = new();
+	private OwnedRender? _retiredHead;
+	private bool _abandoningRenderGraph;
 	private readonly object _controlGate = new();
 	private sealed record SourceSwitch(IAudioOutputSource? Source, FirPreparationScheduler? Scheduler,
-		bool PreserveBufferedAudio);
+		bool PreserveBufferedAudio, OwnedRender? Owned = null)
+	{
+		// 0 pending, 1 emergency cancellation requested, 2 claimed by producer
+		public int State;
+	}
 	private SourceSwitch? _pendingSwitch;
 	private readonly AutoResetEvent _switched = new(false);
 	// Producer publishes the exclusive end of obsolete PCM; only the
@@ -73,7 +95,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		int capacityFrames = 2048,
 		int blockFrames = 256,
 		bool profileProducerRender = false,
-		IQueuedPcmDestination? destination = null)
+		IQueuedPcmDestination? destination = null,
+		int transitionFadeFrames = 0, Action? retirementReady = null)
 	{
 		_source = source ?? throw new ArgumentNullException(nameof(source));
 		if (capacityFrames <= 0)
@@ -86,10 +109,23 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		_targetFrames = capacityFrames;
 		_blockFrames = blockFrames;
 		_profileProducerRender = profileProducerRender;
+		if (transitionFadeFrames != 0 && (destination is null || transitionFadeFrames < 2))
+			throw new ArgumentOutOfRangeException(nameof(transitionFadeFrames));
 		_destination = destination;
+		_transitionFadeFrames = transitionFadeFrames;
+		_retirementReady = retirementReady;
+		_logicalSource = source;
 		_samples = new float[checked((destination is null ? capacityFrames : blockFrames) * Format.ChannelCount)];
         _firScheduler = source is IFirPreparationAudioSource
             ? new FirPreparationScheduler() : null;
+		_logicalScheduler = _firScheduler;
+		if (_transitionFadeFrames != 0)
+		{
+			(source as ICommittedPlaybackSource)?.CommitForBufferedPlayback();
+			var member = new OwnedRender(source, _firScheduler);
+			_ownedMembers.Add(member);
+			_renderMembers.Add(source, member);
+		}
 		_worker = new Thread(Produce)
 		{
 			IsBackground = true,
@@ -99,7 +135,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	}
 
 	public AudioOutputFormat Format { get; }
-	public bool HasAttachedSource => Volatile.Read(ref _source) is not null;
+	public bool HasAttachedSource => Volatile.Read(ref _logicalSource) is not null;
+	public bool OwnsPlaybackSources => _transitionFadeFrames != 0;
 	public int CapacityFrames => _capacityFrames;
 	public int TargetFrames => Volatile.Read(ref _targetFrames);
 
@@ -189,31 +226,31 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	/// off-PCM preparation worker. They do not affect callback deadlines.</summary>
 	public long CompletedMultiExpansions
 	{
-		get { lock (_controlGate) return _retiredCompletedMulti + (_firScheduler?.CompletedMultiExpansionCount ?? 0); }
+		get { lock (_controlGate) return _retiredCompletedMulti + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.CompletedMultiExpansionCount ?? 0) : (_firScheduler?.CompletedMultiExpansionCount ?? 0)); }
 	}
 	public long CancelledMultiExpansions
 	{
-		get { lock (_controlGate) return _retiredCancelledMulti + (_firScheduler?.CancelledMultiExpansionCount ?? 0); }
+		get { lock (_controlGate) return _retiredCancelledMulti + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.CancelledMultiExpansionCount ?? 0) : (_firScheduler?.CancelledMultiExpansionCount ?? 0)); }
 	}
 	public long PreparedMultiConstituents
 	{
-		get { lock (_controlGate) return _retiredConstituents + (_firScheduler?.PreparedMultiConstituentCount ?? 0); }
+		get { lock (_controlGate) return _retiredConstituents + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.PreparedMultiConstituentCount ?? 0) : (_firScheduler?.PreparedMultiConstituentCount ?? 0)); }
 	}
 	public long MultiPreparationAllocatedBytes
 	{
-		get { lock (_controlGate) return _retiredAllocated + (_firScheduler?.MultiPreparationAllocatedBytes ?? 0); }
+		get { lock (_controlGate) return _retiredAllocated + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.MultiPreparationAllocatedBytes ?? 0) : (_firScheduler?.MultiPreparationAllocatedBytes ?? 0)); }
 	}
 	public long AbandonedMultiPreparationAllocatedBytes
 	{
-		get { lock (_controlGate) return _retiredAbandoned + (_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0); }
+		get { lock (_controlGate) return _retiredAbandoned + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0) : (_firScheduler?.AbandonedMultiPreparationAllocatedBytes ?? 0)); }
 	}
 	public int PeakPreparationQueueDepth
 	{
-		get { lock (_controlGate) return Math.Max(_retiredPeakQueue, _firScheduler?.PeakQueuedWorkItems ?? 0); }
+		get { lock (_controlGate) return Math.Max(_retiredPeakQueue, OwnsPlaybackSources ? _ownedMembers.Select(member => member.Scheduler?.PeakQueuedWorkItems ?? 0).DefaultIfEmpty(0).Max() : (_firScheduler?.PeakQueuedWorkItems ?? 0)); }
 	}
 	public TimeSpan MultiPreparationElapsedTime
 	{
-		get { lock (_controlGate) return TimeSpan.FromTicks(_retiredTicks) + (_firScheduler?.MultiPreparationElapsedTime ?? TimeSpan.Zero); }
+		get { lock (_controlGate) return TimeSpan.FromTicks(_retiredTicks + (OwnsPlaybackSources ? _ownedMembers.Sum(member => member.Scheduler?.MultiPreparationElapsedTime.Ticks ?? 0) : (_firScheduler?.MultiPreparationElapsedTime.Ticks ?? 0))); }
 	}
 	private void RetireScheduler(FirPreparationScheduler? scheduler)
 	{
@@ -229,7 +266,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	}
 
 	public Exception? RenderingFault => Volatile.Read(ref _fault)
-        ?? Volatile.Read(ref _firScheduler)?.Fault;
+        ?? Volatile.Read(ref _logicalScheduler)?.Fault;
 
 	/// <summary>
 	/// The source's own live-event input must be a thread-safe command queue.
@@ -240,7 +277,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		IReadOnlyList<NoteCommand> commands)
 	{
 		ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-		if (Volatile.Read(ref _source) is not ILiveAudioOutputSource live)
+		if (Volatile.Read(ref _logicalSource) is not ILiveAudioOutputSource live)
 			throw new InvalidOperationException("The underlying playback source does not support live events.");
 		ArgumentNullException.ThrowIfNull(commands);
 		live.EnqueueLiveEvent(target, commands.ToArray());
@@ -331,7 +368,12 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		lock (_controlGate)
 		{
 			ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-			if (ReferenceEquals(source, _source)) return;
+			if (ReferenceEquals(source, _logicalSource)) return;
+			if (OwnsPlaybackSources)
+			{
+				ReplaceCommittedSource(source, preserveBufferedAudio);
+				return;
+			}
 			FirPreparationScheduler? oldScheduler = _firScheduler;
 			var next = new SourceSwitch(source,
 				source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null,
@@ -356,6 +398,168 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		}
 	}
 
+	// Control-thread side: acknowledgment means the new logical source is
+	// installed, NOT that the prior renderer has finished its fade.
+	private void ReplaceCommittedSource(IAudioOutputSource? source, bool naturallyCompleted)
+	{
+		DrainRetiredSources();
+		if (source is not null && _ownedMembers.Exists(member => ReferenceEquals(member.Source, source)))
+			throw new ArgumentException("Cannot reattach a retiring source.", nameof(source));
+		var scheduler = source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null;
+		OwnedRender? owned = source is null ? null : new OwnedRender(source, scheduler);
+		var next = new SourceSwitch(source, scheduler, naturallyCompleted, owned);
+		if (owned is not null) _ownedMembers.Add(owned);
+		_switchFault = null;
+		Volatile.Write(ref _pendingSwitch, next);
+		_wake.Set();
+		// Normal transitions never cancel the outgoing waveform. If its
+		// producer cannot reach a boundary promptly, request emergency stop
+		// on all old members, including a potentially stalled fading child.
+		if (!_switched.WaitOne(100))
+		{
+			if (Interlocked.CompareExchange(ref next.State, 1, 0) == 0)
+				RequestOwnedStops(except: owned);
+			_wake.Set();
+			_switched.WaitOne();
+		}
+		if (_switchFault is { } failure)
+		{
+			if (owned is not null) _ownedMembers.Remove(owned);
+			scheduler?.Dispose(); // failed switch never acquired new source
+			throw new InvalidOperationException("Could not replace committed playback.", failure);
+		}
+	}
+
+	private void RequestOwnedStops(OwnedRender? except = null)
+	{
+		foreach (OwnedRender member in _ownedMembers)
+			if (!ReferenceEquals(member, except) && member.Source is ICooperativeRenderStop stop)
+			{
+				try { stop.RequestStop(); }
+				catch (Exception error) { Console.Error.WriteLine("Render cancellation failed: " + error.Message); }
+			}
+	}
+
+	// Producer boundary only. A failed native observation precedes graph
+	// mutation, so a rejected installation leaves ownership with its caller.
+	private void ApplyCommittedSwitch(SourceSwitch next)
+	{
+		bool emergency = Interlocked.Exchange(ref next.State, 2) == 1
+			|| RenderingFault is not null;
+		bool willRender = next.Source is not null
+			|| (!emergency && (_source is CompositeAudioOutputSource
+				|| (!next.PreserveBufferedAudio && _source is not null)));
+		_destination!.ChangeSource(willRender, preserveBufferedAudio: true);
+		if (next.Owned is { } incoming)
+		{
+			(incoming.Source as ICommittedPlaybackSource)?.CommitForBufferedPlayback();
+			_renderMembers.Add(incoming.Source, incoming);
+		}
+		if (emergency)
+		{
+			AbandonRenderGraph();
+			_source = next.Source;
+			_firScheduler = next.Scheduler;
+		}
+		else if (_source is CompositeAudioOutputSource composite)
+		{
+			if (!next.PreserveBufferedAudio)
+				(_logicalSource as ICommittedPlaybackSource)?.BeginRetirement();
+			composite.ReplaceActive(next.Source, next.Scheduler, next.PreserveBufferedAudio);
+		}
+		else if (_source is { } previous)
+		{
+			if (next.PreserveBufferedAudio)
+			{
+				((IRenderSourceOwner)this).RetireRenderSource(previous, _firScheduler);
+				_source = null;
+				_firScheduler = null;
+			}
+			else
+			{
+				(previous as ICommittedPlaybackSource)?.BeginRetirement();
+				var overlap = new CompositeAudioOutputSource(this, previous, _firScheduler,
+					_blockFrames, _transitionFadeFrames);
+				_source = overlap;
+				_firScheduler = null; // composite owns all constituent schedulers
+				overlap.ReplaceActive(next.Source, next.Scheduler);
+			}
+		}
+		else
+		{
+			_source = next.Source;
+			_firScheduler = next.Scheduler;
+		}
+		Volatile.Write(ref _logicalSource, next.Source);
+		Volatile.Write(ref _logicalScheduler, next.Scheduler);
+	}
+
+	void IRenderSourceOwner.ReplaceRenderSource(IAudioOutputSource expected,
+		IAudioOutputSource? replacement, FirPreparationScheduler? scheduler)
+	{
+		if (!ReferenceEquals(_source, expected))
+			throw new InvalidOperationException("The composite no longer owns this render slot.");
+		_source = replacement;
+		_firScheduler = scheduler;
+		// No extra check in the direct render loop. A fade to silence
+		// hands the native attachment clock back at this exceptional boundary.
+		if (replacement is null && !_abandoningRenderGraph && Volatile.Read(ref _disposed) == 0)
+			_destination!.ChangeSource(false, preserveBufferedAudio: true);
+	}
+
+	void IRenderSourceOwner.RetireRenderSource(IAudioOutputSource source,
+		FirPreparationScheduler? scheduler)
+	{
+		if (!_renderMembers.Remove(source, out OwnedRender? node)
+			|| !ReferenceEquals(node.Scheduler, scheduler))
+			throw new InvalidOperationException("Invalid render retirement ownership.");
+		OwnedRender? head;
+		do
+		{
+			head = Volatile.Read(ref _retiredHead);
+			node.NextRetired = head;
+		}
+		while (Interlocked.CompareExchange(ref _retiredHead, node, head) != head);
+		_retirementReady?.Invoke(); // wake existing control worker, no new thread
+	}
+
+	private void AbandonRenderGraph()
+	{
+		_abandoningRenderGraph = true;
+		try
+		{
+			if (_source is CompositeAudioOutputSource composite)
+				composite.Abandon();
+			else if (_source is { } source)
+				((IRenderSourceOwner)this).RetireRenderSource(source, _firScheduler);
+			_source = null;
+			_firScheduler = null;
+		}
+		finally { _abandoningRenderGraph = false; }
+	}
+
+	/// <summary>Control thread only; the producer transfers preallocated
+	/// nodes without locking or allocating. Scheduler is joined before its
+	/// source's resources are released. Shutdown drains after producer join.</summary>
+	public void DrainRetiredSources()
+	{
+		lock (_controlGate)
+		{
+			OwnedRender? node = Interlocked.Exchange(ref _retiredHead, null);
+			while (node is not null)
+			{
+				OwnedRender retired = node;
+				node = retired.NextRetired;
+				retired.NextRetired = null;
+				_ownedMembers.Remove(retired);
+				try { RetireScheduler(retired.Scheduler); }
+				catch (Exception error) { Console.Error.WriteLine("FIR retirement failed: " + error.Message); }
+				try { (retired.Source as IDisposable)?.Dispose(); }
+				catch (Exception error) { Console.Error.WriteLine("Audio source retirement failed: " + error.Message); }
+			}
+		}
+	}
+
 	private void Produce()
 	{
 		while (Volatile.Read(ref _disposed) == 0)
@@ -363,7 +567,12 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			if (Volatile.Read(ref _pendingSwitch) is { } next)
 			{
 				Exception? switchFault = null;
-				if (_destination is { } destination)
+				if (OwnsPlaybackSources)
+				{
+					try { ApplyCommittedSwitch(next); }
+					catch (Exception error) { switchFault = error; }
+				}
+				else if (_destination is { } destination)
 				{
 					try
 					{
@@ -375,8 +584,13 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				}
 				else if (!next.PreserveBufferedAudio)
 					Volatile.Write(ref _discardBefore, Volatile.Read(ref _writtenFrames));
-				Volatile.Write(ref _source, next.Source);
-				Volatile.Write(ref _firScheduler, next.Scheduler);
+				if (!OwnsPlaybackSources)
+				{
+					Volatile.Write(ref _source, next.Source);
+					Volatile.Write(ref _firScheduler, next.Scheduler);
+					Volatile.Write(ref _logicalSource, next.Source);
+					Volatile.Write(ref _logicalScheduler, next.Scheduler);
+				}
 				_switchFault = switchFault;
 				Volatile.Write(ref _fault, switchFault);
 				Volatile.Write(ref _pendingSwitch, null);
@@ -427,12 +641,16 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				Span<float> output = _samples.AsSpan(
 					position * Format.ChannelCount, count * Format.ChannelCount);
 				output.Clear();
-                if (_firScheduler is { } scheduler
-                    && _source is IFirPreparationAudioSource preparing)
+                // A composite may replace the slot from inside Render.
+                // The before/after FIR operations must use the same member.
+                IAudioOutputSource? renderSource = _source;
+                FirPreparationScheduler? renderScheduler = _firScheduler;
+                if (renderScheduler is { } scheduler
+                    && renderSource is IFirPreparationAudioSource preparing)
                     preparing.AdoptPreparedFirControls();
 				long started = _profileProducerRender
 					? Stopwatch.GetTimestamp() : 0;
-				_source?.Render(count, output);
+				renderSource?.Render(count, output);
 				if (_profileProducerRender)
 				{
 					long ticks = Stopwatch.GetTimestamp() - started;
@@ -450,8 +668,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 						> (double)count / Format.SampleRate)
 						Interlocked.Increment(ref _producerBlocksOverBudget);
 				}
-                if (_firScheduler is { } worker
-                    && _source is IFirPreparationAudioSource controls)
+                if (renderScheduler is { } worker
+                    && renderSource is IFirPreparationAudioSource controls)
                     controls.QueuePendingFirControls(worker);
 				if (_destination is { } sink)
 				{
@@ -488,10 +706,17 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				_reserves.Clear();
 				_wake.Set();
 			}
-			if (_source is ICooperativeRenderStop stop)
-				stop.RequestStop();
+			if (OwnsPlaybackSources) RequestOwnedStops();
+			else if (_source is ICooperativeRenderStop stop) stop.RequestStop();
 			_worker.Join();
-			RetireScheduler(_firScheduler);
+			if (OwnsPlaybackSources)
+			{
+				AbandonRenderGraph();
+				DrainRetiredSources();
+			}
+			else RetireScheduler(_firScheduler);
+			Volatile.Write(ref _logicalSource, null);
+			Volatile.Write(ref _logicalScheduler, null);
 			Volatile.Write(ref _firScheduler, null);
 			_switched.Dispose();
 			_wake.Dispose();

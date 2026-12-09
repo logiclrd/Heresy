@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -32,6 +32,7 @@ internal sealed class SdlAudioOutputSession
 	private Exception? _fault;
 	private readonly AudioDevicePauseScopes _device;
 	private volatile bool _switchingSource;
+	private long _sourceGeneration;
 	private volatile bool _disposed;
 
 	public SdlAudioOutputSession(
@@ -94,7 +95,9 @@ internal sealed class SdlAudioOutputSession
 			_source = source as BufferedAudioOutputSource
 				?? new BufferedAudioOutputSource(source, capacityFrames: targetFrames,
 					blockFrames: Math.Min(256, targetFrames),
-					profileProducerRender: qualify, destination: _push);
+					profileProducerRender: qualify, destination: _push,
+					transitionFadeFrames: push ? GetTransitionFadeFrames(format.SampleRate) : 0,
+					retirementReady: push ? () => Volatile.Read(ref _idleThresholdReached)?.Invoke() : null);
 		}
 		catch
 		{
@@ -123,6 +126,18 @@ internal sealed class SdlAudioOutputSession
 
 	}
 
+	private static int GetTransitionFadeFrames(int rate)
+	{
+		string? value = Environment.GetEnvironmentVariable("HERESY_SDL_FADE_MS");
+		int milliseconds = 20;
+		if (!string.IsNullOrEmpty(value)
+			&& (!int.TryParse(value, out milliseconds) || milliseconds is < 1 or > 5000))
+			throw new ArgumentException("HERESY_SDL_FADE_MS must be an integer from 1 to 5000.");
+		return Math.Max(2, checked((int)(((long)rate * milliseconds + 999) / 1000)));
+	}
+
+	public bool OwnsPlaybackSources => _push is not null;
+	public void DrainRetiredSources() => _source.DrainRetiredSources();
 	public AudioOutputFormat Format { get; }
 
 	public bool IsRunning => _device.IsRunning;
@@ -131,9 +146,11 @@ internal sealed class SdlAudioOutputSession
 	{
 		if (_push is null || milliseconds is < 20 or > 2000) return null;
 		long generation = _device.Generation;
+		long sourceGeneration = Interlocked.Read(ref _sourceGeneration);
 		int frames = checked((int)(((long)Format.SampleRate * milliseconds + 999) / 1000));
 		var reserve = _source.ReserveFrames(frames,
 			() => !_disposed && !_switchingSource && _device.IsCurrent(generation)
+				&& Interlocked.Read(ref _sourceGeneration) == sourceGeneration
 				&& _source.HasAttachedSource && Fault is null);
 		return reserve is null ? null : new DeviceReservation(reserve, _device, generation);
 	}
@@ -167,7 +184,14 @@ internal sealed class SdlAudioOutputSession
 			{
 				// Explicit stop/replacement revokes old UI scope ownership.
 				// Natural detachment must instead preserve and resume its tail.
-				if (!preserveBufferedAudio) _device.InvalidateForSourceChange();
+				if (!preserveBufferedAudio)
+				{
+					Interlocked.Increment(ref _sourceGeneration);
+					// Push scopes own physical consumption, not the song:
+					// F8 must let committed PCM and the retiring fade drain
+					// on scope release, without reviving logical playback.
+					if (_push is null) _device.InvalidateForSourceChange();
+				}
 				_source.ReplaceSource(source, preserveBufferedAudio);
 			}
 			finally { _switchingSource = false; }

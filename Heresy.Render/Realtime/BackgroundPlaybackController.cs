@@ -339,6 +339,7 @@ public sealed class BackgroundPlaybackController
 	// No timer callback can race a newer attachment or pause a live source.
 	private void MaintainOutput()
 	{
+		(_session as IPlaybackSourceRetirementSession)?.DrainRetiredSources();
 		if (_session is not IReplaceableAudioOutputSession session) return;
 		if (_source is INaturalPlaybackCompletion
 			{ CanCompleteNaturally: true, IsPlaybackComplete: true })
@@ -434,8 +435,12 @@ public sealed class BackgroundPlaybackController
 		}
 		catch
 		{
-			session.Dispose();
-			(source as IDisposable)?.Dispose();
+			try { session.Dispose(); }
+			finally
+			{
+				if (session is not IPlaybackSourceRetirementSession { OwnsPlaybackSources: true })
+					(source as IDisposable)?.Dispose();
+			}
 			throw;
 		}
 	}
@@ -491,7 +496,8 @@ public sealed class BackgroundPlaybackController
 			}
 			_source = null;
 			_idlePauseAttempted = false;
-			(old as IDisposable)?.Dispose();
+			if (replaceable is not IPlaybackSourceRetirementSession { OwnsPlaybackSources: true })
+				(old as IDisposable)?.Dispose();
 			return;
 		}
 		CloseDevice();
@@ -522,7 +528,8 @@ public sealed class BackgroundPlaybackController
 		}
 		finally
 		{
-			(source as IDisposable)?.Dispose();
+			if (session is not IPlaybackSourceRetirementSession { OwnsPlaybackSources: true })
+				(source as IDisposable)?.Dispose();
 		}
 	}
 

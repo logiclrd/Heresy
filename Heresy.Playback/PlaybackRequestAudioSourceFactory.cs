@@ -507,7 +507,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
-		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
+		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
@@ -698,6 +698,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 				}
 			}
+		}
+
+		public void CommitForBufferedPlayback()
+			=> plan.SequencingContext.Cancellation.DetachExternalCancellation();
+
+		public void BeginRetirement()
+		{
+			// Producer boundary; the serialized logical transport will no
+			// longer send this source input. Leave existing voices and
+			// authored sequencing intact, but drop pending live gestures.
+			_pendingAction = null;
+			_commands.Clear();
+			positions?.DeactivateEditorCallsiteTracing();
 		}
 
 		public void RequestStop() => plan.Source.RequestStop();

@@ -37,6 +37,15 @@ public interface ICooperativeRenderStop
 	void RequestStop();
 }
 
+/// <summary>Optional producer-boundary lifecycle for committed playback.
+/// Input epochs must not cancel the installed renderer's fade; emergency
+/// ICooperativeRenderStop remains separate. No new live input after retirement.</summary>
+public interface ICommittedPlaybackSource
+{
+	void CommitForBufferedPlayback();
+	void BeginRetirement();
+}
+
 public interface IAudioOutputSource
 {
 	AudioOutputFormat Format { get; }
@@ -153,7 +162,8 @@ public interface IAudioOutputSession : IDisposable
 /// worker may install or detach a same-format musical source without
 /// stopping the device. Return only after the old source is no longer
 /// accessed by the producer or its preparation worker; the caller owns
-/// source disposal. Null means continuously render silence.</summary>
+/// source disposal, unless IPlaybackSourceRetirementSession opts into ownership.
+/// Null means detach logical playback; committed tails may still drain.</summary>
 public interface IReplaceableAudioOutputSession : IAudioOutputSession
 {
 	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
@@ -162,6 +172,16 @@ public interface IReplaceableAudioOutputSession : IAudioOutputSession
 /// <summary>Optional producer-published natural completion signal. An
 /// attached live source or repeating arrangement never completes merely
 /// because it is silent. Completion includes all renderer-owned tails.</summary>
+/// <summary>Opt-in ownership transfer: successful Open/ReplaceSource
+/// transfers the source to the session. Failed installation leaves the new
+/// source with the caller. Session owns retirement and final disposal.
+/// DrainRetiredSources runs on the serialized playback control worker.</summary>
+public interface IPlaybackSourceRetirementSession
+{
+	bool OwnsPlaybackSources { get; }
+	void DrainRetiredSources();
+}
+
 public interface INaturalPlaybackCompletion
 {
 	bool CanCompleteNaturally { get; }

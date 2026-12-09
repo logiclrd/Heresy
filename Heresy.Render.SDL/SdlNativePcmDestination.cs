@@ -112,14 +112,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	{
 		ObserveQueuedFrames(); // attribute prior drain to the old attachment
 		if (!preserveBufferedAudio)
-		{
-			// First experiment: immediate discard, not the ring's anti-click
-			// fade. Do not hold the SDL lock across managed code.
-			if (!SdlApi.ClearAudioStream(_stream)) throw Failure("clear queued PCM");
-			// Consumption between observation and clear is conservatively
-			// omitted from the idle clock, never counted as consumed discard.
-			_knownQueued = 0;
-		}
+			throw new InvalidOperationException("Submitted SDL PCM is committed; it cannot be cleared by a source switch.");
 		_attached = attached;
 		if (attached) _idleClock.ObserveAttachment();
 	}
