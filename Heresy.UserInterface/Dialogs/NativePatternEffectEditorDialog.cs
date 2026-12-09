@@ -14,6 +14,7 @@ using Avalonia.Layout;
 
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.PatternEditing;
+using Heresy.UserInterface.Views;
 
 namespace Heresy.UserInterface.Dialogs;
 
@@ -29,7 +30,10 @@ public sealed class NativePatternEffectEditorDialog : Window
 {
 	private readonly bool _creationMode;
 	private readonly Dictionary<string, Control> _inputs = [];
-	private readonly TextBlock _message = new();
+	private readonly TextBlock _message = new()
+	{
+		TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+	};
 	private readonly Grid _form = new();
 	private readonly ComboBox? _typeSelector;
 	private readonly SongDocument? _document;
@@ -209,8 +213,11 @@ public sealed class NativePatternEffectEditorDialog : Window
 		bool isFilterText = _prototype is
 			SetChannelFilterAssignmentsPatternEffect
 			or SetNoteFilterAssignmentsPatternEffect;
-		Height = isFilterText ? 780 : _creationMode ? 430 : 380;
-		Width = isFilterText ? 700 : 520;
+		bool isParametric = _prototype is ParametricPatternEffect;
+		Height = isFilterText ? 780
+			: isParametric ? (_creationMode ? 500 : 450)
+			: _creationMode ? 430 : 380;
+		Width = isFilterText ? 700 : isParametric ? 620 : 520;
 		CanResize = isFilterText;
 
 		int row = 0;
@@ -228,7 +235,16 @@ public sealed class NativePatternEffectEditorDialog : Window
 					if (change.Property == TextBox.TextProperty)
 						InvalidateFilterWarningAcknowledgement();
 				};
-			AddField(_form, ref row, field.Label, input);
+			if (isParametric)
+			{
+				input.HorizontalAlignment = HorizontalAlignment.Stretch;
+				if (field.Key == "expression")
+					ScriptEditorFonts.ApplyTo(input);
+			}
+			// The long expression guidance must not size the Auto label
+			// column shared by the short scalar fields.
+			AddField(_form, ref row, field.Label, input,
+				fullWidth: isParametric && field.Key == "expression");
 		}
 		if (isFilterText)
 			BuildFilterAssistant();
@@ -728,7 +744,8 @@ public sealed class NativePatternEffectEditorDialog : Window
 		Grid grid,
 		ref int row,
 		string label,
-		Control control)
+		Control control,
+		bool fullWidth = false)
 	{
 		grid.RowDefinitions.Add(
 			new RowDefinition(GridLength.Auto));
@@ -742,11 +759,25 @@ public sealed class NativePatternEffectEditorDialog : Window
 			};
 		Grid.SetRow(labelBlock, row);
 		Grid.SetColumn(labelBlock, 0);
+		if (fullWidth)
+		{
+			labelBlock.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+			labelBlock.Margin = new Thickness(0, 8, 0, 0);
+			Grid.SetColumnSpan(labelBlock, 2);
+		}
 		grid.Children.Add(labelBlock);
 
 		control.Margin = new Thickness(0, 3);
+		if (fullWidth)
+		{
+			row++;
+			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			Grid.SetColumn(control, 0);
+			Grid.SetColumnSpan(control, 2);
+		}
+		else
+			Grid.SetColumn(control, 1);
 		Grid.SetRow(control, row);
-		Grid.SetColumn(control, 1);
 		grid.Children.Add(control);
 		row++;
 	}

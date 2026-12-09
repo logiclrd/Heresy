@@ -1,6 +1,6 @@
 # Continuous Pattern audition (#89)
 
-## Current contract (after S5f4)
+## Current contract (after #89 and #94)
 
 The chronological design log below retains superseded proposals for
 historical context. The implemented contract is: 8 delivers the whole
@@ -8,8 +8,15 @@ row; 4 delivers the selected cell including effects; note entry delivers
 the edited cell; chord entry delivers the entered channels atomically.
 All share one manual musical context within a direct Data Pattern or
 Data Sequence, across arbitrary occurrence navigation and width changes.
-Manual input captures authored data at gesture time. Existing Data
-Pattern edits and local history replay do not reset this context.
+Manual input captures authored data and the exact logical song revision
+at gesture time. Compatible Data Pattern edits and local history replay
+do not reset this context. New recursive invocations see the captured
+revision; existing invocations keep their original complete logical view,
+including future descendants and Sequence orders. Private mixdown and
+Instrument-selected recursive sources retain the view through seek/replay.
+Expression preparation precedes PCM delivery. See
+[revision publication](recursive-pattern-generation-publication.md)
+for the implementation scope, lifetime and qualification record.
 Row effects expire naturally or at early delivery; parked roots do not
 stop sounding voices or recursive producers. F8, incompatible owner or
 preparation changes, and faults retire the session. Held virtual preview
@@ -1159,3 +1166,20 @@ mutate prepared definitions in place. Separate design/TODO recorded;
 owner decision on whether to include it before merge remains open.
 Retired recursive producers are also outside terminal Q recall.
 No local build, exact-head CI pending, no merge authorization.
+
+### #94 D0 — generation publication design
+
+Owner confirmed the cross-editor stale Child reproduction and explicitly
+approved simultaneous old/new invocations. See [generation publication
+design](recursive-pattern-generation-publication.md) for proposed transitive
+pinning, exact row-boundary publication, private replay ownership and
+qualification slices. Design only; no runtime behavior changed.
+
+### #94 — implementation and desktop qualification
+
+The D0 proposal above is implemented through D5. Compatible Data Pattern
+publication now retains old/new concurrent recursive invocations, as
+specified in the current contract. Owner passed D5-B1–B5 and the native
+parametric dialog refinements. Retired recursive Q recall remains separate;
+see the revision publication log and TODO. Final exact-head CI and merge
+approval remain pending at this reconciliation commit.

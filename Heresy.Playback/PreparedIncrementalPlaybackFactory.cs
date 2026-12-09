@@ -20,6 +20,10 @@ using Heresy.Render.Sounds;
 using Heresy.Render.Timing;
 using Heresy.Scripting.Compilation;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Playback;
 
 /// <summary>
@@ -229,6 +233,23 @@ public sealed class PreparedIncrementalPlaybackFactory
 		return Create(SongDocumentSnapshot.Create(document), rootSourceId);
 	}
 
+	/// <summary>
+	/// Opt-in revision-aware manual playback. The resolver and compiler
+	/// are built from the same detached compatible base as the row views.
+	/// Initial expression preparation runs here on the preparation caller.
+	/// Later compatible revisions must be prepared before row delivery.
+	/// </summary>
+	public PreparedIncrementalPlaybackPlan CreateRevisionAware(
+		ManualCatalog revision, ObjectId rootSourceId, int? manualSequenceEntryIndex = null,
+		CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(revision);
+		_ = PreparedManualSongRevision.Prepare(revision, expressionPreparation: ExpressionPreparation);
+		return CreateCore(revision.Metadata.CreateDetachedBaseSnapshot(), rootSourceId,
+			cancellationToken: cancellationToken, manualPattern: true,
+			manualSequenceEntryIndex: manualSequenceEntryIndex, revision: revision);
+	}
+
 	public PreparedIncrementalPlaybackPlan Create(
 		SongDocumentSnapshot snapshot, ObjectId? rootSourceId = null,
 		int startOrder = 0, int? startRow = null,
@@ -238,6 +259,20 @@ public sealed class PreparedIncrementalPlaybackFactory
 		ObjectId? instrumentedPatternId = null,
 		CancellationToken cancellationToken = default,
 		bool manualPattern = false, int? manualSequenceEntryIndex = null)
+		=> CreateCore(snapshot, rootSourceId, startOrder, startRow, shouldFollowOrderJump,
+			repeatPattern, instrumentedSequenceId, instrumentedPatternId, cancellationToken,
+			manualPattern, manualSequenceEntryIndex);
+
+	private PreparedIncrementalPlaybackPlan CreateCore(
+		SongDocumentSnapshot snapshot, ObjectId? rootSourceId = null,
+		int startOrder = 0, int? startRow = null,
+		Func<SequenceOrderJumpEncounter, bool>? shouldFollowOrderJump = null,
+		bool repeatPattern = false,
+		ObjectId? instrumentedSequenceId = null,
+		ObjectId? instrumentedPatternId = null,
+		CancellationToken cancellationToken = default,
+		bool manualPattern = false, int? manualSequenceEntryIndex = null,
+		ManualCatalog? revision = null)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		if (manualSequenceEntryIndex.HasValue && !manualPattern)
@@ -274,7 +309,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 				_configuration.SampleRate);
 		// Resolve every direct sample/synth/instrument and envelope now so
 		// injected providers and codec-dependent work cannot run in Render.
-		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation);
+		sounds.PrepareDirectSources(SlotPrepared, ExpressionPreparation,
+			preparePatternExpressions: revision is null);
 
 		SequencingContext sequencingContext = new(cancellation: new SequencingCancellation(cancellationToken));
 		IncrementalRecursiveTimeline timeline =
@@ -283,8 +319,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 		{
 			long invocationId = manualPattern
 				? manualSequenceEntryIndex is int order
-					? timeline.AddManualSequenceRoot(root, order)
-					: timeline.AddManualRoot(root)
+					? timeline.AddManualSequenceRoot(root, order, revision)
+					: timeline.AddManualRoot(root, revision)
 				: timeline.AddRoot(root, startOrder, startRow, shouldFollowOrderJump);
 			PlaybackSession session = new(
 				new RenderContext(_configuration),
@@ -610,7 +646,8 @@ public sealed class PreparedIncrementalPlaybackFactory
 		}
 
 		PreparedRecursiveMixdownSound CreatePrivateSound(
-			ObjectId childSource, IReadOnlyList<ObjectId> path, long parentFrame)
+			ObjectId childSource, IReadOnlyList<ObjectId> path, long parentFrame,
+			ManualCatalog? revision)
 		{
 			if (path.Contains(childSource))
 				throw new InvalidOperationException(
@@ -630,7 +667,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 						diagnostics: diagnostics, cancellation: cancellation));
 				try
 				{
-					childTimeline.AddRoot(childSource);
+					// The replay factory closes over this exact event revision,
+					// never the manual root's subsequently delivered row.
+					childTimeline.AddRoot(childSource, revision: revision);
 					double effectiveTempo =
 						SequencingConstants.DefaultTempo * playbackSpeedMultiplier;
 					if (!double.IsFinite(effectiveTempo))
@@ -712,14 +751,14 @@ public sealed class PreparedIncrementalPlaybackFactory
 		// cannot cause cycles or unnecessarily instantiate private timelines.
 		ISound? ResolveTone(ObjectId id, IReadOnlyList<ObjectId> path,
 			ChannelTarget target, long owner, long playbackOwner, long frame,
-			IReadOnlyList<long>? enclosingSourceScopes)
+			IReadOnlyList<long>? enclosingSourceScopes, ManualCatalog? revision)
 		{
 			if (scripts.TryResolve(id, out SongObject? definition))
 			{
 				if (definition is PatternDefinition or SequenceDefinition)
 				{
 					PreparedRecursiveMixdownSound voice =
-						CreatePrivateSound(id, path, frame);
+						CreatePrivateSound(id, path, frame, revision);
 					Track(voice, target, owner, playbackOwner, frame,
 						enclosingSourceScopes);
 					return voice;
@@ -738,7 +777,7 @@ public sealed class PreparedIncrementalPlaybackFactory
                         pitch => sounds.SelectTone(definition, pitch),
                         new InstrumentToneSoundResolver(child =>
                             ResolveTone(child, nextPath, target, owner, playbackOwner,
-                                frame, enclosingSourceScopes)),
+                                frame, enclosingSourceScopes, revision)),
                         sounds,
                         (pitch, tone) => sounds.SelectNna(definition, pitch, tone),
                         tone => (definition as InstrumentDefinitionBase)?.ResolveReleaseFadeDuration(tone));
@@ -748,7 +787,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 				? direct : null;
 		}
 
-		NoteEvent Transform(NoteEvent note, long parentFrame, long owner)
+		NoteEvent Transform(NoteEvent note, long parentFrame, long owner, ManualCatalog? revision)
 		{
 			NoteCommand[] commands = new NoteCommand[note.Commands.Count];
 			for (int i = 0; i < commands.Length; i++)
@@ -759,7 +798,10 @@ public sealed class PreparedIncrementalPlaybackFactory
 					commands[i] = parametric with
 					{
 						CompiledEvaluator =
-							sounds.GetParametricEvaluator(parametric.Expression),
+							revision is null
+								? sounds.GetParametricEvaluator(parametric.Expression)
+								: PreparedManualSongRevision.Require(revision)
+									.GetParametricEvaluator(parametric.Expression),
 					};
 					continue;
 				}
@@ -861,7 +903,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 					}
 					ISound instrument = ResolveTone(start.SourceId, ancestry,
 						note.Target, owner, note.PhysicalPlaybackOwner, parentFrame,
-						start.ParentSourceScopes)!;
+						start.ParentSourceScopes, revision)!;
 					SoundInvocation? bound = instrument.CreateInvocation(
 						selectedPitch,
 						start.PlaybackSpeedMultiplier * privateClockRate);
@@ -937,7 +979,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 						parentFrame);
 				}
  				PreparedRecursiveMixdownSound privateVoice =
-					CreatePrivateSound(start.SourceId, ancestry, parentFrame);
+					CreatePrivateSound(start.SourceId, ancestry, parentFrame, revision);
 				ObjectId preparedId = sounds.RegisterPreparedMixdown(privateVoice);
 			registeredVoices.Add(preparedId, privateVoice);
 				Track(privateVoice, note.Target, owner,
@@ -955,7 +997,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		}
 
 		return new PreparedIncrementalAudioSource(
-			timeline, session, prepareEvent: Transform,
+			timeline, session, prepareRevisionEvent: Transform,
 			endInputAtNaturalCompletion: isPrivateChild,
 			repeatRoot: repeatSourceId is ObjectId repeated
 				? () => timeline.AddRoot(repeated, startRow: repeatStartRow)

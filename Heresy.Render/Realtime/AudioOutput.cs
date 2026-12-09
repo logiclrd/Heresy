@@ -112,6 +112,14 @@ public interface IManualPatternAudioOutputSource : IAudioOutputSource
 		DataPatternDefinition.CapturedRow? capture = null);
 }
 
+/// <summary>Revision-aware row input. The captured row and exact song
+/// view remain a single ordered delivery; never substitute the latest HEAD.
+/// The sender must prepare derived resources before enqueueing.</summary>
+public interface IRevisionManualPatternAudioOutputSource : IManualPatternAudioOutputSource
+{
+	void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null);
+}
+
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>
 public interface IAudioOutputUnderrunCounter
 {

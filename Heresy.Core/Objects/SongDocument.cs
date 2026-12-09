@@ -5,6 +5,7 @@ using System.Linq;
 using Heresy.Core.Envelopes;
 using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
+using Heresy.Core.Patterns;
 
 namespace Heresy.Core.Objects;
 
@@ -22,12 +23,13 @@ public sealed class SongDocumentChangedEventArgs(
 	public uint AudioRevision { get; } = audioRevision;
 }
 
-public sealed class SongDocument
+public sealed partial class SongDocument
 {
 	private readonly Dictionary<ObjectId, SongObject> _objects = [];
 	private readonly Dictionary<ObjectId, ObjectTombstone> _tombstones = [];
 	private readonly Dictionary<SongTreeSection, SongTreeFolder> _sectionRoots = [];
 	private uint _nextObjectId = 1;
+	private bool _hasCapturedDataPatternRevision;
 
 	// Pre-release schema changes intentionally remain version 1 until the format is stabilized.
 	public const int FormatVersion = 1;
@@ -307,9 +309,77 @@ public sealed class SongDocument
 		=> MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
 			affectsManualPreparation: false);
 
-	private void MarkChangedCore(bool affectsAudio, bool affectsAuditionPreparation,
-		bool affectsManualPreparation)
+
+	/// <summary>
+	/// Capture the latest immutable content of an attached Data Pattern.
+	/// Authoring-thread only, between completed edit transactions. The
+	/// returned revision is a pinned value: consumers must not supersede it
+	/// or advance it while interpreting authored events. Mutable authoring
+	/// operations must publish a MarkChanged/Pattern change notification.
+	/// </summary>
+	public ObjectRevision<DataPatternDefinition.FrozenContent> CaptureDataPatternRevision(
+		DataPatternDefinition pattern)
 	{
+		ValidateRevisionPattern(pattern);
+		var revision = pattern.CaptureAuthoringRevision();
+		_hasCapturedDataPatternRevision = true;
+		return revision;
+	}
+
+	/// <summary>Precise notification for an already committed, unaliased
+	/// single-cell note/source/volume edit. Other changes in the same
+	/// transaction require a broader notification.</summary>
+	public void MarkPatternNoteFieldsChanged(DataPatternDefinition pattern, int row, int channel)
+	{
+		ValidateRevisionPattern(pattern);
+		_ = pattern.Grid[row, channel];
+		MarkChangedCore(affectsAudio: true, affectsAuditionPreparation: false,
+			affectsManualPreparation: false, changedPattern: pattern, changedCell: (row, channel));
+	}
+
+	/// <summary>Precise notification for an already committed, unaliased
+	/// single-cell edit including effects.</summary>
+	public void MarkDataPatternChanged(DataPatternDefinition pattern, int row, int channel,
+		bool affectsAudio = true)
+	{
+		ValidateRevisionPattern(pattern);
+		_ = pattern.Grid[row, channel];
+		MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
+			affectsManualPreparation: false, changedPattern: pattern, changedCell: (row, channel));
+	}
+
+	/// <summary>Notification for a completed edit of one Pattern, including
+	/// row movement, dimensions and metadata. Unclassified or multi-Pattern
+	/// transactions use the existing broader overload.</summary>
+	public void MarkDataPatternChanged(DataPatternDefinition pattern, bool affectsAudio = true)
+	{
+		ValidateRevisionPattern(pattern);
+		MarkChangedCore(affectsAudio, affectsAuditionPreparation: affectsAudio,
+			affectsManualPreparation: false, changedPattern: pattern);
+	}
+
+	private void ValidateRevisionPattern(DataPatternDefinition pattern)
+	{
+		ArgumentNullException.ThrowIfNull(pattern);
+		if (!_objects.TryGetValue(pattern.Id, out SongObject? attached) || !ReferenceEquals(attached, pattern))
+			throw new InvalidOperationException("Pattern is not attached to this song.");
+	}
+
+	private void MarkChangedCore(bool affectsAudio, bool affectsAuditionPreparation,
+		bool affectsManualPreparation, DataPatternDefinition? changedPattern = null,
+		(int Row, int Channel)? changedCell = null)
+	{
+		// Keep the legacy revision and notification contract. Revision payloads
+		// are captured lazily, outside edit callbacks and rollback windows.
+		if (_hasCapturedDataPatternRevision)
+		{
+			if (changedPattern is not null)
+				changedPattern.InvalidateAuthoringRevision(changedCell);
+			else
+				foreach (SongObject obj in _objects.Values)
+					if (obj is DataPatternDefinition pattern)
+						pattern.InvalidateAuthoringRevision();
+		}
 		unchecked
 		{
 			DocumentRevision++;
@@ -320,6 +390,10 @@ public sealed class SongDocument
 			if (affectsManualPreparation)
 				ManualPreparationRevision++;
 		}
+		// An incompatible base is no longer the authoring HEAD. Release
+		// it immediately, even if no subsequent audition is initiated.
+		if (changedPattern is null || affectsManualPreparation)
+			ReleaseIncompatibleManualBase();
 		Changed?.Invoke(this, new SongDocumentChangedEventArgs(
 			affectsAudio, DocumentRevision, AudioRevision));
 	}

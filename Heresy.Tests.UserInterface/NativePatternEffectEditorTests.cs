@@ -170,6 +170,35 @@ public sealed class NativePatternEffectEditorTests
 			nameof(TrackerVolumeColumnEffectKind.TonePortamento));
 	}
 
+	[TestCase("en-US", "0.1")]
+	[TestCase("fr-FR", "0,1")]
+	public void ParametricDurationUsesShortestRoundTripInEditorCulture(
+		string cultureName, string expected)
+	{
+		CultureInfo culture = CultureInfo.GetCultureInfo(cultureName);
+		var original = (ParametricPatternEffect)NativePatternEffectEditor
+			.CreateDefault(NativePatternEffectKind.Parametric);
+		Assert.That(original.Duration, Is.EqualTo(TimeSpan.FromMilliseconds(100)));
+		var fields = NativePatternEffectEditor.Describe(original, culture)
+			.Fields.ToDictionary(field => field.Key, field => field.Value);
+		Assert.That(fields["duration"], Is.EqualTo(expected));
+		Assert.That(NativePatternEffectEditor.Rebuild(original, fields, culture),
+			Is.EqualTo(original));
+	}
+
+	[TestCase(1L)]
+	[TestCase(1234567L)]
+	[TestCase(10000001L)]
+	public void ParametricDurationRetainsFractionalSecondTickPrecision(long ticks)
+	{
+		var original = new ParametricPatternEffect(ParametricEffectParameter.NoteVolume,
+			TimeSpan.FromTicks(ticks), "0.0");
+		var fields = NativePatternEffectEditor.Describe(original, CultureInfo.InvariantCulture)
+			.Fields.ToDictionary(field => field.Key, field => field.Value);
+		Assert.That(NativePatternEffectEditor.Rebuild(original, fields,
+			CultureInfo.InvariantCulture), Is.EqualTo(original));
+	}
+
 	[Test]
 	public void ParametricEditorRejectsInvalidOrUnsafeExpressionsBeforeMutation()
 	{

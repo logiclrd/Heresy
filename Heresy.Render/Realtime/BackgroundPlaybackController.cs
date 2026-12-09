@@ -36,7 +36,8 @@ public sealed class BackgroundPlaybackController
 	private sealed record ManualRowCommand(
 		ManualPatternPlaybackRequest Request, int Row, LiveEventTiming? Timing,
 		int? SelectedChannel, ObjectId? PatternId, int? SequenceEntryIndex,
-		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion) : Command(Completion);
+		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion,
+		ManualPatternRowCapture? Gesture = null) : Command(Completion);
 
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
@@ -156,6 +157,20 @@ public sealed class BackgroundPlaybackController
 		return completion.Task;
 	}
 
+	/// <summary>Send a prepared captured row and revision to the exact
+	/// installed request. Superseded requests and canceled input are ignored.</summary>
+	public Task SendManualRowAsync(ManualPatternPlaybackRequest request,
+		ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		ArgumentNullException.ThrowIfNull(gesture);
+		TaskCompletionSource completion = NewCompletion();
+		var row = gesture.Row;
+		Enqueue(new ManualRowCommand(request, row.Row, timing, row.SelectedChannel,
+			row.PatternId, gesture.SequenceEntryIndex, row, completion, gesture));
+		return completion.Task;
+	}
+
 	/// <summary>True only when source preparation is supported. The live
 	/// output still validates publication when the worker executes it.</summary>
 	public bool SupportsLiveSynthPublication =>
@@ -263,7 +278,14 @@ public sealed class BackgroundPlaybackController
 						{
 							if (_source is not IManualPatternAudioOutputSource manual)
 								throw new InvalidOperationException("The active source does not accept manual rows.");
-							manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
+							if (row.Gesture is { } gesture)
+							{
+								if (manual is not IRevisionManualPatternAudioOutputSource versioned)
+									throw new InvalidOperationException("The active source does not accept revision-aware rows.");
+								versioned.EnqueueRevisionRow(gesture, row.Timing);
+							}
+							else
+								manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
 						}
 						command.Completion.SetResult();
 						break;

@@ -12,7 +12,7 @@ namespace Heresy.Core.Patterns;
 /// values and translates them into the same raw NoteEvent representation used
 /// by scripted patterns before the common PatternNoteProcessor runs.
 /// </summary>
-public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePatternGenerator, IReplayableRawPatternNoteGenerator
+public sealed partial class DataPatternDefinition : PatternDefinition, IDeferredSourcePatternGenerator, IReplayableRawPatternNoteGenerator
 {
 	public DataPatternDefinition(ObjectId id, string name) : base(id, name)
 	{
@@ -109,6 +109,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 	public sealed class CapturedRow
 	{
 		private readonly PatternCell?[] _cells;
+		private readonly HashSet<int>? _included;
 
 		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel,
 			HashSet<int>? included = null)
@@ -122,6 +123,7 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			RowCount = pattern.RowCount;
 			ChannelCount = pattern.ChannelCount;
 			SelectedChannel = selectedChannel;
+			_included = included;
 			_cells = new PatternCell?[selectedChannel.HasValue ? 1 : ChannelCount];
 			int first = selectedChannel ?? 0;
 			for (int i = 0; i < _cells.Length; i++)
@@ -140,6 +142,34 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 				copy.Effects.AddRange(cell.Effects);
 				_cells[i] = copy;
 			}
+		}
+
+		// The frozen row's privately owned cells are never modified.
+		internal CapturedRow(ObjectId patternId, int row, int rowCount,
+			int channelCount, int? selectedChannel, PatternCell?[]? frozenRow)
+		{
+			PatternId = patternId;
+			Row = row;
+			RowCount = rowCount;
+			ChannelCount = channelCount;
+			SelectedChannel = selectedChannel;
+			_cells = new PatternCell?[selectedChannel.HasValue ? 1 : channelCount];
+			if (frozenRow is not null)
+				Array.Copy(frozenRow, selectedChannel ?? 0, _cells, 0, _cells.Length);
+		}
+
+		internal bool MatchesFrozenRow(PatternCell?[]? row)
+		{
+			int first = SelectedChannel ?? 0;
+			for (int i = 0; i < _cells.Length; i++)
+			{
+				int channel = first + i;
+				if (_included is not null && !_included.Contains(channel))
+					continue;
+				if (!FrozenContent.SameCell(_cells[i], row?[channel]))
+					return false;
+			}
+			return true;
 		}
 
 		public ObjectId PatternId { get; }
@@ -167,7 +197,8 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 
 	private static IEnumerable<RawPatternStep> EnumerateRawRange(
 		SequencingContext context, int startRow, int? endRowExclusive,
-		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells)
+		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells,
+		PatternCell?[]?[]? frozenRows = null, int? frozenChannelCount = null)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
@@ -178,11 +209,13 @@ public sealed class DataPatternDefinition : PatternDefinition, IDeferredSourcePa
 			bool emitted = false;
 			int firstChannel = selectedChannel ?? 0;
 			int endChannel = selectedChannel is int selected ? selected + 1
-				: pattern?.ChannelCount ?? capturedCells!.Length;
+				: frozenChannelCount ?? pattern?.ChannelCount ?? capturedCells!.Length;
 			for (int channel = firstChannel; channel < endChannel; channel++)
 			{
-				PatternCell? cell = capturedCells is not null
-					? capturedCells[channel - firstChannel] : pattern!.Grid[row, channel];
+				PatternCell? cell = frozenRows is not null
+					? frozenRows[row]?[channel]
+					: capturedCells is not null
+						? capturedCells[channel - firstChannel] : pattern!.Grid[row, channel];
 				if (cell is null || cell.IsEmpty)
 					continue;
 				List<NoteCommand> channelCommands = [];

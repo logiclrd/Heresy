@@ -222,6 +222,7 @@ public sealed class PatternGrid
 
 	private void Track(PatternCell cell)
 	{
+		cell.GridAttachmentCount++;
 		if (_trackedCellReferences.TryGetValue(cell, out int count))
 		{
 			_trackedCellReferences[cell] = count + 1;
@@ -233,6 +234,7 @@ public sealed class PatternGrid
 
 	private void Untrack(PatternCell cell)
 	{
+		cell.GridAttachmentCount--;
 		int count = _trackedCellReferences[cell];
 		if (count > 1)
 		{

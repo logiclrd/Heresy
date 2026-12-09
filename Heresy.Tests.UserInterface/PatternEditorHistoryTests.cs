@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -8,7 +9,9 @@ using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 
+using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.Core.Sequencing;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
@@ -51,14 +54,29 @@ public sealed class PatternEditorHistoryTests
             var scroll = Field<ScrollViewer>(editor, "_scroll");
             var originalOffset = scroll.Offset;
             uint revision = work.Document.AudioRevision;
+            uint compatible = work.Document.ManualPreparationRevision;
+            var empty = work.Document.CaptureManualSongRevision();
+            int Starts(SongRevision<DataPatternDefinition.FrozenContent, ManualSongRevisionBase> view)
+                => view.Objects[pattern.Id].Value.EnumerateRawSteps(new SequencingContext
+                    { ResolvePatternSourcesAtRowTime = true })
+                    .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
+                    .OfType<StartNoteCommand>().Count();
             Press(Key.Z, PhysicalKey.Z, "z");
             Press(Key.X, PhysicalKey.X, "x");
+            var entered = work.Document.CaptureManualSongRevision();
+            Assert.That(Starts(empty), Is.Zero);
+            Assert.That(Starts(entered), Is.EqualTo(2));
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(editor.CanUndo, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 2));
             Press(Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control);
             Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+            var undone = work.Document.CaptureManualSongRevision();
+            Assert.That(Starts(undone), Is.Zero);
+            Assert.That(undone, Is.Not.SameAs(empty));
+            Assert.That(entered.Superseder, Is.SameAs(undone));
+            Assert.That(Starts(entered), Is.EqualTo(2));
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(editor.CanRedo, Is.True);
             Assert.That(Cell(0,0).IsKeyboardFocusWithin, Is.True);
@@ -73,6 +91,12 @@ public sealed class PatternEditorHistoryTests
             Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(originalGrid));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 4));
+            var redone = work.Document.CaptureManualSongRevision();
+            Assert.That(Starts(redone), Is.EqualTo(2));
+            Assert.That(undone.Superseder, Is.SameAs(redone));
+            Assert.That(Starts(undone), Is.Zero);
+            Assert.That(redone.Metadata, Is.SameAs(empty.Metadata));
+            Assert.That(work.Document.ManualPreparationRevision, Is.EqualTo(compatible));
 
             Press(Key.C, PhysicalKey.C, "c");
             editor.CommitPendingVolumeOnLeavingEditor();

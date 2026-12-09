@@ -46,6 +46,7 @@ public static class PatternDocumentEditor
 	{
 		ValidatePattern(workspace, pattern);
 		PatternCell? cell = pattern.Grid[row, channel];
+		bool sharedCell = cell?.IsSharedByGridPositions == true;
 
 		if (Equals(cell?.Note, note))
 			return;
@@ -64,7 +65,10 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).Note = note;
 		}
 
-		workspace.Document.MarkPatternNoteFieldsChanged();
+		if (sharedCell)
+			workspace.Document.MarkPatternNoteFieldsChanged();
+		else
+			workspace.Document.MarkPatternNoteFieldsChanged(pattern, row, channel);
 	}
 
 	public static void SetSource(
@@ -86,6 +90,7 @@ public static class PatternDocumentEditor
 		}
 
 		PatternCell? cell = pattern.Grid[row, channel];
+		bool sharedCell = cell?.IsSharedByGridPositions == true;
 		if ((cell?.SourceId ?? ObjectId.None) == sourceId)
 			return;
 
@@ -102,7 +107,10 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).SourceId = sourceId;
 		}
 
-		workspace.Document.MarkPatternNoteFieldsChanged();
+		if (sharedCell)
+			workspace.Document.MarkPatternNoteFieldsChanged();
+		else
+			workspace.Document.MarkPatternNoteFieldsChanged(pattern, row, channel);
 	}
 
 	public static void SetVolume(
@@ -115,6 +123,7 @@ public static class PatternDocumentEditor
 		ValidatePattern(workspace, pattern);
 
 		PatternCell? cell = pattern.Grid[row, channel];
+		bool sharedCell = cell?.IsSharedByGridPositions == true;
 		if (cell?.Volume == volume
 			|| (cell is null && volume is null))
 		{
@@ -132,7 +141,10 @@ public static class PatternDocumentEditor
 			pattern.Grid.GetOrCreateCell(row, channel).Volume = volume;
 		}
 
-		workspace.Document.MarkPatternNoteFieldsChanged();
+		if (sharedCell)
+			workspace.Document.MarkPatternNoteFieldsChanged();
+		else
+			workspace.Document.MarkPatternNoteFieldsChanged(pattern, row, channel);
 	}
 
 	/// <summary>
@@ -151,6 +163,7 @@ public static class PatternDocumentEditor
 	{
 		ValidatePattern(workspace, pattern);
 		PatternCell? cell = pattern.Grid[row, channel];
+		bool sharedCell = cell?.IsSharedByGridPositions == true;
 		if (cell is null)
 			return false;
 
@@ -174,7 +187,10 @@ public static class PatternDocumentEditor
 		if (cell.IsEmpty)
 			pattern.Grid.ClearCell(row, channel);
 
-		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		if (sharedCell)
+			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		else
+			workspace.Document.MarkDataPatternChanged(pattern, row, channel, affectsAudio: true);
 		return true;
 	}
 
@@ -200,6 +216,7 @@ public static class PatternDocumentEditor
 		}
 
 		PatternCell? cell = pattern.Grid[row, channel];
+		bool sharedCell = cell?.IsSharedByGridPositions == true;
 		bool noteChanged =
 			(mask & PatternEditMask.Note) != 0
 				&& !Equals(cell?.Note, note);
@@ -225,7 +242,10 @@ public static class PatternDocumentEditor
 		if (cell.IsEmpty)
 			pattern.Grid.ClearCell(row, channel);
 
-		workspace.Document.MarkPatternNoteFieldsChanged();
+		if (sharedCell)
+			workspace.Document.MarkPatternNoteFieldsChanged();
+		else
+			workspace.Document.MarkPatternNoteFieldsChanged(pattern, row, channel);
 		return true;
 	}
 
@@ -241,7 +261,7 @@ public static class PatternDocumentEditor
 				row,
 				channel);
 		if (changed)
-			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+			workspace.Document.MarkDataPatternChanged(pattern, affectsAudio: true);
 		return changed;
 	}
 
@@ -257,7 +277,7 @@ public static class PatternDocumentEditor
 				row,
 				channel);
 		if (changed)
-			workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+			workspace.Document.MarkDataPatternChanged(pattern, affectsAudio: true);
 		return changed;
 	}
 
@@ -288,7 +308,7 @@ public static class PatternDocumentEditor
 		pattern.ChannelCount = channelCount;
 		pattern.MinorHighlightRows = minorHighlightRows;
 		pattern.MajorHighlightRows = majorHighlightRows;
-		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		workspace.Document.MarkDataPatternChanged(pattern, affectsAudio: true);
 	}
 
 	public static bool WouldDiscardCells(

@@ -44,6 +44,7 @@ tests supersede contradictory old prose.
 | Export, formats, progress, cancellation and parity | [Export workflow](export-workflow.md) |
 | Engine hot-path versus cooler-path managed allocations; author-script policy | [Managed allocation policy](allocation-policy.md) |
 | Live song vs. frozen playback revisions | [Playback snapshots](playback-snapshots.md) |
+| Continuous manual 4/8/note/chord audition and revision-aware recursive definitions (#89/#94) | [Continuous Pattern audition](continuous-pattern-audition.md), [Revision publication design and qualification](recursive-pattern-generation-publication.md) |
 | Desktop splash, icon and maximize state | [Application branding](application-branding.md) |
 
 ## Authoring/editor references

@@ -13,6 +13,13 @@ public sealed class PatternCell
 	private double? _volume;
 	private PatternNoteEntry? _note;
 
+	internal int GridAttachmentCount { get; set; }
+
+	/// <summary>True when editing this mutable cell can change more than one
+	/// grid position (possibly in different Patterns). Such an edit requires
+	/// a conservative document-wide revision invalidation.</summary>
+	public bool IsSharedByGridPositions => GridAttachmentCount > 1;
+
 	/// <summary>Fires whenever the actual Note event changes, so a containing
 	/// PatternGrid can invalidate its derived note-event bounds.</summary>
 	internal event Action? NoteChanged;

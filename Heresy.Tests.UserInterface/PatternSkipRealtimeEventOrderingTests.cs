@@ -104,8 +104,12 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         DocumentWorkspace workspace = new();
         DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
             workspace, "Manual Test", rowCount: 8, channelCount: 2);
+        var child = PatternDocumentEditor.CreateDataPattern(workspace, "Child", 8, 2);
+        PatternDocumentEditor.SetNote(workspace, child, 3, 0, new StartPatternNote());
+        PatternDocumentEditor.SetVolume(workspace, child, 3, 0, .5);
         TaskCompletionSource playback = new(TaskCreationOptions.RunContinuationsAsynchronously);
         List<(PatternEditorPlaybackCursor Cursor, long Timestamp, int? SelectedChannel)> requests = [];
+        List<ManualPatternRowCapture> gestures = [];
         int legacy = 0;
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { },
@@ -113,6 +117,8 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             manualRowAudition: (cursor, timestamp, selectedChannel, _) =>
             {
                 requests.Add((cursor, timestamp, selectedChannel));
+                gestures.Add(workspace.Document.CaptureManualPatternRow(cursor.PatternId,
+                    cursor.PatternRow, selectedChannel, cursor.SequenceId, cursor.SequenceEntryIndex));
                 return playback.Task;
             });
         var cursor = Field<PatternEffectCursor>(editor, "_cursor");
@@ -132,6 +138,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             Invoke(editor, "OnCellTextInput", 0, 0, trailing);
             trailing.Handled.Should().BeTrue();
             cursor.Row.Should().Be(1);
+            PatternDocumentEditor.SetVolume(workspace, child, 3, 0, .25);
             two = InvokeAsync(editor, "OnCellKeyDownAsync", 1, 1, second);
             second.Handled.Should().BeTrue();
             two.IsCompleted.Should().BeFalse();
@@ -141,6 +148,16 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 1, null, null));
             requests[0].SelectedChannel.Should().BeNull();
             requests[1].SelectedChannel.Should().Be(1);
+            PatternDocumentEditor.SetVolume(workspace, child, 3, 0, 0);
+            gestures.Should().HaveCount(2);
+            double? ChildVolume(ManualPatternRowCapture gesture)
+                => gesture.Revision.Objects[child.Id].Value.CaptureRow(3)
+                    .EnumerateRawSteps(new SequencingContext { ResolvePatternSourcesAtRowTime = true })
+                    .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
+                    .OfType<StartNoteCommand>().Single().Volume;
+            ChildVolume(gestures[0]).Should().Be(.5);
+            ChildVolume(gestures[1]).Should().Be(.25);
+            Assert.That(gestures[0].Revision.Metadata, Is.SameAs(gestures[1].Revision.Metadata));
             TextInputEventArgs fourTrailing = new() { Text = "4" };
             Invoke(editor, "OnCellTextInput", 1, 1, fourTrailing);
             fourTrailing.Handled.Should().BeTrue();
@@ -161,6 +178,10 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         legacy.Should().Be(0, "both keys use the continuous path");
         requests.Should().HaveCount(3);
         requests[2].SelectedChannel.Should().Be(0);
+        gestures[2].Revision.Objects[child.Id].Value.CaptureRow(3)
+            .EnumerateRawSteps(new SequencingContext { ResolvePatternSourcesAtRowTime = true })
+            .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
+            .OfType<StartNoteCommand>().Single().Volume.Should().Be(0);
         cursor.Row.Should().Be(3);
     }
 
@@ -183,12 +204,16 @@ public sealed class PatternSkipRealtimeEventOrderingTests
         var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 2);
         TaskCompletionSource playback = new(TaskCreationOptions.RunContinuationsAsynchronously);
         List<(PatternEditorPlaybackCursor Cursor, int? Channel, DataPatternDefinition.CapturedRow? Capture)> requests = [];
+        List<ManualPatternRowCapture> gestures = [];
+        var beforeEntry = workspace.Document.CaptureManualSongRevision();
         int legacy = 0;
         var editor = new PatternEditorControl(new Window(), workspace, context, () => { }, _ => { },
             liveAudition: new PatternLiveAuditionActions(_ => { legacy++; return Task.CompletedTask; }),
             manualRowAudition: (cursor, _, channel, capture) =>
             {
                 requests.Add((cursor, channel, capture));
+                gestures.Add(workspace.Document.CaptureManualPatternRow(cursor.PatternId,
+                    cursor.PatternRow, channel, cursor.SequenceId, cursor.SequenceEntryIndex, capture));
                 return playback.Task;
             });
         var input = Field<PatternNoteInputState>(editor, "_noteInputState");
@@ -215,6 +240,22 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 2, sequence.Id, 2));
             requests[0].Channel.Should().Be(0);
             requests[1].Channel.Should().BeNull();
+            gestures.Should().HaveCount(2);
+            Assert.That(gestures[0].Row, Is.SameAs(requests[0].Capture));
+            Assert.That(gestures[1].Row, Is.SameAs(requests[1].Capture));
+            Assert.That(gestures[0].SequenceEntryIndex, Is.EqualTo(2));
+            Assert.That(gestures[1].SequenceEntryIndex, Is.EqualTo(2));
+            int StartsAt(SongRevision<DataPatternDefinition.FrozenContent, ManualSongRevisionBase> view, int row)
+                => view.Objects[pattern.Id].Value.CaptureRow(row)
+                    .EnumerateRawSteps(new SequencingContext { ResolvePatternSourcesAtRowTime = true })
+                    .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
+                    .OfType<StartNoteCommand>().Count();
+            StartsAt(beforeEntry, 0).Should().Be(0);
+            StartsAt(gestures[0].Revision, 0).Should().Be(1);
+            StartsAt(gestures[0].Revision, 2).Should().Be(0);
+            StartsAt(gestures[1].Revision, 0).Should().Be(1);
+            StartsAt(gestures[1].Revision, 2).Should().Be(3);
+            Assert.That(gestures[0].Revision.Metadata, Is.SameAs(gestures[1].Revision.Metadata));
             var firstCommands = requests[0].Capture!.EnumerateRawSteps(new SequencingContext())
                 .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands).ToArray();
             firstCommands.OfType<StartNoteCommand>().Should().ContainSingle();

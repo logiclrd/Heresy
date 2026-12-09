@@ -118,9 +118,22 @@ public sealed record ManualPatternPlaybackRequest(
 	LiveEventTiming? InitialTiming = null,
 	int? InitialSelectedChannel = null,
 	ObjectId? SequenceId = null, int? InitialSequenceEntryIndex = null,
-	DataPatternDefinition.CapturedRow? InitialCapture = null)
+	DataPatternDefinition.CapturedRow? InitialCapture = null,
+	ManualPatternRowCapture? InitialGesture = null)
 	: PlaybackRequest(Snapshot)
 {
+	/// <summary>Construct the cold request from a gesture already captured
+	/// on the authoring thread. Never re-read the live document after a gate.</summary>
+	public static ManualPatternPlaybackRequest CreateRevisionAware(ManualPatternRowCapture gesture,
+		LiveEventTiming? initialTiming = null)
+	{
+		ArgumentNullException.ThrowIfNull(gesture);
+		var row = gesture.Row;
+		return new(gesture.Revision.Metadata.CreateDetachedBaseSnapshot(), row.PatternId,
+			row.Row, initialTiming, row.SelectedChannel, gesture.SequenceId,
+			gesture.SequenceEntryIndex, row, gesture);
+	}
+
 	public static ManualPatternPlaybackRequest Create(SongDocument document,
 		ObjectId patternId, int initialRow, LiveEventTiming? initialTiming = null,
 		int? selectedChannel = null, ObjectId? sequenceId = null, int? sequenceEntryIndex = null,

@@ -38,6 +38,12 @@ public sealed class SongDocumentSnapshot
 	public uint AuditionPreparationRevision { get; }
 	public uint ManualPreparationRevision { get; }
 
+	// Cold preparation only: the receiver may mutate its private copy, but
+	// the revision's frozen base must never be exposed to those consumers.
+	internal SongDocumentSnapshot CreateDetachedCopy()
+		=> new(Create(Document).Document, DocumentRevision, AudioRevision,
+			AuditionPreparationRevision, ManualPreparationRevision);
+
 	public static SongDocumentSnapshot Create(
 		SongDocument document)
 	{

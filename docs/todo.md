@@ -207,22 +207,6 @@ Do not reintroduce completed-task checklists here.
   The proposal does not authorize changing existing behavior until
   this migration contract and PCM regressions are established.
 
-- [x] **Profile recursive Synth Source audition throughput ([#97](https://github.com/logiclrd/Heresy/issues/97)).**
-  PR #98: controlled producer profiles and desktop qualification
-  established that the original polyphony complaint was specific to
-  the default Debug build. Explicit Release build sustains latched
-  triads across available octaves and six simultaneous Note Off tails
-  without reported underruns. Independently eliminated measured
-  steady-state producer allocations (14,768 -> 0 bytes/256-frame
-  idle block) using dense ordered maps, reusable host bus bookkeeping,
-  and diagnostic forwarding. CI regression asserts zero allocation
-  for warmed event-free idle, held and releasing fixture paths.
-  Fixed-JIT Release costs approximately 2.3x held but fits the
-  synthetic budget through six notes; further recursive lifetime
-  optimization deferred until measured need. No universal capacity
-  or all-path allocation guarantee. See [Synth profiling](synth-render-profiling.md).
-
-
 ## Script objects and editor UX
 
 - [ ] **Revisit Instrument model, common tone editor, and procedural
@@ -326,22 +310,23 @@ Do not reintroduce completed-task checklists here.
   and Undo/Redo ordering. **Separate future work; accepted PR #38 D6-G
   must not be reopened solely for this known issue.**
 
-## Pattern editor UX
+## Pattern editor and recursive playback
 
-- [ ] **Version edited Data Pattern definitions for recursive audition Sources.**
-  Manual 4/8/note/chord input captures the latest authored root row
-  without resetting the session, but recursive Sources still resolve
-  the prepared catalog. Publish detached definition generations at an
-  ordered producer boundary so subsequent invocations can see edits
-  while existing invocations retain their prior definitions. Include
-  flattened children, private mixdowns and their seek/replay factories,
-  Instrument-selected recursive Sources and nested Sequence orders.
-  Specify generation ownership/lifetime and future-order semantics,
-  retain prepared assets and script caches, avoid full-song cloning on
-  every gesture, and do not change ordinary frozen playback.
-  Verify old/new concurrent voices and cancellation. See
-  [continuous Pattern audition](continuous-pattern-audition.md).
-  Tracked in [Issue #94](https://github.com/logiclrd/Heresy/issues/94).
+- [ ] **Extend Qxy last-note recall to retired recursive sources.**
+  Owner observed during #94 D5-B3 that a playing private mixdown
+  retriggers correctly but cannot be recalled after natural completion
+  or CUT. This was explicitly excluded from #89 terminal recall and #94
+  revision publication. Design bounded per-logical-channel restart
+  information for retired flattened and private Pattern/Sequence sources,
+  including Instrument-selected recursive sources, their pinned song
+  revision and resolved onset configuration. Construct fresh producers,
+  never retain or resurrect disposed DSP state. Preserve Q volume memory,
+  scope/owner cancellation, cycle checks, new-note replacement and F8
+  semantics. Define pitch/volume/lifecycle behavior before implementation;
+  verify natural completion, CUT, OFF, no prior note, old/new revisions
+  and independent voices in manual and ordinary playback with PCM tests.
+  See [continuous audition](continuous-pattern-audition.md) and
+  [revision publication](recursive-pattern-generation-publication.md).
 
 ## MIDI keyboard input (deferred until Synth live-parameter infrastructure)
 
@@ -386,6 +371,33 @@ Do not reintroduce completed-task checklists here.
   virtual-port tests before physical hardware acceptance; the MIDIPLUS
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
+
+## Audio continuity under CPU contention
+
+- [ ] **Investigate audible micro-stutters without counted underruns.**
+  During #94 D5-B5 Release desktop qualification, the owner heard minor
+  scratchiness/tiny interruptions during CPU-intensive activity, notably
+  opening another Pattern editor while music was playing. The displayed
+  underrun counter did not increase. Owner believes the behavior predates
+  #94 and was exposed by heavy editor switching during sustained playback.
+  OBS captured the interruptions; the extracted audio's Audacity stereo
+  waveform showed short coincident dips/gaps, estimated by the owner at
+  a few milliseconds. Separate AAC distortion of the supersaw was heard;
+  distinguish it from the interruptions. No raw audio or time scale was
+  supplied for independent measurement. Cause and relationship to #94
+  remain unestablished. Reproduce with a steady audible tone and compare idle
+  playback, editor creation, compilation and controlled CPU contention,
+  preferably against a pre-#94 baseline. Audit what the current underrun
+  counter measures; correlate ring occupancy, producer timing, callback
+  intervals, GC pauses and available SDL/host backend diagnostics.
+  Distinguish producer starvation, late device callbacks, backend xruns,
+  and discontinuities already present in PCM before changing buffering or
+  thread priorities. Keep diagnostics bounded and out of the audio
+  callback's allocating paths. Acceptance: identify the failing layer
+  using reproducible evidence, mitigate confirmed interruptions and verify
+  audible continuity and latency on the owner's device in Release.
+  See [tracker audition latency](tracker-audition-latency.md) and
+  [Synth profiling](synth-render-profiling.md).
 
 ## Conditional improvements
 
