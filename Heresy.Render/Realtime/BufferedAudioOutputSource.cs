@@ -9,6 +9,15 @@ using Heresy.Render.Filters;
 
 namespace Heresy.Render.Realtime;
 
+/// <summary>Optional direct PCM queue, exclusively owned by the rendering
+/// worker. Submit must copy the span synchronously, never wait for drain.</summary>
+public interface IQueuedPcmDestination
+{
+	int ObserveQueuedFrames();
+	void Submit(ReadOnlySpan<float> pcm);
+	void ChangeSource(bool attached, bool preserveBufferedAudio);
+}
+
 /// <summary>
 /// Single-producer/single-consumer bounded PCM ring. A dedicated worker owns
 /// sequencing, scripts, recursive instruments and all source.Render calls.
@@ -28,6 +37,9 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private long _discardBefore;
 	private readonly int _fadeFrames;
 	private readonly float[] _samples;
+	private readonly IQueuedPcmDestination? _destination;
+	private long _observedQueuedFrames;
+	private Exception? _switchFault;
 	private readonly int _capacityFrames;
 	private readonly int _blockFrames;
 	private readonly bool _profileProducerRender;
@@ -54,7 +66,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		IAudioOutputSource source,
 		int capacityFrames = 2048,
 		int blockFrames = 256,
-		bool profileProducerRender = false)
+		bool profileProducerRender = false,
+		IQueuedPcmDestination? destination = null)
 	{
 		_source = source ?? throw new ArgumentNullException(nameof(source));
 		if (capacityFrames <= 0)
@@ -66,7 +79,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		_capacityFrames = capacityFrames;
 		_blockFrames = blockFrames;
 		_profileProducerRender = profileProducerRender;
-		_samples = new float[checked(capacityFrames * Format.ChannelCount)];
+		_destination = destination;
+		_samples = new float[checked((destination is null ? capacityFrames : blockFrames) * Format.ChannelCount)];
         _firScheduler = source is IFirPreparationAudioSource
             ? new FirPreparationScheduler() : null;
 		_worker = new Thread(Produce)
@@ -81,8 +95,9 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	public bool HasAttachedSource => Volatile.Read(ref _source) is not null;
 	public int CapacityFrames => _capacityFrames;
 	public int RenderBlockFrames => _blockFrames;
-	public long BufferedFrames =>
-		Volatile.Read(ref _writtenFrames) - Volatile.Read(ref _readFrames);
+	public long BufferedFrames => _destination is null
+		? Volatile.Read(ref _writtenFrames) - Volatile.Read(ref _readFrames)
+		: Volatile.Read(ref _observedQueuedFrames);
 	public long UnderrunCount => Interlocked.Read(ref _underruns);
 	/// <summary>Optional wall-time profile of source.Render on the PCM
 	/// producer, disabled by default to avoid timestamp overhead in ordinary
@@ -166,6 +181,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	/// </summary>
 	public void Render(int frameCount, Span<float> destination)
 	{
+		if (_destination is not null)
+			throw new InvalidOperationException("A direct PCM destination has no pull consumer.");
 		if (frameCount < 0)
 			throw new ArgumentOutOfRangeException(nameof(frameCount));
 		if (destination.Length != checked(frameCount * Format.ChannelCount))
@@ -247,6 +264,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				source is IFirPreparationAudioSource ? new FirPreparationScheduler() : null,
 				preserveBufferedAudio);
 			var oldSource = _source;
+			_switchFault = null;
 			Volatile.Write(ref _pendingSwitch, next);
 			try
 			{
@@ -260,6 +278,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				// Producer cannot access old scheduler/source after acknowledgement.
 				RetireScheduler(oldScheduler);
 			}
+			if (_switchFault is { } failure)
+				throw new InvalidOperationException("Could not change the queued PCM source.", failure);
 		}
 	}
 
@@ -269,11 +289,23 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		{
 			if (Volatile.Read(ref _pendingSwitch) is { } next)
 			{
-				if (!next.PreserveBufferedAudio)
+				Exception? switchFault = null;
+				if (_destination is { } destination)
+				{
+					try
+					{
+						destination.ChangeSource(next.Source is not null, next.PreserveBufferedAudio);
+						if (!next.PreserveBufferedAudio)
+							Volatile.Write(ref _observedQueuedFrames, 0);
+					}
+					catch (Exception error) { switchFault = error; }
+				}
+				else if (!next.PreserveBufferedAudio)
 					Volatile.Write(ref _discardBefore, Volatile.Read(ref _writtenFrames));
 				Volatile.Write(ref _source, next.Source);
 				Volatile.Write(ref _firScheduler, next.Scheduler);
-				Volatile.Write(ref _fault, null);
+				_switchFault = switchFault;
+				Volatile.Write(ref _fault, switchFault);
 				Volatile.Write(ref _pendingSwitch, null);
 				_switched.Set();
 			}
@@ -285,13 +317,33 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			}
 			long read = Volatile.Read(ref _readFrames);
 			long written = Volatile.Read(ref _writtenFrames);
-			long free = _capacityFrames - (written - read);
-			if (free == 0)
+			long queued = written - read;
+			if (_destination is { } queue)
 			{
-				_wake.WaitOne();
+				try
+				{
+					queued = queue.ObserveQueuedFrames();
+					if (queued < 0 || queued > _capacityFrames)
+						throw new InvalidOperationException("Invalid native PCM queue depth.");
+					Volatile.Write(ref _observedQueuedFrames, queued);
+				}
+				catch (Exception error)
+				{
+					Volatile.Write(ref _fault, error);
+					continue;
+				}
+			}
+			long free = _capacityFrames - queued;
+			if (free == 0 || (_destination is not null && free < _blockFrames
+				&& queued >= _blockFrames))
+			{
+				// Native consumption is asynchronous; only the wait is timed.
+				// Observed depth, not elapsed time, governs rendering.
+				if (_destination is null) _wake.WaitOne();
+				else _wake.WaitOne(5);
 				continue;
 			}
-			int position = (int)(written % _capacityFrames);
+			int position = _destination is null ? (int)(written % _capacityFrames) : 0;
 			int count = (int)Math.Min(_blockFrames,
 				Math.Min(free, _capacityFrames - position));
 			try
@@ -327,6 +379,12 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
                 if (_firScheduler is { } worker
                     && _source is IFirPreparationAudioSource controls)
                     controls.QueuePendingFirControls(worker);
+				if (_destination is { } sink)
+				{
+					// The producer is the only submitter. A control request
+					// cannot acknowledge until this submission has finished.
+					sink.Submit(output);
+				}
 			}
 			catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0
 				|| Volatile.Read(ref _pendingSwitch) is not null)
@@ -338,7 +396,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				Volatile.Write(ref _fault, error);
 				continue;
 			}
-			Volatile.Write(ref _writtenFrames, written + count);
+			if (_destination is null)
+				Volatile.Write(ref _writtenFrames, written + count);
 		}
 	}
 

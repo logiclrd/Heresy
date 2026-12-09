@@ -25,6 +25,14 @@ public sealed class AudioOutputIdleClock
 	public long RequestedFrames => _requestedFrames;
 	public long LastSourceFrame => _lastSourceFrame;
 
+	/// <summary>A new attachment resets the consumer-frame idle baseline,
+	/// even when no native frames have been dequeued since the last switch.</summary>
+	public void ObserveAttachment()
+	{
+		_lastSourceFrame = _requestedFrames;
+		Volatile.Write(ref _pauseDue, 0);
+	}
+
 	/// <summary>Return true only when crossing the idle threshold. An attached
 	/// source refreshes the last-seen frame even if its output is silent.
 	/// Count requested frames including underrun padding; no allocation/wait.</summary>

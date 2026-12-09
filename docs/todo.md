@@ -396,7 +396,8 @@ Do not reintroduce completed-task checklists here.
   callback's allocating paths. Acceptance: identify the failing layer
   using reproducible evidence, mitigate confirmed interruptions and verify
   audible continuity and latency on the owner's device in Release.
-  See [tracker audition latency](tracker-audition-latency.md) and
+  See [native SDL queue experiment](sdl-native-queue-experiment.md),
+  [tracker audition latency](tracker-audition-latency.md) and
   [Synth profiling](synth-render-profiling.md).
 
 ## Conditional improvements

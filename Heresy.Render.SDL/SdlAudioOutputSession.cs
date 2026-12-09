@@ -15,7 +15,8 @@ internal sealed class SdlAudioOutputSession
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
 	private readonly Action<SdlAudioOutputSession> _onDisposed;
-	private readonly SdlApi.AudioStreamCallback _callback;
+	private readonly SdlApi.AudioStreamCallback? _callback;
+	private readonly SdlNativePcmDestination? _push;
 	private readonly AudioOutputWaveformCapture? _waveformCapture;
 	private readonly AudioOutputWaveformCapture.Session? _captureSession;
 	private readonly AudioDeviceQualificationCsvRecorder? _qualificationRecorder;
@@ -44,7 +45,11 @@ internal sealed class SdlAudioOutputSession
 		_onDisposed =
 			onDisposed
 				?? throw new ArgumentNullException(nameof(onDisposed));
-		_callback = FeedAudio;
+		bool push = Environment.GetEnvironmentVariable("HERESY_SDL_PUSH") == "1";
+		if (push && source is BufferedAudioOutputSource)
+			throw new ArgumentException("Push delivery requires an unbuffered source.", nameof(source));
+		int targetFrames = push ? SdlNativePcmDestination.GetTargetFrames(format.SampleRate) : 2048;
+		_callback = push ? null : FeedAudio;
 
 		SdlApi.AudioSpec spec =
 			new()
@@ -73,20 +78,37 @@ internal sealed class SdlAudioOutputSession
 		// worker owns the source and publishes bounded interleaved PCM.
 		// Qualification CSV is strictly opt-in. Enable producer timestamps
 		// only for these manual device runs, never for normal playback.
-		string? csvPath = Environment.GetEnvironmentVariable(
-			AudioDeviceQualificationCsvRecorder.EnvironmentVariable);
+		string? csvPath = Environment.GetEnvironmentVariable(push
+			? "HERESY_SDL_PUSH_CSV" : AudioDeviceQualificationCsvRecorder.EnvironmentVariable);
 		bool qualify = !string.IsNullOrWhiteSpace(csvPath);
-		_source = source as BufferedAudioOutputSource
-			?? new BufferedAudioOutputSource(source,
-				profileProducerRender: qualify);
 		_waveformCapture = waveformCapture;
 		_captureSession = waveformCapture?.BeginSession(format);
+		try
+		{
+			if (push)
+				_push = new SdlNativePcmDestination(_stream, format, _idleClock,
+					() => Volatile.Read(ref _idleThresholdReached)?.Invoke(),
+					_waveformCapture, _captureSession, targetFrames, qualify);
+			_source = source as BufferedAudioOutputSource
+				?? new BufferedAudioOutputSource(source, capacityFrames: targetFrames,
+					blockFrames: Math.Min(256, targetFrames),
+					profileProducerRender: qualify, destination: _push);
+		}
+		catch
+		{
+			if (_captureSession is { } failedCapture)
+				_waveformCapture!.EndSession(failedCapture);
+			SdlApi.DestroyAudioStream(_stream);
+			_stream = IntPtr.Zero;
+			throw;
+		}
 		if (qualify)
 		{
 			try
 			{
 				_qualificationRecorder = new AudioDeviceQualificationCsvRecorder(
-					csvPath!, _source, ObserveCallbacks, () => Fault);
+					csvPath!, _source, ObserveCallbacks, () => Fault,
+					pushSnapshot: _push is { } destination ? destination.ObserveDiagnostics : null);
 			}
 			catch (Exception error) when (error is System.IO.IOException
 				or UnauthorizedAccessException or ArgumentException
@@ -134,6 +156,17 @@ internal sealed class SdlAudioOutputSession
 			if (_isRunning)
 				return;
 
+			// Prefill while paused, but don't indefinitely block the serialized
+			// playback controller on cold/script rendering.
+			if (_push is not null)
+			{
+				SpinWait.SpinUntil(() => _source.BufferedFrames >=
+					_source.CapacityFrames - _source.RenderBlockFrames + 1
+					|| Fault is not null, TimeSpan.FromMilliseconds(250));
+				if (Fault is { } fault)
+					throw new InvalidOperationException("Push audio prefill failed.", fault);
+			}
+
 			if (!SdlApi.ResumeAudioStreamDevice(_stream))
 			{
 				throw new InvalidOperationException(
@@ -141,6 +174,7 @@ internal sealed class SdlAudioOutputSession
 			}
 
 			_isRunning = true;
+			_push?.SetRunning(true);
 		}
 	}
 
@@ -159,6 +193,7 @@ internal sealed class SdlAudioOutputSession
 			}
 
 			_isRunning = false;
+			_push?.SetRunning(false);
 		}
 	}
 
@@ -176,12 +211,19 @@ internal sealed class SdlAudioOutputSession
 			_stream = IntPtr.Zero;
 		}
 
-		if (stream != IntPtr.Zero)
+		// Pull requires SDL's callback to quiesce before the producer is
+		// retired; push requires the opposite ordering (producer owns SDL calls).
+		if (_push is null && stream != IntPtr.Zero)
 			SdlApi.DestroyAudioStream(stream);
-		if (_captureSession is { } capture)
-			_waveformCapture!.EndSession(capture);
 		_qualificationRecorder?.Dispose();
-		_source.Dispose();
+		try { _source.Dispose(); }
+		finally
+		{
+			if (_push is not null && stream != IntPtr.Zero)
+				SdlApi.DestroyAudioStream(stream);
+			if (_captureSession is { } capture)
+				_waveformCapture!.EndSession(capture);
+		}
 
 		_onDisposed(this);
 		GC.SuppressFinalize(this);

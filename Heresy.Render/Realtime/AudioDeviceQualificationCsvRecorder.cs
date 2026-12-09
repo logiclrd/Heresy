@@ -17,6 +17,10 @@ public readonly record struct AudioDeviceCallbackObservation(
     long Calls, long RequestedFrames, long PeakRequestedFrames,
     long PeakElapsedTicks, long CallsOverNominalRequestDuration);
 
+public readonly record struct AudioDevicePushObservation(
+    long SubmittedFrames, long ConsumedFrames, long MinObservedQueuedFrames,
+    long EmptyObservations, int DeviceRate, int DeviceChannels, int DevicePeriodFrames);
+
 public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
 {
     public const string EnvironmentVariable = "HERESY_C5_AUDIO_CSV";
@@ -34,6 +38,10 @@ public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
         "callback_peak_requested_frames,callback_peak_ms," +
         "callback_over_nominal_request_duration,fault_type";
 
+    private const string PushSuffix =
+        ",push_submitted_frames,push_consumed_frames,push_min_observed_queued_frames," +
+        "push_empty_observations,device_rate,device_channels,device_period_frames";
+    private readonly Func<AudioDevicePushObservation>? _pushSnapshot;
     private readonly object _gate = new();
     private readonly BufferedAudioOutputSource _source;
     private readonly Func<AudioDeviceCallbackObservation> _callbacks;
@@ -49,10 +57,12 @@ public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
         string path, BufferedAudioOutputSource source,
         Func<AudioDeviceCallbackObservation> callbackSnapshot,
         Func<Exception?> fault,
-        int sampleIntervalMilliseconds = DefaultSampleIntervalMilliseconds)
+        int sampleIntervalMilliseconds = DefaultSampleIntervalMilliseconds,
+        Func<AudioDevicePushObservation>? pushSnapshot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        _pushSnapshot = pushSnapshot;
         _callbacks = callbackSnapshot
             ?? throw new ArgumentNullException(nameof(callbackSnapshot));
         _fault = fault ?? throw new ArgumentNullException(nameof(fault));
@@ -71,7 +81,10 @@ public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
         try
         {
             if (writeHeader)
-                _writer.WriteLine(Header);
+                _writer.WriteLine(_pushSnapshot is null ? Header
+                    : Header.Replace("ring_capacity_frames", "native_queue_target_frames")
+                        .Replace("buffered_frames", "observed_queued_frames")
+                        .Replace("underruns,", "unavailable_native_underruns,") + PushSuffix);
             WriteSample("start");
             _timer = new Timer(_ => SampleNow(), null,
                 sampleIntervalMilliseconds, sampleIntervalMilliseconds);
@@ -165,6 +178,17 @@ public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
             callback.CallsOverNominalRequestDuration.ToString(inv),
             fault?.GetType().Name ?? "",
         });
+        if (_pushSnapshot is { } push)
+        {
+            AudioDevicePushObservation q = push();
+            row += "," + string.Join(",", new[]
+            {
+                q.SubmittedFrames.ToString(inv), q.ConsumedFrames.ToString(inv),
+                q.MinObservedQueuedFrames.ToString(inv), q.EmptyObservations.ToString(inv),
+                q.DeviceRate.ToString(inv), q.DeviceChannels.ToString(inv),
+                q.DevicePeriodFrames.ToString(inv),
+            });
+        }
         _writer.WriteLine(row);
     }
 }
