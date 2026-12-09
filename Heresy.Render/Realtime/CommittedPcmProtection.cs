@@ -9,7 +9,8 @@ namespace Heresy.Render.Realtime;
 /// including fade-only graphs, remains eligible even when it renders zeros.
 /// Once detached, protect only the native source frames already committed
 /// (including the final composite block), not continuously queued idle silence.
-/// This is not a hardware playback position or a replacement for idle accounting.
+/// The same frontier classifies dequeued source frames for the idle clock.
+/// This is a native source-queue position, not a downstream hardware playhead.
 /// </summary>
 public sealed class CommittedPcmProtection
 {
@@ -43,11 +44,17 @@ public sealed class CommittedPcmProtection
 		Volatile.Write(ref _protectedFrames, queuedFrames);
 	}
 
-	/// <summary>Count only actual source frames removed by SDL. New idle
+	/// <summary>Count only actual source frames removed by SDL. Return the
+	/// active prefix of this consumption; the rest is idle. New idle
 	/// submissions never extend the detached protection frontier.</summary>
-	public void Consume(int frames)
+	public int Consume(int frames)
 	{
-		if (_protectedFrames > 0)
-			Volatile.Write(ref _protectedFrames, Math.Max(0, _protectedFrames - frames));
+		ArgumentOutOfRangeException.ThrowIfNegative(frames);
+		int remaining = _protectedFrames;
+		if (remaining < 0) return frames;
+		int active = Math.Min(remaining, frames);
+		if (active != 0)
+			Volatile.Write(ref _protectedFrames, remaining - active);
+		return active;
 	}
 }

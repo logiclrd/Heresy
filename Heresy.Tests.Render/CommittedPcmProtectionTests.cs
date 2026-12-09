@@ -54,6 +54,67 @@ public sealed class CommittedPcmProtectionTests
 	}
 
 	[Test]
+	public void IdleClockStartsAtConsumedFrontierNotLogicalDetachOrRenderCompletion()
+	{
+		var protection = new CommittedPcmProtection();
+		var clock = new AudioOutputIdleClock(100);
+		bool Consume(int frames) => clock.ObserveConsumption(frames, protection.Consume(frames));
+
+		// Even arbitrarily long authored silence in an attached graph is
+		// activity, irrespective of sample values.
+		Assert.That(Consume(5000), Is.False);
+		Assert.That(clock.LastSourceFrame, Is.EqualTo(5000));
+		protection.ChangeAttachment(true, 20); // F8, composite still fading
+		Assert.That(Consume(1000), Is.False);
+		protection.EndAfterNextSubmission();
+		protection.Submitted(20);
+		Assert.That(Consume(12), Is.False);
+		Assert.That(clock.LastSourceFrame, Is.EqualTo(6012));
+		Assert.That(Consume(13), Is.False); // 8 active, 5 idle
+		Assert.That(clock.LastSourceFrame, Is.EqualTo(6020));
+		Assert.That(clock.RequestedFrames, Is.EqualTo(6025));
+		protection.Submitted(20); // refill of idle zeros
+		Assert.That(Consume(994), Is.False);
+		Assert.That(Consume(1), Is.True);
+		Assert.That(Consume(1), Is.False, "Signal only once per idle interval.");
+	}
+
+	[Test]
+	public void NaturalDetachAndRepeatedDetachDoNotResetConsumedIdleInterval()
+	{
+		var protection = new CommittedPcmProtection();
+		var clock = new AudioOutputIdleClock(100);
+		bool Consume(int frames) => clock.ObserveConsumption(frames, protection.Consume(frames));
+		protection.ChangeAttachment(false, 10);
+		Assert.That(Consume(510), Is.False);
+		Assert.That(clock.LastSourceFrame, Is.EqualTo(10));
+		protection.ChangeAttachment(false, 20);
+		Assert.That(Consume(499), Is.False);
+		Assert.That(Consume(1), Is.True);
+		protection.ChangeAttachment(true, 20);
+		clock.ObserveAttachment();
+		Assert.That(clock.IsPauseDue, Is.False);
+		Assert.That(Consume(2000), Is.False);
+		Assert.That(clock.LastSourceFrame, Is.EqualTo(clock.RequestedFrames));
+	}
+
+	[Test]
+	public void NoConsumptionDuringPauseCannotAdvanceIdleClock()
+	{
+		var protection = new CommittedPcmProtection();
+		var clock = new AudioOutputIdleClock(100);
+		protection.ChangeAttachment(false, 5);
+		Assert.That(clock.ObserveConsumption(1004, protection.Consume(1004)), Is.False);
+		for (int i = 0; i < 100; i++)
+		{
+			protection.Submitted(20);
+			Assert.That(clock.ObserveConsumption(0, protection.Consume(0)), Is.False);
+		}
+		Assert.That(clock.RequestedFrames, Is.EqualTo(1004));
+		Assert.That(clock.ObserveConsumption(1, protection.Consume(1)), Is.True);
+	}
+
+	[Test]
 	public void NewAttachmentRevivesProtectionAndEmptyDetachDoesNot()
 	{
 		var protection = new CommittedPcmProtection();

@@ -22,7 +22,6 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	private readonly AudioOutputWaveformCapture.Session? _captureSession;
 	private readonly bool _profile;
 	private readonly int _deviceRate, _deviceChannels, _devicePeriod;
-	private bool _attached = true;
 	private readonly CommittedPcmProtection _protection = new();
 	private int _knownQueued;
 	private int _running;
@@ -83,12 +82,12 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		_knownQueued = queued;
 		if (consumed > 0)
 		{
-			_protection.Consume(consumed);
+			int active = _protection.Consume(consumed);
 			if (_profile) Interlocked.Add(ref _consumed, consumed);
-			if (_idleClock.ObserveRequest(consumed, _attached))
+			if (_idleClock.ObserveConsumption(consumed, active))
 				_idleReached();
 		}
-		if (_profile && Volatile.Read(ref _running) != 0 && _attached)
+		if (_profile && Volatile.Read(ref _running) != 0 && _protection.HasAudioToProtect)
 		{
 			if (queued == 0) Interlocked.Increment(ref _empty);
 			if (queued < Interlocked.Read(ref _minQueued))
@@ -115,11 +114,10 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 
 	public void ChangeSource(bool attached, bool preserveBufferedAudio)
 	{
-		ObserveQueuedFrames(); // attribute prior drain to the old attachment
+		ObserveQueuedFrames(); // attribute prior drain to the old frontier
 		if (!preserveBufferedAudio)
 			throw new InvalidOperationException("Submitted SDL PCM is committed; it cannot be cleared by a source switch.");
 		_protection.ChangeAttachment(attached, _knownQueued);
-		_attached = attached;
 		if (attached) _idleClock.ObserveAttachment();
 	}
 
@@ -128,8 +126,6 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	public void EndAttachment()
 	{
 		_protection.EndAfterNextSubmission();
-		_attached = false;
-		_idleClock.ObserveAttachment();
 	}
 
 	public AudioDevicePushObservation ObserveDiagnostics()

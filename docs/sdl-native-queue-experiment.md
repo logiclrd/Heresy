@@ -383,3 +383,54 @@ no artificial reserve/pause during idle silence. Repeat with F8 during
 protected playback where feasible, and normal elastic protection without
 the forced pause switch. Console diagnostic paused=true confirms acquired
 scope; lack of a diagnostic after complete idle is expected.
+
+## D5-B: semantic idle and the consumed PCM frontier
+
+Owner definition (governing specification): "If there is no current active
+source of note events, and the output signal will be constant 0 in the
+absence of future input, then it is idle." Authored silence, muted or
+silent arrangements progressing toward future events, pending live
+commands, recursive child timelines, voices, DSP tails and retiring
+composites are activity. No PCM amplitude scan or threshold. A parked
+manual/live audition can retain its logical session and nevertheless
+be idle when all autonomous work has ended. Future MIDI input may justify
+a longer idle timeout; keep the existing ten-second default for now.
+
+### D5-B1: consumer-frame classification
+
+Use the existing committed PCM protection frontier as the sole source of
+active/idle classification for native source queue consumption. While
+attached (including fade-only graphs), all dequeued frames are active,
+regardless of sample values. Once detached, Consume returns the active
+prefix of a dequeued batch; the suffix is idle. The idle clock advances
+in that order and signals only when the idle suffixes total ten seconds.
+Do not reset the clock merely because the composite has finished rendering.
+Natural detach and repeated detach preserve the frontier; a new attachment
+resets idle readiness, including if no native frames have been consumed.
+Silent refill and time spent paused do not advance the consumer clock.
+The final mixed render block remains conservatively classified as active
+in its entirety (up to one render quantum), and the native queue's
+source-frame removal is not an exact hardware playhead. Native padding
+when the queue is starved is not counted. Legacy pull unchanged.
+
+Three deterministic regression tests cover long active silence, fade and
+queued tail consumption across a mixed active/idle batch, natural/repeated
+detach, reattachment, and no consumption while paused. D5-A2/k owner
+qualification complete; overlapping many instances caused transient
+clipping and higher CPU load as expected for unnormalized summation.
+
+### D5-B2: attached source quiescence (next slice)
+
+The existing source-attachment proxy remains deliberately conservative
+in B1. PreparedIncrementalAudioSource and IncrementalRecursiveTimeline
+must distinguish parked manual roots from autonomous child/row deadlines,
+prefetched/deferred events and repeats; PlaybackSession.IsAudioQuiescent
+already checks scheduled audio events, voices, anti-click and DSP tails.
+LiveRecursiveSource must also include pending/queued live commands and
+publish activity transitions for committed delivery. Preserve logical
+manual revision ownership while the physical device sleeps. Controller
+must serialize input delivery, idle invalidation and wake/resume so no
+stale idle signal can pause a newly activated session. Do not change the
+legacy pull contract or scan output amplitude. Avoid introducing generic
+per-block graph polling into ordinary direct playback. D5-C will address
+producer wake/poll elimination while physically paused.

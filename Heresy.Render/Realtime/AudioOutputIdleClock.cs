@@ -4,7 +4,7 @@ using System.Threading;
 namespace Heresy.Render.Realtime;
 
 /// <summary>Consumer output-frame clock, independent of producer lookahead
-/// and wall time. Single callback writer; control worker reads the flag.</summary>
+/// and wall time. Single delivery-path writer; control worker reads the flag.</summary>
 public sealed class AudioOutputIdleClock
 {
 	private readonly long _idleFrames;
@@ -20,7 +20,7 @@ public sealed class AudioOutputIdleClock
 
 	public bool IsPauseDue => Volatile.Read(ref _pauseDue) != 0;
 
-	// Diagnostic snapshots for the single callback writer only. These
+	// Diagnostic snapshots for the single delivery-path writer only. These
 	// are deliberately not used for the control worker's pause decision.
 	public long RequestedFrames => _requestedFrames;
 	public long LastSourceFrame => _lastSourceFrame;
@@ -31,6 +31,18 @@ public sealed class AudioOutputIdleClock
 	{
 		_lastSourceFrame = _requestedFrames;
 		Volatile.Write(ref _pauseDue, 0);
+	}
+
+	/// <summary>Native consumption may straddle the last committed active
+	/// frame. Advance the same consumer clock in order: active prefix first,
+	/// then idle suffix. An active but silent arrangement refreshes activity.
+	/// Return true only on the idle threshold's rising edge.</summary>
+	public bool ObserveConsumption(int frames, int activePrefix)
+	{
+		if (frames < 0 || (uint)activePrefix > (uint)frames)
+			throw new ArgumentOutOfRangeException(nameof(activePrefix));
+		if (activePrefix != 0) ObserveRequest(activePrefix, true);
+		return ObserveRequest(frames - activePrefix, false);
 	}
 
 	/// <summary>Return true only when crossing the idle threshold. An attached
