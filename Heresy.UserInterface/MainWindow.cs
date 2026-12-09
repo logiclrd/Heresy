@@ -150,6 +150,8 @@ public sealed class MainWindow : Window
 	private Window? _runtimeDiagnosticsWindow;
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
+	private long _editorNavigationEpoch;
+	private long _patternOpenRequest;
 	private readonly DocumentCompilationWarmup _compilationWarmup = new();
 	private uint _observedPreparationRevision;
 	private readonly PreparationStatusIndicator _preparationIndicator = new();
@@ -1335,6 +1337,8 @@ public sealed class MainWindow : Window
 
 	private bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
+		// Invalidate any deferred Pattern open when navigation intervenes.
+		_editorNavigationEpoch++;
 		// New/Open have already preflighted and installed their new
 		// document before refreshing the main view. Never try to commit
 		// fields from the old editor against the replacement document.
@@ -2921,6 +2925,101 @@ public sealed class MainWindow : Window
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null)
 	{
+		long request = ++_patternOpenRequest;
+		IAudioBufferReservation? reserve =
+			Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC") == "1"
+			? (_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(100)
+			: null;
+		if (reserve is null)
+		{
+			OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState);
+			return;
+		}
+		_ = OpenPatternEditorProtectedAsync(reserve, request, context, close,
+			backLabel, status, switchPattern, initialState);
+	}
+
+	private async Task OpenPatternEditorProtectedAsync(
+		IAudioBufferReservation reserve, long request, PatternEditorContext context,
+		Action close, string backLabel, string status,
+		Action<PatternEditorSwitchRequest>? switchPattern,
+		PatternEditorOpenState? initialState)
+	{
+		using (reserve)
+		{
+			var document = _workspace.Document;
+			var previousContent = _mainContent.Content;
+			var previousSelection = _selectedItem?.Node;
+			long epoch = _editorNavigationEpoch;
+			bool Current() => !_windowClosed && request == _patternOpenRequest
+				&& ReferenceEquals(document, _workspace.Document);
+			TimeSpan timeout = TimeSpan.FromMilliseconds(100);
+			long began = Stopwatch.GetTimestamp();
+			try
+			{
+				bool prefilled = await reserve.WaitUntilFilledAsync(timeout);
+				if (!Current() || epoch != _editorNavigationEpoch
+					|| !ReferenceEquals(previousContent, _mainContent.Content)
+					|| !ReferenceEquals(previousSelection, _selectedItem?.Node))
+					return;
+				double prefillMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+				if (!OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState))
+					return;
+				var editor = _mainContent.Content;
+				long installedEpoch = _editorNavigationEpoch;
+				// Let queued layout/render work run before starting the settling
+				// interval. This is best-effort, not a compositor-present fence.
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				await Task.Delay(25);
+				if (!Current() || installedEpoch != _editorNavigationEpoch
+					|| !ReferenceEquals(editor, _mainContent.Content))
+					return; // a newer navigation owns its own protection
+
+				string? gcSetting = Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_GC_GENERATION");
+				bool forceGc = int.TryParse(gcSetting, out int generation)
+					&& generation >= 0 && generation <= GC.MaxGeneration;
+				bool gcReady = false;
+				bool recovered = false;
+				double gcMs = 0;
+				if (forceGc && prefilled && reserve.IsActive)
+				{
+					gcReady = await reserve.WaitUntilFilledAsync(timeout);
+					if (gcReady && reserve.IsActive && Current()
+						&& installedEpoch == _editorNavigationEpoch
+						&& ReferenceEquals(editor, _mainContent.Content))
+					{
+						long gcStart = Stopwatch.GetTimestamp();
+						// A foreground blocking collection suspends managed
+						// execution anyway. Avoid an extra thread-pool handoff.
+						GC.Collect(generation, GCCollectionMode.Forced,
+							blocking: true, compacting: false);
+						gcMs = Stopwatch.GetElapsedTime(gcStart).TotalMilliseconds;
+						recovered = await reserve.WaitUntilFilledAsync(timeout);
+					}
+					else gcReady = false;
+				}
+				if (!string.IsNullOrWhiteSpace(
+					Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_CSV")))
+					Console.Error.WriteLine($"Elastic Pattern: prefill={prefilled} ({prefillMs:F1} ms), "
+						+ $"GC requested={forceGc}, ready={gcReady}, GC call={gcMs:F1} ms, "
+						+ $"recovered={recovered}, total={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1} ms.");
+			}
+			catch (Exception error)
+			{
+				Console.Error.WriteLine($"Elastic Pattern editor open failed: {error}");
+				if (Current()) SetStatus($"Could not open Pattern editor: {error.Message}");
+			}
+		}
+	}
+
+	private bool OpenPatternEditorCore(
+		PatternEditorContext context,
+		Action close,
+		string backLabel,
+		string status,
+		Action<PatternEditorSwitchRequest>? switchPattern,
+		PatternEditorOpenState? initialState)
+	{
 		PatternEditorControl editor =
 			new(
 				this,
@@ -2965,12 +3064,13 @@ public sealed class MainWindow : Window
 					}
 					: null);
 		if (!TrySetEditorContent(editor))
-			return;
+			return false;
 		editor.SetPlaybackPosition(
 			_playbackPositionTransport
 				?.CurrentPlaybackPosition);
 		UpdateWindowTitle();
 		SetStatus(status);
+		return true;
 	}
 
 	private void SwitchTreePattern(

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Heresy.Render.Realtime;
 
@@ -76,6 +77,78 @@ public sealed class QueuedPcmDestinationTests
 		Assert.That(clock.RequestedFrames, Is.EqualTo(1000));
 		Assert.That(clock.ObserveRequest(999, false), Is.False);
 		Assert.That(clock.ObserveRequest(1, false), Is.True);
+	}
+
+	[Test]
+	public async Task NestedReservationsIncreaseTargetAndDrainWithoutDiscard()
+	{
+		var queue = new FakeQueue(32);
+		using var producer = new BufferedAudioOutputSource(new SequenceSource(1), 12, 4,
+			profileProducerRender: true, destination: queue);
+		WaitFull(producer, 12);
+		using var lower = producer.ReserveFrames(20, () => true)!;
+		using var higher = producer.ReserveFrames(32, () => true)!;
+		Assert.That(await higher.WaitUntilFilledAsync(TimeSpan.FromSeconds(5)), Is.True);
+		WaitFull(producer, 32);
+		Assert.That(producer.TargetFrames, Is.EqualTo(32));
+		higher.Dispose();
+		Assert.That(producer.TargetFrames, Is.EqualTo(20));
+		Assert.That(queue.ClearCount, Is.Zero);
+		Assert.That(queue.Drain(12), Is.EqualTo(new float[] {
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }));
+		lower.Dispose();
+		Assert.That(producer.TargetFrames, Is.EqualTo(12));
+		Assert.That(queue.Drain(20), Is.EqualTo(new float[] {
+			13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+			23, 24, 25, 26, 27, 28, 29, 30, 31, 32 }));
+		WaitFull(producer, 12, expectedRenderedFrames: 44);
+		Assert.That(queue.Drain(12), Is.EqualTo(new float[] {
+			33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44 }));
+		Assert.That(queue.ClearCount, Is.Zero);
+		Assert.That(producer.RenderingFault, Is.Null);
+	}
+
+	[Test]
+	public async Task ReservationBecomesInactiveAfterDisposal()
+	{
+		var queue = new FakeQueue(24);
+		var producer = new BufferedAudioOutputSource(new SequenceSource(1), 12, 4,
+			destination: queue);
+		using var reserve = producer.ReserveFrames(24, () => true)!;
+		producer.Dispose();
+		Assert.That(reserve.IsActive, Is.False);
+		Assert.That(await reserve.WaitUntilFilledAsync(TimeSpan.FromSeconds(1)), Is.False);
+		Assert.DoesNotThrow(reserve.Dispose);
+	}
+
+	[Test]
+	public async Task ReservationWaitTimesOutWhenRenderingCannotFill()
+	{
+		using var entered = new ManualResetEventSlim(false);
+		using var release = new ManualResetEventSlim(false);
+		var source = new BlockedSource(entered, release);
+		using var producer = new BufferedAudioOutputSource(source, 12, 4,
+			destination: new FakeQueue(24));
+		try
+		{
+			Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True);
+			using var reserve = producer.ReserveFrames(24, () => true)!;
+			Assert.That(await reserve.WaitUntilFilledAsync(TimeSpan.FromMilliseconds(20)), Is.False);
+			Assert.That(producer.TargetFrames, Is.EqualTo(24));
+		}
+		finally { release.Set(); }
+	}
+
+	private sealed class BlockedSource(ManualResetEventSlim entered,
+		ManualResetEventSlim release) : IAudioOutputSource
+	{
+		public AudioOutputFormat Format => new(48000, 1);
+		public void Render(int frameCount, Span<float> destination)
+		{
+			entered.Set();
+			release.Wait();
+			destination.Clear();
+		}
 	}
 
 	private static void WaitFull(BufferedAudioOutputSource producer, int frames,

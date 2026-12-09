@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Heresy.Core.Sequencing;
 using Heresy.Core.Objects;
@@ -173,6 +174,20 @@ public interface IIdleAudioOutputSession : IReplaceableAudioOutputSession
 {
 	bool IsIdlePauseDue { get; }
 	Action? IdleThresholdReached { set; }
+}
+
+/// <summary>Optional elastic queue reservation on an already active device.
+/// Readiness means a fresh producer observation within one render quantum
+/// of the requested depth; it is not a guarantee against future stalls.</summary>
+public interface IAudioBufferReservation : IDisposable
+{
+	bool IsActive { get; }
+	Task<bool> WaitUntilFilledAsync(TimeSpan timeout, CancellationToken cancellation = default);
+}
+
+public interface IElasticAudioOutputSession
+{
+	IAudioBufferReservation? ReserveBuffer(int milliseconds);
 }
 
 public interface IAudioOutputBackend : IDisposable

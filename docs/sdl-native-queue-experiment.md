@@ -96,3 +96,65 @@ oversize defect and unexplained 16384 hang from push qualification.
 
 Retain default pull until physical findings and lifecycle refinements are
 qualified. CI is not physical validation. Do not close the TODO prematurely.
+
+## D1 owner desktop evidence and D2 elastic buffer experiment
+
+D1-A at 150 ms: all physical cases passed; no audible interruptions under
+heavy UI activity including opening the currently-playing Pattern from a
+Sequence. Audition latency noticeable compared to main. Exact-head CI
+48215101516 succeeded. D1-B sweep: 100 ms no reproduced interruptions;
+75 ms occasional single blips; 50 and 43 ms somewhat more frequent, sometimes
+pairs, but at least roughly half the trials clean; 25 ms reliably 5+ errors.
+These are subjective observations, not counts of native xruns.
+
+D2 holds the SDL period constant. Fixed push defaults remain unchanged; opt in
+to elastic mode (default base 60 ms), only on opening a Data Pattern editor
+from either tree or Sequence. Set the following for separate runs with fresh
+CSV paths:
+
+```bash
+# D2-A: fixed 60
+HERESY_SDL_PUSH=1 HERESY_SDL_PUSH_MS=60 \
+  HERESY_SDL_PUSH_CSV="$PWD/d2-a.csv" dotnet run --project=Heresy -c Release
+# D2-B: fixed 100 (D1 already tested continuity)
+HERESY_SDL_PUSH=1 HERESY_SDL_PUSH_MS=100 \
+  HERESY_SDL_PUSH_CSV="$PWD/d2-b.csv" dotnet run --project=Heresy -c Release
+# D2-C: elastic 60 -> 100, no induced GC
+HERESY_SDL_PUSH=1 HERESY_SDL_ELASTIC=1 \
+  HERESY_SDL_PUSH_CSV="$PWD/d2-c.csv" dotnet run --project=Heresy -c Release
+# D2-D: elastic, blocking gen1 collection
+HERESY_SDL_PUSH=1 HERESY_SDL_ELASTIC=1 HERESY_SDL_EDITOR_GC_GENERATION=1 \
+  HERESY_SDL_PUSH_CSV="$PWD/d2-d.csv" dotnet run --project=Heresy -c Release
+```
+
+Unset HERESY_SDL_PUSH_MS (or explicitly set to 60) for elastic runs, and unset
+HERESY_SDL_ELASTIC and HERESY_SDL_EDITOR_GC_GENERATION for fixed runs. Forced
+collection defaults off; generation 0/1/2 selectable, start with 1. No forced
+collection in pull or while no active attached session. A reserve lease raises
+the target to max(base, active requests); decreasing it naturally drains PCM.
+Observe actual native depth within one render quantum of requested frames,
+requiring a new producer sample per wait. Wait at most nominal 100 ms per
+stage (scheduler/GC delay may extend elapsed time). UI yields during prefill;
+a timeout does not prevent opening the editor. If initial prefill failed or
+fresh pre-GC refill cannot be confirmed, skip forced GC. A dispatcher Background
+operation and 25 ms delay give deferred layout/render best-effort time to settle;
+this is not proof of compositor completion. Run forced blocking GC directly
+on the dispatcher, then await recovery before releasing the reservation.
+Newer editor requests supersede pending navigation/collection; independent
+leases keep their max target until released. No new audio-device calls or
+locks across managed execution. CSV's native_queue_target_frames now records
+the current target; console per-editor diagnostic records prefill, GC call
+duration (not measured suspension duration), recovery and total elapsed.
+The diagnostic is enabled by push CSV only. Normal note latency should return
+to baseline once the excess drains. No fade/idle-accounting refinements in D2.
+
+Physical tests: compare continuity and note-entry latency in D2-A..D; repeat
+Sequence->playing Pattern, tree->Pattern and adjacent Pattern navigation.
+Exercise quick repeated opens, leaving editor during prefill/settling, F8,
+idle/no playback, restart and shutdown. No stale editor should install after
+navigation; no forced collection after a superseded or inactive reservation.
+Check that target returns to 60 ms and queue naturally drains, and that a
+slow prefill does not prevent opening. Compare observed prefill and GC timings,
+lossless audio, pw-top and EventPipe if useful. Record whether forcing GC
+helps relative to D2-C; do not assume full collection fits 100 ms. Default
+pull stays unchanged; no production qualification or merge yet.

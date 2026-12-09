@@ -34,7 +34,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		// 150 ms covers the 98 ms observed suspension plus normal refill and
 		// nominal 1024-frame consumption granularity, not every possible stall.
 		string? setting = Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_MS");
-		int milliseconds = 150;
+		int milliseconds = Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC") == "1" ? 60 : 150;
 		if (!string.IsNullOrEmpty(setting)
 			&& (!int.TryParse(setting, out milliseconds) || milliseconds is < 20 or > 2000))
 			throw new ArgumentException("HERESY_SDL_PUSH_MS must be an integer from 20 to 2000.");

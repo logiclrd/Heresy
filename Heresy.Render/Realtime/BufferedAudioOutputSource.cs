@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Heresy.Core.Sequencing;
 using Heresy.Render.Filters;
@@ -41,6 +42,11 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private long _observedQueuedFrames;
 	private Exception? _switchFault;
 	private readonly int _capacityFrames;
+	private readonly object _reserveGate = new();
+	private readonly Dictionary<long, int> _reserves = new();
+	private long _nextReserve;
+	private int _targetFrames;
+	private long _queueObservation;
 	private readonly int _blockFrames;
 	private readonly bool _profileProducerRender;
 	private long _producerBlockCount;
@@ -77,6 +83,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		Format = source.Format;
 		_fadeFrames = Math.Max(1, Format.SampleRate / 500); // 2 ms
 		_capacityFrames = capacityFrames;
+		_targetFrames = capacityFrames;
 		_blockFrames = blockFrames;
 		_profileProducerRender = profileProducerRender;
 		_destination = destination;
@@ -94,6 +101,72 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	public AudioOutputFormat Format { get; }
 	public bool HasAttachedSource => Volatile.Read(ref _source) is not null;
 	public int CapacityFrames => _capacityFrames;
+	public int TargetFrames => Volatile.Read(ref _targetFrames);
+
+	/// <summary>Raise the native queue's soft target until the last matching
+	/// lease is released. A decrease never discards already-rendered PCM.
+	/// No device call or producer/control-thread wait on the caller.</summary>
+	public IAudioBufferReservation? ReserveFrames(int frames, Func<bool> isActive)
+	{
+		ArgumentNullException.ThrowIfNull(isActive);
+		if (frames <= 0) throw new ArgumentOutOfRangeException(nameof(frames));
+		if (_destination is null) return null;
+		lock (_reserveGate)
+		{
+			if (Volatile.Read(ref _disposed) != 0 || !isActive()) return null;
+			long id = ++_nextReserve;
+			_reserves.Add(id, frames);
+			UpdateTarget();
+			return new QueueReservation(this, id, frames, isActive);
+		}
+	}
+
+	private void UpdateTarget()
+	{
+		int target = _capacityFrames;
+		foreach (int frames in _reserves.Values) target = Math.Max(target, frames);
+		Volatile.Write(ref _targetFrames, target);
+		_wake.Set();
+	}
+
+	private sealed class QueueReservation(BufferedAudioOutputSource owner, long id,
+		int frames, Func<bool> isActive) : IAudioBufferReservation
+	{
+		private int _released;
+		public bool IsActive => Volatile.Read(ref _released) == 0
+			&& Volatile.Read(ref owner._disposed) == 0 && isActive()
+			&& owner.RenderingFault is null;
+
+		public async Task<bool> WaitUntilFilledAsync(TimeSpan timeout,
+			CancellationToken cancellation = default)
+		{
+			// Require a NEW producer observation on every call, especially
+			// before/after a GC. Sampled depth is not a hardware deadline.
+			long observation = Interlocked.Read(ref owner._queueObservation);
+			long began = Stopwatch.GetTimestamp();
+			int threshold = Math.Max(1, frames - owner._blockFrames + 1);
+			while (IsActive)
+			{
+				cancellation.ThrowIfCancellationRequested();
+				if (Interlocked.Read(ref owner._queueObservation) != observation
+					&& owner.BufferedFrames >= threshold)
+					return true;
+				if (Stopwatch.GetElapsedTime(began) >= timeout) break;
+				await Task.Delay(2, cancellation).ConfigureAwait(false);
+			}
+			return false;
+		}
+
+		public void Dispose()
+		{
+			if (Interlocked.Exchange(ref _released, 1) != 0) return;
+			lock (owner._reserveGate)
+			{
+				owner._reserves.Remove(id);
+				if (Volatile.Read(ref owner._disposed) == 0) owner.UpdateTarget();
+			}
+		}
+	}
 	public int RenderBlockFrames => _blockFrames;
 	public long BufferedFrames => _destination is null
 		? Volatile.Read(ref _writtenFrames) - Volatile.Read(ref _readFrames)
@@ -323,9 +396,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				try
 				{
 					queued = queue.ObserveQueuedFrames();
-					if (queued < 0 || queued > _capacityFrames)
+					if (queued < 0)
 						throw new InvalidOperationException("Invalid native PCM queue depth.");
 					Volatile.Write(ref _observedQueuedFrames, queued);
+					Interlocked.Increment(ref _queueObservation);
 				}
 				catch (Exception error)
 				{
@@ -333,8 +407,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 					continue;
 				}
 			}
-			long free = _capacityFrames - queued;
-			if (free == 0 || (_destination is not null && free < _blockFrames
+			long free = TargetFrames - queued;
+			if (free <= 0 || (_destination is not null && free < _blockFrames
 				&& queued >= _blockFrames))
 			{
 				// Native consumption is asynchronous; only the wait is timed.
@@ -345,7 +419,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			}
 			int position = _destination is null ? (int)(written % _capacityFrames) : 0;
 			int count = (int)Math.Min(_blockFrames,
-				Math.Min(free, _capacityFrames - position));
+				Math.Min(free, _destination is null ? _capacityFrames - position : _blockFrames));
 			try
 			{
 				// The ring reuses physical storage. Every source must receive a
@@ -407,9 +481,13 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			throw new InvalidOperationException("A PCM rendering worker cannot dispose itself.");
 		lock (_controlGate)
 		{
-			if (Interlocked.Exchange(ref _disposed, 1) != 0)
-				return;
-			_wake.Set();
+			lock (_reserveGate)
+			{
+				if (Interlocked.Exchange(ref _disposed, 1) != 0)
+					return;
+				_reserves.Clear();
+				_wake.Set();
+			}
 			if (_source is ICooperativeRenderStop stop)
 				stop.RequestStop();
 			_worker.Join();

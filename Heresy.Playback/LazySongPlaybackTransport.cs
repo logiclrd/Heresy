@@ -24,8 +24,15 @@ public sealed class LazySongPlaybackTransport
 		IEditorPatternPlaybackTransport,
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
-		IManualPatternPlaybackTransport
+		IManualPatternPlaybackTransport,
+		IPlaybackBufferReservationTransport
 {
+	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
+	{
+		lock (_gate)
+			return _disposed ? null : (_inner as IPlaybackBufferReservationTransport)?.ReserveBuffer(milliseconds);
+	}
+
 	public PlaybackPreparationStatus? CompletedPreparation
 	{
 		get

@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -30,8 +30,8 @@ internal sealed class SdlAudioOutputSession
 
 	private IntPtr _stream;
 	private Exception? _fault;
-	private bool _isRunning;
-	private bool _disposed;
+	private volatile bool _isRunning;
+	private volatile bool _disposed;
 
 	public SdlAudioOutputSession(
 		AudioOutputFormat format,
@@ -130,6 +130,14 @@ internal sealed class SdlAudioOutputSession
 			lock (_gate)
 				return _isRunning;
 		}
+	}
+
+	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
+	{
+		if (_push is null || milliseconds is < 20 or > 2000) return null;
+		int frames = checked((int)(((long)Format.SampleRate * milliseconds + 999) / 1000));
+		return _source.ReserveFrames(frames,
+			() => !_disposed && _isRunning && _source.HasAttachedSource && Fault is null);
 	}
 
 	public long UnderrunCount => _source.UnderrunCount;

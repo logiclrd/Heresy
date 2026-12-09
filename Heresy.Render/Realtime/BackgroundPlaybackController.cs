@@ -106,6 +106,10 @@ public sealed class BackgroundPlaybackController
 			session?.Fault);
 	}
 
+	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
+		=> (Volatile.Read(ref _audioSession).Session as IElasticAudioOutputSession)
+			?.ReserveBuffer(milliseconds);
+
 	public PlaybackRequest? LastCompletedRequest => Volatile.Read(ref _lastCompletedRequest);
 
 	public Task PlayAsync(PlaybackRequest request)

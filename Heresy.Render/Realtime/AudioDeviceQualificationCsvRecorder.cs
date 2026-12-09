@@ -155,7 +155,7 @@ public sealed class AudioDeviceQualificationCsvRecorder : IDisposable
             Milliseconds(Stopwatch.GetElapsedTime(_started)).ToString("F3", inv),
             _source.Format.SampleRate.ToString(inv),
             _source.Format.ChannelCount.ToString(inv),
-            _source.CapacityFrames.ToString(inv),
+            _source.TargetFrames.ToString(inv),
             _source.RenderBlockFrames.ToString(inv),
             _source.BufferedFrames.ToString(inv),
             _source.UnderrunCount.ToString(inv),

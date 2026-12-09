@@ -104,6 +104,13 @@ public interface IPlaybackPositionTransport
 	PlaybackPatternPosition? CurrentPlaybackPosition { get; }
 }
 
+/// <summary>Optional reservation on existing playback only; never creates
+/// a device or starts audio merely to protect UI activity.</summary>
+public interface IPlaybackBufferReservationTransport
+{
+	IAudioBufferReservation? ReserveBuffer(int milliseconds);
+}
+
 public sealed class SongPlaybackTransport
 	: ISongPlaybackTransport,
 		IPlaybackPositionTransport,
@@ -115,8 +122,12 @@ public sealed class SongPlaybackTransport
 		IEditorPatternPlaybackTransport,
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
-		IManualPatternPlaybackTransport
+		IManualPatternPlaybackTransport,
+		IPlaybackBufferReservationTransport
 {
+	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
+		=> _controller.ReserveBuffer(milliseconds);
+
 	private sealed record PreparationOwner(SongDocument Document, SongDocumentSnapshot Snapshot,
 		PlaybackPreparationStatus? Completed = null);
 	private PreparationOwner? _preparationOwner;
