@@ -23,6 +23,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	private readonly bool _profile;
 	private readonly int _deviceRate, _deviceChannels, _devicePeriod;
 	private bool _attached = true;
+	private readonly CommittedPcmProtection _protection = new();
 	private int _knownQueued;
 	private int _running;
 	private long _submitted, _consumed, _empty;
@@ -65,6 +66,8 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 			+ $"period {_devicePeriod} frames.");
 	}
 
+	public bool HasAudioToProtect => _protection.HasAudioToProtect;
+
 	public void SetRunning(bool running) => Volatile.Write(ref _running, running ? 1 : 0);
 
 	public int ObserveQueuedFrames()
@@ -80,6 +83,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		_knownQueued = queued;
 		if (consumed > 0)
 		{
+			_protection.Consume(consumed);
 			if (_profile) Interlocked.Add(ref _consumed, consumed);
 			if (_idleClock.ObserveRequest(consumed, _attached))
 				_idleReached();
@@ -103,6 +107,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 			throw Failure("queue PCM");
 		int frames = bytes.Length / _bytesPerFrame;
 		_knownQueued += frames;
+		_protection.Submitted(_knownQueued);
 		if (_profile) Interlocked.Add(ref _submitted, frames);
 		if (_captureSession is { } session)
 			_capture!.Publish(session, pcm);
@@ -113,6 +118,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		ObserveQueuedFrames(); // attribute prior drain to the old attachment
 		if (!preserveBufferedAudio)
 			throw new InvalidOperationException("Submitted SDL PCM is committed; it cannot be cleared by a source switch.");
+		_protection.ChangeAttachment(attached, _knownQueued);
 		_attached = attached;
 		if (attached) _idleClock.ObserveAttachment();
 	}
@@ -121,6 +127,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	// collapse, and no per-block graph inspection in the direct path.
 	public void EndAttachment()
 	{
+		_protection.EndAfterNextSubmission();
 		_attached = false;
 		_idleClock.ObserveAttachment();
 	}

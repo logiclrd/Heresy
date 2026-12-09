@@ -151,7 +151,7 @@ internal sealed class SdlAudioOutputSession
 		var reserve = _source.ReserveFrames(frames,
 			() => !_disposed && !_switchingSource && _device.IsCurrent(generation)
 				&& Interlocked.Read(ref _sourceGeneration) == sourceGeneration
-				&& _source.HasAttachedSource && Fault is null);
+				&& _push.HasAudioToProtect && Fault is null);
 		return reserve is null ? null : new DeviceReservation(reserve, _device, generation);
 	}
 

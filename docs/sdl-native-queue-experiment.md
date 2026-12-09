@@ -350,3 +350,36 @@ un-normalized audio (potential clipping when loud sources overlap).
 Position display is logical, not a native audible playhead. No changes
 to arbitrary expensive UI transitions, idle polling or exact native idle
 accounting in this slice.
+
+### D5-A2 owner qualification and D5-A2k correction
+
+Exact-head CI 48251320387 passed. Owner qualified A2a–j, with A2c
+performed using a 2000 ms fade to make incoming onset observable;
+A2h/j used repeated F6/F8 of the same Pattern, creating independently
+fading instances. All worked as planned. A2k revealed that forced pause
+was bypassed when F8 preceded the complex editor open: the reservation
+predicate used HasAttachedSource (logical source), excluding fade-only
+graphs. Opening while ordinary playback was active did pause/resume.
+
+Replace the eligibility predicate with native committed-PCM protection.
+The producer publishes an attachment/frontier state: active and fade-only
+renderers remain eligible; natural detach and composite collapse retain
+eligibility for the native queue-head frames already submitted, including
+the final mixed block. Subsequent silent refill does not extend that
+frontier. Once the protected tail drains, idle silence cannot initiate
+an unnecessary reserve/pause. Physical scope release still resumes
+consumption, not the logical transport. No new per-block graph inspection,
+allocation, timer, or native call. Conservative final-block granularity;
+source queue observations do not represent downstream hardware PCM.
+Exact idle accounting is still D5-B. Three tests exercise protection
+through fade-only scope acquisition, final-block drain, natural detach,
+repeated detach and renewed attachment.
+
+Retest D5-A2k: 2000 ms fade, forced pause enabled, F6, F8, then immediately
+open a complex Pattern from Sequence during the audible fade. Expected
+single deliberate pause then remaining fade resumes without restarting
+logical playback. Also open once after the fade/queued tail is exhausted:
+no artificial reserve/pause during idle silence. Repeat with F8 during
+protected playback where feasible, and normal elastic protection without
+the forced pause switch. Console diagnostic paused=true confirms acquired
+scope; lack of a diagnostic after complete idle is expected.
