@@ -2926,9 +2926,11 @@ public sealed class MainWindow : Window
 		PatternEditorOpenState? initialState = null)
 	{
 		long request = ++_patternOpenRequest;
+		int elevatedMs = int.TryParse(Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_BUFFER_MS"),
+			out int configured) && configured is >= 20 and <= 2000 ? configured : 200;
 		IAudioBufferReservation? reserve =
 			Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC") == "1"
-			? (_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(100)
+			? (_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(elevatedMs)
 			: null;
 		if (reserve is null)
 		{
@@ -2957,50 +2959,55 @@ public sealed class MainWindow : Window
 			long began = Stopwatch.GetTimestamp();
 			try
 			{
-				bool prefilled = await reserve.WaitUntilFilledAsync(timeout);
+				// The explicit test switch exercises fallback without requiring
+				// a song that is too expensive to reach the elevated target.
+				bool forcePause = Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_FORCE_PAUSE") == "1";
+				bool prefilled = !forcePause && await reserve.WaitUntilFilledAsync(timeout);
 				if (!Current() || epoch != _editorNavigationEpoch
 					|| !ReferenceEquals(previousContent, _mainContent.Content)
 					|| !ReferenceEquals(previousSelection, _selectedItem?.Node))
 					return;
 				double prefillMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
-				if (!OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState))
-					return;
-				var editor = _mainContent.Content;
-				long installedEpoch = _editorNavigationEpoch;
-				// Let queued layout/render work run before starting the settling
-				// interval. This is best-effort, not a compositor-present fence.
-				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-				await Task.Delay(25);
-				if (!Current() || installedEpoch != _editorNavigationEpoch
-					|| !ReferenceEquals(editor, _mainContent.Content))
-					return; // a newer navigation owns its own protection
-
+				long pauseBegan = Stopwatch.GetTimestamp();
+				bool paused = false, recovered = false, gcReady = false;
+				double gcMs = 0;
 				string? gcSetting = Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_GC_GENERATION");
 				bool forceGc = int.TryParse(gcSetting, out int generation)
 					&& generation >= 0 && generation <= GC.MaxGeneration;
-				bool gcReady = false;
-				bool recovered = false;
-				double gcMs = 0;
-				if (forceGc && prefilled && reserve.IsActive)
+				// A failed or cancelled acquisition must not strand a device.
+				// The nested scope resumes before the elevated reserve is released.
+				using (IDisposable? pauseScope = prefilled ? null : reserve.PauseScope())
 				{
-					gcReady = await reserve.WaitUntilFilledAsync(timeout);
-					if (gcReady && reserve.IsActive && Current()
-						&& installedEpoch == _editorNavigationEpoch
-						&& ReferenceEquals(editor, _mainContent.Content))
+					paused = pauseScope is not null;
+					if (!OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState))
+						return;
+					var editor = _mainContent.Content;
+					long installedEpoch = _editorNavigationEpoch;
+					bool StillInstalled() => Current() && installedEpoch == _editorNavigationEpoch
+						&& ReferenceEquals(editor, _mainContent.Content);
+					// Best effort layout/render settling, not a compositor fence.
+					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+					await Task.Delay(25);
+					if (!StillInstalled()) return;
+
+					// Always give the producer a second bounded chance, including
+					// during a physical pause. A timeout still releases the pause.
+					recovered = await reserve.WaitUntilFilledAsync(timeout);
+					if (forceGc && prefilled && recovered && reserve.IsActive && StillInstalled())
 					{
+						gcReady = true;
 						long gcStart = Stopwatch.GetTimestamp();
-						// A foreground blocking collection suspends managed
-						// execution anyway. Avoid an extra thread-pool handoff.
 						GC.Collect(generation, GCCollectionMode.Forced,
 							blocking: true, compacting: false);
 						gcMs = Stopwatch.GetElapsedTime(gcStart).TotalMilliseconds;
 						recovered = await reserve.WaitUntilFilledAsync(timeout);
 					}
-					else gcReady = false;
 				}
 				if (!string.IsNullOrWhiteSpace(
 					Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_CSV")))
 					Console.Error.WriteLine($"Elastic Pattern: prefill={prefilled} ({prefillMs:F1} ms), "
+						+ $"forced pause test={forcePause}, paused={paused}, "
+						+ $"pause scope={(paused ? Stopwatch.GetElapsedTime(pauseBegan).TotalMilliseconds : 0):F1} ms, "
 						+ $"GC requested={forceGc}, ready={gcReady}, GC call={gcMs:F1} ms, "
 						+ $"recovered={recovered}, total={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1} ms.");
 			}

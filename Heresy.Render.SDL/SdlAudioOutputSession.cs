@@ -30,7 +30,8 @@ internal sealed class SdlAudioOutputSession
 
 	private IntPtr _stream;
 	private Exception? _fault;
-	private volatile bool _isRunning;
+	private readonly AudioDevicePauseScopes _device;
+	private volatile bool _switchingSource;
 	private volatile bool _disposed;
 
 	public SdlAudioOutputSession(
@@ -40,6 +41,7 @@ internal sealed class SdlAudioOutputSession
 		AudioOutputWaveformCapture? waveformCapture = null)
 	{
 		Format = format;
+		_device = new AudioDevicePauseScopes(PauseDevice, ResumeDevice);
 		_idleClock = new AudioOutputIdleClock(format.SampleRate);
 		ArgumentNullException.ThrowIfNull(source);
 		_onDisposed =
@@ -123,21 +125,29 @@ internal sealed class SdlAudioOutputSession
 
 	public AudioOutputFormat Format { get; }
 
-	public bool IsRunning
-	{
-		get
-		{
-			lock (_gate)
-				return _isRunning;
-		}
-	}
+	public bool IsRunning => _device.IsRunning;
 
 	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
 	{
 		if (_push is null || milliseconds is < 20 or > 2000) return null;
+		long generation = _device.Generation;
 		int frames = checked((int)(((long)Format.SampleRate * milliseconds + 999) / 1000));
-		return _source.ReserveFrames(frames,
-			() => !_disposed && _isRunning && _source.HasAttachedSource && Fault is null);
+		var reserve = _source.ReserveFrames(frames,
+			() => !_disposed && !_switchingSource && _device.IsCurrent(generation)
+				&& _source.HasAttachedSource && Fault is null);
+		return reserve is null ? null : new DeviceReservation(reserve, _device, generation);
+	}
+
+	private sealed class DeviceReservation(IAudioBufferReservation reserve,
+		AudioDevicePauseScopes device, long generation) : IAudioBufferReservation
+	{
+		public bool IsActive => reserve.IsActive;
+		public System.Threading.Tasks.Task<bool> WaitUntilFilledAsync(TimeSpan timeout,
+			CancellationToken cancellation = default)
+			=> reserve.WaitUntilFilledAsync(timeout, cancellation);
+		public IDisposable? PauseScope()
+			=> device.TryPause(generation, () => reserve.IsActive);
+		public void Dispose() => reserve.Dispose();
 	}
 
 	public long UnderrunCount => _source.UnderrunCount;
@@ -152,7 +162,15 @@ internal sealed class SdlAudioOutputSession
 		lock (_gate)
 		{
 			ThrowIfDisposed();
-			_source.ReplaceSource(source, preserveBufferedAudio);
+			_switchingSource = true;
+			try
+			{
+				// Explicit stop/replacement revokes old UI scope ownership.
+				// Natural detachment must instead preserve and resume its tail.
+				if (!preserveBufferedAudio) _device.InvalidateForSourceChange();
+				_source.ReplaceSource(source, preserveBufferedAudio);
+			}
+			finally { _switchingSource = false; }
 		}
 	}
 
@@ -161,11 +179,12 @@ internal sealed class SdlAudioOutputSession
 		lock (_gate)
 		{
 			ThrowIfDisposed();
-			if (_isRunning)
+			if (_device.IsRequested)
 				return;
 
-			// Prefill while paused, but don't indefinitely block the serialized
-			// playback controller on cold/script rendering.
+			// The control worker may prefill on an ordinary cold start.
+			// Scope disposal does NOT repeat this wait: it resumes with
+			// whatever PCM the bounded UI refill has already accumulated.
 			if (_push is not null)
 			{
 				SpinWait.SpinUntil(() => _source.BufferedFrames >=
@@ -174,15 +193,7 @@ internal sealed class SdlAudioOutputSession
 				if (Fault is { } fault)
 					throw new InvalidOperationException("Push audio prefill failed.", fault);
 			}
-
-			if (!SdlApi.ResumeAudioStreamDevice(_stream))
-			{
-				throw new InvalidOperationException(
-					$"SDL could not resume audio playback: {SdlApi.GetError()}");
-			}
-
-			_isRunning = true;
-			_push?.SetRunning(true);
+			_device.Start();
 		}
 	}
 
@@ -191,18 +202,32 @@ internal sealed class SdlAudioOutputSession
 		lock (_gate)
 		{
 			ThrowIfDisposed();
-			if (!_isRunning)
-				return;
-
-			if (!SdlApi.PauseAudioStreamDevice(_stream))
-			{
-				throw new InvalidOperationException(
-					$"SDL could not pause audio playback: {SdlApi.GetError()}");
-			}
-
-			_isRunning = false;
-			_push?.SetRunning(false);
+			_device.Stop();
 		}
+	}
+
+	private void PauseDevice()
+	{
+		if (!SdlApi.PauseAudioStreamDevice(_stream))
+		{
+			var error = new InvalidOperationException(
+				$"SDL could not pause audio playback: {SdlApi.GetError()}");
+			SetFault(error);
+			throw error;
+		}
+		_push?.SetRunning(false);
+	}
+
+	private void ResumeDevice()
+	{
+		if (!SdlApi.ResumeAudioStreamDevice(_stream))
+		{
+			var error = new InvalidOperationException(
+				$"SDL could not resume audio playback: {SdlApi.GetError()}");
+			SetFault(error);
+			throw error;
+		}
+		_push?.SetRunning(true);
 	}
 
 	public void Dispose()
@@ -214,7 +239,7 @@ internal sealed class SdlAudioOutputSession
 				return;
 
 			_disposed = true;
-			_isRunning = false;
+			_device.Close();
 			stream = _stream;
 			_stream = IntPtr.Zero;
 		}

@@ -183,6 +183,9 @@ public interface IAudioBufferReservation : IDisposable
 {
 	bool IsActive { get; }
 	Task<bool> WaitUntilFilledAsync(TimeSpan timeout, CancellationToken cancellation = default);
+	/// <summary>Temporarily suspend consumption, retaining the source and PCM.
+	/// Null if this reservation has no longer-active device to pause.</summary>
+	IDisposable? PauseScope() => null;
 }
 
 public interface IElasticAudioOutputSession

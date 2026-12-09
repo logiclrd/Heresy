@@ -158,3 +158,85 @@ slow prefill does not prevent opening. Compare observed prefill and GC timings,
 lossless audio, pw-top and EventPipe if useful. Record whether forcing GC
 helps relative to D2-C; do not assume full collection fits 100 ms. Default
 pull stays unchanged; no production qualification or merge yet.
+
+## D2/D3 results and D4 temporary consumption pause
+
+Owner reported D2-A (fixed 60 ms) reproducible glitches, D2-B (fixed 100)
+and D2-C (elastic 60/100 without GC) no reproduced glitches. Forced GC
+gen0: one unrelated blip during longer testing; gen1 semi-regular isolated
+blips; gen2 severe glitches every open. The latter two are counterproductive.
+CI 48234944607 succeeded on 66b35319. D3 elastic smaller-period tests
+(512/256/128 frames, negotiated 48 kHz stereo) had occasional very short
+isolated blips, no more than one per editor open. See PR #101 comments for
+the original reports and CSV summaries. No measured latency ranking.
+Forced GC remains a diagnostic opt-in, not ordinary policy.
+
+D4: elevate from 60 ms to **200 ms** by default; override using
+HERESY_SDL_EDITOR_BUFFER_MS (20–2000, invalid/unset uses 200).
+The initial nominal 100 ms wait is a real producer queue observation,
+not an arbitrary sleep. If not filled and the session is still active,
+acquire a disposable physical pause scope before constructing the editor.
+After best-effort realization and the 25 ms settling interval, always
+await a second fresh reserve observation, bounded to nominal 100 ms.
+A timeout must not prevent scope disposal/resume. The device resumes
+before the reserve is released. Reducing the target drains naturally.
+No musical stop, device reopen, PCM discard or timeline skip for a scope.
+The PCM producer may fill the queue while SDL is paused.
+
+Scope lifetime is bound to the exact device and explicit source generation.
+A short, separate device-state lock serializes native pause/resume with
+ordinary Start/Stop and teardown; scope operations do not await the PCM
+producer or acquire the source-control lock. The existing playback control
+worker continues to own source transitions and ordinary Start/Stop.
+Requested running state survives a temporary pause. Nested scopes resume
+only when the last is disposed; disposal is idempotent. Explicit detach
+or replacement invalidates old scopes, including the source generation
+of an outstanding reservation. If F8 explicitly detaches while physically
+paused, leave the device paused rather than resuming it merely to play
+silence for the normal ten-second idle interval. Normal running F8
+retains its previous silent idle policy. Explicit new Start may resume
+a reused device; old scope disposal cannot affect that new source.
+Natural detach does not invalidate pause ownership: queued final PCM
+must resume and drain. Close invalidates before SDL destruction.
+Failed native pause/resume publishes a device fault; failed pause cannot
+pretend to have protected editor construction. Exceptions after acquiring
+a scope unwind it normally. Native failure can still prevent recovery.
+Native pause/resume is synchronous, not a hard wall-clock deadline;
+both fill waits can be delayed by scheduling/GC.
+
+### D4 physical qualification
+
+Use new CSV filenames; keep forced GC off, retain the tested device period
+or explicitly set it. Example:
+
+```bash
+unset HERESY_SDL_EDITOR_GC_GENERATION HERESY_SDL_EDITOR_FORCE_PAUSE
+unset HERESY_SDL_PUSH_MS HERESY_SDL_EDITOR_BUFFER_MS
+HERESY_SDL_PUSH=1 HERESY_SDL_ELASTIC=1 SDL_AUDIO_DEVICE_SAMPLE_FRAMES=256 \
+  HERESY_SDL_PUSH_CSV="$PWD/d4-normal.csv" dotnet run --project=Heresy -c Release
+```
+
+D4-A: play a sustained tone, repeat Sequence->playing Pattern and tree
+opens. Expect 60->200->60 ms, uninterrupted playback where reserve is
+established; note opening/entry responsiveness and console timing.
+D4-B: set HERESY_SDL_EDITOR_FORCE_PAUSE=1 to bypass initial refill and
+deterministically enter fallback on each active protected open. Use a
+fresh CSV. Expect one intentional gap, same musical source/session,
+no lost/restarted notes, resumed queued audio, return to 60 ms. Listen
+for pause/resume clicks; native/device-buffer details may affect boundary.
+This switch tests the scope path, not an actual timeout; blocked-producer
+timeout is covered by existing automated tests. Try a genuinely expensive
+source to exercise a real timeout when practical. The second wait is
+unchanged in forced-fallback mode.
+D4-C: in fallback mode, leave/switch editor quickly, repeat opens,
+test F8 during a pause, then fresh playback; ensure no stale resume,
+permanently paused playback or stale editor. Test natural completion,
+idle and no playback; no audio device opened to protect idle UI.
+D4-D: close during a protected open and test ordinary pull/default
+and fixed push control runs. No new forced collection by default.
+Console CSV-enabled lines include prefill success/time, forced fallback,
+whether a scope was acquired, scope elapsed time, recovery and total.
+The elapsed scope time includes UI work, waits, and native transitions,
+not a hardware-observed silence duration. Early returns do not emit a
+completed-editor line. Prior anti-click and idle-accounting limitations
+remain; this is still an experiment, not production acceptance.
