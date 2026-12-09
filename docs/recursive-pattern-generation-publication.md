@@ -836,3 +836,16 @@ Final reconciliation: remove completed #94 and #97 TODO entries, retain
 retired recursive Q recall and audio continuity as separate actionable
 work, update the snapshot and continuous-audition current contracts and
 index. Final exact-head CI pending. No merge authorization yet.
+
+### Final CI layout fixture correction
+
+CI #48195420529 passed the font fallback comparison but failed the
+geometry assertion on the second Parametric creation selection: the
+form retained its previous width, yet all four newly created controls
+still reported zero width/height. The direct same-size Measure/Arrange
+of the already-attached root was not sufficient to flush queued layout
+invalidation after replacing children. Drain the UI dispatcher, invalidate
+form/root layout, and use the window's UpdateLayout with actual client
+size. Preserve every geometry, font, mode-switch and field-size assertion.
+No production changes; physical qualification remains valid. Exact-head
+CI pending; no merge authorization.

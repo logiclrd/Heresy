@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 using Heresy.Core.Filters;
 using Heresy.Core.Objects;
@@ -141,13 +142,19 @@ public sealed class NativePatternEffectDialogKeyboardTests
 
 	private static void AssertParametricLayout(Modal modal)
 	{
-		// Lay out the actual dialog content at its configured client size.
-		// This is a geometry test, not merely a check that controls exist.
+		// Changing the creation type replaces every field and queues a
+		// layout pass. Measuring/arranging the same root at the same size
+		// can reuse its cached layout before that invalidation propagates.
+		// Let the attached window's layout manager complete the work.
 		Grid root = (Grid)modal.Dialog.Content!;
-		Size client = new(modal.Dialog.Width, modal.Dialog.Height);
-		root.Measure(client);
-		root.Arrange(new Rect(client));
 		Grid form = modal.Form;
+		Dispatcher.UIThread.RunJobs();
+		form.InvalidateMeasure();
+		form.InvalidateArrange();
+		root.InvalidateMeasure();
+		root.InvalidateArrange();
+		modal.Dialog.UpdateLayout();
+		Size client = modal.Dialog.ClientSize;
 		TextBox expression = modal.Input("expression");
 		// The fallback must be the attached dialog's themed font, not
 		// the default of a detached TextBox on a headless machine.
