@@ -296,3 +296,57 @@ on scope release without restarting a retired source. No SDL clear on
 normal transition, bounded native queue, idle clock and natural tail
 accounting still need integration/qualification. Until D5-A2 lands,
 D4 runtime semantics remain unchanged.
+
+### D5-A2: committed native PCM integration
+
+D5-A1 exact-head CI 48249851082 passed. Enable composite transitions for
+SDL push delivery; legacy pull and the old generic queue adapter contract
+remain unchanged. Default 20 ms raised-cosine fade; use
+HERESY_SDL_FADE_MS=1..5000 to qualify different durations. No source-switch
+SDL clear. Committed PCM plays first, and the normal render cadence
+mixes actual outgoing waveform with incoming audio. Full-queue switches
+acknowledge without waiting for consumption; no extra queued fade frames.
+Logical detach takes effect immediately for input and completion reporting.
+The native attachment clock treats retiring renderers as attached until
+the composite becomes silence. Exact consumed-silence accounting remains
+D5-B; source-frame queue depth is not a hardware playhead.
+
+An opt-in ownership contract transfers successful Open/ReplaceSource
+sources to the device session. A failed native transition precedes
+graph mutation; rejected incoming ownership remains with the caller.
+Source and FIR scheduler retire together. Control-preallocated retirement
+nodes are published via an intrusive atomic stack; the producer wakes
+the existing playback worker, which joins schedulers and disposes
+sources off the PCM thread. No extra worker or per-block simplification
+call. On shutdown cancel cooperative sources, join producer, abandon
+remaining graph and drain retirement. During normal source switches,
+wait up to nominal 100 ms for a producer boundary before cooperative
+emergency cancellation of old members and abandonment of their fades.
+A noncooperative renderer or stalled native call is still not bounded.
+Unexpected render faults can force abandonment instead of a clean fade.
+Input epoch cancellation still rejects old live gestures, but committed
+realtime sources detach the root sequencing cancellation from the input
+epoch before rendering, retaining explicit cooperative RequestStop.
+At graceful retirement drop pending live commands and editor tracing.
+
+Logical source epochs invalidate old buffer reservations; acquired
+physical pause scopes persist through F8 and source replacement in push
+mode, allowing committed PCM and fades to drain when the UI releases
+the pause. They never restart logical playback; closing the physical
+device still revokes scope ownership.
+
+Desktop D5-A2 qualification: elastic push 60/200 ms, SDL period 256,
+GC off. Sustained bass and harmonically rich audition, F8, then fresh
+notes; listen for clicks and expected queued tail. Try 10/20/50 ms,
+and optionally 1000 ms for audible overlap while rapidly switching
+song/pattern/live auditions. No growing queue, no old logical position
+or row routing, no stale gesture after F8. Natural completion remains
+unchanged. During forced UI pause F8 may be processed only after
+dispatcher resumes; committed PCM should drain on scope release but
+no stopped source should become active again. Verify rapid note entry,
+manual revision-aware audition and live edits still work; close while
+fades are active. Old pull smoke remains outstanding. Overlap sums
+un-normalized audio (potential clipping when loud sources overlap).
+Position display is logical, not a native audible playhead. No changes
+to arbitrary expensive UI transitions, idle polling or exact native idle
+accounting in this slice.

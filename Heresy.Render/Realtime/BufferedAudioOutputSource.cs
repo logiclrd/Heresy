@@ -17,6 +17,10 @@ public interface IQueuedPcmDestination
 	int ObserveQueuedFrames();
 	void Submit(ReadOnlySpan<float> pcm);
 	void ChangeSource(bool attached, bool preserveBufferedAudio);
+	// Only the exceptional render-graph collapse to silence calls this.
+	// Native implementations must update producer-local attachment state
+	// without device I/O or waiting.
+	void EndAttachment() => ChangeSource(false, preserveBufferedAudio: true);
 }
 
 /// <summary>
@@ -356,9 +360,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				.CopyTo(destination.Slice(firstFrames * channels));
 	}
 
-	/// <summary>Serialized non-PCM control operation. The old source remains
-	/// owned by the caller. A producer acknowledgement is independent of
-	/// consumer progress, including when the ring is completely full.</summary>
+	/// <summary>Serialized non-PCM control operation. Legacy delivery leaves
+	/// the old source with its caller. Committed delivery owns installed
+	/// sources and may fade them after logical acknowledgment. Acknowledgment
+	/// never waits for native queue consumption.</summary>
 	public void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false)
 	{
 		if (preserveBufferedAudio && source is not null)
@@ -452,8 +457,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		_destination!.ChangeSource(willRender, preserveBufferedAudio: true);
 		if (next.Owned is { } incoming)
 		{
+			// Do all potentially throwing preparation before transferring
+			// ownership into the graph. No allocation on member retirement.
+			_renderMembers.EnsureCapacity(_renderMembers.Count + 1);
 			(incoming.Source as ICommittedPlaybackSource)?.CommitForBufferedPlayback();
-			_renderMembers.Add(incoming.Source, incoming);
 		}
 		if (emergency)
 		{
@@ -490,6 +497,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			_source = next.Source;
 			_firScheduler = next.Scheduler;
 		}
+		if (next.Owned is { } installed)
+			_renderMembers.Add(installed.Source, installed);
 		Volatile.Write(ref _logicalSource, next.Source);
 		Volatile.Write(ref _logicalScheduler, next.Scheduler);
 	}
@@ -504,7 +513,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		// No extra check in the direct render loop. A fade to silence
 		// hands the native attachment clock back at this exceptional boundary.
 		if (replacement is null && !_abandoningRenderGraph && Volatile.Read(ref _disposed) == 0)
-			_destination!.ChangeSource(false, preserveBufferedAudio: true);
+			_destination!.EndAttachment();
 	}
 
 	void IRenderSourceOwner.RetireRenderSource(IAudioOutputSource source,
@@ -520,7 +529,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			node.NextRetired = head;
 		}
 		while (Interlocked.CompareExchange(ref _retiredHead, node, head) != head);
-		_retirementReady?.Invoke(); // wake existing control worker, no new thread
+		if (Volatile.Read(ref _disposed) == 0)
+			_retirementReady?.Invoke(); // wake existing control worker, no new thread
 	}
 
 	private void AbandonRenderGraph()

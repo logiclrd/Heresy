@@ -169,9 +169,6 @@ public interface IReplaceableAudioOutputSession : IAudioOutputSession
 	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
 }
 
-/// <summary>Optional producer-published natural completion signal. An
-/// attached live source or repeating arrangement never completes merely
-/// because it is silent. Completion includes all renderer-owned tails.</summary>
 /// <summary>Opt-in ownership transfer: successful Open/ReplaceSource
 /// transfers the source to the session. Failed installation leaves the new
 /// source with the caller. Session owns retirement and final disposal.
@@ -182,6 +179,9 @@ public interface IPlaybackSourceRetirementSession
 	void DrainRetiredSources();
 }
 
+/// <summary>Optional producer-published natural completion signal. An
+/// attached live source or repeating arrangement never completes merely
+/// because it is silent. Completion includes all renderer-owned tails.</summary>
 public interface INaturalPlaybackCompletion
 {
 	bool CanCompleteNaturally { get; }

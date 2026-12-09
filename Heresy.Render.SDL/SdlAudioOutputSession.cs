@@ -182,8 +182,9 @@ internal sealed class SdlAudioOutputSession
 			_switchingSource = true;
 			try
 			{
-				// Explicit stop/replacement revokes old UI scope ownership.
-				// Natural detachment must instead preserve and resume its tail.
+				// Revoke the old logical reservation on an explicit transition.
+				// Native physical pause ownership survives until release so
+				// committed audio can drain; legacy pull keeps its old policy.
 				if (!preserveBufferedAudio)
 				{
 					Interlocked.Increment(ref _sourceGeneration);

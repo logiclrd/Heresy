@@ -710,7 +710,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			// authored sequencing intact, but drop pending live gestures.
 			_pendingAction = null;
 			_commands.Clear();
-			positions?.DeactivateEditorCallsiteTracing();
+			if (positions?.EditorCallsiteSession is long traceSession)
+				positions.DisableEditorCallsiteTracing(traceSession);
 		}
 
 		public void RequestStop() => plan.Source.RequestStop();

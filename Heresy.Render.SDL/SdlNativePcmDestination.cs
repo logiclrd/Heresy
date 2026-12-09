@@ -117,6 +117,14 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		if (attached) _idleClock.ObserveAttachment();
 	}
 
+	// The render frontier has reached silence. No SDL call from composite
+	// collapse, and no per-block graph inspection in the direct path.
+	public void EndAttachment()
+	{
+		_attached = false;
+		_idleClock.ObserveAttachment();
+	}
+
 	public AudioDevicePushObservation ObserveDiagnostics()
 	{
 		long min = Interlocked.Read(ref _minQueued);
