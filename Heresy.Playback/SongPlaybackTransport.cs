@@ -123,8 +123,16 @@ public sealed class SongPlaybackTransport
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
 		IManualPatternPlaybackTransport,
-		IPlaybackBufferReservationTransport
+		IPlaybackBufferReservationTransport,
+		IAudioOutputActivity
 {
+	public bool IsActive => _controller.IsActive;
+	public event EventHandler? IsActiveChanged
+	{
+		add => _controller.IsActiveChanged += value;
+		remove => _controller.IsActiveChanged -= value;
+	}
+
 	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
 		=> _controller.ReserveBuffer(milliseconds);
 

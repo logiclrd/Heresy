@@ -10,7 +10,7 @@ namespace Heresy.Render.Realtime;
 /// All device transitions are synchronous and serialized here, without
 /// holding a source-control lock or waiting for the PCM producer.
 /// </summary>
-public sealed class AudioDevicePauseScopes(Action pause, Action resume)
+public sealed class AudioDevicePauseScopes(Action pause, Action resume) : IAudioOutputActivity
 {
 	private readonly object _gate = new();
 	private bool _requested, _running, _closed;
@@ -18,6 +18,8 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 	private int _scopes;
 
 	public bool IsRunning { get { lock (_gate) return _running; } }
+	public bool IsActive => Volatile.Read(ref _running);
+	public event EventHandler? IsActiveChanged;
 	public bool IsRequested { get { lock (_gate) return _requested; } }
 	public long Generation { get { lock (_gate) return _generation; } }
 
@@ -35,9 +37,10 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 			if (!_running)
 			{
 				resume();
-				_running = true;
+				_requested = true;
+				SetRunning(true);
 			}
-			_requested = true;
+			else _requested = true;
 		}
 	}
 
@@ -51,7 +54,7 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 			if (_running)
 			{
 				pause();
-				_running = false;
+				SetRunning(false);
 			}
 		}
 	}
@@ -74,12 +77,10 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 		{
 			if (_closed || !_requested || generation != _generation || !eligible())
 				return null;
-			if (_scopes == 0 && _running)
-			{
-				pause();
-				_running = false;
-			}
+			bool first = _scopes == 0 && _running;
+			if (first) pause();
 			_scopes++;
+			if (first) SetRunning(false);
 			return new Scope(this, generation);
 		}
 	}
@@ -91,8 +92,22 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 		lock (_gate)
 		{
 			_closed = true;
-			_requested = _running = false;
+			_requested = false;
 			Invalidate();
+			SetRunning(false);
+		}
+	}
+
+	// Called only under the physical state gate and after successful native
+	// transitions. Observer failure must not corrupt ownership or stop audio.
+	private void SetRunning(bool running)
+	{
+		if (_running == running) return;
+		Volatile.Write(ref _running, running);
+		try { IsActiveChanged?.Invoke(this, EventArgs.Empty); }
+		catch (Exception error)
+		{
+			Console.Error.WriteLine("Audio activity observer failed: " + error.Message);
 		}
 	}
 
@@ -111,7 +126,7 @@ public sealed class AudioDevicePauseScopes(Action pause, Action resume)
 			try
 			{
 				resume();
-				_running = true;
+				SetRunning(true);
 			}
 			catch
 			{

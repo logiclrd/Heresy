@@ -346,6 +346,35 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	[Test]
+	public async Task PhysicalActivitySpansLogicalDetachAndIdlePauseWithoutReopening()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		var changes = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+		controller.IsActiveChanged += (_, _) => changes.Enqueue(controller.IsActive);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		Assert.That(controller.IsActive, Is.True);
+		await controller.StopAsync();
+		Assert.That(controller.IsActive, Is.True, "Logical stop is not physical pause.");
+		session.RequestFrames(10 * session.Format.SampleRate);
+		Assert.That(SpinWait.SpinUntil(() => changes.Count == 2,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		Assert.That(controller.IsActive, Is.True);
+		await controller.PlayAsync(request);
+		Assert.That(controller.IsActive, Is.True);
+		backend.Sessions.Should().ContainSingle();
+		controller.Dispose();
+		Assert.That(controller.IsActive, Is.False);
+		Assert.That(changes.ToArray(), Is.EqualTo(new[] { true, false, true, false }));
+	}
+
+	[Test]
 	public async Task NaturalCompletionRetiresSourceWithoutDiscardingFinalPcmThenPauses()
 	{
 		var factory = new DisposableFactory { CanComplete = true };

@@ -16,7 +16,7 @@ namespace Heresy.Render.Realtime;
 /// controller, so source construction cannot observe later authoring edits.
 /// </summary>
 public sealed class BackgroundPlaybackController
-	: IDisposable
+	: IDisposable, IAudioOutputActivity
 {
 	private abstract record Command(
 		TaskCompletionSource Completion);
@@ -64,6 +64,28 @@ public sealed class BackgroundPlaybackController
 	private IAudioOutputSession? _session;
 	private AudioSession _audioSession = new(0, null);
 	private long _nextAudioSessionId;
+	private readonly object _activityGate = new();
+	private int _audioActive;
+	public bool IsActive => Volatile.Read(ref _audioActive) != 0;
+	public event EventHandler? IsActiveChanged;
+
+	private void OnSessionActivityChanged(object? sender, EventArgs args) => RefreshAudioActivity();
+
+	private void RefreshAudioActivity()
+	{
+		lock (_activityGate)
+		{
+			IAudioOutputSession? session = Volatile.Read(ref _audioSession).Session;
+			bool active = session is IAudioOutputActivity activity ? activity.IsActive : session?.IsRunning == true;
+			int value = active ? 1 : 0;
+			if (Interlocked.Exchange(ref _audioActive, value) == value) return;
+			try { IsActiveChanged?.Invoke(this, EventArgs.Empty); }
+			catch (Exception error)
+			{
+				Console.Error.WriteLine("Audio activity observer failed: " + error.Message);
+			}
+		}
+	}
 	private IAudioOutputSource? _source;
 	private bool _disposed;
 	private bool _idlePauseAttempted;
@@ -371,6 +393,7 @@ public sealed class BackgroundPlaybackController
 			// session available; a faulted device will reopen on next play.
 			Console.Error.WriteLine("Could not pause idle audio: " + error.Message);
 		}
+		finally { RefreshAudioActivity(); }
 	}
 
 	private void ReplacePlayback(
@@ -394,6 +417,7 @@ public sealed class BackgroundPlaybackController
 				{
 					replaceable.Start();
 				}
+				RefreshAudioActivity();
 				return;
 			}
 			catch
@@ -430,8 +454,11 @@ public sealed class BackgroundPlaybackController
 			session.Start();
 			_source = source;
 			_session = session;
+			if (session is IAudioOutputActivity activity)
+				activity.IsActiveChanged += OnSessionActivityChanged;
 			Volatile.Write(ref _audioSession, new AudioSession(
 				Interlocked.Increment(ref _nextAudioSessionId), session));
+			RefreshAudioActivity();
 		}
 		catch
 		{
@@ -520,6 +547,8 @@ public sealed class BackgroundPlaybackController
 		{
 			if (session is not null)
 			{
+				if (session is IAudioOutputActivity activity)
+					activity.IsActiveChanged -= OnSessionActivityChanged;
 				if (session is IIdleAudioOutputSession idle)
 					idle.IdleThresholdReached = null;
 				try { session.Stop(); }
@@ -528,6 +557,7 @@ public sealed class BackgroundPlaybackController
 		}
 		finally
 		{
+			RefreshAudioActivity();
 			if (session is not IPlaybackSourceRetirementSession { OwnsPlaybackSources: true })
 				(source as IDisposable)?.Dispose();
 		}

@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession, IObservableAudioOutputSession
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -43,6 +43,7 @@ internal sealed class SdlAudioOutputSession
 	{
 		Format = format;
 		_device = new AudioDevicePauseScopes(PauseDevice, ResumeDevice);
+		_device.IsActiveChanged += (_, _) => IsActiveChanged?.Invoke(this, EventArgs.Empty);
 		_idleClock = new AudioOutputIdleClock(format.SampleRate);
 		ArgumentNullException.ThrowIfNull(source);
 		_onDisposed =
@@ -141,6 +142,8 @@ internal sealed class SdlAudioOutputSession
 	public AudioOutputFormat Format { get; }
 
 	public bool IsRunning => _device.IsRunning;
+	public bool IsActive => _device.IsActive;
+	public event EventHandler? IsActiveChanged;
 
 	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
 	{

@@ -9,6 +9,10 @@ using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Ellipse = Avalonia.Controls.Shapes.Ellipse;
+using Avalonia.Controls.Templates;
+using Avalonia.Styling;
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -163,6 +167,12 @@ public sealed class MainWindow : Window
 	private readonly ContentControl _mainContent = new();
 	private readonly OutputScopeDockHost _scopeHost;
 	private MenuItem? _scopeMenuItem;
+	private MenuItem? _playbackMenuItem;
+	private Ellipse? _audioActivityDot;
+	private readonly IAudioOutputActivity? _audioActivity;
+	private static readonly IBrush IdleAudioBrush = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80));
+	private static readonly IBrush ActiveAudioLightBrush = new SolidColorBrush(Color.FromRgb(0, 0x80, 0));
+	private static readonly IBrush ActiveAudioDarkBrush = new SolidColorBrush(Color.FromRgb(0, 0xC0, 0));
 	private MenuItem? _undoSongMenuItem;
 	private MenuItem? _redoSongMenuItem;
 	private Control? _documentView;
@@ -248,6 +258,7 @@ public sealed class MainWindow : Window
 			?? throw new ArgumentNullException(nameof(workspace));
 		_workspace.SharedAudioObjectCommitted += OnSharedAudioObjectCommitted;
 		_playbackTransport = playbackTransport;
+		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
 		_exportService = exportService ??
 			new SongExportService(new OfflineSongRenderPlanFactory(
@@ -297,6 +308,9 @@ public sealed class MainWindow : Window
 			};
 
 		Content = BuildShell();
+		if (_audioActivity is not null) _audioActivity.IsActiveChanged += OnAudioActivityChanged;
+		ActualThemeVariantChanged += OnAudioActivityThemeChanged;
+		UpdateAudioActivityIndicator();
 		_preparationTimer.Tick += (_, _) => UpdatePreparationIndicator();
 		Opened += (_, _) =>
 		{
@@ -314,6 +328,8 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			if (_audioActivity is not null) _audioActivity.IsActiveChanged -= OnAudioActivityChanged;
+			ActualThemeVariantChanged -= OnAudioActivityThemeChanged;
 			_preparationTimer.Stop();
 			_preparationIndicator.Reset();
 			_compilationWarmup.Cancel();
@@ -746,10 +762,64 @@ public sealed class MainWindow : Window
 				diagnosticsItem,
 			},
 		};
+		MenuItem play = new()
+		{
+			Header = "_Play song",
+			InputGesture = new KeyGesture(Key.F5, KeyModifiers.None),
+		};
+		play.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5);
+		MenuItem stop = new()
+		{
+			Header = "_Stop all",
+			InputGesture = new KeyGesture(Key.F8, KeyModifiers.None),
+		};
+		stop.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F8);
+		var dot = new Ellipse
+		{
+			Fill = IdleAudioBrush,
+			Stroke = null,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			VerticalAlignment = VerticalAlignment.Center,
+			IsHitTestVisible = false,
+		};
+		var playback = new MenuItem
+		{
+			Header = dot,
+			ItemsSource = new object[] { play, stop },
+		};
+		void ResizeDot() => dot.Width = dot.Height = playback.FontSize / 2.0;
+		ResizeDot();
+		playback.PropertyChanged += (_, change) =>
+		{
+			if (change.Property == MenuItem.FontSizeProperty) ResizeDot();
+		};
+		_playbackMenuItem = playback;
+		_audioActivityDot = dot;
+		DockPanel.SetDock(playback, Dock.Right);
 		return new Menu
 		{
-			ItemsSource = new object[] { file, edit, view, options },
+			ItemsPanel = new FuncTemplate<Panel?>(() => new DockPanel { LastChildFill = false }),
+			ItemsSource = new object[] { file, edit, view, options, playback },
 		};
+	}
+
+	private void OnAudioActivityChanged(object? sender, EventArgs args)
+		=> Dispatcher.UIThread.Post(UpdateAudioActivityIndicator);
+
+	private void OnAudioActivityThemeChanged(object? sender, EventArgs args)
+		=> UpdateAudioActivityIndicator();
+
+	private void UpdateAudioActivityIndicator()
+	{
+		if (_windowClosed || _audioActivityDot is not { } dot
+			|| _playbackMenuItem is not { } menu) return;
+		bool active = _audioActivity?.IsActive == true;
+		dot.Fill = active
+			? ActualThemeVariant == ThemeVariant.Dark ? ActiveAudioDarkBrush : ActiveAudioLightBrush
+			: IdleAudioBrush;
+		string label = active ? "Audio device active" : "Audio device inactive";
+		AutomationProperties.SetName(menu, label + " — Playback (Alt+P)");
+		ToolTip.SetTip(menu, label + " (Alt+P)");
 	}
 
 	private async Task NewDocumentAsync()
@@ -4103,6 +4173,15 @@ public sealed class MainWindow : Window
 		{
 			e.Handled = true;
 			back();
+			return;
+		}
+
+		if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Alt
+			&& _playbackMenuItem is { } playback)
+		{
+			e.Handled = true;
+			playback.Focus();
+			playback.IsSubMenuOpen = true;
 			return;
 		}
 

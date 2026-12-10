@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Heresy.Render.Realtime;
 
@@ -132,6 +133,38 @@ public sealed class AudioDevicePauseScopesTests
 		Assert.That(state.IsRunning, Is.False);
 		Assert.That(state.IsRequested, Is.False);
 		Assert.DoesNotThrow(scope.Dispose);
+	}
+
+	[Test]
+	public void ActivityNotificationsReflectOnlySuccessfulPhysicalTransitions()
+	{
+		var device = new FakeDevice();
+		var state = device.State;
+		List<bool> changes = [];
+		state.IsActiveChanged += (_, _) => changes.Add(state.IsActive);
+		Assert.That(state.IsActive, Is.False);
+		state.Start();
+		state.Start();
+		device.FailPause = true;
+		Assert.Throws<InvalidOperationException>(() => state.TryPause(state.Generation, () => true));
+		Assert.That(state.IsActive, Is.True);
+		device.FailPause = false;
+		using var first = state.TryPause(state.Generation, () => true)!;
+		using var second = state.TryPause(state.Generation, () => true)!;
+		Assert.That(state.IsActive, Is.False);
+		first.Dispose();
+		state.Start();
+		second.Dispose();
+		Assert.That(state.IsActive, Is.True);
+		state.Stop();
+		state.Stop();
+		device.FailResume = true;
+		Assert.Throws<InvalidOperationException>(state.Start);
+		device.FailResume = false;
+		state.Start();
+		state.Close();
+		state.Close();
+		Assert.That(changes, Is.EqualTo(new[] { true, false, true, false, true, false }));
 	}
 
 	private sealed class FakeDevice

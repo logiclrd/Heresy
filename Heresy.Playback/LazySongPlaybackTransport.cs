@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
@@ -25,8 +26,31 @@ public sealed class LazySongPlaybackTransport
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
 		IManualPatternPlaybackTransport,
-		IPlaybackBufferReservationTransport
+		IPlaybackBufferReservationTransport,
+		IAudioOutputActivity
 {
+	private readonly object _activityGate = new();
+	private int _audioActive;
+	public bool IsActive => Volatile.Read(ref _audioActive) != 0;
+	public event EventHandler? IsActiveChanged;
+
+	private void OnInnerActivityChanged(object? sender, EventArgs args) => RefreshActivity();
+
+	private void RefreshActivity()
+	{
+		lock (_activityGate)
+		{
+			bool active = Volatile.Read(ref _inner) is IAudioOutputActivity { IsActive: true };
+			int value = active ? 1 : 0;
+			if (Interlocked.Exchange(ref _audioActive, value) == value) return;
+			try { IsActiveChanged?.Invoke(this, EventArgs.Empty); }
+			catch (Exception error)
+			{
+				Console.Error.WriteLine("Audio activity observer failed: " + error.Message);
+			}
+		}
+	}
+
 	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
 	{
 		lock (_gate)
@@ -337,7 +361,13 @@ public sealed class LazySongPlaybackTransport
 			_inner = null;
 		}
 
-		inner?.Dispose();
+		try { inner?.Dispose(); }
+		finally
+		{
+			if (inner is IAudioOutputActivity activity)
+				activity.IsActiveChanged -= OnInnerActivityChanged;
+			RefreshActivity();
+		}
 		GC.SuppressFinalize(this);
 	}
 
@@ -352,6 +382,11 @@ public sealed class LazySongPlaybackTransport
 					_factory()
 						?? throw new InvalidOperationException(
 							"The playback transport factory returned null.");
+				if (_inner is IAudioOutputActivity activity)
+				{
+					activity.IsActiveChanged += OnInnerActivityChanged;
+					RefreshActivity();
+				}
 				if (_inner is IPlaybackPositionTransport positions
 					&& _positionChanged is not null)
 				{

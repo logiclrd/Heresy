@@ -434,3 +434,35 @@ stale idle signal can pause a newly activated session. Do not change the
 legacy pull contract or scan output amplitude. Avoid introducing generic
 per-block graph polling into ordinary direct playback. D5-C will address
 producer wake/poll elimination while physically paused.
+
+### D5-B1 qualification and physical device indicator
+
+Owner reports D5-B1a–e passed. Apparent premature fade was caused by an
+authored Note Off in the continuing outgoing Pattern, not F8. Revert
+temporary trace a7923d44 (including its build errors) without rewriting
+branch history; B1 exact-head CI 48368629244 was green. Owner wants a
+visible physical activity indicator rather than relying on console trace.
+
+Existing IAudioOutputSession/ IReplaceableAudioOutputSession contracts
+remain; IObservableAudioOutputSession adds the optional read-only
+IAudioOutputActivity contract (IsActive/IsActiveChanged). Physical pause
+state is authoritative, not attachment, natural completion, health's
+session-open IsActive or waveform amplitude. AudioDevicePauseScopes
+publishes change-only notification after successful native transitions or
+closure; raw SDL pause/resume remain private to protect scope ownership.
+Controller and lazy facade forward stable activity across sessions,
+without initializing audio simply to subscribe/read. UI dispatches a
+refresh of the latest state; no audio callback/PCM producer logging or
+polling. Menu is fifth top-level item on the right (DockPanel items
+panel), ellipse diameter half the menu font size, fill #808080 idle,
+#008000 active/light, #00C000 active/dark, no stroke. Tooltip/accessibility
+name indicate playback/device state. Play song/Stop all use existing F5/F8
+command paths; InputGesture displays the shortcut, not a second global
+binding (preserves editor-local PianoPreviewKeyboard handling). Alt+P
+explicitly opens submenu. Desktop qualification needed for sizing,
+right alignment, mouse/menu mnemonics, Alt+P and focus/shortcut behavior.
+Indicator reflects physical consumption permission rather than sound
+energy. It stays green through committed fade and ten-second idle
+interval, turns grey on pause and returns green on resume. Very brief UI
+pauses may be coalesced visually because dispatcher cannot repaint while
+busy. No B2 quiescence or producer polling changes in this slice.

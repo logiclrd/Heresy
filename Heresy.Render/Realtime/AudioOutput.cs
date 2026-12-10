@@ -148,6 +148,16 @@ public readonly record struct PlaybackAudioHealthSnapshot(
 	long UnderrunCount,
 	Exception? Fault);
 
+/// <summary>Physical delivery state, independent of logical playback and
+/// device lifetime. Notifications are change-only, may arrive on a
+/// non-UI control thread, and must not block or call back into the device.
+/// Consumers should reread IsActive when applying a queued notification.</summary>
+public interface IAudioOutputActivity
+{
+	bool IsActive { get; }
+	event EventHandler? IsActiveChanged;
+}
+
 public interface IAudioOutputSession : IDisposable
 {
 	AudioOutputFormat Format { get; }
@@ -157,6 +167,9 @@ public interface IAudioOutputSession : IDisposable
 	void Start();
 	void Stop();
 }
+
+/// <summary>Optional event-driven physical state of an output session.</summary>
+public interface IObservableAudioOutputSession : IAudioOutputSession, IAudioOutputActivity { }
 
 /// <summary>Optional persistent device contract. A serialized control
 /// worker may install or detach a same-format musical source without
