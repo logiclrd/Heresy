@@ -606,3 +606,17 @@ observation, timed timeout and rendered-frame counters, including session
 9600-frame elevated reservation. Per-session protected minima 768/1536/2048
 frames; terminal submitted minus consumed = 2816 in all three. D5-C sleep
 confirmed, not merely inferred from stationary rendering.
+
+D6-A owner confirmed A7 refinements; CI 48486854629 passed. Subsequent
+scope regression reproduced by owner in both pull and native delivery:
+keyboard input ceases after showing Output oscilloscope with Pattern grid.
+Root cause in source: OutputScopeDockHost.RebuildLayout cleared/re-added
+all children, detaching the document and active editor. Pattern detach
+ends history and removes preview subscriptions; A7 guards then reject
+stale input as designed. Keep document permanently attached to dock host,
+rebuild only auxiliary children and tracks; reset both grid coordinates
+on each transition. Do not relax the A7 stale-session invariant. Add
+headless attached Pattern regression exercising all edges, note entry,
+navigation and undo/redo. QML tooltip warning may be related to detach;
+not independently established. Desktop scope toggle/redock/close and
+keyboard regression qualification outstanding.

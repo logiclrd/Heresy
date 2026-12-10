@@ -1,12 +1,21 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.Interactivity;
 
 using Heresy.Render.Realtime;
+using Heresy.Core.Patterns;
+using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -59,6 +68,80 @@ public sealed class OutputScopeDockTests
 		Assert.That(host.Children, Has.Count.EqualTo(1));
 		Assert.That(transitions, Is.EqualTo(2));
 		host.Shutdown();
+	}
+
+	[AvaloniaTest]
+	public async Task DockChangesKeepPatternEditorAttachedAndHistoryAndKeysWorking()
+	{
+		var work = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+		var window = new Window { Width = 1400, Height = 900 };
+		var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+		var document = new ContentControl { Content = editor };
+		var host = new OutputScopeDockHost(document, new AudioOutputWaveformCapture());
+		window.Content = host;
+		int documentDetaches = 0, editorDetaches = 0;
+		document.DetachedFromVisualTree += (_, _) => documentDetaches++;
+		editor.DetachedFromVisualTree += (_, _) => editorDetaches++;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+			var cells = (Dictionary<(int, int), Border>)typeof(PatternEditorControl)
+				.GetField("_cellBorders", flags)!.GetValue(editor)!;
+			var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
+				.GetField("_cursor", flags)!.GetValue(editor)!;
+			void Press(Key key, PhysicalKey physical, string text = "",
+				RawInputModifiers modifiers = RawInputModifiers.None)
+			{
+				window.KeyPress(key, modifiers, physical, text);
+				window.KeyRelease(key, modifiers, physical, text);
+			}
+			Assert.That(cells[(0, 0)].Focus(), Is.True);
+			Press(Key.Z, PhysicalKey.Z, "z");
+			Assert.That(pattern.Grid[0, 0]!.Note, Is.TypeOf<StartPatternNote>());
+			Assert.That(editor.CanUndo, Is.True);
+			host.SetScopeVisible(true);
+			foreach (var edge in Enum.GetValues<OutputScopeDockEdge>())
+			{
+				host.DockTo(edge);
+				window.UpdateLayout();
+				Assert.That(documentDetaches, Is.Zero);
+				Assert.That(editorDetaches, Is.Zero);
+				Assert.That(editor.CanUndo, Is.True);
+				Assert.That(Grid.GetRow(document),
+					Is.EqualTo(edge == OutputScopeDockEdge.Top ? 2 : 0));
+				Assert.That(Grid.GetColumn(document),
+					Is.EqualTo(edge == OutputScopeDockEdge.Left ? 2 : 0));
+				Assert.That(Grid.GetRow(host.ScopePane),
+					Is.EqualTo(edge == OutputScopeDockEdge.Bottom ? 2 : 0));
+				Assert.That(Grid.GetColumn(host.ScopePane),
+					Is.EqualTo(edge == OutputScopeDockEdge.Right ? 2 : 0));
+			}
+			Assert.That(cells[(1, 0)].Focus(), Is.True);
+			Press(Key.Down, PhysicalKey.ArrowDown);
+			Assert.That(cursor.Row, Is.EqualTo(2));
+			Press(Key.X, PhysicalKey.X, "x");
+			Assert.That(pattern.Grid[2, 0]!.Note, Is.TypeOf<StartPatternNote>());
+			host.DockTo(OutputScopeDockEdge.Top);
+			host.SetScopeVisible(false);
+			window.UpdateLayout();
+			Assert.That(Grid.GetRow(document), Is.Zero);
+			Assert.That(Grid.GetColumn(document), Is.Zero);
+			Assert.That(documentDetaches, Is.Zero);
+			Assert.That(editorDetaches, Is.Zero);
+			Assert.That(editor.CanUndo, Is.True);
+			// Undo stays usable after a scope layout change, and the
+			// existing editor still accepts physical note input.
+			while (editor.CanUndo) editor.ReplayHistory(false);
+			Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+			Assert.That(editor.CanRedo, Is.True);
+			editor.ReplayHistory(true);
+			Assert.That(pattern.Grid[0, 0]!.Note, Is.TypeOf<StartPatternNote>());
+		}
+		finally { host.Shutdown(); window.Close(); }
 	}
 
 	[Test]
