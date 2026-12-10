@@ -401,7 +401,7 @@ public sealed class BackgroundPlaybackControllerTests
 		session.BeginTemporaryPause();
 		Assert.That(session.IsRunning, Is.False);
 		session.RequestFrames(10 * session.Format.SampleRate, quiescent: true);
-		Assert.That(SpinWait.SpinUntil(() => session.Stops == 1,
+		Assert.That(SpinWait.SpinUntil(() => session.Stops == 1 && !controller.IsActive,
 			TimeSpan.FromSeconds(5)), Is.True);
 		session.EndTemporaryPause();
 		Assert.That(session.IsRunning, Is.False);
