@@ -152,6 +152,25 @@ public sealed class PatternPlaybackFollowTests
 		}
 	}
 
+	[TestCase(190, 100, 100, 79, 500, 121)] // lower half, shrink
+	[TestCase(190, 121, 79, 100, 500, 100)] // exact reverse
+	[TestCase(130, 100, 100, 79, 500, 100)] // upper half
+	[TestCase(150, 100, 100, 79, 500, 100)] // midpoint
+	[TestCase(240, 100, 100, 79, 500, 100)] // offscreen below
+	[TestCase(90, 100, 100, 79, 500, 100)] // offscreen above
+	[TestCase(200, 100, 100, 79, 500, 121)] // at bottom
+	[TestCase(490, 400, 100, 79, 500, 421)] // end clamp on shrink
+	[TestCase(490, 421, 79, 100, 500, 400)] // end clamp on grow
+	[TestCase(45, 0, 60, 100, 500, 0)] // start clamp on grow
+	[TestCase(55, 0, 100, 79, 70, 0)] // no overflow
+	[TestCase(double.NaN, 100, 100, 79, 500, 100)] // missing geometry
+	[TestCase(190, 100, 0, 79, 500, 100)] // initial measure
+	public void ViewportResizePreservesVisibleAnchorEdge(
+		double center, double offset, double oldHeight, double newHeight,
+		double extent, double expected)
+		=> Assert.That(PatternPlaybackFollowScroll.ResizeOffset(
+			center, offset, oldHeight, newHeight, extent), Is.EqualTo(expected).Within(1e-10));
+
 	[Test]
 	public void InvalidFollowGeometryRetainsCurrentOffset()
 	{

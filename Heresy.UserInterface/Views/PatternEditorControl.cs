@@ -139,6 +139,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	};
 	private bool _followPlayback = true;
 	private bool _followScrollPosted;
+	private double _resizeViewportHeight, _resizeViewportOffset;
 	private int? _lastFollowedDisplayRow;
 	private PlaybackPatternPosition? _f7StartPosition;
 	private bool _f7AwaitingClear, _initialF7Follow;
@@ -443,6 +444,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			};
+		// ScrollChanged is raised after layout settles. Remember offset
+		// changes immediately while the previous viewport is still valid:
+		// F7 can reveal its initial row just before the preparation bar
+		// shrinks the viewport, in the same layout cycle.
+		_scroll.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == ScrollViewer.OffsetProperty
+				&& _scroll.Viewport.Height == _resizeViewportHeight)
+				_resizeViewportOffset = _scroll.Offset.Y;
+		};
+		_scroll.ScrollChanged += OnGridScrollChanged;
 		_message =
 			new SelectableTextBlock
 			{
@@ -635,6 +647,33 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_scroll.Offset.Y != offset)
 			_scroll.Offset = new Vector(_scroll.Offset.X, offset);
 		return true;
+	}
+
+	// This is independent of playback position updates. In particular
+	// the progress bar may appear and disappear within one long row.
+	private void OnGridScrollChanged(object? sender, ScrollChangedEventArgs e)
+	{
+		if (!ReferenceEquals(e.Source, _scroll) || _historyEnded) return;
+		double height = _scroll.Viewport.Height;
+		double oldHeight = _resizeViewportHeight;
+		double oldOffset = _resizeViewportOffset;
+		_resizeViewportHeight = height;
+		_resizeViewportOffset = _scroll.Offset.Y;
+		if (oldHeight <= 0 || height <= 0 || oldHeight == height
+			|| _scroll.Extent.Height <= 0)
+			return;
+
+		// Playback-follow moves the highlight independently of the edit
+		// cursor. Anchor the actual followed occurrence when applicable;
+		// otherwise use the ordinary edit cursor. An offscreen row does
+		// not drag a manually positioned viewport back into view.
+		int anchor = _followPlayback && _lastFollowedDisplayRow is int followed
+			? followed : _cursor.Row;
+		double offset = PatternPlaybackFollowScroll.ResizeOffset(
+			PlaybackRowBounds(anchor)?.Center, oldOffset, oldHeight, height,
+			_scroll.Extent.Height);
+		if (Math.Abs(_scroll.Offset.Y - offset) > 1e-6)
+			_scroll.Offset = new Vector(_scroll.Offset.X, offset);
 	}
 
 	private void OnFollowKeyDown(object? sender, KeyEventArgs e)

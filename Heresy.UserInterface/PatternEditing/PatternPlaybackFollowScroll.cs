@@ -99,6 +99,27 @@ public static class PatternPlaybackFollowScroll
 		return Math.Clamp(offset, 0, maximumOffset);
 	}
 
+	/// <summary>Preserve the top or bottom edge distance of a visible
+	/// anchor during an external viewport-height change. A lower-half
+	/// anchor is bottom-relative; the upper half (including the midpoint)
+	/// and an offscreen or absent anchor remain top-relative. Use the
+	/// offset before viewport coercion, then clamp to the new extent.</summary>
+	public static double ResizeOffset(double? anchorCenter, double oldOffset,
+		double oldHeight, double newHeight, double extentHeight)
+	{
+		if (!double.IsFinite(oldOffset)) return 0;
+		if (!double.IsFinite(oldHeight) || !double.IsFinite(newHeight)
+			|| !double.IsFinite(extentHeight) || oldHeight <= 0
+			|| newHeight <= 0 || extentHeight <= 0)
+			return oldOffset;
+		double offset = oldOffset;
+		if (anchorCenter is double center && double.IsFinite(center)
+			&& center > oldOffset + oldHeight / 2
+			&& center <= oldOffset + oldHeight)
+			offset += oldHeight - newHeight;
+		return Math.Clamp(offset, 0, Math.Max(0, extentHeight - newHeight));
+	}
+
 	/// <summary>
 	/// A standalone Pattern can occur more than once in a Sequence view.
 	/// Highlight all matching rows, but follow the one nearest the current

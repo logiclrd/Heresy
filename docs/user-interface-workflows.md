@@ -841,6 +841,18 @@ edge. Other first highlights, reenabled Follow and unavailable previous
 row geometry use centering. Rapid ordinary updates may coalesce; repeated
 Pattern occurrences retain nearest-viewport selection.
 
+External changes to the measured grid viewport height (including the
+compilation progress row, window size and splitters) preserve the visible
+anchor row's distance from its nearest vertical edge: a row strictly below
+center remains bottom-relative, while the upper half including center
+remains top-relative. The followed playback occurrence takes precedence
+when Follow is active; otherwise the edit cursor is the anchor. An
+absent or offscreen anchor leaves the top-relative position unchanged.
+Apply the signed old-height minus new-height delta only for the bottom
+anchor, clamp against the new extent, and preserve horizontal scrolling.
+This also handles F7's initial reveal immediately before the progress bar
+appears, without special-casing the progress bar or changing playback.
+
 Script patterns and script sequences can also be created directly from their
 respective document panes and are edited by one shared main-workspace script
 source editor. Script-pattern authoring exposes the same row/channel and
