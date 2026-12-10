@@ -424,7 +424,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			AdHocPlaybackRequest adHoc => !adHoc.ReserveSynthMultiHeadroom && adHoc.Schedule.Count > 0,
 			_ => false,
 		};
-		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally,
+		// Only open-ended interactive sources can remain attached while
+		// sleeping. Finite arrangements use natural completion, and a
+		// repeating Pattern is active even during authored silence.
+		bool canBecomeIdle = request is ManualPatternPlaybackRequest
+			|| (request is AdHocPlaybackRequest && !canCompleteNaturally);
+		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, canBecomeIdle,
 			request as ManualPatternPlaybackRequest,
 			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null);
 		try
@@ -505,9 +510,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
-		PlaybackPositionTimeline? positions, bool canCompleteNaturally,
+		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
-		IFirPreparationAudioSource, ICooperativeRenderStop, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
+		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
@@ -534,6 +539,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private readonly ConcurrentQueue<SequencingDiagnostic> _warnings = new();
 		private int _olderAudioVoiceCount;
 		private int _playbackComplete;
+		private IRenderActivityObserver? _activityObserver;
+		private bool _renderQuiescent;
+		public bool IsRenderQuiescent => _renderQuiescent;
+
+		public void SetRenderActivityObserver(IRenderActivityObserver observer)
+		{
+			if (canBecomeIdle) _activityObserver = observer;
+		}
+
+		private void SetQuiescent(bool quiescent)
+		{
+			if (_renderQuiescent == quiescent) return;
+			_renderQuiescent = quiescent;
+			_activityObserver?.RenderActivityChanged(this, quiescent);
+		}
 		public bool CanCompleteNaturally => canCompleteNaturally;
 		public bool IsPlaybackComplete => Volatile.Read(ref _playbackComplete) != 0;
 		public int OlderAudioVoiceCount => Volatile.Read(ref _olderAudioVoiceCount);
@@ -637,6 +657,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				&& plan.Source.NextFrame >= FrameTime.Ceiling(plan.Source.LogicalDuration, Format.SampleRate)
 				&& plan.Source.Session.IsAudioQuiescent)
 				Volatile.Write(ref _playbackComplete, 1);
+			// Only committed interactive sources install this observer. No
+			// graph scan on ordinary playback or legacy pull. Once quiescent,
+			// only an accepted command can make this source active again.
+			if (_activityObserver is not null && !_renderQuiescent
+				&& _pendingAction is null && _commands.IsEmpty
+				&& plan.Source.IsAwaitingExternalInput)
+				SetQuiescent(true);
 		}
 		private void RenderLiveCommands(int frameCount, Span<float> destination)
 		{
@@ -669,6 +696,11 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					_liveClock.Reset();
 					continue;
 				}
+				// A real accepted command makes a parked source active before
+				// rendering any of its newly scheduled PCM. Cancelled actions
+				// above never restart it. Existing timestamp cohorts retain
+				// their relative deadlines; a later cohort anchors normally.
+				if (_renderQuiescent) SetQuiescent(false);
 				if (_pendingFrame > now)
 				{
 					int count = (int)Math.Min(frameCount - written, _pendingFrame - now);
@@ -698,6 +730,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 				}
 			}
+		}
+
+		public void CommitForBufferedPlayback()
+			=> plan.SequencingContext.Cancellation.DetachExternalCancellation();
+
+		public void BeginRetirement()
+		{
+			// Producer boundary; the serialized logical transport will no
+			// longer send this source input. Leave existing voices and
+			// authored sequencing intact, but drop pending live gestures.
+			_pendingAction = null;
+			_commands.Clear();
+			_activityObserver = null;
+			if (positions?.EditorCallsiteSession is long traceSession)
+				positions.DisableEditorCallsiteTracing(traceSession);
 		}
 
 		public void RequestStop() => plan.Source.RequestStop();

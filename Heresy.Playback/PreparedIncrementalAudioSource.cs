@@ -105,6 +105,32 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	public bool IsComplete => _complete || _inputStopped;
 	public TimeSpan LogicalDuration => _timeline.Elapsed;
 
+	/// <summary>Producer-owned semantic quiescence. A parked manual root
+	/// may still have child invocations, delayed events or row deadlines.
+	/// A finite source may have prefetched work or an unrendered logical
+	/// interval. Do not inspect PCM values or end the session to sleep.</summary>
+	public bool IsAwaitingExternalInput
+	{
+		get
+		{
+			if (_pendingEvent is not null || _deferredStep is not null
+				|| _applyingEvent || _pendingRetiredScopes.Count != 0
+				|| _pendingVirtualFinalUses is { Count: > 0 })
+				return false;
+			if (!_inputStopped)
+			{
+				if (_repeatRoot is not null) return false;
+				if (_manualRoot.HasValue)
+				{
+					if (_timeline.NextDeadline.HasValue) return false;
+				}
+				else if (!_complete || NextFrame < FrameTime.Ceiling(LogicalDuration, Format.SampleRate))
+					return false;
+			}
+			return _session.IsAudioQuiescent;
+		}
+	}
+
 	/// <summary>Only F6 editor-pattern audition installs a trace observer.
 	/// The same PCM worker reports post-event and post-render boundaries
 	/// in source-frame order, allowing very short notes inside one client

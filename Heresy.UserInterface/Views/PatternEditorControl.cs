@@ -1563,14 +1563,28 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		return cell;
 	}
 
+	// A routed input event can outlive the editor it originally targeted
+	// (including during window teardown). Do not interpret such an event
+	// against a closed history or a replacement document. Keep EditPattern's
+	// invariant check: callers that actually try stale mutations are bugs.
+	private bool CanAcceptCellInput => !_historyEnded && !_historyReplaying
+		&& ReferenceEquals(_historyDocument, _workspace.Document);
+
+	private bool IgnoreCellInput(Avalonia.Interactivity.RoutedEventArgs e)
+	{
+		if (e.Handled) return true;
+		if (CanAcceptCellInput) return false;
+		e.Handled = true;
+		return true;
+	}
+
 	private void OnCellPointerPressed(
 		int row,
 		int channel,
 		Border cell,
 		PointerPressedEventArgs e)
 	{
-		if (e.Handled)
-			return;
+		if (IgnoreCellInput(e)) return;
 
 		PatternEditorRow editorRow = _context.GetRow(row);
 		Point point = e.GetPosition(cell);
@@ -1644,6 +1658,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		KeyEventArgs e)
 	{
+		if (IgnoreCellInput(e)) return;
 		long inputTimestamp = Stopwatch.GetTimestamp();
 		// Each new key event expires any unmatched suppressed TextInput
 		// from the preceding physically handled punctuation key.
@@ -2733,6 +2748,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		TextInputEventArgs e)
 	{
+		if (IgnoreCellInput(e)) return;
 		if (string.IsNullOrEmpty(e.Text))
 			return;
 
@@ -4855,6 +4871,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void CommitPendingVolumeOnFocusLoss(int displayRow, int channel)
 	{
+		// Normal editor departure commits before ending history. A later
+		// LostFocus from the old visual must not commit into another song.
+		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document))
+			return;
 		if (_volumePreviewAddress != (displayRow, channel)
 			|| _volumeInput.PendingTensDigit is not int tensDigit)
 			return;

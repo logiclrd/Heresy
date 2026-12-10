@@ -374,30 +374,43 @@ Do not reintroduce completed-task checklists here.
 
 ## Audio continuity under CPU contention
 
-- [ ] **Investigate audible micro-stutters without counted underruns.**
-  During #94 D5-B5 Release desktop qualification, the owner heard minor
-  scratchiness/tiny interruptions during CPU-intensive activity, notably
-  opening another Pattern editor while music was playing. The displayed
-  underrun counter did not increase. Owner believes the behavior predates
-  #94 and was exposed by heavy editor switching during sustained playback.
-  OBS captured the interruptions; the extracted audio's Audacity stereo
-  waveform showed short coincident dips/gaps, estimated by the owner at
-  a few milliseconds. Separate AAC distortion of the supersaw was heard;
-  distinguish it from the interruptions. No raw audio or time scale was
-  supplied for independent measurement. Cause and relationship to #94
-  remain unestablished. Reproduce with a steady audible tone and compare idle
-  playback, editor creation, compilation and controlled CPU contention,
-  preferably against a pre-#94 baseline. Audit what the current underrun
-  counter measures; correlate ring occupancy, producer timing, callback
-  intervals, GC pauses and available SDL/host backend diagnostics.
-  Distinguish producer starvation, late device callbacks, backend xruns,
-  and discontinuities already present in PCM before changing buffering or
-  thread priorities. Keep diagnostics bounded and out of the audio
-  callback's allocating paths. Acceptance: identify the failing layer
-  using reproducible evidence, mitigate confirmed interruptions and verify
-  audible continuity and latency on the owner's device in Release.
-  See [tracker audition latency](tracker-audition-latency.md) and
+- [ ] **Qualify native audio continuity across devices and platforms.**
+  #100 / PR #101 investigated the previously reported scratchiness during
+  heavy UI activity without counted managed-ring underruns. Lossless audio
+  and CLR traces showed strong correlation with GC suspension (34 dropout
+  onsets within distinct suspension windows); the exact native failing
+  layer was not independently instrumented. Callback-free native SDL
+  delivery, elastic buffering and physical pause fallback were qualified
+  on the owner's Linux device, including D5-C producer sleep. Production
+  default is native push with 60 ms base, 200 ms editor reserve and 20 ms
+  retirement fade; legacy pull remains an explicit diagnostic fallback.
+  Remaining acceptance: other physical devices/platforms, negotiated
+  device periods/rates and sustained supported-load envelope. Measure
+  responsiveness and audible continuity in Release; distinguish observed
+  source-queue starvation from native/hardware xruns (not counted by the
+  native queue API). Do not claim universal glitch-free delivery. Preserve
+  opt-in diagnostic CSV and documented A/B controls. See
+  [native SDL queue investigation](sdl-native-queue-experiment.md),
+  [tracker audition latency](tracker-audition-latency.md) and
   [Synth profiling](synth-render-profiling.md).
+
+## Output oscilloscope
+
+- [ ] **Rotate the waveform for narrow side docking.** When docked to the
+  left or right and the oscilloscope pane's arranged width is strictly
+  less than one third of its arranged height, render the waveform
+  vertically: +90 degrees for left docking, -90 degrees for right
+  docking (clockwise-positive screen coordinates). In either case,
+  turning one's head toward the docked side should make the graph appear
+  as though the oscilloscope were at the top of the window. At or above
+  the threshold, or when docked top/bottom, retain the normal horizontal
+  waveform. Reevaluate on docking and resizing; rotate only the waveform
+  graph, not the pane header or channel selector. Preserve the established
+  oldest-to-newest sample order, one actual PCM frame per physical pixel
+  along the time axis, channel colours, and amplitude scaling across the
+  perpendicular axis. Qualify both directions, resizing across the
+  threshold, all four docking edges, and continued editor input/history
+  (do not detach the document subtree).
 
 ## Conditional improvements
 

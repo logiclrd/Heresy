@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Heresy.Core.Sequencing;
 using Heresy.Core.Objects;
@@ -34,6 +35,34 @@ public readonly record struct AudioOutputFormat
 public interface ICooperativeRenderStop
 {
 	void RequestStop();
+}
+
+/// <summary>Optional producer-boundary lifecycle for committed playback.
+/// Input epochs must not cancel the installed renderer's fade; emergency
+/// ICooperativeRenderStop remains separate. No new live input after retirement.</summary>
+public interface ICommittedPlaybackSource
+{
+	void CommitForBufferedPlayback();
+	void BeginRetirement();
+}
+
+/// <summary>Producer-only transition notification. The receiving render
+/// owner may ignore a member's quiescence while another member is fading.
+/// No allocation, managed locking, or control-thread wait in the notification.
+/// Native queue observation at a reactivation boundary is permitted.</summary>
+public interface IRenderActivityObserver
+{
+	void RenderActivityChanged(IAudioOutputSource source, bool quiescent);
+}
+
+/// <summary>Optional interactive source that can retain its logical state
+/// while idle. Quiescence means no autonomous note events or future
+/// nonzero output without external input, not merely a silent block.
+/// Read and configure only on the producer (or before its first render).</summary>
+public interface IRenderQuiescenceSource
+{
+	bool IsRenderQuiescent { get; }
+	void SetRenderActivityObserver(IRenderActivityObserver observer);
 }
 
 public interface IAudioOutputSource
@@ -138,6 +167,16 @@ public readonly record struct PlaybackAudioHealthSnapshot(
 	long UnderrunCount,
 	Exception? Fault);
 
+/// <summary>Physical delivery state, independent of logical playback and
+/// device lifetime. Notifications are change-only, may arrive on a
+/// non-UI control thread, and must not block or call back into the device.
+/// Consumers should reread IsActive when applying a queued notification.</summary>
+public interface IAudioOutputActivity
+{
+	bool IsActive { get; }
+	event EventHandler? IsActiveChanged;
+}
+
 public interface IAudioOutputSession : IDisposable
 {
 	AudioOutputFormat Format { get; }
@@ -148,14 +187,30 @@ public interface IAudioOutputSession : IDisposable
 	void Stop();
 }
 
+/// <summary>Optional event-driven physical state of an output session.</summary>
+public interface IObservableAudioOutputSession : IAudioOutputSession, IAudioOutputActivity { }
+
 /// <summary>Optional persistent device contract. A serialized control
 /// worker may install or detach a same-format musical source without
-/// stopping the device. Return only after the old source is no longer
-/// accessed by the producer or its preparation worker; the caller owns
-/// source disposal. Null means continuously render silence.</summary>
+/// stopping the device. Return only after logical replacement is acknowledged.
+/// Without IPlaybackSourceRetirementSession ownership, the old source and
+/// its preparation worker must no longer be accessed and the caller may
+/// dispose it. With ownership, old renderers can continue their fades and
+/// the session alone retires them. Null means detach logical playback;
+/// committed tails may still drain.</summary>
 public interface IReplaceableAudioOutputSession : IAudioOutputSession
 {
 	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
+}
+
+/// <summary>Opt-in ownership transfer: successful Open/ReplaceSource
+/// transfers the source to the session. Failed installation leaves the new
+/// source with the caller. Session owns retirement and final disposal.
+/// DrainRetiredSources runs on the serialized playback control worker.</summary>
+public interface IPlaybackSourceRetirementSession
+{
+	bool OwnsPlaybackSources { get; }
+	void DrainRetiredSources();
 }
 
 /// <summary>Optional producer-published natural completion signal. An
@@ -167,12 +222,44 @@ public interface INaturalPlaybackCompletion
 	bool IsPlaybackComplete { get; }
 }
 
-/// <summary>Consumer-clock idle signal. Callback publishes readiness and
-/// wakes the serialized worker, which rechecks attachment before pausing.</summary>
+/// <summary>Consumer-clock idle signal. The delivery-path writer publishes
+/// readiness and wakes the serialized worker, which rechecks eligibility
+/// before pausing. Legacy pull counts callback requests; native delivery
+/// counts observed consumed source frames.</summary>
 public interface IIdleAudioOutputSession : IReplaceableAudioOutputSession
 {
 	bool IsIdlePauseDue { get; }
 	Action? IdleThresholdReached { set; }
+}
+
+/// <summary>Optional elastic queue reservation on an already active device.
+/// Readiness means a fresh producer observation within one render quantum
+/// of the requested depth; it is not a guarantee against future stalls.</summary>
+public interface IAudioBufferReservation : IDisposable
+{
+	bool IsActive { get; }
+	Task<bool> WaitUntilFilledAsync(TimeSpan timeout, CancellationToken cancellation = default);
+	/// <summary>Temporarily suspend consumption, retaining the source and PCM.
+	/// Null if this reservation has no longer-active device to pause.</summary>
+	IDisposable? PauseScope() => null;
+}
+
+/// <summary>Optional device sleep with an attached interactive source.
+/// NotifyInput is serialized with accepted live/manual input and idle
+/// pause on the playback control worker. The session must invalidate
+/// stale idle readiness and resume its existing device if necessary.
+/// When SupportsAttachedIdle is true, Stop must also cancel any outstanding
+/// requested resume from a temporary pause, even if IsRunning is false.
+/// Stopping an already idle device is safe and idempotent physically.</summary>
+public interface IAttachedIdleAudioOutputSession : IIdleAudioOutputSession
+{
+	bool SupportsAttachedIdle { get; }
+	void NotifyInput();
+}
+
+public interface IElasticAudioOutputSession
+{
+	IAudioBufferReservation? ReserveBuffer(int milliseconds);
 }
 
 public interface IAudioOutputBackend : IDisposable

@@ -99,6 +99,47 @@ public sealed class AudioDeviceQualificationCsvRecorderTests
         }
     }
 
+    [Test]
+    public void PushRecorderAddsSleepCountersAndRejectsIncompatibleAppend()
+    {
+        string directory = Path.Combine(Path.GetTempPath(),
+            "heresy-push-sleep-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "device.csv");
+        try
+        {
+            using var producer = new BufferedAudioOutputSource(new ConstantSource(),
+                capacityFrames: 32, blockFrames: 8, profileProducerRender: true);
+            AudioDevicePushObservation push = new(32, 0, 32, 0, 48000, 1, 256, true);
+            using (var recorder = new AudioDeviceQualificationCsvRecorder(path, producer,
+                () => default, () => null, sampleIntervalMilliseconds: 60_000,
+                pushSnapshot: () => push))
+            {
+                recorder.SampleNow();
+                push = push with { DeviceRunning = false };
+                recorder.SampleNow();
+            }
+            string[] rows = File.ReadAllLines(path);
+            string[] header = rows[0].Split(',');
+            int device = Array.IndexOf(header, "push_device_running");
+            Assert.That(device, Is.GreaterThanOrEqualTo(0));
+            Assert.That(header, Does.Contain("producer_queue_observations"));
+            Assert.That(header, Does.Contain("producer_paused_queue_waits"));
+            Assert.That(header, Does.Contain("producer_timed_queue_timeouts"));
+            Assert.That(header, Does.Contain("producer_waiting_for_paused_queue"));
+            Assert.That(rows.Skip(1).Select(row => row.Split(',')[device]),
+                Is.EqualTo(new[] { "1", "1", "0", "0" }));
+            Assert.That(rows.Skip(1).All(row => row.Split(',').Length == header.Length), Is.True);
+            Assert.Throws<ArgumentException>(() => new AudioDeviceQualificationCsvRecorder(
+                path, producer, () => default, () => null, sampleIntervalMilliseconds: 60_000));
+            Assert.That(File.ReadAllLines(path), Is.EqualTo(rows));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private sealed class ConstantSource : IAudioOutputSource
     {
         public AudioOutputFormat Format { get; } = new(48000, 1);

@@ -9,6 +9,10 @@ using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Ellipse = Avalonia.Controls.Shapes.Ellipse;
+using Avalonia.Controls.Templates;
+using Avalonia.Styling;
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -150,6 +154,8 @@ public sealed class MainWindow : Window
 	private Window? _runtimeDiagnosticsWindow;
 	private ListBox? _runtimeDiagnosticsList;
 	private bool _windowClosed;
+	private long _editorNavigationEpoch;
+	private long _patternOpenRequest;
 	private readonly DocumentCompilationWarmup _compilationWarmup = new();
 	private uint _observedPreparationRevision;
 	private readonly PreparationStatusIndicator _preparationIndicator = new();
@@ -161,6 +167,12 @@ public sealed class MainWindow : Window
 	private readonly ContentControl _mainContent = new();
 	private readonly OutputScopeDockHost _scopeHost;
 	private MenuItem? _scopeMenuItem;
+	private MenuItem? _playbackMenuItem;
+	private Ellipse? _audioActivityDot;
+	private readonly IAudioOutputActivity? _audioActivity;
+	private static readonly IBrush IdleAudioBrush = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80));
+	private static readonly IBrush ActiveAudioLightBrush = new SolidColorBrush(Color.FromRgb(0, 0x80, 0));
+	private static readonly IBrush ActiveAudioDarkBrush = new SolidColorBrush(Color.FromRgb(0, 0xC0, 0));
 	private MenuItem? _undoSongMenuItem;
 	private MenuItem? _redoSongMenuItem;
 	private Control? _documentView;
@@ -246,6 +258,7 @@ public sealed class MainWindow : Window
 			?? throw new ArgumentNullException(nameof(workspace));
 		_workspace.SharedAudioObjectCommitted += OnSharedAudioObjectCommitted;
 		_playbackTransport = playbackTransport;
+		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
 		_exportService = exportService ??
 			new SongExportService(new OfflineSongRenderPlanFactory(
@@ -295,6 +308,9 @@ public sealed class MainWindow : Window
 			};
 
 		Content = BuildShell();
+		if (_audioActivity is not null) _audioActivity.IsActiveChanged += OnAudioActivityChanged;
+		ActualThemeVariantChanged += OnAudioActivityThemeChanged;
+		UpdateAudioActivityIndicator();
 		_preparationTimer.Tick += (_, _) => UpdatePreparationIndicator();
 		Opened += (_, _) =>
 		{
@@ -312,6 +328,8 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			if (_audioActivity is not null) _audioActivity.IsActiveChanged -= OnAudioActivityChanged;
+			ActualThemeVariantChanged -= OnAudioActivityThemeChanged;
 			_preparationTimer.Stop();
 			_preparationIndicator.Reset();
 			_compilationWarmup.Cancel();
@@ -744,10 +762,64 @@ public sealed class MainWindow : Window
 				diagnosticsItem,
 			},
 		};
+		MenuItem play = new()
+		{
+			Header = "_Play song",
+			InputGesture = new KeyGesture(Key.F5, KeyModifiers.None),
+		};
+		play.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5);
+		MenuItem stop = new()
+		{
+			Header = "_Stop all",
+			InputGesture = new KeyGesture(Key.F8, KeyModifiers.None),
+		};
+		stop.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F8);
+		var dot = new Ellipse
+		{
+			Fill = IdleAudioBrush,
+			Stroke = null,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			VerticalAlignment = VerticalAlignment.Center,
+			IsHitTestVisible = false,
+		};
+		var playback = new MenuItem
+		{
+			Header = dot,
+			ItemsSource = new object[] { play, stop },
+		};
+		void ResizeDot() => dot.Width = dot.Height = playback.FontSize / 2.0;
+		ResizeDot();
+		playback.PropertyChanged += (_, change) =>
+		{
+			if (change.Property == MenuItem.FontSizeProperty) ResizeDot();
+		};
+		_playbackMenuItem = playback;
+		_audioActivityDot = dot;
+		DockPanel.SetDock(playback, Dock.Right);
 		return new Menu
 		{
-			ItemsSource = new object[] { file, edit, view, options },
+			ItemsPanel = new FuncTemplate<Panel?>(() => new DockPanel { LastChildFill = false }),
+			ItemsSource = new object[] { file, edit, view, options, playback },
 		};
+	}
+
+	private void OnAudioActivityChanged(object? sender, EventArgs args)
+		=> Dispatcher.UIThread.Post(UpdateAudioActivityIndicator);
+
+	private void OnAudioActivityThemeChanged(object? sender, EventArgs args)
+		=> UpdateAudioActivityIndicator();
+
+	private void UpdateAudioActivityIndicator()
+	{
+		if (_windowClosed || _audioActivityDot is not { } dot
+			|| _playbackMenuItem is not { } menu) return;
+		bool active = _audioActivity?.IsActive == true;
+		dot.Fill = active
+			? ActualThemeVariant == ThemeVariant.Dark ? ActiveAudioDarkBrush : ActiveAudioLightBrush
+			: IdleAudioBrush;
+		string label = active ? "Audio device active" : "Audio device inactive";
+		AutomationProperties.SetName(menu, label + " — Playback (Alt+L)");
+		ToolTip.SetTip(menu, label + " (Alt+L)");
 	}
 
 	private async Task NewDocumentAsync()
@@ -1335,6 +1407,8 @@ public sealed class MainWindow : Window
 
 	private bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
+		// Invalidate any deferred Pattern open when navigation intervenes.
+		_editorNavigationEpoch++;
 		// New/Open have already preflighted and installed their new
 		// document before refreshing the main view. Never try to commit
 		// fields from the old editor against the replacement document.
@@ -2921,6 +2995,108 @@ public sealed class MainWindow : Window
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null)
 	{
+		long request = ++_patternOpenRequest;
+		int elevatedMs = int.TryParse(Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_BUFFER_MS"),
+			out int configured) && configured is >= 20 and <= 2000 ? configured : 200;
+		// The selected backend decides whether protection is supported
+		// and enabled. Merely asking must not initialize an idle device.
+		IAudioBufferReservation? reserve =
+			(_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(elevatedMs);
+		if (reserve is null)
+		{
+			OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState);
+			return;
+		}
+		_ = OpenPatternEditorProtectedAsync(reserve, request, context, close,
+			backLabel, status, switchPattern, initialState);
+	}
+
+	private async Task OpenPatternEditorProtectedAsync(
+		IAudioBufferReservation reserve, long request, PatternEditorContext context,
+		Action close, string backLabel, string status,
+		Action<PatternEditorSwitchRequest>? switchPattern,
+		PatternEditorOpenState? initialState)
+	{
+		using (reserve)
+		{
+			var document = _workspace.Document;
+			var previousContent = _mainContent.Content;
+			var previousSelection = _selectedItem?.Node;
+			long epoch = _editorNavigationEpoch;
+			bool Current() => !_windowClosed && request == _patternOpenRequest
+				&& ReferenceEquals(document, _workspace.Document);
+			TimeSpan timeout = TimeSpan.FromMilliseconds(100);
+			long began = Stopwatch.GetTimestamp();
+			try
+			{
+				// The explicit test switch exercises fallback without requiring
+				// a song that is too expensive to reach the elevated target.
+				bool forcePause = Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_FORCE_PAUSE") == "1";
+				bool prefilled = !forcePause && await reserve.WaitUntilFilledAsync(timeout);
+				if (!Current() || epoch != _editorNavigationEpoch
+					|| !ReferenceEquals(previousContent, _mainContent.Content)
+					|| !ReferenceEquals(previousSelection, _selectedItem?.Node))
+					return;
+				double prefillMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+				long pauseBegan = Stopwatch.GetTimestamp();
+				bool paused = false, recovered = false, gcReady = false;
+				double gcMs = 0;
+				string? gcSetting = Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_GC_GENERATION");
+				bool forceGc = int.TryParse(gcSetting, out int generation)
+					&& generation >= 0 && generation <= GC.MaxGeneration;
+				// A failed or cancelled acquisition must not strand a device.
+				// The nested scope resumes before the elevated reserve is released.
+				using (IDisposable? pauseScope = prefilled ? null : reserve.PauseScope())
+				{
+					paused = pauseScope is not null;
+					if (!OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState))
+						return;
+					var editor = _mainContent.Content;
+					long installedEpoch = _editorNavigationEpoch;
+					bool StillInstalled() => Current() && installedEpoch == _editorNavigationEpoch
+						&& ReferenceEquals(editor, _mainContent.Content);
+					// Best effort layout/render settling, not a compositor fence.
+					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+					await Task.Delay(25);
+					if (!StillInstalled()) return;
+
+					// Always give the producer a second bounded chance, including
+					// during a physical pause. A timeout still releases the pause.
+					recovered = await reserve.WaitUntilFilledAsync(timeout);
+					if (forceGc && prefilled && recovered && reserve.IsActive && StillInstalled())
+					{
+						gcReady = true;
+						long gcStart = Stopwatch.GetTimestamp();
+						GC.Collect(generation, GCCollectionMode.Forced,
+							blocking: true, compacting: false);
+						gcMs = Stopwatch.GetElapsedTime(gcStart).TotalMilliseconds;
+						recovered = await reserve.WaitUntilFilledAsync(timeout);
+					}
+				}
+				if (!string.IsNullOrWhiteSpace(
+					Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_CSV")))
+					Console.Error.WriteLine($"Elastic Pattern: prefill={prefilled} ({prefillMs:F1} ms), "
+						+ $"forced pause test={forcePause}, paused={paused}, "
+						+ $"pause scope={(paused ? Stopwatch.GetElapsedTime(pauseBegan).TotalMilliseconds : 0):F1} ms, "
+						+ $"GC requested={forceGc}, ready={gcReady}, GC call={gcMs:F1} ms, "
+						+ $"recovered={recovered}, total={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F1} ms.");
+			}
+			catch (Exception error)
+			{
+				Console.Error.WriteLine($"Elastic Pattern editor open failed: {error}");
+				if (Current()) SetStatus($"Could not open Pattern editor: {error.Message}");
+			}
+		}
+	}
+
+	private bool OpenPatternEditorCore(
+		PatternEditorContext context,
+		Action close,
+		string backLabel,
+		string status,
+		Action<PatternEditorSwitchRequest>? switchPattern,
+		PatternEditorOpenState? initialState)
+	{
 		PatternEditorControl editor =
 			new(
 				this,
@@ -2965,12 +3141,13 @@ public sealed class MainWindow : Window
 					}
 					: null);
 		if (!TrySetEditorContent(editor))
-			return;
+			return false;
 		editor.SetPlaybackPosition(
 			_playbackPositionTransport
 				?.CurrentPlaybackPosition);
 		UpdateWindowTitle();
 		SetStatus(status);
+		return true;
 	}
 
 	private void SwitchTreePattern(
@@ -3996,6 +4173,15 @@ public sealed class MainWindow : Window
 		{
 			e.Handled = true;
 			back();
+			return;
+		}
+
+		if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Alt
+			&& _playbackMenuItem is { } playback)
+		{
+			e.Handled = true;
+			playback.Focus();
+			playback.IsSubMenuOpen = true;
 			return;
 		}
 

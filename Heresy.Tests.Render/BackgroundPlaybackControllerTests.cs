@@ -346,6 +346,105 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	[Test]
+	public async Task AttachedIdleManualRequestWakesSameSourceAndIgnoresStaleInput()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend { SupportsAttachedIdle = true };
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Rows")
+		{ RowCount = 4, ChannelCount = 1 };
+		document.Add(pattern);
+		var request = ManualPatternPlaybackRequest.Create(document, pattern.Id, 0);
+		var stale = ManualPatternPlaybackRequest.Create(document, pattern.Id, 1);
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var source = factory.Sources[0];
+		session.RequestFrames(10 * session.Format.SampleRate, quiescent: true);
+		Assert.That(SpinWait.SpinUntil(() => !controller.IsActive, TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(session.Source, Is.SameAs(source));
+		Assert.That(source.Disposed, Is.False);
+		await controller.SendManualRowAsync(stale, 1);
+		using var cancelled = new CancellationTokenSource();
+		cancelled.Cancel();
+		await controller.SendManualRowAsync(request, 1, new LiveEventTiming(0, cancelled.Token));
+		Assert.That(session.InputWakes, Is.Zero);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.SendManualRowAsync(request, 2);
+		Assert.That(controller.IsActive, Is.True);
+		Assert.That(session.InputWakes, Is.EqualTo(1));
+		Assert.That(source.Rows, Is.EqualTo(new[] { 2 }));
+		Assert.That(session.Starts, Is.EqualTo(2));
+		Assert.That(session.IsIdlePauseDue, Is.False);
+		Assert.That(session.Source, Is.SameAs(source));
+		factory.Sources.Should().ContainSingle();
+		backend.Sessions.Should().ContainSingle();
+		session.RequestFrames(10 * session.Format.SampleRate - 1, quiescent: true);
+		await controller.SendManualRowAsync(request, 3);
+		session.RequestFrames(1, quiescent: true);
+		Assert.That(controller.IsActive, Is.True, "Accepted input resets stale idle readiness.");
+	}
+
+	[Test]
+	public async Task IdleThresholdDuringTemporaryPauseRevokesPendingResume()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend { SupportsAttachedIdle = true };
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var id = controller.GetAudioHealth().SessionId;
+		// Model a threshold reached by the last native consumption just
+		// before a concurrent editor pause, but observed by maintenance
+		// only after physical consumption is suspended.
+		session.BeginTemporaryPause();
+		Assert.That(session.IsRunning, Is.False);
+		session.RequestFrames(10 * session.Format.SampleRate, quiescent: true);
+		Assert.That(SpinWait.SpinUntil(() => session.Stops == 1 && !controller.IsActive,
+			TimeSpan.FromSeconds(5)), Is.True);
+		session.EndTemporaryPause();
+		Assert.That(session.IsRunning, Is.False);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		Assert.That(session.IsIdlePauseDue, Is.False);
+		Assert.That(session.IsRunning, Is.True);
+		Assert.That(controller.IsActive, Is.True);
+		Assert.That(session.Stops, Is.EqualTo(1));
+		Assert.That(controller.GetAudioHealth().SessionId, Is.EqualTo(id));
+		backend.Sessions.Should().ContainSingle();
+	}
+
+	[Test]
+	public async Task PhysicalActivitySpansLogicalDetachAndIdlePauseWithoutReopening()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend();
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		var changes = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+		controller.IsActiveChanged += (_, _) => changes.Enqueue(controller.IsActive);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		Assert.That(controller.IsActive, Is.True);
+		await controller.StopAsync();
+		Assert.That(controller.IsActive, Is.True, "Logical stop is not physical pause.");
+		session.RequestFrames(10 * session.Format.SampleRate);
+		Assert.That(SpinWait.SpinUntil(() => changes.Count == 2,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		Assert.That(controller.IsActive, Is.True);
+		await controller.PlayAsync(request);
+		Assert.That(controller.IsActive, Is.True);
+		backend.Sessions.Should().ContainSingle();
+		controller.Dispose();
+		Assert.That(controller.IsActive, Is.False);
+		Assert.That(changes.ToArray(), Is.EqualTo(new[] { true, false, true, false }));
+	}
+
+	[Test]
 	public async Task NaturalCompletionRetiresSourceWithoutDiscardingFinalPcmThenPauses()
 	{
 		var factory = new DisposableFactory { CanComplete = true };
@@ -413,9 +512,10 @@ public sealed class BackgroundPlaybackControllerTests
 	private sealed class PersistentBackend : IAudioOutputBackend
 	{
 		public List<PersistentSession> Sessions { get; } = [];
+		public bool SupportsAttachedIdle { get; set; }
 		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
 		{
-			var session = new PersistentSession(format, source);
+			var session = new PersistentSession(format, source) { SupportsAttachedIdle = SupportsAttachedIdle };
 			Sessions.Add(session);
 			return session;
 		}
@@ -423,20 +523,38 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	private sealed class PersistentSession(AudioOutputFormat format, IAudioOutputSource source)
-		: IIdleAudioOutputSession
+		: IAttachedIdleAudioOutputSession
 	{
+		public bool SupportsAttachedIdle { get; init; }
+		public int InputWakes { get; private set; }
+		public void NotifyInput()
+		{
+			InputWakes++;
+			_clock.ObserveAttachment();
+			if (!IsRunning) Start();
+		}
 		private readonly AudioOutputIdleClock _clock = new(format.SampleRate);
 		private Action? _idleThresholdReached;
 		public bool IsIdlePauseDue => _clock.IsPauseDue;
 		public Action? IdleThresholdReached { set => Volatile.Write(ref _idleThresholdReached, value); }
-		public void RequestFrames(int count)
+		public void RequestFrames(int count, bool quiescent = false)
 		{
-			if (_clock.ObserveRequest(count, Source is not null))
+			if (_clock.ObserveRequest(count, Source is not null && !quiescent))
 				Volatile.Read(ref _idleThresholdReached)?.Invoke();
 		}
 		public AudioOutputFormat Format => format;
 		public IAudioOutputSource? Source { get; private set; } = source;
-		private int _running, _starts, _stops;
+		private int _running, _starts, _stops, _temporaryResume;
+		public void BeginTemporaryPause()
+		{
+			Volatile.Write(ref _temporaryResume, 1);
+			Volatile.Write(ref _running, 0);
+		}
+		public void EndTemporaryPause()
+		{
+			if (Interlocked.Exchange(ref _temporaryResume, 0) != 0)
+				Volatile.Write(ref _running, 1);
+		}
 		public bool IsRunning => Volatile.Read(ref _running) != 0;
 		public int Starts => Volatile.Read(ref _starts);
 		public int Stops => Volatile.Read(ref _stops);
@@ -448,9 +566,18 @@ public sealed class BackgroundPlaybackControllerTests
 			PreservedFinalPcm = preserveBufferedAudio;
 			if (Source is DisposableSource old) old.Disposed.Should().BeFalse();
 			Source = replacement;
+			// Native delivery resets readiness at attachment, before the
+			// next consumer observation. Mirror that contract here.
+			if (SupportsAttachedIdle && replacement is not null)
+				_clock.ObserveAttachment();
 		}
 		public void Start() { Interlocked.Increment(ref _starts); Volatile.Write(ref _running, 1); }
-		public void Stop() { Interlocked.Increment(ref _stops); Volatile.Write(ref _running, 0); }
+		public void Stop()
+		{
+			Volatile.Write(ref _temporaryResume, 0);
+			Volatile.Write(ref _running, 0);
+			Interlocked.Increment(ref _stops);
+		}
 		public void Dispose() { Disposed = true; Source = null; }
 	}
 

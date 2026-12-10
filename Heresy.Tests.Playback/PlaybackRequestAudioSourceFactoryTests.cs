@@ -978,6 +978,88 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			Assert.That(allocated, Is.Zero);
 	}
 
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	public void ParkedManualRootIsNotQuiescentUntilChildWorkAndAudioTailsFinish(bool mixdown, bool sequence)
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Finite child voice");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+		{ RowCount = 4, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote(sample);
+		document.Add(child);
+		ObjectId childId = sequence ? AddSequence(document, child.Id) : child.Id;
+		var parent = new DataPatternDefinition(document.AllocateObjectId(), "Manual")
+		{ RowCount = 2, ChannelCount = 1 };
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(childId, mixdown: mixdown);
+		parent.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(sample);
+		document.Add(parent);
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, 80).ToArray())));
+		var source = factory.Create(ManualPatternPlaybackRequest.Create(document, parent.Id, 0));
+		using var cleanup = (IDisposable)source;
+		var activity = (IRenderQuiescenceSource)source;
+		var observer = new ActivityObserver();
+		activity.SetRenderActivityObserver(observer);
+		((ICommittedPlaybackSource)source).CommitForBufferedPlayback();
+		var silent = new float[200];
+		source.Render(silent.Length, silent);
+		Assert.That(silent, Is.All.Zero);
+		Assert.That(activity.IsRenderQuiescent, Is.False, "Parked root still has future child work.");
+		var note = new float[80];
+		source.Render(note.Length, note);
+		Assert.That(note.Max(), Is.GreaterThan(0));
+		Assert.That(activity.IsRenderQuiescent, Is.False);
+		source.Render(1000, new float[1000]);
+		Assert.That(activity.IsRenderQuiescent, Is.True);
+		Assert.That(observer.Changes, Is.EqualTo(new[] { true }));
+		((IManualPatternAudioOutputSource)source).EnqueueManualRow(1);
+		source.Render(20, new float[20]);
+		Assert.That(activity.IsRenderQuiescent, Is.False);
+		source.Render(500, new float[500]);
+		Assert.That(activity.IsRenderQuiescent, Is.True);
+		Assert.That(observer.Changes, Is.EqualTo(new[] { true, false, true }));
+		Assert.That(((INaturalPlaybackCompletion)source).IsPlaybackComplete, Is.False);
+	}
+
+	[Test]
+	public void OpenEndedLiveSourcePublishesQuiescenceWithoutEndingItsInput()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Live sample");
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(0.5f, 80).ToArray())));
+		var source = factory.Create(AdHocPlaybackRequest.Create(document, new NoteScheduleBuilder().Freeze()));
+		using var cleanup = (IDisposable)source;
+		var activity = (IRenderQuiescenceSource)source;
+		var observer = new ActivityObserver();
+		activity.SetRenderActivityObserver(observer);
+		source.Render(256, new float[256]);
+		Assert.That(activity.IsRenderQuiescent, Is.True);
+		((ILiveAudioOutputSource)source).EnqueueLiveEvent(ChannelTarget.Physical(0),
+			[new StartNoteCommand(sample)]);
+		var pcm = new float[10];
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm.Max(), Is.GreaterThan(0));
+		Assert.That(activity.IsRenderQuiescent, Is.False);
+		source.Render(256, new float[256]);
+		source.Render(256, new float[256]);
+		Assert.That(observer.Changes, Is.EqualTo(new[] { true, false, true }));
+	}
+
+	private sealed class ActivityObserver : IRenderActivityObserver
+	{
+		public System.Collections.Generic.List<bool> Changes { get; } = [];
+		public void RenderActivityChanged(IAudioOutputSource source, bool quiescent)
+			=> Changes.Add(quiescent);
+	}
+
 	[Test]
 	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
 	{

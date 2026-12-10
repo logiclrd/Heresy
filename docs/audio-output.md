@@ -145,6 +145,46 @@ WAVEFORMATEXTENSIBLE multichannel masks are already implemented and
 tested. Only physical device and encoder-specific validation remains
 in [todo.md](todo.md).
 
+## Realtime delivery (D6-A)
+
+The default realtime backend uses a callback-free native SDL PCM queue.
+The existing PCM producer is the sole submitter; SDL consumes without
+entering managed code. Submitted PCM is committed. Replacement and F8
+fade the actual outgoing waveform at the render frontier while a new
+source can render concurrently. A healthy matching-format device stays
+open. Natural completion preserves final PCM and tails. Authored silence
+is active; an interactive session may remain attached when it has no
+future autonomous events or audio tails. Ten seconds of consumed idle
+source frames pauses the device; accepted input resumes it without
+recreating the logical session. A full paused queue sleeps until notified.
+The right-aligned playback menu indicator shows physical activity.
+
+| Environment override | Meaning |
+|---|---|
+| `HERESY_SDL_PUSH=0` | Legacy callback/ring delivery (diagnostic fallback) |
+| `HERESY_SDL_ELASTIC=0` | Fixed native queue (150 ms unless overridden) |
+| `HERESY_SDL_PUSH_MS` | Base native target, 20–2000 ms; elastic default 60 |
+| `HERESY_SDL_EDITOR_BUFFER_MS` | Protected Pattern editor target, default 200 ms |
+| `HERESY_SDL_FADE_MS` | Retirement fade, 1–5000 ms, default 20 |
+| `SDL_AUDIO_DEVICE_SAMPLE_FRAMES` | Optional SDL period request; normally negotiated by SDL |
+| `HERESY_SDL_PUSH_CSV` | Opt-in native queue qualification file |
+| `HERESY_C5_AUDIO_CSV` | Opt-in legacy pull qualification file |
+
+The former enable values `HERESY_SDL_PUSH=1` and `HERESY_SDL_ELASTIC=1`
+remain valid. A fixed-mode backend declines editor reservations. Forced
+editor GC and pause switches are diagnostic only and disabled by default.
+A native queue target is not a hardware latency guarantee; source-rate
+queue measurements are not the device playhead. The native backend does
+not expose a hardware underrun count via this queue API. The legacy ring
+underrun status does not measure native starvation; use push CSV queue
+observations, backend diagnostics and listening tests. Waveform scope
+captures submitted PCM on either path (producer in native mode, callback
+in legacy mode), not a hardware loopback. See the [investigation and
+qualification history](sdl-native-queue-experiment.md).
+
+The following sections describe the historical callback/ring mode and its
+qualification; where delivery differs, the native default above applies.
+
 ## Realtime playback health
 
 The same single PCM worker and bounded ring used by SDL continue to handle

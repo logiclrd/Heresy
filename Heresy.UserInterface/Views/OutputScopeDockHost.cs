@@ -60,6 +60,7 @@ public sealed class OutputScopeDockHost : Grid
 			e.Handled = true;
 		};
 		_pane.DragHandle.PointerCaptureLost += (_, _) => _dragging = false;
+		Children.Add(_document);
 		RebuildLayout();
 	}
 
@@ -136,14 +137,21 @@ public sealed class OutputScopeDockHost : Grid
 
 	private void RebuildLayout()
 	{
-		Children.Clear();
+		// The document/editor subtree must remain attached throughout a
+		// dock change. Detaching it ends editor history and live-preview
+		// subscriptions, even if the same control is immediately re-added.
+		// Rebuild only the auxiliary pane/splitter and the grid tracks.
+		for (int i = Children.Count - 1; i >= 0; i--)
+			if (!ReferenceEquals(Children[i], _document))
+				Children.RemoveAt(i);
 		RowDefinitions.Clear();
 		ColumnDefinitions.Clear();
+		Grid.SetRow(_document, 0);
+		Grid.SetColumn(_document, 0);
+		Grid.SetRow(_pane, 0);
+		Grid.SetColumn(_pane, 0);
 		if (!_scopeVisible)
-		{
-			Children.Add(_document);
 			return;
-		}
 
 		bool horizontal = Edge is OutputScopeDockEdge.Top
 			or OutputScopeDockEdge.Bottom;
@@ -191,7 +199,6 @@ public sealed class OutputScopeDockHost : Grid
 			Grid.SetColumn(_document, documentIndex);
 			Grid.SetColumn(splitter, 1);
 		}
-		Children.Add(_document);
 		Children.Add(_pane);
 		Children.Add(splitter);
 	}

@@ -19,6 +19,34 @@ namespace Heresy.Tests.Playback;
 public sealed class LazySongPlaybackTransportTests
 {
 	[Test]
+	public async Task ActivitySubscriptionAndReadDoNotCreateAudioAndForwardChanges()
+	{
+		ProbeTransport? probe = null;
+		int created = 0;
+		using var lazy = new LazySongPlaybackTransport(() =>
+		{
+			created++;
+			return probe = new ProbeTransport();
+		});
+		List<bool> changes = [];
+		EventHandler handler = (_, _) => changes.Add(lazy.IsActive);
+		lazy.IsActiveChanged += handler;
+		Assert.That(lazy.IsActive, Is.False);
+		Assert.That(created, Is.Zero);
+		await lazy.PlayPatternAsync(new SongDocument(), (ObjectId)1U);
+		probe!.SetActive(true);
+		probe.SetActive(true);
+		probe.SetActive(false);
+		Assert.That(changes, Is.EqualTo(new[] { true, false }));
+		lazy.IsActiveChanged -= handler;
+		probe.SetActive(true);
+		Assert.That(lazy.IsActive, Is.True);
+		Assert.That(changes, Has.Count.EqualTo(2));
+		lazy.Dispose();
+		Assert.That(lazy.IsActive, Is.False);
+	}
+
+	[Test]
 	public async Task StopBeforePlaybackDoesNotCreateInnerTransport()
 	{
 		int created = 0;
@@ -280,8 +308,15 @@ public sealed class LazySongPlaybackTransportTests
 			IEditorPatternPlaybackTransport, IEditorCallsiteTraceLifecycleTransport,
 			IPlaybackRuntimeDiagnosticsTransport,
 			IPlaybackAudioHealthTransport, IPlaybackSnapshotTransport,
-			ILiveSynthEditTransport, IManualPatternPlaybackTransport
+			ILiveSynthEditTransport, IManualPatternPlaybackTransport, IAudioOutputActivity
 	{
+		public bool IsActive { get; private set; }
+		public event EventHandler? IsActiveChanged;
+		public void SetActive(bool active)
+		{
+			IsActive = active;
+			IsActiveChanged?.Invoke(this, EventArgs.Empty);
+		}
 		public List<(SongDocument, ObjectId, int, ObjectId?, int?, long?, int?)> ManualRows { get; } = [];
 		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
 		public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
