@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -234,6 +235,77 @@ public sealed class DataSequencePlaybackShortcutsTests
                 Is.EqualTo(new int?[] { 1, null, 1, null }));
             Assert.That(transport.AdHocCalls, Is.Zero);
             Assert.That(Field<PatternEffectCursor>(editor, "_cursor").Row, Is.EqualTo(4));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task F7InitialFollowPreservesManualViewportAndNextRowTracksSignedDelta()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport) { Width = 1000, Height = 800 };
+        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
+            var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
+            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
+                .Single(m => m.Name == "ShowPatternEditor"
+                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
+            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
+            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
+            var grid = Field<Grid>(editor, "_patternGrid");
+            async Task Settle()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
+            double Center(int row) => Top(row) + headers[row].Bounds.Height / 2;
+            await Settle();
+            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * headers[0].Bounds.Height));
+            const int first = 35;
+            cursor.SetPosition(first, 0, PatternCellField.Note);
+            scroll.Offset = new Vector(50, Center(first) - scroll.Viewport.Height * 0.65);
+            await Settle();
+            Vector before = scroll.Offset;
+            Assert.That(Center(first) - before.Y, Is.GreaterThan(scroll.Viewport.Height / 2));
+            Assert.That(Top(first + 1) + headers[first + 1].Bounds.Height,
+                Is.LessThanOrEqualTo(before.Y + scroll.Viewport.Height));
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            Assert.That(transport.PlayPatternId, Is.EqualTo(pattern.Id));
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(before.Y).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first + 1, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y,
+                Is.EqualTo(before.Y + Center(first + 1) - Center(first)).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+
+            // Restart while a previous highlight is present. The transport
+            // clears its old position before publishing the new timeline.
+            scroll.Offset = new Vector(before.X, Top(first) + 5);
+            await Settle();
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(null);
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Top(first)).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
         }
         finally
         {
