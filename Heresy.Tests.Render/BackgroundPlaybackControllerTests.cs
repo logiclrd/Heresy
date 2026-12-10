@@ -407,7 +407,10 @@ public sealed class BackgroundPlaybackControllerTests
 		Assert.That(session.IsRunning, Is.False);
 		Assert.That(controller.IsActive, Is.False);
 		await controller.PlayAsync(request);
+		Assert.That(session.IsIdlePauseDue, Is.False);
 		Assert.That(session.IsRunning, Is.True);
+		Assert.That(controller.IsActive, Is.True);
+		Assert.That(session.Stops, Is.EqualTo(1));
 		Assert.That(controller.GetAudioHealth().SessionId, Is.EqualTo(id));
 		backend.Sessions.Should().ContainSingle();
 	}
@@ -563,6 +566,10 @@ public sealed class BackgroundPlaybackControllerTests
 			PreservedFinalPcm = preserveBufferedAudio;
 			if (Source is DisposableSource old) old.Disposed.Should().BeFalse();
 			Source = replacement;
+			// Native delivery resets readiness at attachment, before the
+			// next consumer observation. Mirror that contract here.
+			if (SupportsAttachedIdle && replacement is not null)
+				_clock.ObserveAttachment();
 		}
 		public void Start() { Interlocked.Increment(ref _starts); Volatile.Write(ref _running, 1); }
 		public void Stop()
