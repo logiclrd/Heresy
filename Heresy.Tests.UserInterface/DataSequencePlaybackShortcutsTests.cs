@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -234,6 +235,269 @@ public sealed class DataSequencePlaybackShortcutsTests
                 Is.EqualTo(new int?[] { 1, null, 1, null }));
             Assert.That(transport.AdHocCalls, Is.Zero);
             Assert.That(Field<PatternEffectCursor>(editor, "_cursor").Row, Is.EqualTo(4));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task F7InitialFollowPreservesManualViewportAndNextRowTracksSignedDelta()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport) { Width = 1000, Height = 800 };
+        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
+            var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
+            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
+                .Single(m => m.Name == "ShowPatternEditor"
+                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
+            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
+            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
+            var grid = Field<Grid>(editor, "_patternGrid");
+            async Task Settle()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
+            double Center(int row) => Top(row) + headers[row].Bounds.Height / 2;
+            await Settle();
+            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * headers[0].Bounds.Height));
+            const int first = 35;
+            cursor.SetPosition(first, 0, PatternCellField.Note);
+            scroll.Offset = new Vector(50, Center(first) - scroll.Viewport.Height * 0.65);
+            await Settle();
+            Vector before = scroll.Offset;
+            Assert.That(Center(first) - before.Y, Is.GreaterThan(scroll.Viewport.Height / 2));
+            Assert.That(Top(first + 1) + headers[first + 1].Bounds.Height,
+                Is.LessThanOrEqualTo(before.Y + scroll.Viewport.Height));
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            Assert.That(transport.PlayPatternId, Is.EqualTo(pattern.Id));
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(before.Y).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first + 1, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y,
+                Is.EqualTo(before.Y + Center(first + 1) - Center(first)).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+
+            // Restart while a previous highlight is present. The transport
+            // clears its old position before publishing the new timeline.
+            scroll.Offset = new Vector(before.X, Top(first) + 5);
+            await Settle();
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(null);
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Top(first)).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
+
+            // Start below the viewport, reveal to its very bottom, then
+            // advance repeatedly. Each successor is initially offscreen.
+            scroll.Offset = new Vector(before.X, Top(first) - scroll.Viewport.Height - 5);
+            await Settle();
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(null);
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first) - scroll.Viewport.Height).Within(0.5));
+            for (int row = first + 1; row <= first + 3; row++)
+            {
+                transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, row, null, null));
+                await Settle();
+                Assert.That(scroll.Offset.Y,
+                    Is.EqualTo(Bottom(row) - scroll.Viewport.Height).Within(0.5));
+            }
+            // A discontinuous offscreen jump must still center.
+            int jump = first + 12;
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, jump, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Center(jump) - scroll.Viewport.Height / 2).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task PreparationBarResizeKeepsPlaybackRowDockedToBottomThroughAdvance()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport) { Width = 1000, Height = 800 };
+        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
+            var indicator = Field<PreparationStatusIndicator>(window, "_preparationIndicator");
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
+            var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
+            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
+                .Single(m => m.Name == "ShowPatternEditor"
+                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
+            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
+            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
+            var grid = Field<Grid>(editor, "_patternGrid");
+            async Task Settle()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
+            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            await Settle();
+            const int first = 35;
+            cursor.SetPosition(first, 0, PatternCellField.Note);
+            scroll.Offset = new Vector(50, Top(first) - scroll.Viewport.Height - 5);
+            await Settle();
+            double fullHeight = scroll.Viewport.Height;
+            double horizontal = scroll.Offset.X;
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            // Initial F7 reveal and external resize before the next
+            // settled layout, exactly the race with the progress bar.
+            editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first) - fullHeight).Within(0.5));
+            indicator.IsVisible = true;
+            await Settle();
+            Assert.That(scroll.Viewport.Height, Is.LessThan(fullHeight));
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first)).Within(0.5));
+
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first + 1, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first + 1)).Within(0.5));
+            indicator.IsVisible = false;
+            await Settle();
+            Assert.That(scroll.Viewport.Height, Is.EqualTo(fullHeight).Within(0.5));
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first + 1)).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(horizontal).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
+
+            // Without active Follow, use the edit cursor, not the old
+            // playback position. Upper-half cursor remains top-relative.
+            Field<CheckBox>(editor, "_followCheckbox").IsChecked = false;
+            scroll.Offset = new Vector(horizontal, Top(first) - 20);
+            await Settle();
+            double upper = scroll.Offset.Y;
+            indicator.IsVisible = true;
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(upper).Within(0.5));
+            indicator.IsVisible = false;
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(upper).Within(0.5));
+
+            // Edit cursor bottom docking without playback-follow.
+            scroll.Offset = new Vector(horizontal, Bottom(first) - fullHeight);
+            await Settle();
+            indicator.IsVisible = true;
+            await Settle();
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first)).Within(0.5));
+            indicator.IsVisible = false;
+            await Settle();
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first)).Within(0.5));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ReenablingFollowMinimallyRevealsCurrentRowAndTracksNextAdvance()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport) { Width = 1000, Height = 800 };
+        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        window.Show();
+        try
+        {
+            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
+            var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
+            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
+                .Single(m => m.Name == "ShowPatternEditor"
+                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
+            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
+            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
+            var grid = Field<Grid>(editor, "_patternGrid");
+            var follow = Field<CheckBox>(editor, "_followCheckbox");
+            async Task Settle()
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                window.UpdateLayout();
+            }
+            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
+            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Center(int row) => (Top(row) + Bottom(row)) / 2;
+            await Settle();
+            const int playing = 35;
+            int editRow = cursor.Row;
+            follow.IsChecked = false;
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, playing, null, null));
+            await Settle();
+            scroll.Offset = new Vector(50, Center(playing) - scroll.Viewport.Height * 0.65);
+            await Settle();
+            Vector before = scroll.Offset;
+            follow.IsChecked = true;
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(before.Y).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            // Next visible advance follows the ordinary signed row-center delta.
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, playing + 1, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y,
+                Is.EqualTo(before.Y + Center(playing + 1) - Center(playing)).Within(0.5));
+
+            // Rejoin with the highlight wholly/partly outside either edge.
+            foreach (double requested in new[] { Top(playing + 1) + 5, Bottom(playing + 1) + 5,
+                Bottom(playing + 1) - scroll.Viewport.Height - 5,
+                Top(playing + 1) - scroll.Viewport.Height - 5 })
+            {
+                follow.IsChecked = false;
+                scroll.Offset = new Vector(before.X, requested);
+                await Settle();
+                double expected = scroll.Offset.Y > Top(playing + 1)
+                    ? Top(playing + 1) : Bottom(playing + 1) - scroll.Viewport.Height;
+                follow.IsChecked = true;
+                await Settle();
+                Assert.That(scroll.Offset.Y, Is.EqualTo(expected).Within(0.5));
+                Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            }
+            // Last rejoin leaves the highlight at the bottom; the next
+            // offscreen immediate successor keeps that bottom position.
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, playing + 2, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y + scroll.Viewport.Height,
+                Is.EqualTo(Bottom(playing + 2)).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(editRow));
         }
         finally
         {

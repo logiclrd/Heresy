@@ -822,6 +822,45 @@ its internally generated rows do **not** replace the parent editor's playback
 position. The nested music still runs on the shared clock, including its
 independent timing and effects; this distinction affects UI tracking only.
 
+Follow uses the actual laid-out row bounds, including Sequence separators.
+An offscreen or partly visible new row is centered; a fully visible row
+above the viewport center leaves the offset unchanged. Crossing the center
+from above centers the new row. When both previous and new row centers are
+below the center, the signed center-to-center delta preserves the previous
+row's screen position. At the bottom edge, an immediately succeeding
+display row is allowed to start outside the viewport when the previous
+row is fully visible below center and its clamped center delta would
+bring the successor fully into view. This preserves bottom tracking after
+F7 or manual scrolling, including across Sequence separators. Other
+offscreen transitions still center. All offsets clamp to the scroll extent; horizontal
+scroll and the edit cursor are unchanged. F7's initial highlight instead
+reveals the requested row by the minimum vertical distance, leaving a
+fully visible row where it is. Re-enabling Follow with an existing mapped
+playback highlight uses the same minimum-distance reveal, regardless of
+which Follow shortcut or checkbox enabled it. Later advances use the
+ordinary policy. An oversized row on initial reveal keeps an overlapping
+viewport or reveals its nearest edge. Other first highlights (including
+enabling Follow without a mapped playback row) and unavailable previous
+row geometry use centering. Rapid ordinary updates may coalesce; repeated
+Pattern occurrences retain nearest-viewport selection.
+
+External changes to the measured grid viewport height (including the
+compilation progress row, window size and splitters) preserve the visible
+anchor row's distance from its nearest vertical edge: a row below
+center remains bottom-relative, a row above center remains top-relative,
+and a centered row remains centered (half the signed height delta).
+Classify against the old viewport. If a shrink would carry an edge-relative
+row across the new midpoint, stop at that midpoint; subsequent resizing
+treats it as centered. Without a center snap or range clamp, reversing a
+resize restores the original offset. The followed playback occurrence
+takes precedence when Follow is active; otherwise the edit cursor is the
+anchor. An absent or offscreen anchor leaves the top-relative position
+unchanged. Clamp the desired offset once against the new extent and
+preserve horizontal scrolling; no persistent anchor compensation is
+performed after clamping.
+This also handles F7's initial reveal immediately before the progress bar
+appears, without special-casing the progress bar or changing playback.
+
 Script patterns and script sequences can also be created directly from their
 respective document panes and are edited by one shared main-workspace script
 source editor. Script-pattern authoring exposes the same row/channel and

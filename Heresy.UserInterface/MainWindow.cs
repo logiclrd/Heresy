@@ -4251,6 +4251,9 @@ public sealed class MainWindow : Window
 		{
 			if (key is Key.F5 or Key.F6 or Key.F7)
 				_compilationWarmup.Cancel();
+			if ((key is Key.F5 or Key.F6 or Key.F8)
+				&& _mainContent.Content is PatternEditorControl following)
+				following.CancelInitialPlaybackFollow();
 			switch (key)
 			{
 				case Key.F5:
@@ -4404,34 +4407,51 @@ public sealed class MainWindow : Window
 				cursor.SequenceId,
 				cursor.SequenceEntryIndex);
 
-		switch (start)
+		var expected = start switch
 		{
-			case SequencePlaybackStartLocation sequence:
-				await _playbackTransport.PlaySequenceAsync(
-					_workspace.Document,
-					sequence.SequenceId,
-					new SequencePlaybackPosition(
-						sequence.Order,
-						sequence.Row));
-				SetStatus(
-					$"Playing from sequence <{sequence.SequenceId.Value}> "
-						+ $"order {sequence.Order}, row {sequence.Row}.");
-				break;
+			SequencePlaybackStartLocation sequence => new PlaybackPatternPosition(
+				cursor.PatternId, sequence.Row, sequence.SequenceId, sequence.Order),
+			PatternPlaybackStartLocation pattern => new PlaybackPatternPosition(
+				pattern.PatternId, pattern.Row, null, null),
+			_ => throw new InvalidOperationException("Unsupported playback start location."),
+		};
+		long followGeneration = editor.BeginF7Follow(expected);
+		try
+		{
+			switch (start)
+			{
+				case SequencePlaybackStartLocation sequence:
+					await _playbackTransport.PlaySequenceAsync(
+						_workspace.Document,
+						sequence.SequenceId,
+						new SequencePlaybackPosition(
+							sequence.Order,
+							sequence.Row));
+					SetStatus(
+						$"Playing from sequence <{sequence.SequenceId.Value}> "
+							+ $"order {sequence.Order}, row {sequence.Row}.");
+					break;
 
-			case PatternPlaybackStartLocation pattern:
-				await _playbackTransport.PlayPatternAsync(
-					_workspace.Document,
-					pattern.PatternId,
-					pattern.Row,
-					repeat: false);
-				SetStatus(
-					$"Playing pattern <{pattern.PatternId.Value}> "
-						+ $"from row {pattern.Row}.");
-				break;
+				case PatternPlaybackStartLocation pattern:
+					await _playbackTransport.PlayPatternAsync(
+						_workspace.Document,
+						pattern.PatternId,
+						pattern.Row,
+						repeat: false);
+					SetStatus(
+						$"Playing pattern <{pattern.PatternId.Value}> "
+							+ $"from row {pattern.Row}.");
+					break;
 
-			default:
-				throw new InvalidOperationException(
-					$"Unsupported playback start location {start.GetType().Name}.");
+				default:
+					throw new InvalidOperationException(
+						$"Unsupported playback start location {start.GetType().Name}.");
+			}
+		}
+		catch
+		{
+			editor.CancelInitialPlaybackFollow(followGeneration);
+			throw;
 		}
 	}
 
