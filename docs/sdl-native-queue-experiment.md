@@ -620,3 +620,30 @@ headless attached Pattern regression exercising all edges, note entry,
 navigation and undo/redo. QML tooltip warning may be related to detach;
 not independently established. Desktop scope toggle/redock/close and
 keyboard regression qualification outstanding.
+
+### D6-B: final integration review
+
+D6-A1–A7 and S1–S6 owner qualified on Linux; D5-C CSV directly confirms
+producer sleep. Legacy pull and fixed native queue smoke suites not yet
+explicitly reported complete, although the scope defect was reproduced
+in both pull and default modes. Other-platform physical acceptance remains
+unverified. No claims of authoritative hardware underrun measurement.
+Review found a narrow idle-threshold/temporary-pause race: if the native
+threshold crosses immediately before a scope suspends consumption, the
+controller could mark idle pause attempted without revoking requested
+running because IsRunning was false. In attached-idle delivery, always
+issue idempotent Stop at the accepted threshold; it invalidates any pending
+scope resume. Legacy pull unchanged. Fake session regression models this
+ordering; no requirement to reproduce a scheduling race manually. Clarify
+replaceable source ownership/acknowledgment and idle signal contracts.
+
+Remaining limits: native PCM is irrevocable; overlapping retirement
+sources are summed without normalization and can clip under pathological
+load; a 100 ms emergency cooperative cancellation may abandon an outgoing
+waveform at a render boundary; device-rate/period negotiation is backend
+specific; no hard realtime guarantee under arbitrary GC/CPU stalls. Do not
+conflate native queue occupancy with hardware xrun measurements. Keep
+legacy mode as explicit diagnostic fallback for this PR. Offline render
+path unchanged. The current mitigation is qualified on owner's device,
+not a blanket promise across all platforms. Further platform acceptance
+and supported-load measurement remain open.

@@ -192,10 +192,12 @@ public interface IObservableAudioOutputSession : IAudioOutputSession, IAudioOutp
 
 /// <summary>Optional persistent device contract. A serialized control
 /// worker may install or detach a same-format musical source without
-/// stopping the device. Return only after the old source is no longer
-/// accessed by the producer or its preparation worker; the caller owns
-/// source disposal, unless IPlaybackSourceRetirementSession opts into ownership.
-/// Null means detach logical playback; committed tails may still drain.</summary>
+/// stopping the device. Return only after logical replacement is acknowledged.
+/// Without IPlaybackSourceRetirementSession ownership, the old source and
+/// its preparation worker must no longer be accessed and the caller may
+/// dispose it. With ownership, old renderers can continue their fades and
+/// the session alone retires them. Null means detach logical playback;
+/// committed tails may still drain.</summary>
 public interface IReplaceableAudioOutputSession : IAudioOutputSession
 {
 	void ReplaceSource(IAudioOutputSource? source, bool preserveBufferedAudio = false);
@@ -220,8 +222,10 @@ public interface INaturalPlaybackCompletion
 	bool IsPlaybackComplete { get; }
 }
 
-/// <summary>Consumer-clock idle signal. Callback publishes readiness and
-/// wakes the serialized worker, which rechecks attachment before pausing.</summary>
+/// <summary>Consumer-clock idle signal. The delivery-path writer publishes
+/// readiness and wakes the serialized worker, which rechecks eligibility
+/// before pausing. Legacy pull counts callback requests; native delivery
+/// counts observed consumed source frames.</summary>
 public interface IIdleAudioOutputSession : IReplaceableAudioOutputSession
 {
 	bool IsIdlePauseDue { get; }
@@ -243,7 +247,10 @@ public interface IAudioBufferReservation : IDisposable
 /// <summary>Optional device sleep with an attached interactive source.
 /// NotifyInput is serialized with accepted live/manual input and idle
 /// pause on the playback control worker. The session must invalidate
-/// stale idle readiness and resume its existing device if necessary.</summary>
+/// stale idle readiness and resume its existing device if necessary.
+/// When SupportsAttachedIdle is true, Stop must also cancel any outstanding
+/// requested resume from a temporary pause, even if IsRunning is false.
+/// Stopping an already idle device is safe and idempotent physically.</summary>
 public interface IAttachedIdleAudioOutputSession : IIdleAudioOutputSession
 {
 	bool SupportsAttachedIdle { get; }

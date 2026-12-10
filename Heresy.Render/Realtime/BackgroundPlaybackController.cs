@@ -387,7 +387,13 @@ public sealed class BackgroundPlaybackController
 		_idlePauseAttempted = true;
 		try
 		{
-			if (session.IsRunning) session.Stop();
+			// In push mode a physically paused device can still be requested
+			// to run by a temporary editor scope. If idle readiness won the
+			// race with that scope's acquisition, revoke the request even
+			// while paused; disposing the scope must not resume idle PCM.
+			if (session is IAttachedIdleAudioOutputSession { SupportsAttachedIdle: true }
+				|| session.IsRunning)
+				session.Stop();
 		}
 		catch (Exception error)
 		{

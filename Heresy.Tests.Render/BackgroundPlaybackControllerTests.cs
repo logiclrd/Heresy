@@ -386,6 +386,33 @@ public sealed class BackgroundPlaybackControllerTests
 	}
 
 	[Test]
+	public async Task IdleThresholdDuringTemporaryPauseRevokesPendingResume()
+	{
+		var factory = new DisposableFactory();
+		var backend = new PersistentBackend { SupportsAttachedIdle = true };
+		using var controller = new BackgroundPlaybackController(backend, factory);
+		var request = AdHocPlaybackRequest.Create(new SongDocument(), new NoteScheduleBuilder().Freeze());
+		await controller.PlayAsync(request);
+		var session = backend.Sessions.Should().ContainSingle().Subject;
+		var id = controller.GetAudioHealth().SessionId;
+		// Model a threshold reached by the last native consumption just
+		// before a concurrent editor pause, but observed by maintenance
+		// only after physical consumption is suspended.
+		session.BeginTemporaryPause();
+		Assert.That(session.IsRunning, Is.False);
+		session.RequestFrames(10 * session.Format.SampleRate, quiescent: true);
+		Assert.That(SpinWait.SpinUntil(() => session.Stops == 1,
+			TimeSpan.FromSeconds(5)), Is.True);
+		session.EndTemporaryPause();
+		Assert.That(session.IsRunning, Is.False);
+		Assert.That(controller.IsActive, Is.False);
+		await controller.PlayAsync(request);
+		Assert.That(session.IsRunning, Is.True);
+		Assert.That(controller.GetAudioHealth().SessionId, Is.EqualTo(id));
+		backend.Sessions.Should().ContainSingle();
+	}
+
+	[Test]
 	public async Task PhysicalActivitySpansLogicalDetachAndIdlePauseWithoutReopening()
 	{
 		var factory = new DisposableFactory();
@@ -514,7 +541,17 @@ public sealed class BackgroundPlaybackControllerTests
 		}
 		public AudioOutputFormat Format => format;
 		public IAudioOutputSource? Source { get; private set; } = source;
-		private int _running, _starts, _stops;
+		private int _running, _starts, _stops, _temporaryResume;
+		public void BeginTemporaryPause()
+		{
+			Volatile.Write(ref _temporaryResume, 1);
+			Volatile.Write(ref _running, 0);
+		}
+		public void EndTemporaryPause()
+		{
+			if (Interlocked.Exchange(ref _temporaryResume, 0) != 0)
+				Volatile.Write(ref _running, 1);
+		}
 		public bool IsRunning => Volatile.Read(ref _running) != 0;
 		public int Starts => Volatile.Read(ref _starts);
 		public int Stops => Volatile.Read(ref _stops);
@@ -528,7 +565,12 @@ public sealed class BackgroundPlaybackControllerTests
 			Source = replacement;
 		}
 		public void Start() { Interlocked.Increment(ref _starts); Volatile.Write(ref _running, 1); }
-		public void Stop() { Interlocked.Increment(ref _stops); Volatile.Write(ref _running, 0); }
+		public void Stop()
+		{
+			Volatile.Write(ref _temporaryResume, 0);
+			Volatile.Write(ref _running, 0);
+			Interlocked.Increment(ref _stops);
+		}
 		public void Dispose() { Disposed = true; Source = null; }
 	}
 
