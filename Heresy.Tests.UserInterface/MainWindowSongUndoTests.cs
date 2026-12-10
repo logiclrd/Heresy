@@ -18,6 +18,7 @@ using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -365,6 +366,58 @@ public sealed class MainWindowSongUndoTests
             Assert.That(work.IsModified, Is.False);
         }
         finally { work.New(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task RapidSaveAndExitFromPatternCellClosesWithoutStaleEdit()
+    {
+        using TempDir temp = new();
+        MainWindow window = new();
+        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        bool closed = false;
+        window.Closed += (_, _) => closed = true;
+        window.Show();
+        try
+        {
+            Refresh(window, "Created");
+            work.SaveAs(path);
+            var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+            SetEditor(window, editor);
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var cells = Field<System.Collections.Generic.Dictionary<(int,int), Border>>(editor, "_cellBorders");
+            Assert.That(cells[(0,0)].Focus(), Is.True);
+            window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
+            Assert.That(work.IsModified, Is.True);
+            window.KeyPress(Key.S, RawInputModifiers.Control, PhysicalKey.S, "s");
+            window.KeyRelease(Key.S, RawInputModifiers.Control, PhysicalKey.S, "s");
+            Assert.That(work.IsModified, Is.False);
+            window.KeyPress(Key.Q, RawInputModifiers.Control, PhysicalKey.Q, "q");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(closed, Is.True);
+            // A late physical event targeting the old cell is harmless.
+            var late = new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Q,
+                PhysicalKey = PhysicalKey.Q,
+                KeySymbol = "q",
+            };
+            await (Task)typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [1, 0, late])!;
+            Assert.That(late.Handled, Is.True);
+            Assert.That(pattern.Grid[1,0], Is.Null);
+            Assert.That(work.IsModified, Is.False);
+            var reopened = new DocumentWorkspace();
+            reopened.Open(path);
+            var restored = (Heresy.Core.Patterns.DataPatternDefinition)reopened.Document.Objects[pattern.Id];
+            Assert.That(restored.Grid[0,0]!.Note, Is.TypeOf<Heresy.Core.Patterns.StartPatternNote>());
+            Assert.That(restored.Grid[1,0], Is.Null);
+        }
+        finally { if (!closed) { work.New(); window.Close(); } }
     }
 
     private static T Field<T>(object target, string name)

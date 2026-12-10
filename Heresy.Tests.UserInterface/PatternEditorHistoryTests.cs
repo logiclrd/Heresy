@@ -28,6 +28,55 @@ public sealed class PatternEditorHistoryTests
         => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     [AvaloniaTest]
+    public async Task StaleCellInputCannotMutateEndedOrReplacedPatternHistory()
+    {
+        foreach (bool replaceDocument in new[] { false, true })
+        {
+            DocumentWorkspace work = new();
+            var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+            Window window = new() { Width = 1400, Height = 900 };
+            var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { });
+            window.Content = editor;
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                var cell = Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(0,0)];
+                Assert.That(cell.Focus(), Is.True);
+                // Model both the end-before-detach boundary and replacement
+                // of the document while an old routed event is in flight.
+                if (replaceDocument) work.New();
+                else typeof(PatternEditorControl).GetMethod("EndHistorySession", Flags)!
+                    .Invoke(editor, null);
+                uint revision = work.Document.DocumentRevision;
+                var key = new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.Q,
+                    PhysicalKey = PhysicalKey.Q,
+                    KeyModifiers = KeyModifiers.None,
+                    KeySymbol = "q",
+                };
+                await (Task)typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", Flags)!
+                    .Invoke(editor, [0, 0, key])!;
+                Assert.That(key.Handled, Is.True);
+                var input = new TextInputEventArgs
+                {
+                    RoutedEvent = InputElement.TextInputEvent,
+                    Text = ".",
+                };
+                cell.RaiseEvent(input);
+                Assert.That(input.Handled, Is.True);
+                Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+                Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+                Assert.That(editor.CanUndo, Is.False);
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
     public async Task PhysicalNotesSharePendingBatchAndReplayRestoresLogicalCell()
     {
         DocumentWorkspace work = new();

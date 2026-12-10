@@ -586,3 +586,23 @@ with CSV, except the warning. Qualification: default no switches, legacy
 pull explicit, fixed push explicit, configuration changes, editor protection,
 waveform scope, audition/transport and output layout. Repeat on another
 physical platform before claiming cross-platform physical qualification.
+
+D6-A owner passed A1–A6; exact-head CI 48485514969 green. A7 rapid Ctrl+S
+then Ctrl+Q from a Pattern editing session threw stale-history invariant
+from OnCellKeyDownAsync's physical Note path. The precise native event
+ordering is not captured, but the editor can receive stale routed input
+while its history has ended or its document has changed. Guard cell key,
+text and pointer entry points (and late volume focus-loss), keeping the
+EditPattern invariant rather than swallowing mutation exceptions. Added
+deterministic stale-history/document regression and headless Save/Exit
+coverage. Requalify rapid Ctrl+S/Ctrl+Q and reopen on physical desktop;
+legacy pull/fixed push and other platform acceptance still outstanding.
+
+D5-C capture subsequently supplied: 1026 rows, 3 complete physical sessions,
+255.476803 seconds combined, 48 kHz stereo / period 256. Zero empty
+observations and faults. Settled paused samples have stationary queue
+observation, timed timeout and rendered-frame counters, including session
+1 at 17.756152–43.255111 s and session 2 at 2.766805–5.269026 s with
+9600-frame elevated reservation. Per-session protected minima 768/1536/2048
+frames; terminal submitted minus consumed = 2816 in all three. D5-C sleep
+confirmed, not merely inferred from stationary rendering.
