@@ -43,10 +43,13 @@ public static class PatternPlaybackFollowScroll
 	/// With no previous row, retain the ordinary first-highlight centering.
 	/// Initial F7 reveals the selected row by the minimum distance instead.
 	/// An oversized row is centered for ordinary following; for F7, keep
-	/// the existing view if it overlaps the row, otherwise reveal its edge.</summary>
+	/// the existing view if it overlaps the row, otherwise reveal its edge.
+	/// Supply immediatePredecessor only for a forward-adjacent display row.
+	/// Its full bounds permit continuous tracking across the bottom edge
+	/// if a clamped center delta makes the successor fully visible.</summary>
 	public static double FollowOffset(RowBounds next, double? previousCenter,
 		double currentOffset, double viewportHeight, double extentHeight,
-		bool initialF7 = false)
+		bool initialF7 = false, RowBounds? immediatePredecessor = null)
 	{
 		if (!double.IsFinite(currentOffset)) return 0;
 		if (!next.IsValid || !double.IsFinite(viewportHeight)
@@ -54,7 +57,14 @@ public static class PatternPlaybackFollowScroll
 			return currentOffset;
 		double viewportBottom = currentOffset + viewportHeight;
 		double viewportCenter = currentOffset + viewportHeight / 2;
-		bool visible = next.Top >= currentOffset && next.Bottom <= viewportBottom;
+		double maximumOffset = Math.Max(0, extentHeight - viewportHeight);
+		// Allow sub-micro-DIP floating-point rounding at an exact edge.
+		// This is not a partially visible row allowance.
+		const double edgeTolerance = 1e-6;
+		bool FullyVisible(RowBounds row, double at)
+			=> row.Top >= at - edgeTolerance
+				&& row.Bottom <= at + viewportHeight + edgeTolerance;
+		bool visible = FullyVisible(next, currentOffset);
 		double offset;
 		if (initialF7)
 		{
@@ -65,6 +75,19 @@ public static class PatternPlaybackFollowScroll
 			else if (next.Bottom > viewportBottom) offset = next.Bottom - viewportHeight;
 			else offset = currentOffset;
 		}
+		else if (!visible && next.Bottom > viewportBottom
+			&& immediatePredecessor is { IsValid: true } prior
+			&& prior.Center > viewportCenter && next.Center > prior.Center
+			&& FullyVisible(prior, currentOffset))
+		{
+			double trackedOffset = Math.Clamp(currentOffset + next.Center - prior.Center,
+				0, maximumOffset);
+			// Do not recenter merely because the next adjacent row is
+			// below the viewport. A discontinuous jump or an insufficient
+			// clamped delta still uses ordinary centering.
+			offset = FullyVisible(next, trackedOffset)
+				? trackedOffset : next.Center - viewportHeight / 2;
+		}
 		else if (!visible || previousCenter is not double previous || !double.IsFinite(previous))
 			offset = next.Center - viewportHeight / 2;
 		else if (next.Center <= viewportCenter)
@@ -73,7 +96,7 @@ public static class PatternPlaybackFollowScroll
 			offset = next.Center - viewportHeight / 2;
 		else
 			offset = currentOffset + next.Center - previous;
-		return Math.Clamp(offset, 0, Math.Max(0, extentHeight - viewportHeight));
+		return Math.Clamp(offset, 0, maximumOffset);
 	}
 
 	/// <summary>

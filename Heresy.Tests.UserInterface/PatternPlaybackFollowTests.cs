@@ -110,6 +110,48 @@ public sealed class PatternPlaybackFollowTests
 			180, offset, 100, 500), Is.EqualTo(100));
 	}
 
+	// Viewport [100,200], center 150. The adjacency flag represents
+	// display order, not a fixed distance between row centers.
+	[TestCase(180, 200, 200, 220, true, 500, 120)] // exactly bottom, fully offscreen successor
+	[TestCase(175, 195, 195, 215, true, 500, 120)] // partly offscreen successor
+	[TestCase(180, 200, 235, 255, true, 500, 155)] // actual separator gap
+	[TestCase(180, 200, 235, 255, false, 500, 195)] // discontinuous jump
+	[TestCase(180, 200, 180, 220, true, 500, 150)] // taller successor cannot fit at same position
+	[TestCase(185, 205, 205, 225, true, 500, 165)] // old row already clipped
+	[TestCase(130, 150, 220, 240, true, 500, 180)] // prior above center
+	[TestCase(140, 160, 220, 240, true, 500, 180)] // prior exactly centered
+	[TestCase(180, 200, 200, 220, true, 220, 120)] // at extent end
+	[TestCase(175, 195, 195, 215, true, 215, 115)] // clamped tracking still fully visible
+	[TestCase(180, 200, 90, 110, false, 500, 50)] // backwards offscreen
+	public void AdjacentBottomEdgeAdvancesPreservePositionWhenPossible(
+		double oldTop, double oldBottom, double top, double bottom,
+		bool adjacent, double extent, double expected)
+	{
+		var prior = new PatternPlaybackFollowScroll.RowBounds(oldTop, oldBottom);
+		Assert.That(PatternPlaybackFollowScroll.FollowOffset(new(top, bottom), prior.Center,
+			100, 100, extent, immediatePredecessor: adjacent ? prior : null),
+			Is.EqualTo(expected).Within(1e-10));
+	}
+
+	[Test]
+	public void F7BottomRevealContinuesTrackingForSuccessiveRows()
+	{
+		var prior = new PatternPlaybackFollowScroll.RowBounds(220, 240);
+		double offset = PatternPlaybackFollowScroll.FollowOffset(prior, null,
+			100, 100, 500, initialF7: true);
+		Assert.That(offset, Is.EqualTo(140));
+		for (int i = 1; i <= 5; i++)
+		{
+			var next = new PatternPlaybackFollowScroll.RowBounds(
+				220 + 20 * i, 240 + 20 * i);
+			offset = PatternPlaybackFollowScroll.FollowOffset(next, prior.Center,
+				offset, 100, 500, immediatePredecessor: prior);
+			Assert.That(offset, Is.EqualTo(140 + 20 * i));
+			Assert.That(next.Bottom - offset, Is.EqualTo(100));
+			prior = next;
+		}
+	}
+
 	[Test]
 	public void InvalidFollowGeometryRetainsCurrentOffset()
 	{

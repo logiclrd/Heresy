@@ -827,7 +827,12 @@ An offscreen or partly visible new row is centered; a fully visible row
 above the viewport center leaves the offset unchanged. Crossing the center
 from above centers the new row. When both previous and new row centers are
 below the center, the signed center-to-center delta preserves the previous
-row's screen position. All offsets clamp to the scroll extent; horizontal
+row's screen position. At the bottom edge, an immediately succeeding
+display row is allowed to start outside the viewport when the previous
+row is fully visible below center and its clamped center delta would
+bring the successor fully into view. This preserves bottom tracking after
+F7 or manual scrolling, including across Sequence separators. Other
+offscreen transitions still center. All offsets clamp to the scroll extent; horizontal
 scroll and the edit cursor are unchanged. F7's initial highlight instead
 reveals the requested row by the minimum vertical distance, leaving a
 fully visible row where it is. Later advances use the ordinary policy.

@@ -306,6 +306,31 @@ public sealed class DataSequencePlaybackShortcutsTests
             Assert.That(scroll.Offset.Y, Is.EqualTo(Top(first)).Within(0.5));
             Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
             Assert.That(cursor.Row, Is.EqualTo(first));
+
+            // Start below the viewport, reveal to its very bottom, then
+            // advance repeatedly. Each successor is initially offscreen.
+            scroll.Offset = new Vector(before.X, Top(first) - scroll.Viewport.Height - 5);
+            await Settle();
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(null);
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Settle();
+            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first) - scroll.Viewport.Height).Within(0.5));
+            for (int row = first + 1; row <= first + 3; row++)
+            {
+                transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, row, null, null));
+                await Settle();
+                Assert.That(scroll.Offset.Y,
+                    Is.EqualTo(Bottom(row) - scroll.Viewport.Height).Within(0.5));
+            }
+            // A discontinuous offscreen jump must still center.
+            int jump = first + 12;
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, jump, null, null));
+            await Settle();
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Center(jump) - scroll.Viewport.Height / 2).Within(0.5));
+            Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
+            Assert.That(cursor.Row, Is.EqualTo(first));
         }
         finally
         {

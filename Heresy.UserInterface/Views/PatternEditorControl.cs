@@ -625,10 +625,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		// Metadata-only updates or an already-followed row must not undo
 		// manual scrolling; only a new highlighted row moves the viewport.
 		if (!initial && _lastFollowedDisplayRow == nearestRow) return true;
-		double? previousCenter = _lastFollowedDisplayRow is int previous
-			? PlaybackRowBounds(previous)?.Center : null;
-		double offset = PatternPlaybackFollowScroll.FollowOffset(next, previousCenter,
-			_scroll.Offset.Y, _scroll.Viewport.Height, _scroll.Extent.Height, initial);
+		var previousBounds = _lastFollowedDisplayRow is int previous
+			? PlaybackRowBounds(previous) : null;
+		double offset = PatternPlaybackFollowScroll.FollowOffset(next, previousBounds?.Center,
+			_scroll.Offset.Y, _scroll.Viewport.Height, _scroll.Extent.Height, initial,
+			immediatePredecessor: _lastFollowedDisplayRow == nearestRow - 1
+				? previousBounds : null);
 		_lastFollowedDisplayRow = nearestRow;
 		if (_scroll.Offset.Y != offset)
 			_scroll.Offset = new Vector(_scroll.Offset.X, offset);
