@@ -1,0 +1,7 @@
+#!/bin/sh
+dotnet run --project=Heresy --configuration=Release -v m -- $@ &
+PARENT_PID=$!
+until HERESY_PID=$(pgrep -P $PARENT_PID -x Heresy); do
+  waitpid -t 0.25 $PARENT_PID && exit 1
+done
+echo "[$HERESY_PID] Heresy"
