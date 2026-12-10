@@ -434,3 +434,23 @@ stale idle signal can pause a newly activated session. Do not change the
 legacy pull contract or scan output amplitude. Avoid introducing generic
 per-block graph polling into ordinary direct playback. D5-C will address
 producer wake/poll elimination while physically paused.
+
+### D5-B1 fade regression investigation
+
+Owner reports F8 now sounds like Note Off, despite HERESY_SDL_FADE_MS=5000;
+rapid F6/F8 no longer audibly stacks sessions. B1 diff from c558bf21 does
+not alter source retirement, envelope commands, composite rendering or
+fade configuration. F8 invokes logical StopAsync, not NoteOff. Normal
+BeginRetirement clears pending input but leaves authored events and voices.
+Emergency cancellation or a fault can abandon retiring renderers; a finite
+or authored release may also make the original waveform silent before the
+fade ends. Do not assume a cause without a reproduction.
+
+Opt-in HERESY_SDL_TRANSITION_TRACE=1 reports negotiated producer fade
+frames, source-switch acknowledgement (natural/emergency/fading count,
+prior and switch faults), control-side retirement and physical Stop with
+idle readiness. Logging on control threads only, at transition boundaries;
+no extra checks or log calls per render block. Compare the same repeating
+Pattern (sustained/looping source, no authored OFF/CUT) and settings on
+c558bf21 and B1 HEAD if necessary. A five-second fade at 48 kHz must
+configure 240000 frames. No change to fade behavior in this diagnostic.
