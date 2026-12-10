@@ -818,8 +818,8 @@ public sealed class MainWindow : Window
 			? ActualThemeVariant == ThemeVariant.Dark ? ActiveAudioDarkBrush : ActiveAudioLightBrush
 			: IdleAudioBrush;
 		string label = active ? "Audio device active" : "Audio device inactive";
-		AutomationProperties.SetName(menu, label + " — Playback (Alt+P)");
-		ToolTip.SetTip(menu, label + " (Alt+P)");
+		AutomationProperties.SetName(menu, label + " — Playback (Alt+L)");
+		ToolTip.SetTip(menu, label + " (Alt+L)");
 	}
 
 	private async Task NewDocumentAsync()
@@ -4176,7 +4176,7 @@ public sealed class MainWindow : Window
 			return;
 		}
 
-		if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Alt
+		if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Alt
 			&& _playbackMenuItem is { } playback)
 		{
 			e.Handled = true;

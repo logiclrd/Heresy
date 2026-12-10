@@ -74,6 +74,30 @@ public sealed class PlaybackActivityMenuTests
 		finally { window.Close(); }
 	}
 
+	[AvaloniaTest]
+	public void PlaybackAcceleratorDoesNotReusePatternsPaneMnemonic()
+	{
+		var window = new MainWindow(new ProbeTransport());
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			var playback = window.GetVisualDescendants().OfType<Menu>().Single()
+				.Items.OfType<MenuItem>().Last();
+			var key = new KeyEventArgs
+			{
+				RoutedEvent = InputElement.KeyDownEvent,
+				Key = Key.L,
+				KeyModifiers = KeyModifiers.Alt,
+				KeySymbol = "l",
+			};
+			window.RaiseEvent(key);
+			Assert.That(key.Handled, Is.True);
+			Assert.That(playback.IsSubMenuOpen, Is.True);
+		}
+		finally { window.Close(); }
+	}
+
 	private sealed class ProbeTransport : ISongPlaybackTransport, IAudioOutputActivity
 	{
 		public bool IsActive { get; private set; }

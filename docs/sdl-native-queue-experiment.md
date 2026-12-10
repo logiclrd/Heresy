@@ -466,3 +466,10 @@ energy. It stays green through committed fade and ten-second idle
 interval, turns grey on pause and returns green on resume. Very brief UI
 pauses may be coalesced visually because dispatcher cannot repaint while
 busy. No B2 quiescence or producer polling changes in this slice.
+
+Indicator CI 48476844632 compiled successfully but the existing document-pane
+accelerator test failed (Alt release armed the menu). Alt+P already belongs
+to the Patterns pane. Preserve that established mnemonic and use Alt+L
+(pLayback) instead; do not weaken the existing pane test. Retest native
+Alt routing and the menu on the desktop. Scroll-follow defect separately
+tracked in #102; no scroll changes here.
