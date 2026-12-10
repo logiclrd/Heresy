@@ -99,11 +99,11 @@ public static class PatternPlaybackFollowScroll
 		return Math.Clamp(offset, 0, maximumOffset);
 	}
 
-	/// <summary>Preserve the top or bottom edge distance of a visible
-	/// anchor during an external viewport-height change. A lower-half
-	/// anchor is bottom-relative; the upper half (including the midpoint)
-	/// and an offscreen or absent anchor remain top-relative. Use the
-	/// offset before viewport coercion, then clamp to the new extent.</summary>
+	/// <summary>Preserve the distance of a visible anchor from its nearest
+	/// edge, or retain its centered position. Shrinking may bring an
+	/// edge-relative anchor to the midpoint, but never across it before
+	/// scroll-range clamping. Offscreen or absent anchors remain top-relative.
+	/// Use the offset before viewport coercion, then clamp once.</summary>
 	public static double ResizeOffset(double? anchorCenter, double oldOffset,
 		double oldHeight, double newHeight, double extentHeight)
 	{
@@ -113,10 +113,26 @@ public static class PatternPlaybackFollowScroll
 			|| newHeight <= 0 || extentHeight <= 0)
 			return oldOffset;
 		double offset = oldOffset;
-		if (anchorCenter is double center && double.IsFinite(center)
-			&& center > oldOffset + oldHeight / 2
-			&& center <= oldOffset + oldHeight)
-			offset += oldHeight - newHeight;
+		if (anchorCenter is double center && double.IsFinite(center))
+		{
+			double position = center - oldOffset;
+			if (position >= 0 && position <= oldHeight)
+			{
+				double oldMidpoint = oldHeight / 2;
+				double newMidpoint = newHeight / 2;
+				// Absorb only floating-point noise around the exact midpoint.
+				const double midpointTolerance = 1e-6;
+				double desiredPosition =
+					Math.Abs(position - oldMidpoint) <= midpointTolerance
+						? newMidpoint
+						: position < oldMidpoint
+							? Math.Min(position, newMidpoint)
+							: Math.Max(newHeight - (oldHeight - position), newMidpoint);
+				offset += position - desiredPosition;
+			}
+		}
+		// Clamping may prevent the desired anchoring; do not invent a
+		// persistent anchor or try to compensate on a subsequent resize.
 		return Math.Clamp(offset, 0, Math.Max(0, extentHeight - newHeight));
 	}
 

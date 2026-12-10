@@ -155,7 +155,17 @@ public sealed class PatternPlaybackFollowTests
 	[TestCase(190, 100, 100, 79, 500, 121)] // lower half, shrink
 	[TestCase(190, 121, 79, 100, 500, 100)] // exact reverse
 	[TestCase(130, 100, 100, 79, 500, 100)] // upper half
-	[TestCase(150, 100, 100, 79, 500, 100)] // midpoint
+	[TestCase(150, 100, 100, 79, 500, 110.5)] // midpoint, shrink
+	[TestCase(150, 110.5, 79, 100, 500, 100)] // midpoint, expand
+	[TestCase(150.0000001, 100, 100, 79, 500, 110.5)] // rounding tolerance
+	[TestCase(145, 100, 100, 79, 500, 105.5)] // upper anchor reaches center
+	[TestCase(155, 100, 100, 79, 500, 115.5)] // lower anchor reaches center
+	[TestCase(130, 100, 100, 40, 500, 110)] // severe shrink, upper
+	[TestCase(170, 100, 100, 40, 500, 150)] // severe shrink, lower
+	[TestCase(115, 100, 60, 100, 500, 100)] // expand, upper
+	[TestCase(145, 100, 60, 100, 500, 60)] // expand, lower, below old center but above new center without adjustment
+	[TestCase(30, 0, 60, 100, 500, 0)] // centered expansion clamps at start
+	[TestCase(470, 440, 60, 100, 500, 400)] // centered expansion clamps at end
 	[TestCase(240, 100, 100, 79, 500, 100)] // offscreen below
 	[TestCase(90, 100, 100, 79, 500, 100)] // offscreen above
 	[TestCase(200, 100, 100, 79, 500, 121)] // at bottom
@@ -170,6 +180,35 @@ public sealed class PatternPlaybackFollowTests
 		double extent, double expected)
 		=> Assert.That(PatternPlaybackFollowScroll.ResizeOffset(
 			center, offset, oldHeight, newHeight, extent), Is.EqualTo(expected).Within(1e-10));
+
+	[TestCase(145, 100, 100, 79, 95)]
+	[TestCase(155, 100, 100, 79, 105)]
+	[TestCase(130, 100, 100, 40, 80)]
+	[TestCase(170, 100, 100, 40, 120)]
+	public void ResizeThatReachesMidpointStaysCenteredOnExpansion(
+		double center, double offset, double height, double smallerHeight,
+		double expectedExpandedOffset)
+	{
+		double smallerOffset = PatternPlaybackFollowScroll.ResizeOffset(
+			center, offset, height, smallerHeight, 500);
+		Assert.That(center - smallerOffset, Is.EqualTo(smallerHeight / 2).Within(1e-10));
+		double expandedOffset = PatternPlaybackFollowScroll.ResizeOffset(
+			center, smallerOffset, smallerHeight, height, 500);
+		Assert.That(expandedOffset, Is.EqualTo(expectedExpandedOffset).Within(1e-10));
+		Assert.That(center - expandedOffset, Is.EqualTo(height / 2).Within(1e-10));
+	}
+
+	[TestCase(125)]
+	[TestCase(175)]
+	[TestCase(150)]
+	public void ResizeWithoutCenterCrossingOrClampingIsReversible(double center)
+	{
+		double smallerOffset = PatternPlaybackFollowScroll.ResizeOffset(
+			center, 100, 100, 80, 500);
+		double restored = PatternPlaybackFollowScroll.ResizeOffset(
+			center, smallerOffset, 80, 100, 500);
+		Assert.That(restored, Is.EqualTo(100).Within(1e-10));
+	}
 
 	[Test]
 	public void InvalidFollowGeometryRetainsCurrentOffset()

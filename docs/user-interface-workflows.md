@@ -843,13 +843,18 @@ Pattern occurrences retain nearest-viewport selection.
 
 External changes to the measured grid viewport height (including the
 compilation progress row, window size and splitters) preserve the visible
-anchor row's distance from its nearest vertical edge: a row strictly below
-center remains bottom-relative, while the upper half including center
-remains top-relative. The followed playback occurrence takes precedence
-when Follow is active; otherwise the edit cursor is the anchor. An
-absent or offscreen anchor leaves the top-relative position unchanged.
-Apply the signed old-height minus new-height delta only for the bottom
-anchor, clamp against the new extent, and preserve horizontal scrolling.
+anchor row's distance from its nearest vertical edge: a row below
+center remains bottom-relative, a row above center remains top-relative,
+and a centered row remains centered (half the signed height delta).
+Classify against the old viewport. If a shrink would carry an edge-relative
+row across the new midpoint, stop at that midpoint; subsequent resizing
+treats it as centered. Without a center snap or range clamp, reversing a
+resize restores the original offset. The followed playback occurrence
+takes precedence when Follow is active; otherwise the edit cursor is the
+anchor. An absent or offscreen anchor leaves the top-relative position
+unchanged. Clamp the desired offset once against the new extent and
+preserve horizontal scrolling; no persistent anchor compensation is
+performed after clamping.
 This also handles F7's initial reveal immediately before the progress bar
 appears, without special-casing the progress bar or changing playback.
 
