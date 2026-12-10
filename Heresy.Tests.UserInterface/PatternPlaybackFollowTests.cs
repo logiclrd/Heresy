@@ -157,7 +157,7 @@ public sealed class PatternPlaybackFollowTests
 	[TestCase(130, 100, 100, 79, 500, 100)] // upper half
 	[TestCase(150, 100, 100, 79, 500, 110.5)] // midpoint, shrink
 	[TestCase(150, 110.5, 79, 100, 500, 100)] // midpoint, expand
-	[TestCase(150.0000001, 100, 100, 79, 500, 110.5)] // rounding tolerance
+	[TestCase(150.0000001, 100, 100, 79, 500, 110.5000001)] // exactly center the slightly displaced anchor
 	[TestCase(145, 100, 100, 79, 500, 105.5)] // upper anchor reaches center
 	[TestCase(155, 100, 100, 79, 500, 115.5)] // lower anchor reaches center
 	[TestCase(130, 100, 100, 40, 500, 110)] // severe shrink, upper
