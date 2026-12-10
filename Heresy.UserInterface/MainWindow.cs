@@ -2998,10 +2998,10 @@ public sealed class MainWindow : Window
 		long request = ++_patternOpenRequest;
 		int elevatedMs = int.TryParse(Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_BUFFER_MS"),
 			out int configured) && configured is >= 20 and <= 2000 ? configured : 200;
+		// The selected backend decides whether protection is supported
+		// and enabled. Merely asking must not initialize an idle device.
 		IAudioBufferReservation? reserve =
-			Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC") == "1"
-			? (_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(elevatedMs)
-			: null;
+			(_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(elevatedMs);
 		if (reserve is null)
 		{
 			OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState);

@@ -1,4 +1,8 @@
-# Experimental SDL native PCM queue (D1)
+# SDL native PCM queue — investigation and qualification
+
+> D6-A promotes elastic native-queue delivery to the default on this draft
+> branch. Earlier sections describe historical experimental configurations,
+> not the current defaults. See D6-A below and [audio output](audio-output.md).
 
 This opt-in investigation retains the existing PCM producer and all source/FIR
 ownership; its destination is SDL's native queue instead of a managed ring.
@@ -559,3 +563,26 @@ queue, resume, larger reservation and repeated fresh observations, input
 and switch acknowledgment, disposal and CSV schema. Desktop qualification
 should include ordinary idle, wake, F8 while asleep, temporary forced pause
 and refilling the elevated target, long fades and closing while asleep.
+
+### D6-A: default selection
+
+Owner reported D5-C1–C8 passed; exact-head CI 48484178999 green. No D5-C
+capture supplied, so sleep counters were not independently inspected.
+Promote already-qualified native push + elastic settings to defaults:
+60 ms base, 200 ms editor reserve, 20 ms retirement fade, 100 ms bounded
+reserve wait, no forced GC or forced pause. Explicit HERESY_SDL_PUSH=0
+selects unchanged legacy pull. HERESY_SDL_ELASTIC=0 disables reservations
+and selects 150 ms fixed push unless PUSH_MS is supplied. 1 remains valid
+for either flag; invalid values diagnosed instead of silently choosing
+another delivery mode. Validate queue/fade before native stream open.
+UI requests reservations through capability rather than a backend mode
+switch. Keep legacy fallback and all diagnostic overrides. SDL's normal
+period negotiation remains unchanged in this slice; qualify it without
+SDL_AUDIO_DEVICE_SAMPLE_FRAMES as well as the previously tested 256-frame
+setting. Warn if nominal converted device period is at least the effective
+minimum full-target queue depth; no silent queue target adjustment. No
+claim of zero native underruns. Normal native geometry logging is opt-in
+with CSV, except the warning. Qualification: default no switches, legacy
+pull explicit, fixed push explicit, configuration changes, editor protection,
+waveform scope, audition/transport and output layout. Repeat on another
+physical platform before claiming cross-platform physical qualification.

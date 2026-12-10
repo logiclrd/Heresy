@@ -8,7 +8,7 @@ using SdlApi = SDL3.SDL;
 
 namespace Heresy.Render.SDL;
 
-/// <summary>Experimental queue-only SDL delivery. All queue operations are
+/// <summary>Queue-only SDL delivery. All queue operations are
 /// serialized on the existing PCM worker. SDL owns consumption and conversion.
 /// No native lock is held across managed execution.</summary>
 internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
@@ -27,19 +27,6 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 	private int _running;
 	private long _submitted, _consumed, _empty;
 	private long _minQueued = long.MaxValue;
-
-	public static int GetTargetFrames(int rate)
-	{
-		// Intentionally generous for the first physical experiment. At 48 kHz
-		// 150 ms covers the 98 ms observed suspension plus normal refill and
-		// nominal 1024-frame consumption granularity, not every possible stall.
-		string? setting = Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_MS");
-		int milliseconds = Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC") == "1" ? 60 : 150;
-		if (!string.IsNullOrEmpty(setting)
-			&& (!int.TryParse(setting, out milliseconds) || milliseconds is < 20 or > 2000))
-			throw new ArgumentException("HERESY_SDL_PUSH_MS must be an integer from 20 to 2000.");
-		return checked((int)(((long)rate * milliseconds + 999) / 1000));
-	}
 
 	public SdlNativePcmDestination(IntPtr stream, AudioOutputFormat format,
 		AudioOutputIdleClock idleClock, Action idleReached,
@@ -60,9 +47,16 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		_deviceRate = spec.Freq;
 		_deviceChannels = spec.Channels;
 		_devicePeriod = period;
-		Console.Error.WriteLine($"Experimental SDL push: {format.SampleRate} Hz/{format.ChannelCount} ch, "
-			+ $"target {targetFrames} source frames; device {_deviceRate} Hz/{_deviceChannels} ch, "
-			+ $"period {_devicePeriod} frames.");
+		if (profile)
+			Console.Error.WriteLine($"SDL native queue: {format.SampleRate} Hz/{format.ChannelCount} ch, "
+				+ $"target {targetFrames} source frames; device {_deviceRate} Hz/{_deviceChannels} ch, "
+				+ $"period {_devicePeriod} frames.");
+		// Negotiation can choose a different period/rate. Do not claim
+		// that a target smaller than a device request is safe, or silently
+		// change the requested latency while qualifying this configuration.
+		long sourcePeriod = ((long)_devicePeriod * format.SampleRate + _deviceRate - 1) / _deviceRate;
+		if (sourcePeriod >= targetFrames - Math.Min(256, targetFrames) + 1)
+			Console.Error.WriteLine("SDL native queue target may be too short for the negotiated device period; increase HERESY_SDL_PUSH_MS or choose a smaller SDL_AUDIO_DEVICE_SAMPLE_FRAMES.");
 	}
 
 	public bool HasAudioToProtect => _protection.HasAudioToProtect;

@@ -17,6 +17,7 @@ internal sealed class SdlAudioOutputSession
 	private readonly Action<SdlAudioOutputSession> _onDisposed;
 	private readonly SdlApi.AudioStreamCallback? _callback;
 	private readonly SdlNativePcmDestination? _push;
+	private readonly bool _elasticEnabled;
 	private readonly AudioOutputWaveformCapture? _waveformCapture;
 	private readonly AudioOutputWaveformCapture.Session? _captureSession;
 	private readonly AudioDeviceQualificationCsvRecorder? _qualificationRecorder;
@@ -49,10 +50,17 @@ internal sealed class SdlAudioOutputSession
 		_onDisposed =
 			onDisposed
 				?? throw new ArgumentNullException(nameof(onDisposed));
-		bool push = Environment.GetEnvironmentVariable("HERESY_SDL_PUSH") == "1";
+		var options = NativeQueueDeliveryOptions.Parse(
+			Environment.GetEnvironmentVariable("HERESY_SDL_PUSH"),
+			Environment.GetEnvironmentVariable("HERESY_SDL_ELASTIC"),
+			Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_MS"),
+			Environment.GetEnvironmentVariable("HERESY_SDL_FADE_MS"));
+		bool push = options.Push;
+		_elasticEnabled = options.Elastic;
 		if (push && source is BufferedAudioOutputSource)
 			throw new ArgumentException("Push delivery requires an unbuffered source.", nameof(source));
-		int targetFrames = push ? SdlNativePcmDestination.GetTargetFrames(format.SampleRate) : 2048;
+		int targetFrames = push ? options.QueueFrames(format.SampleRate) : 2048;
+		int fadeFrames = push ? options.FadeFrames(format.SampleRate) : 0;
 		_callback = push ? null : FeedAudio;
 
 		SdlApi.AudioSpec spec =
@@ -97,7 +105,7 @@ internal sealed class SdlAudioOutputSession
 				?? new BufferedAudioOutputSource(source, capacityFrames: targetFrames,
 					blockFrames: Math.Min(256, targetFrames),
 					profileProducerRender: qualify, destination: _push,
-					transitionFadeFrames: push ? GetTransitionFadeFrames(format.SampleRate) : 0,
+					transitionFadeFrames: fadeFrames,
 					retirementReady: push ? () => Volatile.Read(ref _idleThresholdReached)?.Invoke() : null);
 		}
 		catch
@@ -127,16 +135,6 @@ internal sealed class SdlAudioOutputSession
 
 	}
 
-	private static int GetTransitionFadeFrames(int rate)
-	{
-		string? value = Environment.GetEnvironmentVariable("HERESY_SDL_FADE_MS");
-		int milliseconds = 20;
-		if (!string.IsNullOrEmpty(value)
-			&& (!int.TryParse(value, out milliseconds) || milliseconds is < 1 or > 5000))
-			throw new ArgumentException("HERESY_SDL_FADE_MS must be an integer from 1 to 5000.");
-		return Math.Max(2, checked((int)(((long)rate * milliseconds + 999) / 1000)));
-	}
-
 	public bool OwnsPlaybackSources => _push is not null;
 	public void DrainRetiredSources() => _source.DrainRetiredSources();
 	public AudioOutputFormat Format { get; }
@@ -147,7 +145,7 @@ internal sealed class SdlAudioOutputSession
 
 	public IAudioBufferReservation? ReserveBuffer(int milliseconds)
 	{
-		if (_push is null || milliseconds is < 20 or > 2000) return null;
+		if (!_elasticEnabled || _push is null || milliseconds is < 20 or > 2000) return null;
 		long generation = _device.Generation;
 		long sourceGeneration = Interlocked.Read(ref _sourceGeneration);
 		int frames = checked((int)(((long)Format.SampleRate * milliseconds + 999) / 1000));
