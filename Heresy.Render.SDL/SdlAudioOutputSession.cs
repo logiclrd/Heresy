@@ -227,8 +227,6 @@ internal sealed class SdlAudioOutputSession
 		lock (_gate)
 		{
 			ThrowIfDisposed();
-			if (Environment.GetEnvironmentVariable("HERESY_SDL_TRANSITION_TRACE") == "1" && _push is not null)
-				Console.Error.WriteLine($"SDL transition: physical Stop, idleDue={IsIdlePauseDue}.");
 			_device.Stop();
 		}
 	}

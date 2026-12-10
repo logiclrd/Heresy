@@ -35,7 +35,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private IAudioOutputSource? _logicalSource; // current logical input target
 	private FirPreparationScheduler? _logicalScheduler;
 	private readonly int _transitionFadeFrames;
-	private readonly bool _traceTransitions;
 	private readonly Action? _retirementReady;
 	// Nodes are allocated on the control side, once per installed source.
 	// Producer dictionary is only mutated at source transitions/retirement.
@@ -57,9 +56,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	{
 		// 0 pending, 1 emergency cancellation requested, 2 claimed by producer
 		public int State;
-		public bool Emergency;
-		public Exception? PriorFault;
-		public int FadingCount;
 	}
 	private SourceSwitch? _pendingSwitch;
 	private readonly AutoResetEvent _switched = new(false);
@@ -121,8 +117,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			throw new ArgumentOutOfRangeException(nameof(transitionFadeFrames));
 		_destination = destination;
 		_transitionFadeFrames = transitionFadeFrames;
-		_traceTransitions = transitionFadeFrames != 0
-			&& Environment.GetEnvironmentVariable("HERESY_SDL_TRANSITION_TRACE") == "1";
 		_retirementReady = retirementReady;
 		_logicalSource = source;
 		_samples = new float[checked((destination is null ? capacityFrames : blockFrames) * Format.ChannelCount)];
@@ -142,8 +136,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			Name = "Heresy PCM rendering",
 		};
 		_worker.Start();
-		if (_traceTransitions)
-			Console.Error.WriteLine($"SDL transition trace: fade={_transitionFadeFrames} frames ({_transitionFadeFrames * 1000.0 / Format.SampleRate:F3} ms), rate={Format.SampleRate}, initial={source.GetType().Name}.");
 	}
 
 	public AudioOutputFormat Format { get; }
@@ -381,11 +373,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		lock (_controlGate)
 		{
 			ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-			if (ReferenceEquals(source, _logicalSource))
-			{
-				if (_traceTransitions) Console.Error.WriteLine("SDL transition: unchanged logical source; no switch.");
-				return;
-			}
+			if (ReferenceEquals(source, _logicalSource)) return;
 			if (OwnsPlaybackSources)
 			{
 				ReplaceCommittedSource(source, preserveBufferedAudio);
@@ -427,7 +415,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		var next = new SourceSwitch(source, scheduler, naturallyCompleted, owned);
 		if (owned is not null) _ownedMembers.Add(owned);
 		_switchFault = null;
-		long began = _traceTransitions ? Stopwatch.GetTimestamp() : 0;
 		Volatile.Write(ref _pendingSwitch, next);
 		_wake.Set();
 		// Normal transitions never cancel the outgoing waveform. If its
@@ -440,8 +427,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			_wake.Set();
 			_switched.WaitOne();
 		}
-		if (_traceTransitions)
-			Console.Error.WriteLine($"SDL transition: next={source?.GetType().Name ?? \"null\"}, natural={naturallyCompleted}, emergency={next.Emergency}, fading={next.FadingCount}, ack={Stopwatch.GetElapsedTime(began).TotalMilliseconds:F3} ms, priorFault={next.PriorFault?.ToString() ?? \"none\"}, switchFault={_switchFault?.ToString() ?? \"none\"}.");
 		if (_switchFault is { } failure)
 		{
 			if (owned is not null) _ownedMembers.Remove(owned);
@@ -464,11 +449,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	// mutation, so a rejected installation leaves ownership with its caller.
 	private void ApplyCommittedSwitch(SourceSwitch next)
 	{
-		bool timedOut = Interlocked.Exchange(ref next.State, 2) == 1;
-		Exception? priorFault = RenderingFault;
-		bool emergency = timedOut || priorFault is not null;
-		next.Emergency = emergency;
-		next.PriorFault = priorFault;
+		bool emergency = Interlocked.Exchange(ref next.State, 2) == 1
+			|| RenderingFault is not null;
 		bool willRender = next.Source is not null
 			|| (!emergency && (_source is CompositeAudioOutputSource
 				|| (!next.PreserveBufferedAudio && _source is not null)));
@@ -519,7 +501,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			_renderMembers.Add(installed.Source, installed);
 		Volatile.Write(ref _logicalSource, next.Source);
 		Volatile.Write(ref _logicalScheduler, next.Scheduler);
-		next.FadingCount = (_source as CompositeAudioOutputSource)?.FadingCount ?? 0;
 	}
 
 	void IRenderSourceOwner.ReplaceRenderSource(IAudioOutputSource expected,
@@ -581,8 +562,6 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				node = retired.NextRetired;
 				retired.NextRetired = null;
 				_ownedMembers.Remove(retired);
-				if (_traceTransitions)
-					Console.Error.WriteLine($"SDL transition: retiring {retired.Source.GetType().Name} on control thread.");
 				try { RetireScheduler(retired.Scheduler); }
 				catch (Exception error) { Console.Error.WriteLine("FIR retirement failed: " + error.Message); }
 				try { (retired.Source as IDisposable)?.Dispose(); }
