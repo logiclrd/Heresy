@@ -258,7 +258,11 @@ internal sealed class SdlAudioOutputSession
 			SetFault(error);
 			throw error;
 		}
-		_push?.SetRunning(false);
+		if (_push is not null)
+		{
+			_push.SetRunning(false);
+			_source.NotifyConsumptionChanged();
+		}
 	}
 
 	private void ResumeDevice()
@@ -270,7 +274,11 @@ internal sealed class SdlAudioOutputSession
 			SetFault(error);
 			throw error;
 		}
-		_push?.SetRunning(true);
+		if (_push is not null)
+		{
+			_push.SetRunning(true);
+			_source.NotifyConsumptionChanged();
+		}
 	}
 
 	public void Dispose()

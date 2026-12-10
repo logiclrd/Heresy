@@ -522,3 +522,40 @@ state. Test long authored silence, parked root with future child events,
 held/looping voices and release tails, quick input near the threshold,
 repeated sleep/wake, F8 during attached idle and replacement after idle.
 Check no stale input resurrection. D5-C producer poll removal separate.
+
+### D5-C: event-driven paused producer wait
+
+B2 owner qualified all cases, CI 48481637782 green; attached capture
+had one physical session, 13 completed stationary intervals >=0.5 s,
+zero faults/empty observations. Existing 5 ms native polling is useful
+only while native consumption is running. Destination now publishes
+IsConsumptionRunning (default true for unnotified destinations); SDL
+updates it only after successful native Pause/Resume, then signals the
+existing AutoResetEvent under its serialized device transition lifetime.
+Producer still processes switches/input wake generations before observing
+depth; it fills to the existing quantum-aware target regardless of pause.
+When there is no room for further production, paused destination waits
+indefinitely; running destination waits at most 5 ms. No separate timer,
+thread or lock in the producer wait path. Pause/resume notification, input,
+source change, reserve target change, fresh readiness request and disposal
+all interrupt the same wait. A signal before WaitOne is retained; each wake
+rechecks predicates. Temporary editor pause does not prohibit refill.
+WaitUntilFilledAsync explicitly requests a fresh observation on each call
+(including already-filled reservations); uses existing reserve lifetime
+gate to avoid racing disposal. Legacy ring/pull path unchanged.
+
+Push CSV appends push_device_running, producer_queue_observations,
+producer_paused_queue_waits, producer_timed_queue_timeouts and
+producer_waiting_for_paused_queue. Existing observation counter is reused;
+new wait diagnostics enabled only with producer profile. Sampled counters
+not atomic; expect stable queue observations/timeouts/rendered frames during
+settled grey intervals, except intentional control work. Running intervals
+still have timed queue waits. Use a new file (schema mismatch now rejected
+rather than corrupt old CSV); same-schema restarts append as before.
+Diagnostics timer itself still samples at 250 ms when enabled. No claim
+that every thread of the application or SDL is asleep. FIR scheduler and
+other maintenance behavior unchanged. Automated tests cover paused full
+queue, resume, larger reservation and repeated fresh observations, input
+and switch acknowledgment, disposal and CSV schema. Desktop qualification
+should include ordinary idle, wake, F8 while asleep, temporary forced pause
+and refilling the elevated target, long fades and closing while asleep.

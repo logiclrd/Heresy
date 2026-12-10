@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
@@ -223,6 +224,107 @@ public sealed class CommittedQueuedPlaybackTests
 		public void Dispose() => Disposed = true;
 	}
 
+	[Test]
+	public void PausedFullQueueStopsPollingAndResumeRestoresTimedObservation()
+	{
+		var queue = new FakeQueue(12) { IsConsumptionRunning = false };
+		using var producer = Create(new Source(1), queue);
+		WaitForPausedQueue(producer, 12);
+		long observations = producer.ProducerQueueObservations;
+		long timeouts = producer.ProducerTimedQueueTimeouts;
+		Thread.Sleep(75);
+		Assert.That(producer.ProducerQueueObservations, Is.EqualTo(observations));
+		Assert.That(producer.ProducerTimedQueueTimeouts, Is.EqualTo(timeouts));
+		Assert.That(producer.IsProducerWaitingForPausedQueue, Is.True);
+
+		queue.IsConsumptionRunning = true;
+		producer.NotifyConsumptionChanged();
+		queue.Drain(4);
+		WaitFull(producer, 12, 16);
+		Assert.That(SpinWait.SpinUntil(() => producer.ProducerTimedQueueTimeouts > timeouts,
+			TimeSpan.FromSeconds(5)), Is.True);
+		queue.IsConsumptionRunning = false;
+		producer.NotifyConsumptionChanged();
+		WaitForPausedQueue(producer, 12);
+	}
+
+	[Test]
+	public async Task PausedProducerFillsLargerReservationAndAnswersFreshReadinessRequests()
+	{
+		var queue = new FakeQueue(24) { IsConsumptionRunning = false };
+		using var producer = Create(new Source(1), queue);
+		WaitForPausedQueue(producer, 12);
+		using (var reserve = producer.ReserveFrames(24, () => true)!)
+		{
+			Assert.That(await reserve.WaitUntilFilledAsync(TimeSpan.FromSeconds(5)), Is.True);
+			WaitForPausedQueue(producer, 24);
+			long observations = producer.ProducerQueueObservations;
+			Assert.That(await reserve.WaitUntilFilledAsync(TimeSpan.FromSeconds(5)), Is.True,
+				"An already-full paused queue must still report a fresh observation.");
+			Assert.That(producer.ProducerQueueObservations, Is.GreaterThan(observations));
+			WaitForPausedQueue(producer, 24);
+		}
+		Assert.That(producer.TargetFrames, Is.EqualTo(12));
+		Assert.That(queue.Count, Is.EqualTo(24), "Releasing a reserve never clears PCM.");
+		queue.IsConsumptionRunning = true;
+		producer.NotifyConsumptionChanged();
+		queue.Drain(16);
+		WaitFull(producer, 12, 28);
+		Assert.That(queue.ClearCount, Is.Zero);
+	}
+
+	[Test]
+	public void SourceSwitchAndInputWakeAreAcknowledgedWhilePausedAndFull()
+	{
+		var queue = new FakeQueue(12) { IsConsumptionRunning = false };
+		var outgoing = new InteractiveSource();
+		var incoming = new InteractiveSource();
+		using var producer = new BufferedAudioOutputSource(outgoing, 12, 4,
+			profileProducerRender: true, destination: queue, transitionFadeFrames: 5);
+		WaitForPausedQueue(producer, 12);
+		outgoing.Enqueue();
+		producer.NotifyInput();
+		Assert.That(SpinWait.SpinUntil(() => !producer.HasPendingInputWake,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(queue.InputWakes, Is.EqualTo(1));
+		Assert.That(queue.Count, Is.EqualTo(12));
+		producer.ReplaceSource(incoming);
+		producer.DrainRetiredSources();
+		Assert.That(outgoing.Disposed, Is.True);
+		WaitForPausedQueue(producer, 12);
+		Assert.That(queue.Count, Is.EqualTo(12));
+		Assert.That(queue.IsConsumptionRunning, Is.False);
+		incoming.Enqueue();
+		producer.NotifyInput();
+		queue.IsConsumptionRunning = true;
+		producer.NotifyConsumptionChanged();
+		queue.Drain(12);
+		WaitFull(producer, 12, 24);
+		Assert.That(queue.Drain(12), Is.EqualTo(new float[] { 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 }));
+		Assert.That(queue.ClearCount, Is.Zero);
+	}
+
+	[Test]
+	public void DisposeWakesAndJoinsPausedProducerWithoutResumingDevice()
+	{
+		var queue = new FakeQueue(12) { IsConsumptionRunning = false };
+		var source = new Source(1);
+		using var producer = Create(source, queue);
+		WaitForPausedQueue(producer, 12);
+		producer.Dispose();
+		Assert.That(source.Disposals, Is.EqualTo(1));
+		Assert.That(producer.IsProducerWaitingForPausedQueue, Is.False);
+		Assert.That(queue.IsConsumptionRunning, Is.False);
+	}
+
+	private static void WaitForPausedQueue(BufferedAudioOutputSource producer, int frames)
+	{
+		Assert.That(SpinWait.SpinUntil(() => producer.RenderingFault is not null
+			|| (producer.BufferedFrames == frames && producer.IsProducerWaitingForPausedQueue),
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(producer.RenderingFault, Is.Null);
+	}
+
 	private static BufferedAudioOutputSource Create(Source source, FakeQueue queue)
 		=> new(source, 12, 4, profileProducerRender: true, destination: queue,
 			transitionFadeFrames: 5);
@@ -278,6 +380,12 @@ public sealed class CommittedQueuedPlaybackTests
 		private readonly object _gate = new();
 		private readonly Queue<float> _pcm = new();
 		private int _attached = 1;
+		private int _running = 1;
+		public bool IsConsumptionRunning
+		{
+			get => Volatile.Read(ref _running) != 0;
+			set => Volatile.Write(ref _running, value ? 1 : 0);
+		}
 		public bool Attached => Volatile.Read(ref _attached) != 0;
 		public bool FailChange { get; set; }
 		public int ClearCount { get; private set; }

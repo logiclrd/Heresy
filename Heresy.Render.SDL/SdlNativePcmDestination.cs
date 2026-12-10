@@ -67,6 +67,10 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 
 	public bool HasAudioToProtect => _protection.HasAudioToProtect;
 
+	public bool IsConsumptionRunning => Volatile.Read(ref _running) != 0;
+
+	// The session calls this only after SDL accepts the physical operation,
+	// then wakes the producer before releasing its device-transition gate.
 	public void SetRunning(bool running) => Volatile.Write(ref _running, running ? 1 : 0);
 
 	public int ObserveQueuedFrames()
@@ -142,7 +146,7 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		long min = Interlocked.Read(ref _minQueued);
 		return new(Interlocked.Read(ref _submitted), Interlocked.Read(ref _consumed),
 			min == long.MaxValue ? -1 : min, Interlocked.Read(ref _empty),
-			_deviceRate, _deviceChannels, _devicePeriod);
+			_deviceRate, _deviceChannels, _devicePeriod, IsConsumptionRunning);
 	}
 
 	private static InvalidOperationException Failure(string operation)

@@ -14,6 +14,10 @@ namespace Heresy.Render.Realtime;
 /// worker. Submit must copy the span synchronously, never wait for drain.</summary>
 public interface IQueuedPcmDestination
 {
+	// True by default for destinations without a physical consumption
+	// state notification. A destination that returns false MUST notify
+	// its producer on both transitions, after publishing the new state.
+	bool IsConsumptionRunning => true;
 	int ObserveQueuedFrames();
 	void Submit(ReadOnlySpan<float> pcm);
 	void ChangeSource(bool attached, bool preserveBufferedAudio);
@@ -88,6 +92,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private long _nextReserve;
 	private int _targetFrames;
 	private long _queueObservation;
+	private long _producerPausedQueueWaits, _producerTimedQueueTimeouts;
+	private int _producerWaitingForPausedQueue;
 	private readonly int _blockFrames;
 	private readonly bool _profileProducerRender;
 	private long _producerBlockCount;
@@ -160,6 +166,21 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	public int CapacityFrames => _capacityFrames;
 	public int TargetFrames => Volatile.Read(ref _targetFrames);
 
+	/// <summary>Destination consumption state was published after a
+	/// successful physical transition. Called by the owning session,
+	/// serialized with destination lifetime. AutoResetEvent retains the
+	/// signal if the producer is between checking state and waiting.</summary>
+	public void NotifyConsumptionChanged() => _wake.Set();
+
+	// Reservation requests for a fresh observation may arrive while the
+	// producer is already sleeping with a full, paused queue. Coordinate
+	// with disposal, without calling back into the physical device gate.
+	private void RequestQueueObservation()
+	{
+		lock (_reserveGate)
+			if (Volatile.Read(ref _disposed) == 0) _wake.Set();
+	}
+
 	/// <summary>Raise the native queue's soft target until the last matching
 	/// lease is released. A decrease never discards already-rendered PCM.
 	/// No device call or producer/control-thread wait on the caller.</summary>
@@ -200,6 +221,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			// Require a NEW producer observation on every call, especially
 			// before/after a GC. Sampled depth is not a hardware deadline.
 			long observation = Interlocked.Read(ref owner._queueObservation);
+			owner.RequestQueueObservation();
 			long began = Stopwatch.GetTimestamp();
 			int threshold = Math.Max(1, frames - owner._blockFrames + 1);
 			while (IsActive)
@@ -235,6 +257,12 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	/// exclude the separate FIR/Multi preparation worker.</summary>
 	public long ProducerRenderBlockCount => Interlocked.Read(ref _producerBlockCount);
 	public long ProducerRenderedFrames => Interlocked.Read(ref _producerRenderedFrames);
+	public long ProducerQueueObservations => Interlocked.Read(ref _queueObservation);
+	// Additional wait instrumentation is enabled only by the existing
+	// opt-in producer profile. State is a sampled hint, not a barrier.
+	public long ProducerPausedQueueWaits => Interlocked.Read(ref _producerPausedQueueWaits);
+	public long ProducerTimedQueueTimeouts => Interlocked.Read(ref _producerTimedQueueTimeouts);
+	public bool IsProducerWaitingForPausedQueue => Volatile.Read(ref _producerWaitingForPausedQueue) != 0;
 	public long ProducerBlocksOverBudget => Interlocked.Read(ref _producerBlocksOverBudget);
 	public TimeSpan ProducerRenderElapsedTime => TimeSpan.FromSeconds(
 		(double)Interlocked.Read(ref _producerRenderTicks)
@@ -687,10 +715,24 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			if (free <= 0 || (_destination is not null && free < _blockFrames
 				&& queued >= _blockFrames))
 			{
-				// Native consumption is asynchronous; only the wait is timed.
-				// Observed depth, not elapsed time, governs rendering.
+				// No production work remains at this target. A physically
+				// paused destination cannot create space until notified.
+				// While running, SDL consumption still needs timed observation.
+				// Never wait before processing pending switch/input work.
 				if (_destination is null) _wake.WaitOne();
-				else _wake.WaitOne(5);
+				else if (!_destination.IsConsumptionRunning)
+				{
+					if (_profileProducerRender)
+					{
+						Interlocked.Increment(ref _producerPausedQueueWaits);
+						Volatile.Write(ref _producerWaitingForPausedQueue, 1);
+					}
+					_wake.WaitOne();
+					if (_profileProducerRender)
+						Volatile.Write(ref _producerWaitingForPausedQueue, 0);
+				}
+				else if (!_wake.WaitOne(5) && _profileProducerRender)
+					Interlocked.Increment(ref _producerTimedQueueTimeouts);
 				continue;
 			}
 			int position = _destination is null ? (int)(written % _capacityFrames) : 0;
