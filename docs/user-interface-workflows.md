@@ -835,9 +835,12 @@ F7 or manual scrolling, including across Sequence separators. Other
 offscreen transitions still center. All offsets clamp to the scroll extent; horizontal
 scroll and the edit cursor are unchanged. F7's initial highlight instead
 reveals the requested row by the minimum vertical distance, leaving a
-fully visible row where it is. Later advances use the ordinary policy.
-An oversized F7 row keeps an overlapping viewport or reveals its nearest
-edge. Other first highlights, reenabled Follow and unavailable previous
+fully visible row where it is. Re-enabling Follow with an existing mapped
+playback highlight uses the same minimum-distance reveal, regardless of
+which Follow shortcut or checkbox enabled it. Later advances use the
+ordinary policy. An oversized row on initial reveal keeps an overlapping
+viewport or reveals its nearest edge. Other first highlights (including
+enabling Follow without a mapped playback row) and unavailable previous
 row geometry use centering. Rapid ordinary updates may coalesce; repeated
 Pattern occurrences retain nearest-viewport selection.
 

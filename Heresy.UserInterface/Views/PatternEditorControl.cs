@@ -142,7 +142,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private double _resizeViewportHeight, _resizeViewportOffset;
 	private int? _lastFollowedDisplayRow;
 	private PlaybackPatternPosition? _f7StartPosition;
-	private bool _f7AwaitingClear, _initialF7Follow;
+	private bool _f7AwaitingClear, _initialF7Follow, _reenableFollowReveal;
 	private long _followStartGeneration;
 	private readonly TextBlock _message;
 	private readonly ScrollViewer _statusScroll = new()
@@ -535,6 +535,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_f7StartPosition = null;
 		_f7AwaitingClear = false;
 		_initialF7Follow = false;
+		_reenableFollowReveal = false;
 	}
 
 	public void SetPlaybackPosition(PlaybackPatternPosition? position)
@@ -544,6 +545,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_lastFollowedDisplayRow = null;
 			_f7AwaitingClear = false;
 			_initialF7Follow = false;
+			_reenableFollowReveal = false;
 		}
 		if (_playbackPosition == position)
 			return;
@@ -563,10 +565,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		RefreshCursorVisuals();
 		RefreshPlaybackRowHeaders();
 		if (_playbackDisplayRows.Count == 0)
+		{
 			_lastFollowedDisplayRow = null;
-		// Apply the first F7 highlight immediately if layout is available;
+			_reenableFollowReveal = false;
+		}
+		// Apply the initial reveal immediately if layout is available;
 		// a fast next position must not consume the initial reveal rule.
-		if (_initialF7Follow && _followPlayback && ScrollPlaybackRowIntoView())
+		if ((_initialF7Follow || _reenableFollowReveal)
+			&& _followPlayback && ScrollPlaybackRowIntoView())
 			return;
 		if (!_followPlayback) _initialF7Follow = false;
 		RequestPlaybackFollow();
@@ -574,16 +580,18 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void SetFollowPlayback(bool enabled)
 	{
-		if (_followPlayback != enabled)
-		{
-			InterruptPatternHistory();
-			_lastFollowedDisplayRow = null;
-			_initialF7Follow = false;
-		}
+		if (_followPlayback == enabled) return;
+		InterruptPatternHistory();
+		_lastFollowedDisplayRow = null;
+		_initialF7Follow = false;
+		// Rejoining an existing highlight is like F7: reveal only as
+		// much as necessary, then use ordinary row-transition tracking.
+		// With no mapped highlight, retain ordinary first-highlight policy.
+		_reenableFollowReveal = enabled && _playbackDisplayRows.Count != 0;
 		_followPlayback = enabled;
 		if (_followCheckbox.IsChecked != enabled)
 			_followCheckbox.IsChecked = enabled;
-		if (enabled)
+		if (enabled && (!_reenableFollowReveal || !ScrollPlaybackRowIntoView()))
 			RequestPlaybackFollow();
 	}
 
@@ -632,8 +640,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (nearest is not int nearestRow || PlaybackRowBounds(nearestRow) is not { } next)
 			return false;
 
-		bool initial = _initialF7Follow;
+		bool initial = _initialF7Follow || _reenableFollowReveal;
 		_initialF7Follow = false;
+		_reenableFollowReveal = false;
 		// Metadata-only updates or an already-followed row must not undo
 		// manual scrolling; only a new highlighted row moves the viewport.
 		if (!initial && _lastFollowedDisplayRow == nearestRow) return true;
