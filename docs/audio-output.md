@@ -301,15 +301,19 @@ to the newest frames when reopened. Gaps or overwritten frames are
 rendered as gaps rather than fabricated silence.
 
 The Avalonia view refreshes at approximately **30 Hz** on the UI timer
-and draws exactly **one captured PCM frame per physical horizontal
-pixel column** (no peak/envelope downsampling). The newest frames
-appear at the right edge; older history outside the visible width is
-discarded. A real zero sample draws at the center line. Mono uses a
+and draws exactly **one captured PCM frame per physical pixel along
+the time axis** (no peak/envelope downsampling). Normally the newest
+frames appear at the right edge. In a side-docked pane whose arranged
+width is strictly less than one third of its height, the waveform rotates
+90 degrees clockwise on the left (newest at the bottom) or counterclockwise
+on the right (newest at the top). Time-axis length selects the captured
+frame count; older history outside that length is discarded. The
+perpendicular axis retains the original amplitude scaling and polarity. A real zero sample draws at the center line. Mono uses a
 single light-blue trace; stereo and surround initially overlay front
 left (blue) and front right (orange), with a selector for each speaker
 in canonical order (FL, FR, Center, LFE, Rear L, Rear R, Side L, Side R
 as available). Other channels can be inspected separately. The
-vertical viewport is clamped to ±1 for display without modifying PCM.
+amplitude axis is clamped to ±1 for display without modifying PCM.
 
 The capture is optional: the playback backend constructor and the
 main window may receive a shared capture object. The app creates one
