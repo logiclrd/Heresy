@@ -400,6 +400,24 @@ Do not reintroduce completed-task checklists here.
   [tracker audition latency](tracker-audition-latency.md) and
   [Synth profiling](synth-render-profiling.md).
 
+## Output oscilloscope
+
+- [ ] **Rotate the waveform for narrow side docking.** When docked to the
+  left or right and the oscilloscope pane's arranged width is strictly
+  less than one third of its arranged height, render the waveform
+  vertically: +90 degrees for left docking, -90 degrees for right
+  docking (clockwise-positive screen coordinates). In either case,
+  turning one's head toward the docked side should make the graph appear
+  as though the oscilloscope were at the top of the window. At or above
+  the threshold, or when docked top/bottom, retain the normal horizontal
+  waveform. Reevaluate on docking and resizing; rotate only the waveform
+  graph, not the pane header or channel selector. Preserve the established
+  oldest-to-newest sample order, one actual PCM frame per physical pixel
+  along the time axis, channel colours, and amplitude scaling across the
+  perpendicular axis. Qualify both directions, resizing across the
+  threshold, all four docking edges, and continued editor input/history
+  (do not detach the document subtree).
+
 ## Conditional improvements
 
 These are contingent on evidence; they are **not** authorization to
