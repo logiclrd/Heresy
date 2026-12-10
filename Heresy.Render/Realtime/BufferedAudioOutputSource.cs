@@ -21,6 +21,9 @@ public interface IQueuedPcmDestination
 	// Native implementations must update producer-local attachment state
 	// without device I/O or waiting.
 	void EndAttachment() => ChangeSource(false, preserveBufferedAudio: true);
+	// Producer consumes a control-side input notification even if the queue
+	// is full. Reset stale idle readiness without discarding committed PCM.
+	void ObserveInputWake() { }
 }
 
 /// <summary>
@@ -29,7 +32,7 @@ public interface IQueuedPcmDestination
 /// System audio callbacks only copy already rendered interleaved float PCM.
 /// Silence on underrun never advances the rendering source's musical clock.
 /// </summary>
-public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposable, IRenderSourceOwner
+public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposable, IRenderSourceOwner, IRenderActivityObserver
 {
 	private IAudioOutputSource? _source; // producer-owned render slot
 	private IAudioOutputSource? _logicalSource; // current logical input target
@@ -50,6 +53,18 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private readonly List<OwnedRender> _ownedMembers = new();
 	private OwnedRender? _retiredHead;
 	private bool _abandoningRenderGraph;
+	private long _inputWakeRequested, _inputWakeObserved;
+	public bool HasPendingInputWake => Volatile.Read(ref _inputWakeRequested) != Volatile.Read(ref _inputWakeObserved);
+
+	/// <summary>Called after accepted input is enqueued by the serialized
+	/// control worker. The producer acknowledges even with a full native
+	/// queue; the controller must suppress stale idle pause until then.</summary>
+	public void NotifyInput()
+	{
+		if (!OwnsPlaybackSources) return;
+		Interlocked.Increment(ref _inputWakeRequested);
+		_wake.Set();
+	}
 	private readonly object _controlGate = new();
 	private sealed record SourceSwitch(IAudioOutputSource? Source, FirPreparationScheduler? Scheduler,
 		bool PreserveBufferedAudio, OwnedRender? Owned = null)
@@ -126,6 +141,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		if (_transitionFadeFrames != 0)
 		{
 			(source as ICommittedPlaybackSource)?.CommitForBufferedPlayback();
+			(source as IRenderQuiescenceSource)?.SetRenderActivityObserver(this);
 			var member = new OwnedRender(source, _firScheduler);
 			_ownedMembers.Add(member);
 			_renderMembers.Add(source, member);
@@ -451,9 +467,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	{
 		bool emergency = Interlocked.Exchange(ref next.State, 2) == 1
 			|| RenderingFault is not null;
+		bool previousQuiescent = _logicalSource is IRenderQuiescenceSource { IsRenderQuiescent: true };
 		bool willRender = next.Source is not null
 			|| (!emergency && (_source is CompositeAudioOutputSource
-				|| (!next.PreserveBufferedAudio && _source is not null)));
+				|| (!next.PreserveBufferedAudio && _source is not null && !previousQuiescent)));
 		_destination!.ChangeSource(willRender, preserveBufferedAudio: true);
 		if (next.Owned is { } incoming)
 		{
@@ -461,6 +478,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			// ownership into the graph. No allocation on member retirement.
 			_renderMembers.EnsureCapacity(_renderMembers.Count + 1);
 			(incoming.Source as ICommittedPlaybackSource)?.CommitForBufferedPlayback();
+			(incoming.Source as IRenderQuiescenceSource)?.SetRenderActivityObserver(this);
 		}
 		if (emergency)
 		{
@@ -472,15 +490,20 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		{
 			if (!next.PreserveBufferedAudio)
 				(_logicalSource as ICommittedPlaybackSource)?.BeginRetirement();
-			composite.ReplaceActive(next.Source, next.Scheduler, next.PreserveBufferedAudio);
+			// A silent parked active member has no waveform to fade. Existing
+			// retiring members must still finish independently.
+			composite.ReplaceActive(next.Source, next.Scheduler,
+				next.PreserveBufferedAudio || (previousQuiescent && next.Source is null));
 		}
 		else if (_source is { } previous)
 		{
-			if (next.PreserveBufferedAudio)
+			if (next.PreserveBufferedAudio || previousQuiescent)
 			{
+				if (!next.PreserveBufferedAudio)
+					(previous as ICommittedPlaybackSource)?.BeginRetirement();
 				((IRenderSourceOwner)this).RetireRenderSource(previous, _firScheduler);
-				_source = null;
-				_firScheduler = null;
+				_source = next.Source;
+				_firScheduler = next.Scheduler;
 			}
 			else
 			{
@@ -501,6 +524,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 			_renderMembers.Add(installed.Source, installed);
 		Volatile.Write(ref _logicalSource, next.Source);
 		Volatile.Write(ref _logicalScheduler, next.Scheduler);
+		// A switch supersedes any input wake for its previous logical source.
+		Volatile.Write(ref _inputWakeObserved, Volatile.Read(ref _inputWakeRequested));
 	}
 
 	void IRenderSourceOwner.ReplaceRenderSource(IAudioOutputSource expected,
@@ -512,8 +537,18 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		_firScheduler = scheduler;
 		// No extra check in the direct render loop. A fade to silence
 		// hands the native attachment clock back at this exceptional boundary.
-		if (replacement is null && !_abandoningRenderGraph && Volatile.Read(ref _disposed) == 0)
+		if ((replacement is null || replacement is IRenderQuiescenceSource { IsRenderQuiescent: true })
+			&& !_abandoningRenderGraph && Volatile.Read(ref _disposed) == 0)
 			_destination!.EndAttachment();
+	}
+
+	void IRenderActivityObserver.RenderActivityChanged(IAudioOutputSource source, bool quiescent)
+	{
+		// Composite remains active while it has retiring members; the
+		// collapse callback considers the surviving member's state.
+		if (!ReferenceEquals(_source, source)) return;
+		if (quiescent) _destination!.EndAttachment();
+		else _destination!.ChangeSource(true, preserveBufferedAudio: true);
 	}
 
 	void IRenderSourceOwner.RetireRenderSource(IAudioOutputSource source,
@@ -611,6 +646,23 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 				// Remain available for a control-side detach/recovery.
 				_wake.WaitOne();
 				continue;
+			}
+			// This is control work, independent of native queue capacity.
+			// Publish acknowledgment only after invalidating the old idle
+			// clock; a newer input cannot be lost by this acknowledgment.
+			long inputWake = Volatile.Read(ref _inputWakeRequested);
+			if (inputWake != _inputWakeObserved)
+			{
+				try
+				{
+					if (_logicalSource is not null) _destination!.ObserveInputWake();
+					Volatile.Write(ref _inputWakeObserved, inputWake);
+				}
+				catch (Exception error)
+				{
+					Volatile.Write(ref _fault, error);
+					continue;
+				}
 			}
 			long read = Volatile.Read(ref _readFrames);
 			long written = Volatile.Read(ref _writtenFrames);

@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession, IObservableAudioOutputSession
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession, IObservableAudioOutputSession, IAttachedIdleAudioOutputSession
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -171,7 +171,22 @@ internal sealed class SdlAudioOutputSession
 	}
 
 	public long UnderrunCount => _source.UnderrunCount;
-	public bool IsIdlePauseDue => _idleClock.IsPauseDue;
+	public bool SupportsAttachedIdle => _push is not null;
+	public bool IsIdlePauseDue => _idleClock.IsPauseDue
+		&& (_push is null || (!_source.HasPendingInputWake && !_push.HasAudioToProtect));
+
+	public void NotifyInput()
+	{
+		if (_push is null) return;
+		lock (_gate)
+		{
+			ThrowIfDisposed();
+			_source.NotifyInput();
+			// Start respects an outstanding physical pause scope and does
+			// not recreate the device or replace the logical source.
+			if (!_device.IsRequested) Start();
+		}
+	}
 	public Action? IdleThresholdReached { set => Volatile.Write(ref _idleThresholdReached, value); }
 
 	public Exception? Fault =>

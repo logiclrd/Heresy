@@ -46,6 +46,25 @@ public interface ICommittedPlaybackSource
 	void BeginRetirement();
 }
 
+/// <summary>Producer-only transition notification. The receiving render
+/// owner may ignore a member's quiescence while another member is fading.
+/// No allocation, managed locking, or control-thread wait in the notification.
+/// Native queue observation at a reactivation boundary is permitted.</summary>
+public interface IRenderActivityObserver
+{
+	void RenderActivityChanged(IAudioOutputSource source, bool quiescent);
+}
+
+/// <summary>Optional interactive source that can retain its logical state
+/// while idle. Quiescence means no autonomous note events or future
+/// nonzero output without external input, not merely a silent block.
+/// Read and configure only on the producer (or before its first render).</summary>
+public interface IRenderQuiescenceSource
+{
+	bool IsRenderQuiescent { get; }
+	void SetRenderActivityObserver(IRenderActivityObserver observer);
+}
+
 public interface IAudioOutputSource
 {
 	AudioOutputFormat Format { get; }
@@ -219,6 +238,16 @@ public interface IAudioBufferReservation : IDisposable
 	/// <summary>Temporarily suspend consumption, retaining the source and PCM.
 	/// Null if this reservation has no longer-active device to pause.</summary>
 	IDisposable? PauseScope() => null;
+}
+
+/// <summary>Optional device sleep with an attached interactive source.
+/// NotifyInput is serialized with accepted live/manual input and idle
+/// pause on the playback control worker. The session must invalidate
+/// stale idle readiness and resume its existing device if necessary.</summary>
+public interface IAttachedIdleAudioOutputSession : IIdleAudioOutputSession
+{
+	bool SupportsAttachedIdle { get; }
+	void NotifyInput();
 }
 
 public interface IElasticAudioOutputSession

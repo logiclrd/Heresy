@@ -312,6 +312,7 @@ public sealed class BackgroundPlaybackController
 							}
 							else
 								manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
+							NotifyAcceptedInput();
 						}
 						command.Completion.SetResult();
 						break;
@@ -378,7 +379,8 @@ public sealed class BackgroundPlaybackController
 			}
 		}
 
-		if (_source is not null || _idlePauseAttempted
+		if ((_source is not null && session is not IAttachedIdleAudioOutputSession { SupportsAttachedIdle: true })
+			|| _idlePauseAttempted
 			|| _session is not IIdleAudioOutputSession idle
 			|| !ReferenceEquals(session, idle) || !idle.IsIdlePauseDue)
 			return;
@@ -489,6 +491,7 @@ public sealed class BackgroundPlaybackController
 			live.EnqueueLiveSynthParameters(sourceId, prepared);
 		else
 			live.EnqueueLiveSynthSource(sourceId, prepared);
+		NotifyAcceptedInput();
 	}
 
 	private void SendLiveEvent(
@@ -507,6 +510,15 @@ public sealed class BackgroundPlaybackController
 			timed.EnqueueTimedLiveEvent(target, commands, timestamp);
 		else
 			liveSource.EnqueueLiveEvent(target, commands);
+		NotifyAcceptedInput();
+	}
+
+	private void NotifyAcceptedInput()
+	{
+		if (_session is not IAttachedIdleAudioOutputSession { SupportsAttachedIdle: true } session) return;
+		_idlePauseAttempted = false;
+		session.NotifyInput();
+		RefreshAudioActivity();
 	}
 
 	private void StopCurrent(bool preserveBufferedAudio = false)

@@ -473,3 +473,52 @@ to the Patterns pane. Preserve that established mnemonic and use Alt+L
 (pLayback) instead; do not weaken the existing pane test. Retest native
 Alt routing and the menu on the desktop. Scroll-follow defect separately
 tracked in #102; no scroll changes here.
+
+### D5-B2: attached interactive quiescence and wake
+
+Owner qualified D5-B1a-e and physical activity indicator (Alt+L,
+CI 48478767890). B2 permits an open-ended manual Pattern or live ad-hoc
+source to remain attached across the physical idle pause. Repeating
+Patterns and ordinary finite arrangements retain existing behavior.
+PreparedIncrementalAudioSource examines the existing semantic audio
+quiescence, prefetched/deferred events, recursive NextDeadline (including
+child sequences, delayed events and row boundaries), repeat and logical
+completion state. LiveRecursiveSource additionally accounts for pending
+and queued commands. Only committed interactive sources install a
+producer-only IRenderActivityObserver. Report changes after render and
+before applying a newly accepted action; no generic per-block graph
+polling, PCM scan, amplitude threshold or UI timer. The observer ends the
+native active frontier after the final submitted block. A composite
+remains active throughout retirement; collapse recognizes a quiescent
+survivor. Explicit stop of an already quiescent direct source retires it
+without fading silence or resuming a paused device. Preserve the live input timing cohort (the existing mapping automatically
+anchors later cohorts at the current render head); keep all revision, row,
+voice-controller and effect memory state until explicit replacement.
+
+After accepted live/manual input or prepared Synth publication, the
+serialized controller notifies an opt-in attached-idle session. The
+producer acknowledges an input-wake generation even at full queue depth,
+after resetting the consumed-frame idle baseline. Stale idle readiness
+is suppressed while the notification is pending or committed active PCM
+remains. A paused device resumes via existing Start (does not bypass
+physical pause scopes). No reopen, queue clear or source reconstruction.
+The old queue of idle zeros remains committed; a wake is still subject
+to ordinary queue latency. New activity conservatively protects the
+queued prefix until the next quiescent frontier. A no-op accepted input
+can restart the ten-second countdown; cancelled/stale manual gestures
+are rejected before notification. The producer continues its existing
+refill polling until D5-C; semantic evaluation in active interactive
+sources uses existing scheduling/voice queries at render boundaries.
+Legacy pull remains attachment-based; no MIDI timeout change.
+
+Automated tests exercise parked roots with recursive child Pattern/Sequence
+(including private mixdown), live wake, full-queue input acknowledgment,
+quiescent composite survivor, F8 without fade of idle silence, and
+controller attached-idle resume of the exact installed request. Desktop
+B2: finite sample audition with 4/8 and live Test keyboard, let tails
+finish, verify indicator grey after ten consumed idle seconds without F8;
+new input turns green on same physical session and retains effect/revision
+state. Test long authored silence, parked root with future child events,
+held/looping voices and release tails, quick input near the threshold,
+repeated sleep/wake, F8 during attached idle and replacement after idle.
+Check no stale input resurrection. D5-C producer poll removal separate.

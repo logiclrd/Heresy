@@ -148,6 +148,81 @@ public sealed class CommittedQueuedPlaybackTests
 		Assert.Throws<OperationCanceledException>(lifetime.ThrowIfCancellationRequested);
 	}
 
+	[Test]
+	public void QuiescentAttachedSourceRetainsLogicalIdentityAndInputWakeAcknowledgesFullQueue()
+	{
+		var queue = new FakeQueue(12);
+		var source = new InteractiveSource();
+		using var producer = new BufferedAudioOutputSource(source, 12, 4,
+			profileProducerRender: true, destination: queue, transitionFadeFrames: 5);
+		WaitFull(producer, 12, 12);
+		Assert.That(producer.HasAttachedSource, Is.True);
+		Assert.That(queue.Attached, Is.False);
+		source.Enqueue();
+		producer.NotifyInput();
+		Assert.That(SpinWait.SpinUntil(() => !producer.HasPendingInputWake,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(queue.InputWakes, Is.EqualTo(1));
+		Assert.That(queue.Count, Is.EqualTo(12));
+		Assert.That(queue.Drain(12), Is.All.Zero);
+		WaitFull(producer, 12, 24);
+		Assert.That(queue.Drain(12), Is.EqualTo(new float[] { 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 }));
+		Assert.That(queue.Attached, Is.False);
+		Assert.That(source.Disposed, Is.False);
+		Assert.That(producer.HasAttachedSource, Is.True);
+		WaitFull(producer, 12, 36);
+		producer.ReplaceSource(null);
+		producer.DrainRetiredSources();
+		Assert.That(source.Disposed, Is.True, "Idle source needs no fade of silence.");
+		Assert.That(queue.Attached, Is.False);
+		Assert.That(queue.ClearCount, Is.Zero);
+	}
+
+	[Test]
+	public void CompositeKeepsFadesActiveThenAdoptsQuiescentSurvivor()
+	{
+		var queue = new FakeQueue(12);
+		var outgoing = new Source(1);
+		var incoming = new InteractiveSource();
+		using var producer = Create(outgoing, queue);
+		WaitFull(producer, 12, 12);
+		producer.ReplaceSource(incoming);
+		queue.Drain(4);
+		WaitFull(producer, 12, 16);
+		Assert.That(queue.Attached, Is.True, "Incoming idle member cannot end a retiring fade.");
+		queue.Drain(4);
+		WaitFull(producer, 12, 20);
+		Assert.That(queue.Attached, Is.False, "Collapse recognizes quiescent survivor.");
+		Assert.That(producer.HasAttachedSource, Is.True);
+		Assert.That(incoming.Disposed, Is.False);
+	}
+
+	private sealed class InteractiveSource : IAudioOutputSource, IRenderQuiescenceSource, IDisposable
+	{
+		private IRenderActivityObserver? _observer;
+		private int _pending;
+		public AudioOutputFormat Format => new(48000, 1);
+		public bool IsRenderQuiescent { get; private set; }
+		public bool Disposed { get; private set; }
+		public void SetRenderActivityObserver(IRenderActivityObserver observer) => _observer = observer;
+		public void Enqueue() => Interlocked.Exchange(ref _pending, 1);
+		public void Render(int frames, Span<float> output)
+		{
+			if (Interlocked.Exchange(ref _pending, 0) != 0)
+			{
+				IsRenderQuiescent = false;
+				_observer!.RenderActivityChanged(this, false);
+				output.Fill(1);
+			}
+			if (!IsRenderQuiescent)
+			{
+				IsRenderQuiescent = true;
+				_observer!.RenderActivityChanged(this, true);
+			}
+		}
+		public void Dispose() => Disposed = true;
+	}
+
 	private static BufferedAudioOutputSource Create(Source source, FakeQueue queue)
 		=> new(source, 12, 4, profileProducerRender: true, destination: queue,
 			transitionFadeFrames: 5);
@@ -206,6 +281,9 @@ public sealed class CommittedQueuedPlaybackTests
 		public bool Attached => Volatile.Read(ref _attached) != 0;
 		public bool FailChange { get; set; }
 		public int ClearCount { get; private set; }
+		private int _inputWakes;
+		public int InputWakes => Volatile.Read(ref _inputWakes);
+		public void ObserveInputWake() => Interlocked.Increment(ref _inputWakes);
 		public int Count => ObserveQueuedFrames();
 		public int ObserveQueuedFrames() { lock (_gate) return _pcm.Count; }
 		public void Submit(ReadOnlySpan<float> pcm)

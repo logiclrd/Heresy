@@ -128,6 +128,15 @@ internal sealed class SdlNativePcmDestination : IQueuedPcmDestination
 		_protection.EndAfterNextSubmission();
 	}
 
+	// Preserve classification of already-queued idle zeros; an accepted
+	// gesture resets the sleep deadline, not the native queue. The source
+	// reports its actual reactivation before generating new active PCM.
+	public void ObserveInputWake()
+	{
+		ObserveQueuedFrames();
+		_idleClock.ObserveAttachment();
+	}
+
 	public AudioDevicePushObservation ObserveDiagnostics()
 	{
 		long min = Interlocked.Read(ref _minQueued);
