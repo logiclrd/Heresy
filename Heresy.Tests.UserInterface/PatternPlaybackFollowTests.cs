@@ -59,6 +59,66 @@ public sealed class PatternPlaybackFollowTests
 				rowCenter, viewport, extent),
 			Is.EqualTo(expectedOffset).Within(1e-10));
 
+	// Viewport [100,200], center 150, unless specified otherwise.
+	[TestCase(110, 130, 100, 100, 100, 500, 100)] // above center
+	[TestCase(140, 160, 130, 100, 100, 500, 100)] // exactly centered
+	[TestCase(150, 170, 140, 100, 100, 500, 110)] // cross center
+	[TestCase(150, 170, 150, 100, 100, 500, 110)] // leave center
+	[TestCase(170, 190, 160, 100, 100, 500, 120)] // preserve lower position
+	[TestCase(155, 175, 190, 100, 100, 500, 75)] // signed backwards delta
+	[TestCase(120, 140, 180, 100, 100, 500, 100)] // backwards above center
+	[TestCase(90, 110, 120, 100, 100, 500, 50)] // partly off top
+	[TestCase(190, 210, 180, 100, 100, 500, 150)] // partly off bottom
+	[TestCase(0, 20, 180, 100, 100, 500, 0)] // wrap
+	[TestCase(480, 500, 100, 100, 100, 500, 400)] // end clamp
+	[TestCase(420, 440, 480, 400, 100, 500, 400)] // above center near end
+	[TestCase(470, 490, 460, 400, 100, 500, 400)] // delta clamps
+	[TestCase(70, 230, 120, 100, 100, 500, 100)] // oversized row
+	[TestCase(175, 195, double.NaN, 100, 100, 500, 135)] // no prior geometry
+	[TestCase(176, 196, 151, 100, 100, 500, 135)] // actual separator delta
+	public void OrdinaryFollowUsesPreScrollGeometry(double top, double bottom,
+		double previous, double current, double viewport, double extent, double expected)
+		=> Assert.That(PatternPlaybackFollowScroll.FollowOffset(
+			new(top, bottom), previous, current, viewport, extent),
+			Is.EqualTo(expected).Within(1e-10));
+
+	[TestCase(110, 130, 100)]
+	[TestCase(170, 190, 100)]
+	[TestCase(100, 120, 100)]
+	[TestCase(180, 200, 100)]
+	[TestCase(90, 110, 90)]
+	[TestCase(190, 210, 110)]
+	[TestCase(20, 40, 20)]
+	[TestCase(270, 290, 190)]
+	[TestCase(70, 230, 100)]
+	[TestCase(0, 100, 0)]
+	[TestCase(300, 480, 300)]
+	public void InitialF7RevealsMinimally(double top, double bottom, double expected)
+		=> Assert.That(PatternPlaybackFollowScroll.FollowOffset(
+			new(top, bottom), null, 100, 100, 500, initialF7: true),
+			Is.EqualTo(expected).Within(1e-10));
+
+	[Test]
+	public void FirstAdvanceAfterInitialF7UsesOrdinaryRules()
+	{
+		double offset = PatternPlaybackFollowScroll.FollowOffset(new(170, 190),
+			null, 100, 100, 500, initialF7: true);
+		Assert.That(offset, Is.EqualTo(100));
+		Assert.That(PatternPlaybackFollowScroll.FollowOffset(new(180, 200),
+			180, offset, 100, 500), Is.EqualTo(110));
+		Assert.That(PatternPlaybackFollowScroll.FollowOffset(new(120, 140),
+			180, offset, 100, 500), Is.EqualTo(100));
+	}
+
+	[Test]
+	public void InvalidFollowGeometryRetainsCurrentOffset()
+	{
+		Assert.That(PatternPlaybackFollowScroll.FollowOffset(new(double.NaN, 120),
+			100, 75, 100, 500), Is.EqualTo(75));
+		Assert.That(PatternPlaybackFollowScroll.FollowOffset(new(100, 120),
+			100, 75, 0, 500), Is.EqualTo(75));
+	}
+
 	[Test]
 	public void UnmeasuredViewportOrBadGeometryDoesNotScroll()
 	{

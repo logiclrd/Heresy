@@ -139,6 +139,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	};
 	private bool _followPlayback = true;
 	private bool _followScrollPosted;
+	private int? _lastFollowedDisplayRow;
+	private PlaybackPatternPosition? _f7StartPosition;
+	private bool _f7AwaitingClear, _initialF7Follow;
+	private long _followStartGeneration;
 	private readonly TextBlock _message;
 	private readonly ScrollViewer _statusScroll = new()
 	{
@@ -443,7 +447,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			new SelectableTextBlock
 			{
 				Text =
-					"Arrow keys move the tracker cursor. Shift+Arrow extends the marked block; Alt+B/Alt+E set its corners, Alt+D marks/expands by the major highlight, Alt+L marks the channel then pattern, and Alt+U unmarks. Ctrl+C/Ctrl+X copy or cut the marked block, Ctrl+V merge-pastes it, Shift+Ctrl+V overwrite-pastes it, and Ctrl+Delete clears it. Ctrl+Alt+Z/X/C/V/B/N/M chooses a chord; Ctrl+Alt+-/+ rotates it, Ctrl+Alt+Numpad */ changes its tone count, Ctrl+Alt+1..9 toggles tones and Ctrl+Alt+= enables all. Follow centers the highlighted playback row when enabled (NumPad Period, Ctrl+F, Scroll Lock); main Period and backtick retain their tracker edits. Type notes directly in the note field; the edit mask controls which Note/Source/Volume fields are stamped, and comma toggles the mask bit for the current field. Hold Shift while pressing tracker piano keys in the Note column to preview without editing; repeats are ignored and key release sends Note Off. Alt+0–9 selects the note-entry skip (default 1; 0 stays on the row); ordinary held-key repeats enter notes at successive skipped rows. Top-row 4 auditions the current note and 8 auditions the current row, advancing one row. Enter opens detailed note editing or expands a stacked effect strip.",
+					"Arrow keys move the tracker cursor. Shift+Arrow extends the marked block; Alt+B/Alt+E set its corners, Alt+D marks/expands by the major highlight, Alt+L marks the channel then pattern, and Alt+U unmarks. Ctrl+C/Ctrl+X copy or cut the marked block, Ctrl+V merge-pastes it, Shift+Ctrl+V overwrite-pastes it, and Ctrl+Delete clears it. Ctrl+Alt+Z/X/C/V/B/N/M chooses a chord; Ctrl+Alt+-/+ rotates it, Ctrl+Alt+Numpad */ changes its tone count, Ctrl+Alt+1..9 toggles tones and Ctrl+Alt+= enables all. Follow keeps the highlighted playback row in view without overriding manual positioning (NumPad Period, Ctrl+F, Scroll Lock); main Period and backtick retain their tracker edits. Type notes directly in the note field; the edit mask controls which Note/Source/Volume fields are stamped, and comma toggles the mask bit for the current field. Hold Shift while pressing tracker piano keys in the Note column to preview without editing; repeats are ignored and key release sends Note Off. Alt+0–9 selects the note-entry skip (default 1; 0 stays on the row); ordinary held-key repeats enter notes at successive skipped rows. Top-row 4 auditions the current note and 8 auditions the current row, advancing one row. Enter opens detailed note editing or expands a stacked effect strip.",
 				TextWrapping = TextWrapping.Wrap,
 			};
 
@@ -500,22 +504,70 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		RefreshGrid();
 	}
 
-	public void SetPlaybackPosition(
-		PlaybackPatternPosition? position)
+	// F7 is an explicit request, not a property inferred from the row
+	// number. Arm it before the transport starts (including async preparation).
+	// If old playback is visible, its clear notification precedes the new
+	// timeline. Never apply the exception to a different first position.
+	internal long BeginF7Follow(PlaybackPatternPosition expected)
 	{
+		CancelInitialPlaybackFollow();
+		_f7StartPosition = expected;
+		_f7AwaitingClear = _playbackPosition is not null;
+		return _followStartGeneration;
+	}
+
+	internal void CancelInitialPlaybackFollow(long? generation = null)
+	{
+		if (generation.HasValue && generation.Value != _followStartGeneration) return;
+		_followStartGeneration++;
+		_f7StartPosition = null;
+		_f7AwaitingClear = false;
+		_initialF7Follow = false;
+	}
+
+	public void SetPlaybackPosition(PlaybackPatternPosition? position)
+	{
+		if (position is null)
+		{
+			_lastFollowedDisplayRow = null;
+			_f7AwaitingClear = false;
+			_initialF7Follow = false;
+		}
 		if (_playbackPosition == position)
 			return;
+
+		_initialF7Follow = false;
+		if (position is not null && !_f7AwaitingClear && _f7StartPosition is { } expected)
+		{
+			_initialF7Follow = position.PatternId == expected.PatternId
+				&& position.PatternRow == expected.PatternRow
+				&& position.SequenceId == expected.SequenceId
+				&& position.SequenceEntryIndex == expected.SequenceEntryIndex;
+			_f7StartPosition = null;
+		}
 
 		_playbackPosition = position;
 		RemapPlaybackDisplayRows();
 		RefreshCursorVisuals();
 		RefreshPlaybackRowHeaders();
+		if (_playbackDisplayRows.Count == 0)
+			_lastFollowedDisplayRow = null;
+		// Apply the first F7 highlight immediately if layout is available;
+		// a fast next position must not consume the initial reveal rule.
+		if (_initialF7Follow && _followPlayback && ScrollPlaybackRowIntoView())
+			return;
+		if (!_followPlayback) _initialF7Follow = false;
 		RequestPlaybackFollow();
 	}
 
 	private void SetFollowPlayback(bool enabled)
 	{
-		if (_followPlayback != enabled) InterruptPatternHistory();
+		if (_followPlayback != enabled)
+		{
+			InterruptPatternHistory();
+			_lastFollowedDisplayRow = null;
+			_initialF7Follow = false;
+		}
 		_followPlayback = enabled;
 		if (_followCheckbox.IsChecked != enabled)
 			_followCheckbox.IsChecked = enabled;
@@ -525,71 +577,62 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void RequestPlaybackFollow()
 	{
-		if (!_followPlayback
-			|| _playbackDisplayRows.Count == 0
-			|| _followScrollPosted)
-		{
+		if (!_followPlayback || _playbackDisplayRows.Count == 0 || _followScrollPosted)
 			return;
-		}
 
-		// Playback positions may arrive while the grid is rebuilding,
-		// before its Auto segment headers are measured. Coalesce rapid
-		// updates and read *actual* row locations after layout.
+		// Coalesce ordinary rapid updates and measure the actual laid-out
+		// geometry after layout, never infer row positions from row numbers.
 		_followScrollPosted = true;
-		Dispatcher.UIThread.Post(
-			() =>
-			{
-				_followScrollPosted = false;
-				if (_followPlayback)
-					ScrollPlaybackRowIntoView();
-			},
-			DispatcherPriority.Loaded);
+		Dispatcher.UIThread.Post(() =>
+		{
+			_followScrollPosted = false;
+			if (_followPlayback && !_historyEnded)
+				ScrollPlaybackRowIntoView();
+		}, DispatcherPriority.Loaded);
 	}
 
-	private void ScrollPlaybackRowIntoView()
+	private PatternPlaybackFollowScroll.RowBounds? PlaybackRowBounds(int displayRow)
 	{
 		if (_patternGrid is not Grid grid
-			|| _playbackDisplayRows.Count == 0
-			|| _scroll.Viewport.Height <= 0)
-		{
-			return;
-		}
+			|| !_rowHeaders.TryGetValue(displayRow, out Border? header)
+			|| header.Bounds.Height <= 0)
+			return null;
+		Point? top = header.TranslatePoint(new Point(0, 0), grid);
+		Point? bottom = header.TranslatePoint(new Point(0, header.Bounds.Height), grid);
+		if (top is not Point t || bottom is not Point b) return null;
+		var bounds = new PatternPlaybackFollowScroll.RowBounds(t.Y, b.Y);
+		return bounds.IsValid ? bounds : null;
+	}
+
+	private bool ScrollPlaybackRowIntoView()
+	{
+		if (_patternGrid is null || _playbackDisplayRows.Count == 0
+			|| _scroll.Viewport.Height <= 0 || _scroll.Extent.Height <= 0)
+			return false;
 
 		List<(int DisplayRow, double CenterY)> rows = [];
 		foreach (int displayRow in _playbackDisplayRows)
-		{
-			if (!_rowHeaders.TryGetValue(displayRow, out Border? header))
-				continue;
-			Point? center = header.TranslatePoint(
-				new Point(header.Bounds.Width / 2, header.Bounds.Height / 2),
-				grid);
-			if (center is not null)
-				rows.Add((displayRow, center.Value.Y));
-		}
+			if (PlaybackRowBounds(displayRow) is { } bounds)
+				rows.Add((displayRow, bounds.Center));
 
 		double viewportCenter = _scroll.Offset.Y + _scroll.Viewport.Height / 2;
-		int? nearest = PatternPlaybackFollowScroll.NearestDisplayRow(
-			rows, viewportCenter);
-		if (nearest is not int nearestRow)
-			return;
+		int? nearest = PatternPlaybackFollowScroll.NearestDisplayRow(rows, viewportCenter);
+		if (nearest is not int nearestRow || PlaybackRowBounds(nearestRow) is not { } next)
+			return false;
 
-		double centerY = 0;
-		foreach ((int displayRow, double candidateCenter) in rows)
-		{
-			if (displayRow == nearestRow)
-			{
-				centerY = candidateCenter;
-				break;
-			}
-		}
-
-		double offset = PatternPlaybackFollowScroll.CenteredOffset(
-			centerY, _scroll.Viewport.Height, _scroll.Extent.Height);
-		if (Math.Abs(_scroll.Offset.Y - offset) > 0.5)
-		{
-			// Preserve horizontal scrolling and the user's edit cursor.
+		bool initial = _initialF7Follow;
+		_initialF7Follow = false;
+		// Metadata-only updates or an already-followed row must not undo
+		// manual scrolling; only a new highlighted row moves the viewport.
+		if (!initial && _lastFollowedDisplayRow == nearestRow) return true;
+		double? previousCenter = _lastFollowedDisplayRow is int previous
+			? PlaybackRowBounds(previous)?.Center : null;
+		double offset = PatternPlaybackFollowScroll.FollowOffset(next, previousCenter,
+			_scroll.Offset.Y, _scroll.Viewport.Height, _scroll.Extent.Height, initial);
+		_lastFollowedDisplayRow = nearestRow;
+		if (_scroll.Offset.Y != offset)
 			_scroll.Offset = new Vector(_scroll.Offset.X, offset);
-		}
+		return true;
 	}
 
 	private void OnFollowKeyDown(object? sender, KeyEventArgs e)
@@ -1063,6 +1106,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void RefreshGrid()
 	{
+		// Display indices can change when the context is rebuilt.
+		_lastFollowedDisplayRow = null;
 		_volumeInput.Reset();
 		_volumePreviewAddress = null;
 		CollapseVisualEffects(collapseCursor: true);

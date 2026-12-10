@@ -822,6 +822,20 @@ its internally generated rows do **not** replace the parent editor's playback
 position. The nested music still runs on the shared clock, including its
 independent timing and effects; this distinction affects UI tracking only.
 
+Follow uses the actual laid-out row bounds, including Sequence separators.
+An offscreen or partly visible new row is centered; a fully visible row
+above the viewport center leaves the offset unchanged. Crossing the center
+from above centers the new row. When both previous and new row centers are
+below the center, the signed center-to-center delta preserves the previous
+row's screen position. All offsets clamp to the scroll extent; horizontal
+scroll and the edit cursor are unchanged. F7's initial highlight instead
+reveals the requested row by the minimum vertical distance, leaving a
+fully visible row where it is. Later advances use the ordinary policy.
+An oversized F7 row keeps an overlapping viewport or reveals its nearest
+edge. Other first highlights, reenabled Follow and unavailable previous
+row geometry use centering. Rapid ordinary updates may coalesce; repeated
+Pattern occurrences retain nearest-viewport selection.
+
 Script patterns and script sequences can also be created directly from their
 respective document panes and are edited by one shared main-workspace script
 source editor. Script-pattern authoring exposes the same row/channel and
