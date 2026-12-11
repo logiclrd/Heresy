@@ -2198,7 +2198,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 								live.Id, selected, live.InputNodeIds);
 					}));
 
-		BindParameterText(
+		FmSynthParameterTextField inputField = BindParameterText(
 			inputs,
 			text =>
 			{
@@ -2214,6 +2214,32 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 								live.Id, live.Operation, parsed);
 					});
 			});
+		_inspector.Children.Add(Button("Untangle", () =>
+		{
+			if (!IsCurrentHistoryControl(inputs) || !TryCommitPendingFilterChanges())
+				return;
+			try
+			{
+				var live = (FmOperatorNode)CurrentNode(node.Id);
+				int[] order = _canvas.GetUntangledInputOrder(live);
+				if (order.Select((oldIndex, index) => oldIndex == index).All(same => same))
+					return;
+				if (!EditGraphResult(() => FmSynthDocumentEditor.ReorderOperatorInputs(
+					_workspace, _synth, node.Id, order), node.Id))
+					return;
+				string accepted = string.Join(", ", ((FmOperatorNode)CurrentNode(node.Id)).InputNodeIds);
+				inputField.AcceptCommittedText(accepted);
+				inputs.Text = accepted;
+				_canvas.Refresh();
+				ApplyGraphSelection();
+				_message.Text = string.Empty;
+				_changed($"Untangled FM operator node #{node.Id}");
+			}
+			catch (Exception ex)
+			{
+				_message.Text = ex.Message;
+			}
+		}));
 	}
 
 	/// <summary>

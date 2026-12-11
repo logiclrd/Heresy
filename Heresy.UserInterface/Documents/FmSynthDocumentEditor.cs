@@ -664,6 +664,63 @@ public static class FmSynthDocumentEditor
 			synth.Graph.OutputNodeId);
 	}
 
+	/// <summary>Permute an Operator's input occurrences in one document edit.
+	/// Routing hints follow their original slot, even for duplicate sources.
+	/// The permutation is validated before any mutation.</summary>
+	public static bool ReorderOperatorInputs(
+		DocumentWorkspace workspace, FmSynthDefinition synth, int nodeId,
+		IReadOnlyList<int> oldIndicesInNewOrder)
+	{
+		ArgumentNullException.ThrowIfNull(oldIndicesInNewOrder);
+		FmSynthGraph original = ValidateSynth(workspace, synth);
+		if (RequireNode(synth, nodeId) is not FmOperatorNode operation)
+			throw new InvalidOperationException("Only Operator inputs can be reordered.");
+
+		int count = operation.InputNodeIds.Count;
+		int[] newIndexByOld = new int[count];
+		Array.Fill(newIndexByOld, -1);
+		if (oldIndicesInNewOrder.Count != count)
+			throw new ArgumentException("The input permutation must include every occurrence.",
+				nameof(oldIndicesInNewOrder));
+		int[] inputs = new int[count];
+		bool changed = false;
+		for (int i = 0; i < count; i++)
+		{
+			int oldIndex = oldIndicesInNewOrder[i];
+			if ((uint)oldIndex >= (uint)count || newIndexByOld[oldIndex] >= 0)
+				throw new ArgumentException("The input permutation must include each slot exactly once.",
+					nameof(oldIndicesInNewOrder));
+			newIndexByOld[oldIndex] = i;
+			inputs[i] = operation.InputNodeIds[oldIndex];
+			changed |= i != oldIndex;
+		}
+		if (!changed) return false;
+
+		bool audioChanged = !operation.InputNodeIds.SequenceEqual(inputs);
+		FmSynthGraph graph = audioChanged
+			? new FmSynthGraph(original.Nodes.Select(node => node.Id == nodeId
+				? new FmOperatorNode(nodeId, operation.Operation, inputs) : node),
+				original.OutputNodeId)
+			: original;
+		FmSoundSourceReferences.Validate(workspace.Document, synth.Id, graph);
+		var hints = synth.ConnectionRoutingHints.Select(hint =>
+			hint.TargetNodeId == nodeId
+			&& ConnectionExists(original, hint.SourceNodeId, nodeId, hint.TargetInputIndex)
+				? new FmSynthConnectionRoutingHint(hint.SourceNodeId, nodeId,
+					newIndexByOld[hint.TargetInputIndex], hint.RoutePoints)
+				: hint).Where(hint => ConnectionExists(graph, hint.SourceNodeId,
+					hint.TargetNodeId, hint.TargetInputIndex)).ToArray();
+		if (!audioChanged && synth.ConnectionRoutingHints.Count == hints.Length
+			&& synth.ConnectionRoutingHints.Zip(hints, Equivalent).All(equal => equal))
+			return false;
+
+		synth.Graph = graph;
+		synth.ConnectionRoutingHints.Clear();
+		synth.ConnectionRoutingHints.AddRange(hints);
+		workspace.Document.MarkChanged(affectsAudio: audioChanged);
+		return true;
+	}
+
 	public static void SetOutputNode(
 		DocumentWorkspace workspace,
 		FmSynthDefinition synth,

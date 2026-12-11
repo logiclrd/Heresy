@@ -429,6 +429,19 @@ row repeats its connected node's graph title (`#id Type`, plus
 operands each retain their own row. Long labels can be inspected through
 their tooltip when clipped to the node width.
 
+The Operator inspector's **Untangle** button, directly below **Input node
+IDs**, reorders the existing input occurrences from top to bottom according
+to their incoming positions: the last authored waypoint, if present, or the
+source output socket otherwise. Equal heights preserve the original order.
+This is a best-effort local ordering, not a global graph-layout optimizer.
+Nodes and waypoint coordinates stay fixed; routing hints follow the
+individual input occurrence to its new port, including duplicate operands.
+An actual reorder is one normal Undo/Redo step. Already ordered inputs are
+a no-op. Add/Multiply/Minimum/Maximum remain the same operation; changing
+operand order follows ordinary graph-edit audio revision semantics (floating
+point reduction order may differ). A duplicate-only routing change is
+layout-only.
+
 **Oscillator** and **Source** nodes preserve their existing grey
 waveform/source status below the heading, then add a separate light-blue
 **Pitch** input row; **Multi** preserves its distribution/voice status,

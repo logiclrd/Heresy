@@ -362,6 +362,33 @@ public sealed class FmSynthGraphCanvas : UserControl
 		_connectionSelected?.Invoke(connection);
 	}
 
+	/// <summary>Order the actual input occurrences, not distinct source IDs.
+	/// The last authored waypoint governs the incoming approach if present;
+	/// otherwise use the source's actual output socket in graph coordinates.
+	/// Stable ties retain the existing order. No node positions change.</summary>
+	internal int[] GetUntangledInputOrder(FmOperatorNode operation)
+	{
+		var incoming = new double[operation.InputNodeIds.Count];
+		for (int i = 0; i < incoming.Length; i++)
+		{
+			int sourceId = operation.InputNodeIds[i];
+			var hint = _synth.ConnectionRoutingHints.FirstOrDefault(candidate =>
+				candidate.SourceNodeId == sourceId
+				&& candidate.TargetNodeId == operation.Id
+				&& candidate.TargetInputIndex == i);
+			if (hint is not null && hint.RoutePoints.Count != 0)
+				incoming[i] = hint.RoutePoints[^1].Y;
+			else if (_positions.TryGetValue(sourceId, out var position))
+				incoming[i] = position.Y + FmSynthConnectionPorts.OutputCenterOffset;
+			else
+				return Enumerable.Range(0, incoming.Length).ToArray();
+		}
+		return Enumerable.Range(0, incoming.Length)
+			.OrderBy(index => incoming[index])
+			.ThenBy(index => index)
+			.ToArray();
+	}
+
 	/// <summary>Suggest a free editor position for a newly inserted node.
 	/// This is evaluated BEFORE insertion, against the existing scene.
 	/// The 80-DIP search height covers every currently available initial
