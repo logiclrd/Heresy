@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -105,9 +103,7 @@ public sealed class SongObjectTypePaletteTests
         MainWindow window = new();
         try
         {
-            DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-                .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            DocumentWorkspace workspace = window._workspace;
             SongDocument doc = workspace.Document;
             ScriptPatternDefinition script = new(
                 doc.AllocateObjectId(), "Sequence clock");
@@ -118,14 +114,8 @@ public sealed class SongObjectTypePaletteTests
             SongTreeFolder folder = SongTreeEditor.CreateFolder(
                 doc, doc.GetSectionRoot(SongTreeSection.Patterns), "Folder");
 
-            typeof(MainWindow).GetMethod("RefreshDocumentView",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(window, new object?[] { "Palette acceptance", null });
-            Dictionary<SongTreeSection, TreeView> trees =
-                (Dictionary<SongTreeSection, TreeView>)typeof(MainWindow)
-                    .GetField("_trees", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(window)!;
-            TreeViewItem[] patterns = trees[SongTreeSection.Patterns]
+            window.RefreshDocumentView("Palette acceptance", null);
+            TreeViewItem[] patterns = window.GetTreeForTesting(SongTreeSection.Patterns)
                 .ItemsSource!.Cast<TreeViewItem>().ToArray();
             TreeViewItem scriptItem = patterns.Single(x =>
                 ((SongTreeItemViewModel)x.Tag!).ObjectId == script.Id);
@@ -142,7 +132,7 @@ public sealed class SongObjectTypePaletteTests
                     ? ((Grid)folderDropMarker.Child!).Children[0] : null, Is.TypeOf<TextBlock>(),
                 "a folder should retain a normal uncoloured name inside the drop marker");
 
-            TreeViewItem filterItem = trees[SongTreeSection.Filters]
+            TreeViewItem filterItem = window.GetTreeForTesting(SongTreeSection.Filters)
                 .ItemsSource!.Cast<TreeViewItem>().Single(x =>
                     ((SongTreeItemViewModel)x.Tag!).ObjectId == filter.Id);
             Assert.That(((SolidColorBrush)((Border)((Grid)((Border)filterItem.Header!).Child!).Children[0])
@@ -152,10 +142,8 @@ public sealed class SongObjectTypePaletteTests
             filter.ReplaceStages(Enumerable.Range(1, 4)
                 .Select(i => new FilterStageDefinition(
                     i, $"stage{i}", FilterKind.OnePole)));
-            typeof(MainWindow).GetMethod("RefreshDocumentView",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(window, new object?[] { "Filter stage changed", null });
-            TreeViewItem updated = trees[SongTreeSection.Filters]
+            window.RefreshDocumentView("Filter stage changed", null);
+            TreeViewItem updated = window.GetTreeForTesting(SongTreeSection.Filters)
                 .ItemsSource!.Cast<TreeViewItem>().Single(x =>
                     ((SongTreeItemViewModel)x.Tag!).ObjectId == filter.Id);
             Assert.That(((SolidColorBrush)((Border)((Grid)((Border)updated.Header!).Child!).Children[0])
@@ -166,9 +154,7 @@ public sealed class SongObjectTypePaletteTests
         {
             // Avoid asking an unshown headless window to display the
             // unsaved-document confirmation dialog during teardown.
-            DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-                .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            DocumentWorkspace workspace = window._workspace;
             workspace.New();
             window.Close();
         }

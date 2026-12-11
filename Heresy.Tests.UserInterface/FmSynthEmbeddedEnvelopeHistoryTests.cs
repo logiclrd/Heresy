@@ -33,21 +33,19 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
     public void EmbeddedFieldsShareMainWindowCursorAcrossGraphAndInspectorReconstruction()
     {
         MainWindow window = new() { Width = 1500, Height = 1000 };
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
             var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Shared");
             int envNode = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 300, 80);
-            Call(window, "RefreshDocumentView", "Created", null!);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowFmSynthEditor" && method.GetParameters().Length == 2)
-                .Invoke(window, [synth, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowFmSynthEditor(synth, null);
             window.UpdateLayout();
-            var editor = (FmSynthEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var editor = (FmSynthEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             StackPanel Inspector() => Field<StackPanel>(editor, "_inspector");
             TextBox Constant() => Inspector().Children.OfType<TextBox>().Single();
             NodeEnvelopeEditorControl Child() => Inspector().Children.OfType<NodeEnvelopeEditorControl>().Single();

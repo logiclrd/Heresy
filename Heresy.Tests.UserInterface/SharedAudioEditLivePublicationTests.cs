@@ -43,9 +43,7 @@ public sealed class SharedAudioEditLivePublicationTests
         SongPlaybackTransport playback = new(backend, factory);
         MainWindow window = new(playback);
         DocumentWorkspace workspace =
-            (DocumentWorkspace)typeof(MainWindow).GetField("_workspace",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            window._workspace;
         try
         {
             NodeEnvelopeDefinition envelope =
@@ -166,9 +164,7 @@ public sealed class SharedAudioEditLivePublicationTests
         SongPlaybackTransport playback = new(backend, factory);
         MainWindow window = new(playback);
         DocumentWorkspace workspace =
-            (DocumentWorkspace)typeof(MainWindow).GetField("_workspace",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            window._workspace;
         try
         {
             ScriptEnvelopeDefinition envelope =

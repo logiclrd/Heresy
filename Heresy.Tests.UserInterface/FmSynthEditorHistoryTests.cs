@@ -30,19 +30,17 @@ public sealed class FmSynthEditorHistoryTests
     public void MainWindowRoutesParameterHistoryAndPendingDraftWithoutFallingThrough()
     {
         MainWindow window = new() { Width = 1500, Height = 900 };
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var synth = FmSynthDocumentEditor.CreateFmSynth(work, "History");
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!.Invoke(window, ["Created", null]);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowFmSynthEditor" && method.GetParameters().Length == 2)
-                .Invoke(window, [synth, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowFmSynthEditor(synth, null);
             window.UpdateLayout();
-            var editor = (FmSynthEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var editor = (FmSynthEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             TextBox Value() => Field<StackPanel>(editor, "_inspector").Children.OfType<TextBox>().Single();
             double Current() => ((FmConstantNode)synth.Graph.Nodes.Single()).Value;
             void Press(Key key, RawInputModifiers modifiers, PhysicalKey physical, string text)

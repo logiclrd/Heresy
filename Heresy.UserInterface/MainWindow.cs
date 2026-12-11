@@ -156,7 +156,7 @@ public sealed class MainWindow : Window
 	private bool _windowClosed;
 	private long _editorNavigationEpoch;
 	private long _patternOpenRequest;
-	private readonly DocumentCompilationWarmup _compilationWarmup = new();
+	internal readonly DocumentCompilationWarmup _compilationWarmup = new();
 	private uint _observedPreparationRevision;
 	internal readonly PreparationStatusIndicator _preparationIndicator = new();
 	internal readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
@@ -212,6 +212,7 @@ public sealed class MainWindow : Window
 	internal Control? DocumentViewForTesting => _documentView;
 	internal TextPromptDialog? ActiveRenamePromptForTesting => _activeRenamePrompt;
 	internal TreeView GetTreeForTesting(SongTreeSection section) => _trees[section];
+	internal IEnumerable<SongTreeSection> TreeSectionsForTesting => _trees.Keys;
 	internal SongTreeItemViewModel? DragCandidateForTesting => _dragCandidate;
 	internal TreeView? DragTreeForTesting => _dragTree;
 	internal bool DragInProgressForTesting => _dragInProgress;
@@ -2870,7 +2871,7 @@ public sealed class MainWindow : Window
 		SetStatus("The selected sequence type is not editable.");
 	}
 
-	private void ShowSequenceEditor(
+	internal void ShowSequenceEditor(
 		DataSequenceDefinition sequence,
 		SongTreeNode? selectNode)
 	{
@@ -3004,7 +3005,7 @@ public sealed class MainWindow : Window
 			initialState);
 	}
 
-	private void ShowPatternEditor(
+	internal void ShowPatternEditor(
 		PatternEditorContext context,
 		Action close,
 		string backLabel,
@@ -3275,7 +3276,7 @@ public sealed class MainWindow : Window
 		ShowFilterEditor(filter, item.Node);
 	}
 
-	private void ShowFilterEditor(
+	internal void ShowFilterEditor(
 		FilterDefinition filter, SongTreeNode? selectNode)
 	{
 		FilterEditorControl editor = new(
@@ -3317,7 +3318,7 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private void ShowInstrumentEditor(
+	internal void ShowInstrumentEditor(
 		InstrumentDefinition instrument,
 		SongTreeNode? selectNode)
 	{
@@ -3436,7 +3437,7 @@ public sealed class MainWindow : Window
 			item.Node);
 	}
 
-	private void ShowFmSynthEditor(
+	internal void ShowFmSynthEditor(
 		FmSynthDefinition synth,
 		SongTreeNode? selectNode)
 	{
@@ -4085,7 +4086,7 @@ public sealed class MainWindow : Window
 			header.BringIntoView();
 	}
 
-	private void OnNavigationAndScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
+	internal void OnNavigationAndScriptShortcutPreviewKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled)
 			return;

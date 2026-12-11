@@ -35,19 +35,18 @@ public sealed class ScriptEnvelopeHistoryTests
     public async Task SourceSelectionPromotionAndValidationAreIndependent()
     {
         MainWindow window = new();
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(workspace, "Envelope", "1.0");
         var editor = new ScriptEnvelopeEditorControl(workspace, envelope, () => { }, _ => { });
         window.Show();
         try
         {
-            var transition = typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!;
-            Assert.That(transition.Invoke(window, new object?[] { editor, null }), Is.EqualTo(true));
+            Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var source = Field<TextBox>(editor, "_source");
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             Assert.That(source.Focus(), Is.True);
             source.CaretIndex = 3;
             source.SelectionStart = 3;

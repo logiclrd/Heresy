@@ -219,23 +219,18 @@ public sealed class FilterEditorControlTests
 	[AvaloniaTest]
 	public void MainWindowMenuAndKeyboardRestoreDraftAndCommittedStageWithCaret()
 	{
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
-		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		var work = window._workspace;
 		window.Show();
 		try
 		{
 			var filter = FilterDocumentEditor.CreateFilter(work, "Filter");
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
-			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowFilterEditor"
-				&& method.GetParameters().Length == 2
-				&& method.GetParameters()[0].ParameterType == typeof(FilterDefinition))
-				.Invoke(window, [filter, null]);
+			window.RefreshDocumentView("Created", null);
+			window.ShowFilterEditor(filter, null);
 			window.UpdateLayout();
-			var editor = (FilterEditorControl)((ContentControl)typeof(MainWindow)
-				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
-			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
-			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var editor = (FilterEditorControl)(window._mainContent).Content!;
+			var undo = window.UndoSongMenuItemForTesting!;
+			var redo = window.RedoSongMenuItemForTesting!;
 			var name = Field<TextBox>(editor, "_name");
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(name.Focus(), Is.True);
@@ -260,10 +255,10 @@ public sealed class FilterEditorControlTests
 			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
 			Assert.That(filter.GetStage(1).Name, Is.EqualTo("low"));
 			name.Text = "draft";
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.True, "draft blocks departure");
 			editor.ReplayHistory(false);
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.False);
 			Assert.That(undo.IsEnabled, Is.True);
 			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -275,23 +270,18 @@ public sealed class FilterEditorControlTests
 	[AvaloniaTest]
 	public void FocusedNumericDraftUndoKeepsUnappliedHighShelfTypeAndOtherFields()
 	{
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
-		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		var work = window._workspace;
 		window.Show();
 		try
 		{
 			var filter = FilterDocumentEditor.CreateFilter(work, "Filter");
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
-			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowFilterEditor"
-				&& method.GetParameters().Length == 2
-				&& method.GetParameters()[0].ParameterType == typeof(FilterDefinition))
-				.Invoke(window, [filter, null]);
+			window.RefreshDocumentView("Created", null);
+			window.ShowFilterEditor(filter, null);
 			window.UpdateLayout();
-			var editor = (FilterEditorControl)((ContentControl)typeof(MainWindow)
-				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
-			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
-			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var editor = (FilterEditorControl)(window._mainContent).Content!;
+			var undo = window.UndoSongMenuItemForTesting!;
+			var redo = window.RedoSongMenuItemForTesting!;
 			var selector = Field<ComboBox>(editor, "_kind");
 			var highShelf = selector.Items.OfType<ComboBoxItem>().Single(item =>
 				item.Tag is FilterKind kind && kind == FilterKind.BiquadHighShelf);

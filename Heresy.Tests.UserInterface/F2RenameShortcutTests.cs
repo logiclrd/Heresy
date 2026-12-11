@@ -113,19 +113,16 @@ public sealed class F2RenameShortcutTests
 	{
 		MainWindow window = new();
 		DocumentWorkspace work =
-			Field<DocumentWorkspace>(window, "_workspace");
+			window._workspace;
 		SongTreeFolder folder = SongTreeEditor.CreateFolder(
 			work.Document, work.Document.GetSectionRoot(SongTreeSection.Patterns),
 			"Drums");
-		typeof(MainWindow).GetMethod("RefreshDocumentView", PrivateInstance)!
-			.Invoke(window, new object?[] { "Prepared folder", folder });
+		window.RefreshDocumentView("Prepared folder", folder);
 		window.Show();
 		try
 		{
 			window.UpdateLayout();
-			Dictionary<SongTreeSection, TreeView> trees =
-				Field<Dictionary<SongTreeSection, TreeView>>(window, "_trees");
-			TreeView tree = trees[SongTreeSection.Patterns];
+			TreeView tree = window.GetTreeForTesting(SongTreeSection.Patterns);
 			TreeViewItem control = ((IEnumerable<object>)tree.ItemsSource!)
 				.OfType<TreeViewItem>().Single();
 			tree.SelectedItem = control;
@@ -135,14 +132,14 @@ public sealed class F2RenameShortcutTests
 			KeyEventArgs controlF2 = KeyEvent(Key.F2, KeyModifiers.Control);
 			tree.RaiseEvent(controlF2);
 			Assert.That(controlF2.Handled, Is.False);
-			Assert.That(Field<TextPromptDialog?>(window, "_activeRenamePrompt"),
+			Assert.That(window.ActiveRenamePromptForTesting,
 				Is.Null);
 
 			KeyEventArgs f2 = KeyEvent(Key.F2);
 			tree.RaiseEvent(f2);
 			Assert.That(f2.Handled, Is.True);
 			TextPromptDialog prompt =
-				Field<TextPromptDialog?>(window, "_activeRenamePrompt")!;
+				window.ActiveRenamePromptForTesting!;
 			Assert.That(prompt.Title, Is.EqualTo("Rename folder"));
 			Assert.That(Field<TextBox>(prompt, "_textBox").Text,
 				Is.EqualTo("Drums"));

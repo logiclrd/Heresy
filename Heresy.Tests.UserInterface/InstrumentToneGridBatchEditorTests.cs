@@ -525,21 +525,17 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
-		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		var work = window._workspace;
 		window.Show();
 		try
 		{
 			var instrument = InstrumentDocumentEditor.CreateInstrument(work, "History");
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
-			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowInstrumentEditor"
-				&& method.GetParameters().Length == 2
-				&& method.GetParameters()[0].ParameterType == typeof(InstrumentDefinition))
-				.Invoke(window, [instrument, null]);
+			window.RefreshDocumentView("Created", null);
+			window.ShowInstrumentEditor(instrument, null);
 			window.UpdateLayout();
-			var editor = (InstrumentEditorControl)((ContentControl)typeof(MainWindow)
-				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
-			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
-			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
+			var editor = (InstrumentEditorControl)(window._mainContent).Content!;
+			var undo = window.UndoSongMenuItemForTesting!;
+			var redo = window.RedoSongMenuItemForTesting!;
 			var divisions = Field<TextBox>(editor, "_divisions");
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(divisions.Focus(), Is.True);
@@ -565,7 +561,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 			window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
 			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
 			Assert.That(instrument.Divisions, Is.EqualTo(48));
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.False);
 			Assert.That(undo.IsEnabled, Is.True);
 			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
