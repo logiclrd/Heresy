@@ -1529,8 +1529,16 @@ within the window session. The small × control closes it and
 synchronizes the View-menu checkmark.
 
 The display shows the newest **final SDL-queued output frames** with
-one frame per horizontal physical pixel, refreshing at approximately
+one frame per physical pixel along the time axis, refreshing at approximately
 30 Hz. The display does not synthesize or aggregate waveform peaks.
+For left/right docking only, when the arranged scope pane width is
+strictly less than one third of its height, the graph rotates clockwise
+(+90 degrees) on the left or counterclockwise (-90 degrees) on the right.
+Oldest-to-newest time runs down the left graph and up the right graph;
+the amplitude axis rotates with it. At or above the threshold, or in
+top/bottom docking, the normal left-to-right graph is retained. Docking
+and resizing reevaluate the rule immediately. The header, speaker
+selector and status line remain upright, and the editor remains attached.
 An empty capture or stopped playback is blank (not invented silence);
 actual underrun-inserted PCM zeros appear as a flat center line.
 Mono has one blue trace. Stereo and surround default to overlaid

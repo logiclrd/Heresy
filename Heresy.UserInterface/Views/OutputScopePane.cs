@@ -38,6 +38,7 @@ public sealed class OutputScopePane : UserControl
 	};
 	private long _lastSessionId = -1;
 	private int _lastChannelCount = -1;
+	private OutputScopeDockEdge _dockEdge = OutputScopeDockEdge.Bottom;
 
 	public OutputScopePane(AudioOutputWaveformCapture capture)
 	{
@@ -88,6 +89,7 @@ public sealed class OutputScopePane : UserControl
 		Grid.SetRow(_status, 2);
 		content.Children.Add(_status);
 		Content = content;
+		SizeChanged += (_, _) => UpdateGraphOrientation();
 
 		_timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33),
 			DispatcherPriority.Background, (_, _) => RefreshScope());
@@ -97,6 +99,16 @@ public sealed class OutputScopePane : UserControl
 	public Border DragHandle { get; }
 	public OutputScopeWaveformGraph Graph { get; }
 	public event EventHandler? CloseRequested;
+
+	internal void SetDockEdge(OutputScopeDockEdge edge)
+	{
+		_dockEdge = edge;
+		UpdateGraphOrientation();
+	}
+
+	private void UpdateGraphOrientation()
+		=> Graph.SetOrientation(OutputScopeGraphGeometry.ChooseOrientation(
+			_dockEdge, Bounds.Size));
 
 	public void SetActive(bool active)
 	{
@@ -176,9 +188,54 @@ public sealed class OutputScopePane : UserControl
 	}
 }
 
+public enum OutputScopeWaveformOrientation
+{
+	Horizontal,
+	Clockwise,
+	Counterclockwise,
+}
+
+/// <summary>Logical time/amplitude axes mapped onto the arranged graph.
+/// Quarter turns are screen-coordinate rotations with no resampling or
+/// reversal of the chronological PCM array.</summary>
+public readonly record struct OutputScopeGraphGeometry(
+	Size GraphSize, OutputScopeWaveformOrientation Orientation)
+{
+	public static OutputScopeWaveformOrientation ChooseOrientation(
+		OutputScopeDockEdge edge, Size paneSize)
+	{
+		if (paneSize.Width <= 0 || paneSize.Height <= 0
+			|| !(paneSize.Width < paneSize.Height / 3.0))
+			return OutputScopeWaveformOrientation.Horizontal;
+		return edge switch
+		{
+			OutputScopeDockEdge.Left => OutputScopeWaveformOrientation.Clockwise,
+			OutputScopeDockEdge.Right => OutputScopeWaveformOrientation.Counterclockwise,
+			_ => OutputScopeWaveformOrientation.Horizontal,
+		};
+	}
+
+	public double TimeLength => Orientation == OutputScopeWaveformOrientation.Horizontal
+		? GraphSize.Width : GraphSize.Height;
+	public double AmplitudeExtent => Orientation == OutputScopeWaveformOrientation.Horizontal
+		? GraphSize.Height : GraphSize.Width;
+
+	public int FrameCount(double scaling)
+		=> Math.Clamp((int)Math.Ceiling(TimeLength * scaling),
+			1, AudioOutputWaveformCapture.CapacityFrames);
+
+	public Point ToScreen(double time, double amplitude)
+		=> Orientation switch
+		{
+			OutputScopeWaveformOrientation.Clockwise => new(GraphSize.Width - amplitude, time),
+			OutputScopeWaveformOrientation.Counterclockwise => new(amplitude, GraphSize.Height - time),
+			_ => new(time, amplitude),
+		};
+}
+
 /// <summary>
 /// Direct time-domain view, precisely one actual output frame for each
-/// physical horizontal pixel column. No min/max aggregation or envelope.
+/// physical pixel along the time axis. No min/max aggregation or envelope.
 /// </summary>
 public sealed class OutputScopeWaveformGraph : Control
 {
@@ -203,6 +260,14 @@ public sealed class OutputScopeWaveformGraph : Control
 
 	public int FirstChannel => _firstChannel;
 	public int SecondChannel => _secondChannel;
+	public OutputScopeWaveformOrientation Orientation { get; private set; }
+
+	internal void SetOrientation(OutputScopeWaveformOrientation orientation)
+	{
+		if (Orientation == orientation) return;
+		Orientation = orientation;
+		InvalidateVisual();
+	}
 
 	public void SetChannels(int first, int second)
 	{
@@ -220,27 +285,26 @@ public sealed class OutputScopeWaveformGraph : Control
 		double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
 		if (!double.IsFinite(scaling) || scaling <= 0.0)
 			scaling = 1.0;
-		int columns = Math.Clamp(
-			(int)Math.Ceiling(Bounds.Width * scaling),
-			1, AudioOutputWaveformCapture.CapacityFrames);
-		if (_first.Length != columns)
+		var geometry = new OutputScopeGraphGeometry(Bounds.Size, Orientation);
+		int frames = geometry.FrameCount(scaling);
+		if (_first.Length != frames)
 		{
-			_first = new float[columns];
-			_second = new float[columns];
+			_first = new float[frames];
+			_second = new float[frames];
 		}
 		_capture.ReadLatest(_first, _second, _firstChannel, _secondChannel);
 
 		context.DrawRectangle(Brushes.Black, null,
 			new Rect(0.0, 0.0, Bounds.Width, Bounds.Height));
-		double center = Bounds.Height / 2.0;
-		context.DrawLine(AxisPen, new Point(0, center),
-			new Point(Bounds.Width, center));
-		DrawTrace(context, _first, LeftPen, center, scaling);
-		DrawTrace(context, _second, RightPen, center, scaling);
+		double center = geometry.AmplitudeExtent / 2.0;
+		context.DrawLine(AxisPen, geometry.ToScreen(0, center),
+			geometry.ToScreen(geometry.TimeLength, center));
+		DrawTrace(context, _first, LeftPen, geometry, center, scaling);
+		DrawTrace(context, _second, RightPen, geometry, center, scaling);
 	}
 
 	private void DrawTrace(DrawingContext context, float[] samples,
-		Pen pen, double center, double scaling)
+		Pen pen, OutputScopeGraphGeometry geometry, double center, double scaling)
 	{
 		bool hasPrevious = false;
 		Point previous = default;
@@ -253,10 +317,10 @@ public sealed class OutputScopeWaveformGraph : Control
 				continue;
 			}
 			double clamped = Math.Clamp(samples[i], -1.0f, 1.0f);
-			Point next = new((i + 0.5) / scaling,
+			Point next = geometry.ToScreen((i + 0.5) / scaling,
 				center - (clamped * amplitude));
 			// Draw isolated samples too; a one-frame observation is
-			// still one visible PCM column, not an invisible path.
+			// still one visible PCM pixel, not an invisible path.
 			context.DrawLine(pen, hasPrevious ? previous : next, next);
 			previous = next;
 			hasPrevious = true;

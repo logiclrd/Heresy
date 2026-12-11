@@ -144,6 +144,117 @@ public sealed class OutputScopeDockTests
 		finally { host.Shutdown(); window.Close(); }
 	}
 
+	[TestCase(OutputScopeDockEdge.Left, 199.0, 600.0, OutputScopeWaveformOrientation.Clockwise)]
+	[TestCase(OutputScopeDockEdge.Right, 199.0, 600.0, OutputScopeWaveformOrientation.Counterclockwise)]
+	[TestCase(OutputScopeDockEdge.Left, 200.0, 600.0, OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeDockEdge.Right, 201.0, 600.0, OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeDockEdge.Top, 150.0, 600.0, OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeDockEdge.Bottom, 150.0, 600.0, OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeDockEdge.Left, 0.0, 600.0, OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeDockEdge.Right, 150.0, 0.0, OutputScopeWaveformOrientation.Horizontal)]
+	public void OrientationUsesStrictArrangedPaneAspectRatio(
+		OutputScopeDockEdge edge, double width, double height,
+		OutputScopeWaveformOrientation expected)
+		=> Assert.That(OutputScopeGraphGeometry.ChooseOrientation(edge, new Size(width, height)),
+			Is.EqualTo(expected));
+
+	[TestCase(OutputScopeWaveformOrientation.Horizontal)]
+	[TestCase(OutputScopeWaveformOrientation.Clockwise)]
+	[TestCase(OutputScopeWaveformOrientation.Counterclockwise)]
+	public void WaveformUsesSameLogicalAxesAndPhysicalPixelSpacing(
+		OutputScopeWaveformOrientation orientation)
+	{
+		// All three presentations have a 300-DIP time axis, 100-DIP
+		// amplitude axis. Test the exact quarter-turn, including polarity.
+		var size = orientation == OutputScopeWaveformOrientation.Horizontal
+			? new Size(300, 100) : new Size(100, 300);
+		var geometry = new OutputScopeGraphGeometry(size, orientation);
+		Assert.That(geometry.TimeLength, Is.EqualTo(300));
+		Assert.That(geometry.AmplitudeExtent, Is.EqualTo(100));
+		Assert.That(geometry.FrameCount(1), Is.EqualTo(300));
+		Assert.That(geometry.FrameCount(1.25), Is.EqualTo(375));
+		Assert.That(geometry.FrameCount(2), Is.EqualTo(600));
+		Point oldest = geometry.ToScreen(0, 50);
+		Point newest = geometry.ToScreen(300, 50);
+		Point positive = geometry.ToScreen(100, 4);
+		Point negative = geometry.ToScreen(100, 96);
+		switch (orientation)
+		{
+			case OutputScopeWaveformOrientation.Horizontal:
+				Assert.That(oldest, Is.EqualTo(new Point(0, 50)));
+				Assert.That(newest, Is.EqualTo(new Point(300, 50)));
+				Assert.That(positive, Is.EqualTo(new Point(100, 4)));
+				Assert.That(negative, Is.EqualTo(new Point(100, 96)));
+				break;
+			case OutputScopeWaveformOrientation.Clockwise:
+				Assert.That(oldest, Is.EqualTo(new Point(50, 0)));
+				Assert.That(newest, Is.EqualTo(new Point(50, 300)));
+				Assert.That(positive, Is.EqualTo(new Point(96, 100)));
+				Assert.That(negative, Is.EqualTo(new Point(4, 100)));
+				break;
+			case OutputScopeWaveformOrientation.Counterclockwise:
+				Assert.That(oldest, Is.EqualTo(new Point(50, 300)));
+				Assert.That(newest, Is.EqualTo(new Point(50, 0)));
+				Assert.That(positive, Is.EqualTo(new Point(4, 200)));
+				Assert.That(negative, Is.EqualTo(new Point(96, 200)));
+				break;
+		}
+		const double scaling = 1.25;
+		Point a = geometry.ToScreen(0.5 / scaling, 50);
+		Point b = geometry.ToScreen(1.5 / scaling, 50);
+		Assert.That(Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y),
+			Is.EqualTo(1.0 / scaling).Within(1e-10));
+	}
+
+	[AvaloniaTest]
+	public void SideDockResizeAndRedockRotateOnlyGraph()
+	{
+		var capture = new AudioOutputWaveformCapture();
+		var document = new Border();
+		var host = new OutputScopeDockHost(document, capture);
+		var window = new Window { Width = 1200, Height = 900, Content = host };
+		int documentDetaches = 0;
+		document.DetachedFromVisualTree += (_, _) => documentDetaches++;
+		window.Show();
+		try
+		{
+			host.SetScopeVisible(true);
+			var pane = host.ScopePane;
+			var graph = pane.Graph;
+			var header = (DockPanel)((Grid)pane.Content!).Children[0];
+			var selector = header.Children.OfType<ComboBox>().Single();
+			foreach (var edge in new[] { OutputScopeDockEdge.Left, OutputScopeDockEdge.Right })
+			{
+				host.DockTo(edge);
+				int track = edge == OutputScopeDockEdge.Left ? 0 : 2;
+				host.ColumnDefinitions[track].Width = new GridLength(180);
+				window.UpdateLayout();
+				Assert.That(pane.Bounds.Width, Is.LessThan(pane.Bounds.Height / 3));
+				Assert.That(graph.Orientation, Is.EqualTo(edge == OutputScopeDockEdge.Left
+					? OutputScopeWaveformOrientation.Clockwise : OutputScopeWaveformOrientation.Counterclockwise));
+				Assert.That(header.Bounds.Width, Is.EqualTo(pane.Bounds.Width).Within(1));
+				Assert.That(header.Bounds.Height, Is.LessThan(pane.Bounds.Height / 3));
+				Assert.That(selector.RenderTransform, Is.Null);
+				host.ColumnDefinitions[track].Width = new GridLength(400);
+				window.UpdateLayout();
+				Assert.That(pane.Bounds.Width, Is.GreaterThanOrEqualTo(pane.Bounds.Height / 3));
+				Assert.That(graph.Orientation, Is.EqualTo(OutputScopeWaveformOrientation.Horizontal));
+				host.ColumnDefinitions[track].Width = new GridLength(180);
+				window.UpdateLayout();
+				Assert.That(graph.Orientation, Is.Not.EqualTo(OutputScopeWaveformOrientation.Horizontal));
+			}
+			foreach (var edge in new[] { OutputScopeDockEdge.Top, OutputScopeDockEdge.Bottom })
+			{
+				host.DockTo(edge);
+				window.UpdateLayout();
+				Assert.That(graph.Orientation, Is.EqualTo(OutputScopeWaveformOrientation.Horizontal));
+			}
+			Assert.That(documentDetaches, Is.Zero);
+			Assert.That(capture.Enabled, Is.True);
+		}
+		finally { host.Shutdown(); window.Close(); }
+	}
+
 	[Test]
 	public void DragDropChoosesNearestOfAllFourEdges()
 	{

@@ -89,6 +89,7 @@ public sealed class OutputScopeDockHost : Grid
 			return;
 		SaveThickness();
 		Edge = edge;
+		_pane.SetDockEdge(edge);
 		RebuildLayout();
 	}
 
