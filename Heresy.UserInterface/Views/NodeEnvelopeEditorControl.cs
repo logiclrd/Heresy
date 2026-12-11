@@ -65,6 +65,17 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private readonly TextBox _vmin = new() { Width = 90 };
 	private readonly TextBox _vmax = new() { Width = 90 };
 	private readonly ValueRangeLinkToggle _rangeLink = new(false);
+	private readonly TextBox _scaleTime = new() { Width = 90, Text = "1" };
+	private readonly TextBox _scaleValue = new() { Width = 90, Text = "1" };
+	private readonly ComboBox _scaleMode = new()
+	{
+		ItemsSource = new[] { "Multiply", "Multiply (%)", "Translate", "Normalize (start)", "Normalize (end)" },
+		SelectedIndex = 0,
+		MinWidth = 145,
+	};
+	private readonly Button _scaleButton = new() { Content = "Scale" };
+	private NodeEnvelopeScaleMode _acceptedScaleMode;
+	private bool _changingScaleMode;
 	private readonly ComboBox _loopMode = new()
 	{
 		ItemsSource = Enum.GetValues<EnvelopeSustainLoopMode>(),
@@ -84,7 +95,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	internal bool HasPendingHistoryDrag => _graph.HasPendingHistoryDrag;
 	internal void CancelHistoryDrag() => _graph.CancelHistoryDrag();
 
-	internal enum HistoryField { Graph, Nodes, SustainStart, SustainEnd, LoopMode, Vmin, Vmax, RangeLink }
+	internal enum HistoryField { Graph, Nodes, SustainStart, SustainEnd, LoopMode, Vmin, Vmax, RangeLink, Scale }
 
 	private Control ResolveHistoryField(HistoryField field) => field switch
 	{
@@ -92,6 +103,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		HistoryField.SustainStart => _sustainStart, HistoryField.SustainEnd => _sustainEnd,
 		HistoryField.LoopMode => _loopMode, HistoryField.Vmin => _vmin,
 		HistoryField.Vmax => _vmax, HistoryField.RangeLink => _rangeLink,
+		HistoryField.Scale => _scaleButton,
 		_ => throw new ArgumentOutOfRangeException(nameof(field)),
 	};
 
@@ -315,6 +327,23 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			TextWrapping = TextWrapping.Wrap,
 		});
 		form.Children.Add(_nodesInput);
+		WrapPanel scale = new() { Name = "EnvelopeScale", Orientation = Orientation.Horizontal };
+		void AddScaleField(string label, Control control)
+		{
+			StackPanel column = new() { Spacing = 3, Margin = new Thickness(0, 0, 8, 4) };
+			column.Children.Add(new TextBlock { Text = label });
+			column.Children.Add(control);
+			scale.Children.Add(column);
+		}
+		AddScaleField("Time", _scaleTime);
+		AddScaleField("Value", _scaleValue);
+		AddScaleField("Mode", _scaleMode);
+		_scaleButton.VerticalAlignment = VerticalAlignment.Bottom;
+		_scaleButton.Margin = new Thickness(0, 0, 0, 4);
+		scale.Children.Add(_scaleButton);
+		_scaleMode.SelectionChanged += (_, _) => ChangeScaleMode();
+		_scaleButton.Click += (_, _) => ScaleEnvelope();
+		form.Children.Add(scale);
 		form.Children.Add(new TextBlock
 		{
 			Text = "Node text is applied when it loses focus. Double-click a node line to edit that node in the graph.",
@@ -933,6 +962,113 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				HistoryTextBoxCaret.MoveToEndIfChanged(field, previous[field]);
 			NotifyHistoryStateChanged();
 		}
+	}
+
+	// Tool state belongs to the view session, not the authored Envelope
+	// or its history snapshots. Preserve even unfinished numeric text.
+	internal sealed record ScaleToolState(NodeEnvelopeScaleMode Mode, string? Time, string? Value);
+
+	internal ScaleToolState CaptureScaleToolState()
+		=> new(_acceptedScaleMode, _scaleTime.Text, _scaleValue.Text);
+
+	internal void RestoreScaleToolState(ScaleToolState state)
+	{
+		_changingScaleMode = true;
+		try
+		{
+			_acceptedScaleMode = state.Mode;
+			_scaleMode.SelectedIndex = (int)state.Mode;
+			// These are already in the selected mode's units. Restoring a
+			// percentage selection must not convert the numbers again.
+			_scaleTime.Text = state.Time;
+			_scaleValue.Text = state.Value;
+		}
+		finally { _changingScaleMode = false; }
+	}
+
+	private void ChangeScaleMode()
+	{
+		if (_changingScaleMode || _scaleMode.SelectedIndex < 0) return;
+		var next = (NodeEnvelopeScaleMode)_scaleMode.SelectedIndex;
+		bool wasPercent = _acceptedScaleMode == NodeEnvelopeScaleMode.MultiplyPercent;
+		bool isPercent = next == NodeEnvelopeScaleMode.MultiplyPercent;
+		if (wasPercent == isPercent)
+		{
+			_acceptedScaleMode = next;
+			return;
+		}
+		TextBox field = _scaleTime;
+		try
+		{
+			double Convert(TextBox box, string label)
+			{
+				field = box;
+				double original = ParseDisplayBound(box, label);
+				double converted = isPercent ? original * 100 : original / 100;
+				if (!double.IsFinite(converted) || (original != 0 && converted == 0))
+					throw new ArgumentException($"{label} is outside the representable conversion range.");
+				return converted;
+			}
+			double time = Convert(_scaleTime, "Scale Time");
+			double value = Convert(_scaleValue, "Scale Value");
+			_scaleTime.Text = time.ToString("R", CultureInfo.InvariantCulture);
+			_scaleValue.Text = value.ToString("R", CultureInfo.InvariantCulture);
+			_acceptedScaleMode = next;
+		}
+		catch (ArgumentException error)
+		{
+			_changingScaleMode = true;
+			try { _scaleMode.SelectedIndex = (int)_acceptedScaleMode; }
+			finally { _changingScaleMode = false; }
+			FocusRejectedText(field, error.Message);
+		}
+	}
+
+	private void ScaleEnvelope()
+	{
+		if (_loadingFields || _publishing) return;
+		double time, value;
+		try { time = ParseDisplayBound(_scaleTime, "Scale Time"); }
+		catch (ArgumentException error) { FocusRejectedText(_scaleTime, error.Message); return; }
+		try { value = ParseDisplayBound(_scaleValue, "Scale Value"); }
+		catch (ArgumentException error) { FocusRejectedText(_scaleValue, error.Message); return; }
+		_graph.FinishKeyboardGesture();
+		if (!TryCommitNodes())
+		{
+			_message.Text = "Correct invalid node data before scaling the Envelope.";
+			if (TopLevel.GetTopLevel(this) is not null) FocusFirstInvalidLine();
+			return;
+		}
+		try
+		{
+			var result = NodeEnvelopeScale.Transform(_envelope, _acceptedScaleMode, time, value,
+				_graph.SelectedNodeIndex);
+			if (_envelope.Nodes.SequenceEqual(result.Nodes)
+				&& _envelope.SustainStartIndex == result.SustainStart
+				&& _envelope.SustainEndIndex == result.SustainEnd)
+			{
+				_message.Text = "Scale leaves the Envelope unchanged.";
+				return;
+			}
+			var state = _lineState.ReplaceTransformed(result.Nodes, result.FirstRetainedIndex, result.InsertedZero);
+			_publishing = true;
+			try
+			{
+				CommitDomainEdit(_scaleButton, result.Selected, () =>
+					EnvelopeDocumentEditor.UpdateNodeEnvelope(_workspace, _envelope, result.Nodes,
+						result.SustainStart, result.SustainEnd, _envelope.SustainLoopMode));
+			}
+			finally { _publishing = false; }
+			ShowLineState(state);
+			SyncSustainAfterCurveEdit();
+			_graph.RefreshFromEnvelope();
+			_graph.SelectNode(result.Selected);
+			HighlightSelectedNodeLine();
+			_message.Text = "Envelope scaled.";
+			_changed($"Updated envelope {_envelope.Name}");
+		}
+		catch (Exception error) { _message.Text = error.Message; }
+		finally { NotifyHistoryStateChanged(); }
 	}
 
 	private bool PrepareGraphEdit()

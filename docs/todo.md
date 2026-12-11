@@ -142,30 +142,6 @@ Do not reintroduce completed-task checklists here.
 
 ## Node Envelope and Synth graph editor improvements
 
-- [ ] **Scale, translate or normalize an entire Node Envelope.** Add two
-  numeric inputs, Time and Value, both initially 1, a mode dropdown and a
-  **Scale** button immediately below the node-data textbox and above the
-  sustain controls. Modes:
-  - **Multiply**: multiply every node's time and value by the corresponding
-    inputs.
-  - **Multiply (%)**: same transform, dividing both inputs by 100.
-    Entering this mode multiplies the current textbox values by 100;
-    leaving it divides them by 100, preserving their represented values.
-  - **Translate**: add the inputs to every node's time and value.
-    Clip the resulting graph to X >= 0; if its first remaining node is
-    at X > 0, insert a new (0, 0) node at the start.
-  - **Normalize (start)** and **Normalize (end)**: transform all points
-    so the time domain is exactly the Time input and the value range
-    (max minus min) is exactly the Value input; offset the values so the
-    first node (start mode) or last node (end mode) has value zero.
-  Resolve edge cases during implementation: zero-width domain/range,
-  clipping at a segment crossing zero or removing every node, negative
-  factors, coincident/rounded times, sustain-index mapping and invalid
-  numeric input. Preserve existing curve invariants and publish one
-  validated authored edit/Undo step per successful Scale click, with the
-  same behavior in standalone and Synth-hosted editors. Mode conversion
-  itself must not transform the Envelope.
-
 - [ ] **Allow compatible live Envelope value edits during Release.**
   Owner proposes admitting edits that preserve the release duration
   while retaining older frozen curves for incompatible edits. Start

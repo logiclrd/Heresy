@@ -55,6 +55,27 @@ internal sealed class NodeEnvelopeTextState
 		int slot = 0;
 		return new(_lines.Select(l => l.Node is null ? l : formatted[slot++]).ToArray());
 	}
+	/// <summary>Whole-curve transforms retain inert text even when clipping
+	/// removes a prefix or inserts a new zero-time boundary.</summary>
+	public NodeEnvelopeTextState ReplaceTransformed(IReadOnlyList<EnvelopeNode> nodes,
+		int firstRetainedIndex, bool insertedZero)
+	{
+		if (HasErrors) throw new InvalidOperationException("Correct invalid node data before scaling.");
+		Line[] formatted = FormatLines(nodes);
+		List<Line> lines = [];
+		int old = 0, next = 0;
+		foreach (Line line in _lines)
+		{
+			if (line.Node is null) { lines.Add(line); continue; }
+			if (old++ < firstRetainedIndex) continue;
+			if (next == 0 && insertedZero) lines.Add(formatted[next++]);
+			lines.Add(formatted[next++]);
+		}
+		if (next != formatted.Length)
+			throw new InvalidOperationException("Scale node mapping is inconsistent.");
+		return new(lines.ToArray());
+	}
+
 	private static Line[] FormatLines(IReadOnlyList<EnvelopeNode> nodes)
 	{
 		string[] times = nodes.Select(n => ((decimal)n.Time.Ticks / TimeSpan.TicksPerSecond)
