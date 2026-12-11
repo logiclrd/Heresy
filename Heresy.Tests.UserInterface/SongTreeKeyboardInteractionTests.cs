@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -401,9 +400,8 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
             var editor = (PatternEditorControl)main.Content!;
             window.UpdateLayout();
-            typeof(PatternEditorControl).GetMethod("BeginTitleEdit", Flags)!
-                .Invoke(editor, null);
-            var title = Field<TextBox>(editor, "_titleEditor");
+            editor.BeginTitleEdit();
+            var title = editor._titleEditor;
             Assert.That(title.IsVisible, Is.True);
             title.Text = "Discard";
             Assert.That(Press(title, Key.Escape).Handled, Is.True);

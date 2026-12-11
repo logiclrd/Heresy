@@ -97,14 +97,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly HeldPhysicalKeyRepeatFilter _followRepeatKeys;
 	private readonly string _backLabel;
 	private readonly UserInterfaceConfiguration _configuration;
-	private readonly TextBox _rowCount;
+	internal readonly TextBox _rowCount;
 	private readonly TextBox _channelCount;
 	private readonly TextBox _minorHighlight;
 	private readonly TextBox _majorHighlight;
 	private readonly PatternSourceOption[] _noteSources;
 	private readonly ComboBox _noteSource;
-	private readonly ComboBox _noteOctave;
-	private readonly NumericUpDown _skipEditor = new()
+	internal readonly ComboBox _noteOctave;
+	internal readonly NumericUpDown _skipEditor = new()
 	{
 		Minimum = 0,
 		Maximum = 128,
@@ -130,8 +130,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Margin = new Thickness(10, 2),
 			VerticalAlignment = VerticalAlignment.Center,
 		};
-	private readonly ScrollViewer _scroll;
-	private readonly CheckBox _followCheckbox = new()
+	internal readonly ScrollViewer _scroll;
+	internal readonly CheckBox _followCheckbox = new()
 	{
 		Content = "Follow",
 		IsChecked = true,
@@ -179,7 +179,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			FontWeight = FontWeight.SemiBold,
 			VerticalAlignment = VerticalAlignment.Center,
 		};
-	private readonly TextBox _titleEditor = new()
+	internal readonly TextBox _titleEditor = new()
 	{
 		FontSize = 20,
 		FontWeight = FontWeight.SemiBold,
@@ -233,6 +233,25 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private PatternEffectCursor _cursor =
 		new(0, 0, PatternCellField.Note);
 	private Grid? _patternGrid;
+
+	// Fixture observations must follow the live grid and cursor without
+	// permitting replacement of editor-owned state or mutation of its maps.
+	internal Grid? PatternGridForTesting => _patternGrid;
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> CellBordersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_cellBorders);
+	internal IReadOnlyDictionary<int, Border> RowHeadersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<int, Border>(_rowHeaders);
+	internal (int Row, int Channel, PatternCellField Field, bool IsExpanded,
+		int ExpandedEffectIndex, ExpandedEffectField ExpandedField) CursorForTesting
+		=> (_cursor.Row, _cursor.Channel, _cursor.Field, _cursor.IsExpanded,
+			_cursor.ExpandedEffectIndex, _cursor.ExpandedField);
+	internal PatternSelectionRegion? SelectionRegionForTesting => _selection.Region;
+	internal int SkipRowsForTesting => _noteInputState.SkipRows;
+
+	// Position the cursor without the editor's surrounding focus, scroll
+	// and visual updates, for tests that exercise those paths separately.
+	internal void SetCursorPositionForTesting(int row, int channel, PatternCellField field)
+		=> _cursor.SetPosition(row, channel, field);
 	// Keep the active Source selector owned by Avalonia's flyout lifecycle.
 	private Flyout? _sourceFlyout;
 	// Last completed row-shift profile, deliberately independent of the
@@ -1016,7 +1035,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		e.Handled = true;
 	}
 
-	private void BeginTitleEdit()
+	internal void BeginTitleEdit()
 	{
 		if (_editingTitlePattern is not null)
 			return;
@@ -1085,7 +1104,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_changed($"Renamed pattern to {proposed}.");
 	}
 
-	private async Task ApplyLayoutAsync()
+	internal async Task ApplyLayoutAsync()
 	{
 		try
 		{
@@ -1748,7 +1767,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		e.Handled = true;
 	}
 
-	private async Task OnCellKeyDownAsync(
+	internal async Task OnCellKeyDownAsync(
 		int row,
 		int channel,
 		KeyEventArgs e)
@@ -4045,7 +4064,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			row, channel, changed, $"Inserted tracker effect {command}");
 	}
 
-	private void ReorderEffectByDrag(
+	internal void ReorderEffectByDrag(
 		int row,
 		int channel,
 		int sourceIndex,
@@ -4134,7 +4153,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			$"{message} in {editorRow.Pattern.Name} row {editorRow.PatternRow}, channel {channel + 1}");
 	}
 
-	private void SelectExpandedEffect(
+	internal void SelectExpandedEffect(
 		int row,
 		int channel,
 		int effectIndex,

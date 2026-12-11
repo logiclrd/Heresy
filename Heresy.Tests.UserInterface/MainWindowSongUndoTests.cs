@@ -369,7 +369,7 @@ public sealed class MainWindowSongUndoTests
             SetEditor(window, editor);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var cells = Field<System.Collections.Generic.Dictionary<(int,int), Border>>(editor, "_cellBorders");
+            var cells = editor.CellBordersForTesting;
             Assert.That(cells[(0,0)].Focus(), Is.True);
             window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
@@ -388,8 +388,7 @@ public sealed class MainWindowSongUndoTests
                 PhysicalKey = PhysicalKey.Q,
                 KeySymbol = "q",
             };
-            await (Task)typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [1, 0, late])!;
+            await editor.OnCellKeyDownAsync(1, 0, late);
             Assert.That(late.Handled, Is.True);
             Assert.That(pattern.Grid[1,0], Is.Null);
             Assert.That(work.IsModified, Is.False);

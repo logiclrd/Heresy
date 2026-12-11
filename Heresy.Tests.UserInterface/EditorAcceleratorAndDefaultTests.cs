@@ -304,7 +304,7 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var rows = editor.EntryRowsForTesting;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Apply"));
@@ -349,7 +349,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(Start(0).Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.True);
             Assert.That(Apply(1).IsDefault, Is.False);
-            Assert.That(Field<TextBox>(editor, "_addStartRow").Focus(), Is.True);
+            Assert.That(editor._addStartRow.Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.False);
             Assert.That(Apply(1).IsDefault, Is.False);
         }
@@ -372,9 +372,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
-            var panel = Field<StackPanel>(editor, "_rows");
-            var all = Field<Button>(editor, "_applyAll");
+            var rows = editor.EntryRowsForTesting;
+            var panel = editor._rows;
+            var all = editor._applyAll;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             ComboBox Replacement(int index) => ((Grid)rows[index].Child!).Children.OfType<ComboBox>().Single();
             Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
