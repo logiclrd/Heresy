@@ -46,7 +46,7 @@ public sealed class FmSynthMultiRetirementTests
         seventeen.TryPrepareRunningState(reduced, held).Should().BeTrue();
         seventeen.CommitPreparedRunningState(reduced, held);
         reduced.Render(context, held, 4881, 4801, new float[4801]);
-        long[] atFadeEnd = ChildNextFrames(held);
+        long[] atFadeEnd = FmSynthSound.MultiChildNextFramesForTesting(held);
         atFadeEnd.Should().HaveCount(17);
         atFadeEnd.Skip(3).Should().OnlyContain(x => x > 0,
             "all 17 children were genuinely rendered before retirement");
@@ -55,7 +55,7 @@ public sealed class FmSynthMultiRetirementTests
         long beforeAlloc = GC.GetAllocatedBytesForCurrentThread();
         reduced.Render(context, held, 9682, continuation.Length, continuation);
         long afterAlloc = GC.GetAllocatedBytesForCurrentThread();
-        long[] after = ChildNextFrames(held);
+        long[] after = FmSynthSound.MultiChildNextFramesForTesting(held);
         after.Take(3).Zip(atFadeEnd.Take(3))
             .Should().OnlyContain(x => x.First > x.Second);
         after.Skip(3).Should().Equal(atFadeEnd.Skip(3),
@@ -101,7 +101,7 @@ public sealed class FmSynthMultiRetirementTests
         expanded.TryPrepareRunningState(reduced, held).Should().BeTrue();
         expanded.CommitPreparedRunningState(reduced, held);
         reduced.Render(context, held, 4881, 4801, new float[4801]);
-        long[] atFadeEnd = ChildNextFrames(held);
+        long[] atFadeEnd = FmSynthSound.MultiChildNextFramesForTesting(held);
         atFadeEnd.Should().HaveCount(17);
         atFadeEnd.Skip(3).Should().OnlyContain(frame => frame > 0,
             "all fourteen expensive filtered children really ran while audible");
@@ -111,7 +111,7 @@ public sealed class FmSynthMultiRetirementTests
         reduced.Render(context, held, 9682, continued.Length, continued);
         (GC.GetAllocatedBytesForCurrentThread() - allocated).Should().Be(0L,
             "no child reconfiguration or heavy-state revival belongs in PCM");
-        long[] after = ChildNextFrames(held);
+        long[] after = FmSynthSound.MultiChildNextFramesForTesting(held);
         after.Take(3).Zip(atFadeEnd.Take(3))
             .Should().OnlyContain(pair => pair.First > pair.Second);
         after.Skip(3).Should().Equal(atFadeEnd.Skip(3),
@@ -140,7 +140,7 @@ public sealed class FmSynthMultiRetirementTests
         four.TryPrepareRunningState(reduced, held).Should().BeTrue();
         four.CommitPreparedRunningState(reduced, held);
         reduced.Render(context, held, 4881, 4801, new float[4801]);
-        long[] retired = ChildNextFrames(held);
+        long[] retired = FmSynthSound.MultiChildNextFramesForTesting(held);
         reduced.CanAdoptRunningState(four, held).Should().BeFalse(
             "a stale halted state must never replay thousands of frames in PCM");
         reduced.RequestMultiExpansionPreparation(four, held).Should().BeTrue();
@@ -156,7 +156,7 @@ public sealed class FmSynthMultiRetirementTests
         four.Render(context, held, 9682, revived.Length, revived);
         revived[0].Should().BeApproximately(0.5f, 1e-5f);
         revived[^1].Should().BeApproximately(1.0f, 1e-5f);
-        ChildNextFrames(held).Skip(2).Should().OnlyContain(
+        FmSynthSound.MultiChildNextFramesForTesting(held).Skip(2).Should().OnlyContain(
             x => x == 4801,
             "revived states start a fresh, local lifetime, not a stale catch-up");
     }
@@ -246,9 +246,9 @@ public sealed class FmSynthMultiRetirementTests
         four.TryPrepareRunningState(reduced, held).Should().BeTrue();
         four.CommitPreparedRunningState(reduced, held);
         reduced.Render(context, held, 4881, 4801, new float[4801]);
-        long[] faded = ChildNextFrames(held);
+        long[] faded = FmSynthSound.MultiChildNextFramesForTesting(held);
         reduced.Render(context, held, 9682, 1000, new float[1000]);
-        ChildNextFrames(held).Skip(2).Should().Equal(faded.Skip(2),
+        FmSynthSound.MultiChildNextFramesForTesting(held).Skip(2).Should().Equal(faded.Skip(2),
             "silent Sample readheads and IIR histories must stop advancing");
 
         FmSynthSound revived = Sound(4);
@@ -268,7 +268,7 @@ public sealed class FmSynthMultiRetirementTests
         actual.Should().OnlyContain(x => float.IsFinite(x));
         Math.Abs(actual[^1] - expected[^1]).Should().BeGreaterThan(0.03f,
             "fresh reactivated Sample/Filter constituents become audible");
-        ChildNextFrames(held).Skip(2).Should().OnlyContain(x => x == 4801,
+        FmSynthSound.MultiChildNextFramesForTesting(held).Skip(2).Should().OnlyContain(x => x == 4801,
             "newly reactivated Samples start at a new local onset");
     }
 
@@ -281,20 +281,6 @@ public sealed class FmSynthMultiRetirementTests
         SpinWait.SpinUntil(() => worker.CompletedMultiExpansionCount >= 1,
             TimeSpan.FromSeconds(5)).Should().BeTrue();
         before.AdoptPreparedFirControls(held);
-    }
-
-    private static long[] ChildNextFrames(SoundState state)
-    {
-        var multis = (Array)state.GetType().GetProperty("Multis")!
-            .GetValue(state)!;
-        var voices = multis.Cast<Array>().Single(x => x.Length > 0);
-        return voices.Cast<object>().Select(voice =>
-        {
-            var invocation = (SoundInvocation)voice.GetType()
-                .GetProperty("Invocation")!.GetValue(voice)!;
-            return (long)invocation.State.GetType()
-                .GetProperty("NextFrame")!.GetValue(invocation.State)!;
-        }).ToArray();
     }
 
     private static FmSynthGraph Graph(int count) => new([

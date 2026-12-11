@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -26,11 +25,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SongTreeKeyboardInteractionTests
 {
-    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
-
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-
     private static void Refresh(MainWindow window, SongTreeNode? node)
         => window.RefreshDocumentView("Ready", node);
 

@@ -370,6 +370,7 @@ public abstract class DiagnosticPatternScriptProgram : PatternScriptProgram
 public sealed class CompiledPatternGenerationTrace
 {
     private readonly Type _programType;
+    internal Type ProgramTypeForTesting => _programType;
     private readonly ObjectId _patternId;
     private readonly string _source;
     private readonly int _rowCount, _channelCount;

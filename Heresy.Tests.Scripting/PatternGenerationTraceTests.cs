@@ -457,9 +457,9 @@ public sealed class PatternGenerationTraceTests
         var normal = ScriptCompiler.CompileIncrementalPattern(Pattern(source));
         var f6 = ScriptCompiler.CompileIncrementalPattern(Pattern(source), true);
         Assert.That(normal.Success && f6.Success, Is.True);
-        Type ordinaryType = GeneratedType(normal.Program!);
-        Type f6Type = GeneratedType(f6.Program!);
-        Type diagnosticType = GeneratedType(Compile(source));
+        Type ordinaryType = ScriptCompiler.GeneratedPatternTypeForTesting(normal.Program!);
+        Type f6Type = ScriptCompiler.GeneratedPatternTypeForTesting(f6.Program!);
+        Type diagnosticType = Compile(source).ProgramTypeForTesting;
         Assert.That(ordinaryType.BaseType, Is.EqualTo(typeof(PatternScriptProgram)));
         Assert.That(f6Type.BaseType, Is.EqualTo(typeof(PatternScriptProgram)));
         Assert.That(diagnosticType.BaseType, Is.EqualTo(typeof(DiagnosticPatternScriptProgram)));
@@ -468,10 +468,6 @@ public sealed class PatternGenerationTraceTests
         Assert.That(DiagnosticCalls(diagnosticType), Is.SupersetOf(new[] {
             "__HeresyDiagnosticCheckpoint", "__HeresyEnterTraceLoop", "__HeresyEnterTraceIteration" }));
     }
-
-    private static Type GeneratedType(object factory)
-        => (Type)factory.GetType().GetFields(BindingFlags.NonPublic | BindingFlags.Instance)
-            .Single(f => f.FieldType == typeof(Type)).GetValue(factory)!;
 
     // Decode method tokens only at actual IL instruction boundaries, including
     // compiler-generated iterator MoveNext and lambda methods.
