@@ -29,6 +29,21 @@ jobs:
       with:
         fetch-depth: 0
 
+    # Temporary evidence collection for issue #86; remove after review.
+    - name: Audit exact PR head test reflection inventory
+      shell: bash
+      env:
+        AUDIT_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: |
+        echo "REFLECTION AUDIT BEGIN"
+        echo "Audit commit: $(git rev-parse "$AUDIT_REF")"
+        echo "C# files per test assembly:"
+        git ls-tree -r --name-only "$AUDIT_REF" -- 'Heresy.Tests.Core' 'Heresy.Tests.Playback' 'Heresy.Tests.Render' 'Heresy.Tests.Render.File' 'Heresy.Tests.Scripting' 'Heresy.Tests.UserInterface' | grep -E '\.cs$' | cut -d/ -f1 | sort | uniq -c
+        rc=0
+        git grep -nE 'System\.Reflection|BindingFlags|UnsafeAccessor|\b(GetFields?|GetMethods?|GetPropert(y|ies)|GetNestedTypes?|GetMembers?|GetTypes|GetConstructors?|GetEvents?|GetMethodBody|GetCustomAttributes?(Data)?|InvokeMember|CreateInstance|Resolve(Method|Field|Member|Type)|MethodInfo|FieldInfo|PropertyInfo|ConstructorInfo|GetType|GetValue|SetValue|Invoke|CreateDelegate|GetTypeInfo|TypeInfo|MemberInfo|Assembly|Activator|DynamicInvoke|MakeGeneric(Type|Method)|GetInterfaces?|GetInterfaceMap|GetGeneric(Arguments|TypeDefinition)|GetExportedTypes|GetRuntime(Field|Method|Property|Fields|Methods|Properties|Event|Events|BaseDefinition|InterfaceMap)|GetDeclared(Field|Method|Property|Fields|Methods|Properties|Event|Events|Constructor|Constructors)|GetUninitializedObject|GetObjectValue|AccessTools|Traverse)\b' "$AUDIT_REF" -- 'Heresy.Tests.*/*.cs' || rc=$?
+        if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+        echo "REFLECTION AUDIT END"
+
     - name: Install .NET 10
       uses: actions/setup-dotnet@v6
       with:
