@@ -44,14 +44,13 @@ public sealed class EnvelopeEditorHistoryTests
                 .Invoke(window, [envelope, null]);
             window.UpdateLayout();
             var editor = (EnvelopeEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-            var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
-            var surface = Field<Control>(graph, "_surface");
+            var child = editor._editor;
+            var graph = child._graph;
+            var surface = graph._surface;
             var undo = Field<MenuItem>(window, "_undoSongMenuItem");
             var redo = Field<MenuItem>(window, "_redoSongMenuItem");
             Assert.That(undo.IsEnabled, Is.False);
-            var geometry = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod("Layout", Flags)!
-                .Invoke(surface, [])!;
+            var geometry = surface.Layout()!;
             var (x, y) = geometry.Point(2);
             Point Translate(double a, double b) => surface.TranslatePoint(new Point(a, b), window)!.Value;
             var original = envelope.Nodes.ToArray();
@@ -77,8 +76,8 @@ public sealed class EnvelopeEditorHistoryTests
             redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(envelope.Nodes, Is.EqualTo(moved));
 
-            TextBox vmin = Field<TextBox>(child, "_vmin");
-            TextBox vmax = Field<TextBox>(child, "_vmax");
+            TextBox vmin = child._vmin;
+            TextBox vmax = child._vmax;
             uint audio = work.Document.AudioRevision;
             Assert.That(vmin.Focus(), Is.True);
             vmin.Text = "-12";
@@ -124,11 +123,11 @@ public sealed class EnvelopeEditorHistoryTests
         DocumentWorkspace work = new();
         var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Sustain");
         var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
-        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-        var start = Field<TextBox>(child, "_sustainStart");
-        var end = Field<TextBox>(child, "_sustainEnd");
-        var min = Field<TextBox>(child, "_vmin");
-        var message = Field<TextBlock>(child, "_message");
+        var child = editor._editor;
+        var start = child._sustainStart;
+        var end = child._sustainEnd;
+        var min = child._vmin;
+        var message = child._message;
         Window window = new() { Width = 900, Height = 900, Content = editor };
         window.Show();
         try
@@ -201,15 +200,15 @@ public sealed class EnvelopeEditorHistoryTests
         DocumentWorkspace work = new();
         var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
         var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
-        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-        var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
-        var surface = Field<Control>(graph, "_surface");
+        var child = editor._editor;
+        var graph = child._graph;
+        var surface = graph._surface;
         Window window = new() { Width = 900, Height = 850, Content = editor };
         window.Show();
         try
         {
             window.UpdateLayout();
-            surface.GetType().GetMethod("Select")!.Invoke(surface, [2]);
+            surface.Select(2);
             Assert.That(surface.Focus(), Is.True);
             var original = envelope.Nodes.ToArray();
             uint audio = work.Document.AudioRevision;
@@ -241,7 +240,7 @@ public sealed class EnvelopeEditorHistoryTests
             // elsewhere. A subsequent press must start a separate step.
             Down(); Down();
             var beforeFocusLoss = envelope.Nodes.ToArray();
-            Assert.That(Field<TextBox>(child, "_vmin").Focus(), Is.True);
+            Assert.That(child._vmin.Focus(), Is.True);
             Assert.That(surface.Focus(), Is.True);
             Down(); Up();
             editor.ReplayHistory(false);
@@ -265,19 +264,19 @@ public sealed class EnvelopeEditorHistoryTests
         DocumentWorkspace work = new();
         var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
         var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
-        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-        var graph = Field<NodeEnvelopeGraphControl>(child, "_graph");
+        var child = editor._editor;
+        var graph = child._graph;
         var original = envelope.Nodes.ToArray();
-        TextBox nodes = Field<TextBox>(child, "_nodesInput");
+        TextBox nodes = child._nodesInput;
         nodes.Text = "0, 0\n0.02, 2\n0.2, 0.5\n0.5, 0";
         Assert.That(editor.TryCommitPendingFields(), Is.True);
         var edited = envelope.Nodes.ToArray();
         Assert.That(edited, Is.Not.EqualTo(original));
         var request = new NodeEnvelopeGraphEdit(edited, 0, 3, SelectedNodeIndex: 2);
-        Invoke(graph, "Commit", request);
+        graph.Commit(request);
         Assert.That(envelope.SustainStartIndex, Is.Zero);
         Assert.That(envelope.SustainEndIndex, Is.EqualTo(3));
-        Field<ValueRangeLinkToggle>(child, "_rangeLink").IsChecked = true;
+        child._rangeLink.IsChecked = true;
         Assert.That(envelope.Vmin, Is.EqualTo(-0.5));
         Assert.That(envelope.Vmax, Is.EqualTo(0.5));
         uint audio = work.Document.AudioRevision;
@@ -297,7 +296,7 @@ public sealed class EnvelopeEditorHistoryTests
         editor.ReplayHistory(false);
         Assert.That(envelope.Vmin, Is.EqualTo(-20));
         Assert.That(envelope.Nodes, Is.EqualTo(edited));
-        Assert.That(Field<TextBlock>(child, "_message").Text, Does.Contain("outside"));
+        Assert.That(child._message.Text, Does.Contain("outside"));
     }
 
     [AvaloniaTest]
@@ -308,9 +307,9 @@ public sealed class EnvelopeEditorHistoryTests
         DocumentWorkspace work = new();
         var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
         var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
-        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-        var min = Field<TextBox>(child, "_vmin");
-        var max = Field<TextBox>(child, "_vmax");
+        var child = editor._editor;
+        var min = child._vmin;
+        var max = child._vmax;
         TextBox first = minFirst ? min : max;
         TextBox second = minFirst ? max : min;
         uint audio = work.Document.AudioRevision;
@@ -349,9 +348,9 @@ public sealed class EnvelopeEditorHistoryTests
         var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
         int closes = 0;
         var editor = new EnvelopeEditorControl(work, envelope, () => closes++, _ => { });
-        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-        var min = Field<TextBox>(child, "_vmin");
-        var max = Field<TextBox>(child, "_vmax");
+        var child = editor._editor;
+        var min = child._vmin;
+        var max = child._vmax;
         var header = (DockPanel)((DockPanel)editor.Content!).Children[0];
         var back = header.Children.OfType<Button>().Single();
         var window = new Window { Width = 900, Height = 900, Content = editor };
@@ -359,7 +358,7 @@ public sealed class EnvelopeEditorHistoryTests
         try
         {
             window.UpdateLayout();
-            if (linked) Field<ValueRangeLinkToggle>(child, "_rangeLink").IsChecked = true;
+            if (linked) child._rangeLink.IsChecked = true;
             uint revision = work.Document.DocumentRevision;
             double originalMin = envelope.Vmin, originalMax = envelope.Vmax;
             if (minDraft is not null)
@@ -379,7 +378,7 @@ public sealed class EnvelopeEditorHistoryTests
             var offending = focusMin ? min : max;
             Assert.That(offending.IsFocused, Is.True);
             Assert.That(offending.SelectedText, Is.EqualTo(focusMin ? minDraft : maxDraft));
-            Assert.That(Field<TextBlock>(child, "_message").Text, Does.Contain(diagnostic));
+            Assert.That(child._message.Text, Does.Contain(diagnostic));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
             Assert.That(envelope.Vmin, Is.EqualTo(originalMin));
             Assert.That(envelope.Vmax, Is.EqualTo(originalMax));
@@ -420,18 +419,17 @@ public sealed class EnvelopeEditorHistoryTests
                 mutation();
                 journal.Add((envelope.Id, before, work.Document.DocumentRevision));
             };
-            typeof(NodeEnvelopeEditorControl).GetProperty("HistoryEdit", Flags)!.SetValue(editor, edit);
+            editor.HistoryEdit = edit;
         }
         Bind(a, first);
         Bind(b, second);
-        Field<TextBox>(a, "_vmin").Text = "-3";
+        a._vmin.Text = "-3";
         Assert.That(a.TryCommitPendingFields(), Is.True);
-        Field<TextBox>(b, "_vmax").Text = "4";
+        b._vmax.Text = "4";
         Assert.That(b.TryCommitPendingFields(), Is.True);
         var nodes = first.Nodes.ToArray();
         nodes[1] = nodes[1] with { Value = 2 };
-        Invoke(Field<NodeEnvelopeGraphControl>(a, "_graph"), "Commit",
-            new NodeEnvelopeGraphEdit(nodes, 2, 2, SelectedNodeIndex: 1));
+        a._graph.Commit(new NodeEnvelopeGraphEdit(nodes, 2, 2, SelectedNodeIndex: 1));
         Assert.That(journal.Select(e => e.Id), Is.EqualTo(new[] { first.Id, second.Id, first.Id }));
         Assert.That(journal.All(e => e.After == e.Before + 1), Is.True);
         Assert.That(first.Vmin, Is.EqualTo(-3));
@@ -444,6 +442,4 @@ public sealed class EnvelopeEditorHistoryTests
     private static T Field<T>(object owner, string name)
         => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
-    private static void Invoke(object target, string method, params object[] args)
-        => target.GetType().GetMethod(method, Flags)!.Invoke(target, args);
 }

@@ -41,7 +41,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action<string> _changed;
 	private readonly Func<Task>? _publishSynthEditAsync;
 	private uint _lastNotifiedAudioRevision;
-	private readonly FmSynthGraphCanvas _canvas;
+	internal readonly FmSynthGraphCanvas _canvas;
 	private readonly PianoPreviewPlaybackController _previewPlayback;
 	private readonly PianoTestControl _pianoTest;
 	private readonly Dictionary<ObjectId, Window> _sharedVolumeEditors = [];
@@ -49,19 +49,23 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	public IScriptSourceEditor? ActiveScriptSourceEditor =>
 		_inspector.Children.OfType<ScriptEnvelopeEditorControl>().FirstOrDefault();
 
-	private readonly StackPanel _inspector =
+	internal readonly StackPanel _inspector =
 		new()
 		{
 			Spacing = 8,
 			Margin = new Thickness(10),
 		};
-	private readonly TextBlock _message =
+	internal readonly TextBlock _message =
 		new()
 		{
 			TextWrapping = TextWrapping.Wrap,
 		};
 
 	private int? _selectedNodeId;
+	internal int? SelectedNodeIdForTesting => _selectedNodeId;
+
+	// Override only the selection identity, without rebuilding the inspector.
+	internal void SetSelectedNodeIdForTesting(int? id) => _selectedNodeId = id;
 	private FmSynthConnectionCandidate? _selectedConnection;
 	// The selected Filter's embedded inspector survives shared-definition
 	// commits: replacing it would silently discard an unsaved per-use draft.
@@ -541,7 +545,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void SelectNode(
+	internal void SelectNode(
 		int nodeId)
 	{
 		if (TryDeferScriptSourceNavigation(() => SelectNode(nodeId)))

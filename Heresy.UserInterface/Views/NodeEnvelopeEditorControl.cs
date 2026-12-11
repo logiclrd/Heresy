@@ -33,7 +33,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private readonly DocumentWorkspace _workspace;
 	private readonly NodeEnvelopeDefinition _envelope;
 	private readonly Action<string> _changed;
-	private readonly NodeEnvelopeGraphControl _graph;
+	internal readonly NodeEnvelopeGraphControl _graph;
 	private bool _loadingFields;
 	private bool _publishing;
 	private bool _syncingNodeSelection;
@@ -51,7 +51,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private string? _loadedVmaxText;
 	private EnvelopeSustainLoopMode _loadedMode;
 
-	private readonly TextBox _nodesInput = new()
+	internal readonly TextBox _nodesInput = new()
 	{
 		AcceptsReturn = true,
 		IsInactiveSelectionHighlightEnabled = true,
@@ -60,20 +60,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		MinWidth = 245,
 		FontFamily = FontFamily.Default,
 	};
-	private readonly TextBox _sustainStart = new() { Width = 90 };
-	private readonly TextBox _sustainEnd = new() { Width = 90 };
-	private readonly TextBox _vmin = new() { Width = 90 };
-	private readonly TextBox _vmax = new() { Width = 90 };
-	private readonly ValueRangeLinkToggle _rangeLink = new(false);
-	private readonly TextBox _scaleTime = new() { Width = 90, Text = "1" };
-	private readonly TextBox _scaleValue = new() { Width = 90, Text = "1" };
-	private readonly ComboBox _scaleMode = new()
+	internal readonly TextBox _sustainStart = new() { Width = 90 };
+	internal readonly TextBox _sustainEnd = new() { Width = 90 };
+	internal readonly TextBox _vmin = new() { Width = 90 };
+	internal readonly TextBox _vmax = new() { Width = 90 };
+	internal readonly ValueRangeLinkToggle _rangeLink = new(false);
+	internal readonly TextBox _scaleTime = new() { Width = 90, Text = "1" };
+	internal readonly TextBox _scaleValue = new() { Width = 90, Text = "1" };
+	internal readonly ComboBox _scaleMode = new()
 	{
 		ItemsSource = new[] { "Multiply", "Multiply (%)", "Translate", "Normalize (start)", "Normalize (end)" },
 		SelectedIndex = 0,
 		MinWidth = 145,
 	};
-	private readonly Button _scaleButton = new() { Content = "Scale" };
+	internal readonly Button _scaleButton = new() { Content = "Scale" };
 	private NodeEnvelopeScaleMode _acceptedScaleMode;
 	private bool _changingScaleMode;
 	private readonly ComboBox _loopMode = new()
@@ -81,7 +81,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		ItemsSource = Enum.GetValues<EnvelopeSustainLoopMode>(),
 		MinWidth = 140,
 	};
-	private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+	internal readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
 	// Hosting view owns the cursor. In particular a Synth inspector must
 	// never acquire a private stack when it mounts/replaces this control.

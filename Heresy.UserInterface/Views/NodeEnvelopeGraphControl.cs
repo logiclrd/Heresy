@@ -21,7 +21,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly NodeEnvelopeDefinition _envelope;
-	private readonly NodeEnvelopeGraphSurface _surface;
+	internal readonly NodeEnvelopeGraphSurface _surface;
 	private readonly Grid _graphButtons;
 	private readonly Button _replaceInvalid = new()
 	{
@@ -30,14 +30,14 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
 		IsVisible = false,
 	};
-	private readonly Button _fit = new()
+	internal readonly Button _fit = new()
 	{
 		Content = "↔",
 		IsVisible = false,
 		HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
 		MinWidth = 35,
 	};
-	private readonly Button _match = new()
+	internal readonly Button _match = new()
 	{
 		Content = "Match",
 		IsVisible = false,
@@ -142,7 +142,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 			&& _envelope.Nodes[start].Value != _envelope.Nodes[end].Value;
 	}
 
-	private void MatchSelected()
+	internal void MatchSelected()
 	{
 		if (PrepareEdit?.Invoke() == false || !_match.IsEnabled || !_match.IsVisible)
 			return;
@@ -182,7 +182,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 		RefreshFromEnvelope();
 	}
 
-	private void Commit(NodeEnvelopeGraphEdit edited)
+	internal void Commit(NodeEnvelopeGraphEdit edited)
 	{
 		try
 		{
@@ -253,11 +253,11 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		new SolidColorBrush(Color.FromRgb(255, 255, 255));
 	private static readonly IBrush Sustain =
 		new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80));
-	private static readonly Cursor NormalCursor =
+	internal static readonly Cursor NormalCursor =
 		new(StandardCursorType.Arrow);
-	private static readonly Cursor EndpointCursor =
+	internal static readonly Cursor EndpointCursor =
 		new(StandardCursorType.SizeWestEast);
-	private static readonly Cursor RangeCursor =
+	internal static readonly Cursor RangeCursor =
 		new(StandardCursorType.Ibeam);
 
 	private readonly NodeEnvelopeDefinition _envelope;
@@ -278,6 +278,35 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private Point? _hoverPointer;
 	private NodeEnvelopeGraphGeometry? _fixedLayout;
 	private long _timeDomainTicks;
+
+	internal int PreviewSustainStartForTesting => _previewSustainStart;
+	internal int PreviewSustainEndForTesting => _previewSustainEnd;
+	internal Point? HoverPointerForTesting => _hoverPointer;
+	internal long TimeDomainTicksForTesting => _timeDomainTicks;
+	internal System.Collections.Generic.IReadOnlyList<EnvelopeNode> PreviewNodesForTesting
+		=> Array.AsReadOnly(_previewNodes);
+
+	// These fixture setup operations intentionally bypass the pointer event
+	// path. Each changes only the state explicitly requested by the test.
+	internal void SetDragGuideForTesting(int guide) => _dragGuide = guide;
+
+	internal void SetSustainPreviewForTesting(int start, int end)
+	{
+		_previewSustainStart = start;
+		_previewSustainEnd = end;
+	}
+
+	internal void SetSustainDragOriginForTesting(int guide, int start, int end,
+		NodeEnvelopeGraphGeometry geometry, Point press)
+	{
+		_dragGuide = guide;
+		_dragNode = -1;
+		_originalSustainStart = start;
+		_originalSustainEnd = end;
+		_fixedLayout = geometry;
+		_press = press;
+		_dragMoved = false;
+	}
 
 	public Func<bool>? PrepareEdit { get; set; }
 	public Func<int, bool>? CanEditNode { get; set; }
@@ -391,7 +420,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			FlowDirection.LeftToRight, new Typeface(FontFamily.Default),
 			size, foreground);
 
-	private NodeEnvelopeGraphGeometry? Layout()
+	internal NodeEnvelopeGraphGeometry? Layout()
 	{
 		if (Bounds.Width <= 2 * NodeEnvelopeGraphGeometry.Padding
 			|| Bounds.Height <= NodeEnvelopeGraphGeometry.Padding + TimeLabelArea)
@@ -727,7 +756,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		e.Handled = true;
 	}
 
-	private void UpdateHoverCursor(Point pointer)
+	internal void UpdateHoverCursor(Point pointer)
 	{
 		if (IsDragging)
 			return;
@@ -746,7 +775,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 				? EndpointCursor : RangeCursor;
 	}
 
-	private void UpdateDraggedPosition(Point pointer)
+	internal void UpdateDraggedPosition(Point pointer)
 	{
 		if (!IsDragging || _fixedLayout is null)
 			return;
@@ -847,7 +876,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	// Use physical keypad positions even when Num Lock changes the
 	// logical key to Home/PgUp/End/PgDn or an arrow. Dedicated navigation keys
 	// are not diagonal aliases.
-	private static (int X, int Y) Direction(Key key, PhysicalKey physical) =>
+	internal static (int X, int Y) Direction(Key key, PhysicalKey physical) =>
 		physical switch
 		{
 			PhysicalKey.NumPad7 => (-1, -1),

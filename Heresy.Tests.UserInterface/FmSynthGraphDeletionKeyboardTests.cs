@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -36,11 +35,11 @@ public sealed class FmSynthGraphDeletionKeyboardTests
         uint buttonAudio = buttonWork.Document.AudioRevision;
         uint buttonDocument = buttonWork.Document.DocumentRevision;
 
-        FmSynthGraphCanvas canvas = Field<FmSynthGraphCanvas>(keyEditor, "_canvas");
+        FmSynthGraphCanvas canvas = keyEditor._canvas;
         Assert.That(canvas.Focusable, Is.True);
         KeyEventArgs pressed = Press(canvas, Key.Delete);
 
-        StackPanel inspector = Field<StackPanel>(buttonEditor, "_inspector");
+        StackPanel inspector = buttonEditor._inspector;
         Button remove = inspector.Children.OfType<Button>()
             .Single(button => Equals(button.Content, "Remove node"));
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -74,9 +73,9 @@ public sealed class FmSynthGraphDeletionKeyboardTests
                 Is.EqualTo(keyDocument + 1));
             Assert.That(buttonWork.Document.DocumentRevision,
                 Is.EqualTo(buttonDocument + 1));
-            Assert.That(Field<int?>(keyEditor, "_selectedNodeId"),
+            Assert.That(keyEditor.SelectedNodeIdForTesting,
                 Is.EqualTo(keySynth.Graph.OutputNodeId));
-            Assert.That(Field<int?>(buttonEditor, "_selectedNodeId"),
+            Assert.That(buttonEditor.SelectedNodeIdForTesting,
                 Is.EqualTo(buttonSynth.Graph.OutputNodeId));
             Assert.That(keyChanges, Is.EqualTo(new[] {
                 $"Removed FM node #{keyNode}",
@@ -95,9 +94,9 @@ public sealed class FmSynthGraphDeletionKeyboardTests
         Select(editor, synth.Graph.OutputNodeId);
         uint audio = workspace.Document.AudioRevision;
         uint document = workspace.Document.DocumentRevision;
-        KeyEventArgs key = Press(Field<FmSynthGraphCanvas>(editor, "_canvas"),
+        KeyEventArgs key = Press(editor._canvas,
             Key.Delete);
-        string? error = Field<TextBlock>(editor, "_message").Text;
+        string? error = editor._message.Text;
 
         Assert.That(key.Handled, Is.True);
         Assert.That(error, Does.Contain("output node cannot be removed"));
@@ -105,11 +104,11 @@ public sealed class FmSynthGraphDeletionKeyboardTests
         Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(document));
         Assert.That(synth.Graph.Nodes.Any(node => node.Id == extra), Is.True);
 
-        StackPanel inspector = Field<StackPanel>(editor, "_inspector");
+        StackPanel inspector = editor._inspector;
         inspector.Children.OfType<Button>()
             .Single(button => Equals(button.Content, "Remove node"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.That(Field<TextBlock>(editor, "_message").Text,
+        Assert.That(editor._message.Text,
             Is.EqualTo(error));
         Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(document));
         Assert.That(notifications, Is.Empty);
@@ -122,8 +121,8 @@ public sealed class FmSynthGraphDeletionKeyboardTests
             FmSynthEditorControl editor, int selected, List<string> notifications) =
             CreateEditor();
         Select(editor, selected);
-        FmSynthGraphCanvas canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
-        StackPanel inspector = Field<StackPanel>(editor, "_inspector");
+        FmSynthGraphCanvas canvas = editor._canvas;
+        StackPanel inspector = editor._inspector;
         TextBox field = inspector.Children.OfType<TextBox>().First();
         uint revision = workspace.Document.DocumentRevision;
 
@@ -137,7 +136,7 @@ public sealed class FmSynthGraphDeletionKeyboardTests
         Assert.That(modified.Handled, Is.False);
         Assert.That(synth.Graph.Nodes.Any(x => x.Id == selected), Is.True);
 
-        FieldSet(editor, "_selectedNodeId", (int?)null);
+        editor.SetSelectedNodeIdForTesting(null);
         KeyEventArgs noSelection = Press(canvas, Key.Delete);
         Assert.That(noSelection.Handled, Is.False);
         Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
@@ -176,20 +175,6 @@ public sealed class FmSynthGraphDeletionKeyboardTests
     }
 
     private static void Select(FmSynthEditorControl editor, int id)
-        => typeof(FmSynthEditorControl)
-            .GetMethod("SelectNode",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [id]);
+        => editor.SelectNode(id);
 
-    private static T Field<T>(object instance, string name)
-        => (T)instance.GetType()
-            .GetField(name,
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance)!;
-
-    private static void FieldSet(object instance, string name, object? value)
-        => instance.GetType()
-            .GetField(name,
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(instance, value);
 }

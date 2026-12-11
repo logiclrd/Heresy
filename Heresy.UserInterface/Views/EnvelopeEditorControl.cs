@@ -17,7 +17,7 @@ namespace Heresy.UserInterface.Views;
 /// node-list editor is temporary until the graphical editor is rebuilt.</summary>
 public sealed class EnvelopeEditorControl : UserControl, IEditorHistoryCommands
 {
-	private readonly NodeEnvelopeEditorControl _editor;
+	internal readonly NodeEnvelopeEditorControl _editor;
 	private readonly DocumentWorkspace _workspace;
 	private readonly SongDocument _document;
 	private readonly NodeEnvelopeDefinition _envelope;
