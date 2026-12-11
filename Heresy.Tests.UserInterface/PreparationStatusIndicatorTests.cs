@@ -187,16 +187,14 @@ public sealed class PreparationStatusIndicatorTests
 	public void MainWindowHostsFullWidthIndicatorAndPreservesUpperPaneDivision()
 	{
 		MainWindow window = new();
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-		T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, flags)!.GetValue(window)!;
-		var indicator = Field<PreparationStatusIndicator>("_preparationIndicator");
-		var workspace = Field<DocumentWorkspace>("_workspace");
-		var status = Field<TextBlock>("_status");
-		var content = Field<ContentControl>("_mainContent");
-		var panes = Field<DocumentPaneGrid>("_documentView");
+		var indicator = window._preparationIndicator;
+		var workspace = window._workspace;
+		var status = window._status;
+		var content = window._mainContent;
+		var panes = (DocumentPaneGrid)window.DocumentViewForTesting!;
 		var upper = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 0);
 		var lower = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 1);
-		var timer = Field<Avalonia.Threading.DispatcherTimer>("_preparationTimer");
+		var timer = window._preparationTimer;
 		window.Show();
 		try
 		{
@@ -232,8 +230,7 @@ public sealed class PreparationStatusIndicatorTests
 			window.UpdateLayout();
 			Assert.That(Bar(indicator).ActualThemeVariant, Is.EqualTo(ThemeVariant.Light));
 			workspace.New();
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!
-				.Invoke(window, ["New song", null]);
+			window.RefreshDocumentView("New song", null);
 			Assert.That(indicator.IsVisible, Is.False);
 			window.UpdateLayout();
 			Assert.That(content.Bounds.Height, Is.EqualTo(height));

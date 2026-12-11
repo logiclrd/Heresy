@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -25,30 +24,24 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class EnvelopeEditorHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-
     [AvaloniaTest]
     public void MainWindowRoutesOneCompletedDragAndEachFieldEditToEnvelopeHistory()
     {
         MainWindow window = new();
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Envelope");
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Created", null]);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowEnvelopeEditor" && method.GetParameters().Length == 2
-                && method.GetParameters()[0].ParameterType == typeof(NodeEnvelopeDefinition))
-                .Invoke(window, [envelope, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowEnvelopeEditor(envelope, null);
             window.UpdateLayout();
-            var editor = (EnvelopeEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            var editor = (EnvelopeEditorControl)window._mainContent.Content!;
             var child = editor._editor;
             var graph = child._graph;
             var surface = graph._surface;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             Assert.That(undo.IsEnabled, Is.False);
             var geometry = surface.Layout()!;
             var (x, y) = geometry.Point(2);
@@ -107,8 +100,7 @@ public sealed class EnvelopeEditorHistoryTests
 
             // Return records one coarse checkpoint, and reopening has no
             // local history even though the shared object survived.
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Returned", null]);
+            window.RefreshDocumentView("Returned", null);
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(undo.IsEnabled, Is.True);
             undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -439,7 +431,5 @@ public sealed class EnvelopeEditorHistoryTests
         Assert.That((object)b, Is.Not.InstanceOf<IEditorHistoryCommands>());
     }
 
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
 }

@@ -44,7 +44,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
         {
             MainWindow window = new();
             DocumentWorkspace workspace =
-                Field<DocumentWorkspace>(window, "_workspace");
+                window._workspace;
             string path = Path.Combine(Path.GetTempPath(),
                 $"heresy-ctrls-{Guid.NewGuid():N}.hm.json");
 
@@ -66,7 +66,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
                     editor = new ScriptEditorControl(workspace, sequence,
                         () => { }, _ => { });
                 }
-                Field<ContentControl>(window, "_mainContent").Content = editor;
+                window.SetEditorContentForTesting(editor);
                 window.UpdateLayout();
 
                 workspace.SaveAs(path);
@@ -149,7 +149,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
     {
         MainWindow window = new();
         DocumentWorkspace workspace =
-            Field<DocumentWorkspace>(window, "_workspace");
+            window._workspace;
         string path = Path.Combine(Path.GetTempPath(),
             $"heresy-envelope-ctrls-{Guid.NewGuid():N}.hm.json");
         window.Show();
@@ -159,7 +159,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
                 .CreateScriptEnvelope(workspace, "Envelope");
             ScriptEnvelopeEditorControl editor =
                 new(workspace, envelope, () => { }, _ => { });
-            Field<ContentControl>(window, "_mainContent").Content = editor;
+            window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
             workspace.SaveAs(path);
             TextBox source = Field<TextBox>(editor, "_source");

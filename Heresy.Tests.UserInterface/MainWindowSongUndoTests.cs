@@ -32,9 +32,7 @@ public sealed class MainWindowSongUndoTests
     public void DocumentTreeShortcutsUndoAndRedoImportWithoutStealingEditorsKeys()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-            .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(window)!;
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -65,12 +63,8 @@ public sealed class MainWindowSongUndoTests
 
             // An editor belongs to a separate control tree. No global
             // Ctrl+Z handler or menu InputGesture may steal its undo.
-            ContentControl mainContent = (ContentControl)typeof(MainWindow)
-                .GetField("_mainContent",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
             TextBox editor = new() { Text = "editable" };
-            mainContent.Content = editor;
+            window.SetEditorContentForTesting(editor);
             UpdateMenu(window);
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.False);
@@ -94,9 +88,7 @@ public sealed class MainWindowSongUndoTests
     public void UncheckpointedAuthoredChangeIsRecordedBeforeUndoRatherThanLost()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-            .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(window)!;
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -128,9 +120,7 @@ public sealed class MainWindowSongUndoTests
     public void DirectEditorTransitionCoalescesSessionAndSelectionRebindsToExactOccurrence()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-            .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(window)!;
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -180,7 +170,7 @@ public sealed class MainWindowSongUndoTests
     {
         using TempDir temp = new();
         MainWindow window = new();
-        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var work = window._workspace;
         var first = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "First", "1.0");
         var second = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Second", "1.0");
         ObjectId a = first.Id, b = second.Id;
@@ -195,13 +185,10 @@ public sealed class MainWindowSongUndoTests
             var original = work.Document;
             async Task<ScriptEnvelopeEditorControl> Open(ScriptEnvelopeDefinition envelope)
             {
-                typeof(MainWindow).GetMethod("ShowEnvelopeEditor",
-                    BindingFlags.Instance | BindingFlags.NonPublic, null,
-                    [typeof(ScriptEnvelopeDefinition), typeof(SongTreeNode)], null)!
-                    .Invoke(window, [envelope, null]);
+                window.ShowEnvelopeEditor(envelope, null);
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var editor = (ScriptEnvelopeEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+                var editor = (ScriptEnvelopeEditorControl)window._mainContent.Content!;
                 Assert.That(Field<TextBox>(editor, "_source").Focus(), Is.True);
                 return editor;
             }
@@ -214,8 +201,7 @@ public sealed class MainWindowSongUndoTests
             }
             async Task Save()
             {
-                var task = (Task<bool>)typeof(MainWindow).GetMethod("SaveDocumentAsync",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+                var task = window.SaveDocumentAsync();
                 Assert.That(await task, Is.True);
                 Assert.That(work.IsModified, Is.False);
                 Assert.That(window.Title, Does.Not.Contain(" *"));
@@ -309,7 +295,7 @@ public sealed class MainWindowSongUndoTests
     {
         using TempDir temp = new();
         MainWindow window = new();
-        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var work = window._workspace;
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Script", "1.0");
         string path = Path.Combine(temp.Path, "song.hm.json");
         window.Show();
@@ -331,14 +317,13 @@ public sealed class MainWindowSongUndoTests
             Assert.That(editor.HasUnsavedScriptSource, Is.False);
             Assert.That(editor.CanRedo, Is.True);
 
-            var preflight = (Task<bool>)typeof(MainWindow).GetMethod("ConfirmCanReplaceDocumentAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+            var preflight = window.ConfirmCanReplaceDocumentAsync();
             Assert.That(await preflight, Is.True);
             var before = work.Document;
             Assert.That(() => work.Open(Path.Combine(temp.Path, "missing.hm.json")),
                 Throws.InstanceOf<IOException>());
             Assert.That(work.Document, Is.SameAs(before));
-            Assert.That(Field<ContentControl>(window, "_mainContent").Content, Is.SameAs(editor));
+            Assert.That(window._mainContent.Content, Is.SameAs(editor));
             Assert.That(editor.CanRedo, Is.True);
             Assert.That(SongMenu(window).Redo.IsEnabled, Is.True);
 
@@ -348,7 +333,7 @@ public sealed class MainWindowSongUndoTests
             work.Open(path);
             Refresh(window, "Opened");
             Assert.That(work.Document, Is.Not.SameAs(before));
-            Assert.That(Field<ContentControl>(window, "_mainContent").Content, Is.SameAs(DocumentView(window)));
+            Assert.That(window._mainContent.Content, Is.SameAs(DocumentView(window)));
             Assert.That(editor.CanUndo || editor.CanRedo, Is.False);
             Assert.That(work.CanUndoSong || work.CanRedoSong, Is.False);
             Assert.That(SongMenu(window).Undo.IsEnabled || SongMenu(window).Redo.IsEnabled, Is.False);
@@ -356,8 +341,7 @@ public sealed class MainWindowSongUndoTests
             editor.ReplayHistory(true);
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[envelope.Id]).Source, Is.EqualTo("1.0"));
 
-            await (Task)typeof(MainWindow).GetMethod("NewDocumentAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
+            await window.NewDocumentAsync();
             Assert.That(work.Document.Objects, Is.Empty);
             Assert.That(work.FilePath, Is.Null);
             Assert.That(work.CanUndoSong || work.CanRedoSong, Is.False);
@@ -371,7 +355,7 @@ public sealed class MainWindowSongUndoTests
     {
         using TempDir temp = new();
         MainWindow window = new();
-        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var work = window._workspace;
         var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
         string path = Path.Combine(temp.Path, "song.hm.json");
         bool closed = false;
@@ -430,12 +414,10 @@ public sealed class MainWindowSongUndoTests
     }
 
     private static void Refresh(MainWindow window, string status, SongTreeNode? selection = null)
-        => typeof(MainWindow).GetMethod("RefreshDocumentView",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [status, selection]);
+        => window.RefreshDocumentView(status, selection);
 
     private static void SetEditor(MainWindow window, Control editor)
-        => Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [editor, null]), Is.True);
+        => Assert.That(window.TrySetEditorContent(editor), Is.True);
 
     private static SongImportBatchEdit Import(SongDocument song)
     {
@@ -456,12 +438,10 @@ public sealed class MainWindowSongUndoTests
     }
 
     private static void UpdateMenu(MainWindow window) =>
-        typeof(MainWindow).GetMethod("UpdateSongUndoActions",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, []);
+        window.UpdateSongUndoActions();
 
     private static Control DocumentView(MainWindow window) =>
-        (Control)typeof(MainWindow).GetField("_documentView",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+        window.DocumentViewForTesting!;
 
     private static KeyEventArgs Press(Control target, Key key, KeyModifiers modifiers)
     {

@@ -158,13 +158,13 @@ public sealed class MainWindow : Window
 	private long _patternOpenRequest;
 	private readonly DocumentCompilationWarmup _compilationWarmup = new();
 	private uint _observedPreparationRevision;
-	private readonly PreparationStatusIndicator _preparationIndicator = new();
-	private readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+	internal readonly PreparationStatusIndicator _preparationIndicator = new();
+	internal readonly DispatcherTimer _preparationTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
 	private const int MaximumVisibleRuntimeDiagnostics = 500;
 	private readonly UserInterfaceConfiguration _uiConfiguration = new();
 	private readonly Dictionary<SongTreeSection, TreeView> _trees = [];
-	private readonly TextBlock _status;
-	private readonly ContentControl _mainContent = new();
+	internal readonly TextBlock _status;
+	internal readonly ContentControl _mainContent = new();
 	private readonly OutputScopeDockHost _scopeHost;
 	private MenuItem? _scopeMenuItem;
 	private MenuItem? _playbackMenuItem;
@@ -205,6 +205,23 @@ public sealed class MainWindow : Window
 	private bool _renamePromptInProgress;
 	private bool _deletePromptInProgress;
 	private TextPromptDialog? _activeRenamePrompt;
+
+	// Inspect existing window state without permitting raw field replacement.
+	internal MenuItem? UndoSongMenuItemForTesting => _undoSongMenuItem;
+	internal MenuItem? RedoSongMenuItemForTesting => _redoSongMenuItem;
+	internal Control? DocumentViewForTesting => _documentView;
+	internal TextPromptDialog? ActiveRenamePromptForTesting => _activeRenamePrompt;
+	internal TreeView GetTreeForTesting(SongTreeSection section) => _trees[section];
+	internal SongTreeItemViewModel? DragCandidateForTesting => _dragCandidate;
+	internal TreeView? DragTreeForTesting => _dragTree;
+	internal bool DragInProgressForTesting => _dragInProgress;
+	internal IPointer? DragPointerForTesting => _dragPointer;
+	internal Point DragPositionForTesting => _dragPosition;
+
+	// Deliberately install a fixture editor without the normal navigation,
+	// history, or pending-edit preflight. Tests drive those paths separately.
+	internal void SetEditorContentForTesting(Control editor)
+		=> _mainContent.Content = editor;
 
 	public MainWindow()
 		: this(new DocumentWorkspace(), null, null) { }
@@ -822,7 +839,7 @@ public sealed class MainWindow : Window
 		ToolTip.SetTip(menu, label + " (Alt+L)");
 	}
 
-	private async Task NewDocumentAsync()
+	internal async Task NewDocumentAsync()
 	{
 		if (!await ConfirmCanReplaceDocumentAsync())
 			return;
@@ -975,7 +992,7 @@ public sealed class MainWindow : Window
 		return path;
 	}
 
-	private async Task<bool> SaveDocumentAsync()
+	internal async Task<bool> SaveDocumentAsync()
 	{
 		CommitPendingPatternVolume();
 		if (!TrySaveCurrentScriptSource())
@@ -1405,7 +1422,7 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private bool TrySetEditorContent(Control editor, Action? retry = null)
+	internal bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
 		// Invalidate any deferred Pattern open when navigation intervenes.
 		_editorNavigationEpoch++;
@@ -1486,7 +1503,7 @@ public sealed class MainWindow : Window
 		return true;
 	}
 
-	private async Task<bool> ConfirmCanReplaceDocumentAsync()
+	internal async Task<bool> ConfirmCanReplaceDocumentAsync()
 	{
 		CommitPendingPatternVolume();
 		if (!TryCommitPendingEnvelopeFields())
@@ -2495,7 +2512,7 @@ public sealed class MainWindow : Window
 		};
 	}
 
-	private void RefreshDocumentView(
+	internal void RefreshDocumentView(
 		string status,
 		SongTreeNode? selectNode = null)
 	{
@@ -3364,7 +3381,7 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private void ShowEnvelopeEditor(
+	internal void ShowEnvelopeEditor(
 		NodeEnvelopeDefinition envelope,
 		SongTreeNode? selectNode)
 	{
@@ -3386,7 +3403,7 @@ public sealed class MainWindow : Window
 		SetStatus($"Editing envelope {envelope.Name}");
 	}
 
-	private void ShowEnvelopeEditor(
+	internal void ShowEnvelopeEditor(
 		ScriptEnvelopeDefinition envelope, SongTreeNode? selectNode)
 	{
 		ScriptEnvelopeEditorControl editor =
@@ -3647,7 +3664,7 @@ public sealed class MainWindow : Window
 	/// All panes retain their previous offsets; the moved row is revealed
 	/// only when some part of its header falls outside the original viewport.
 	/// </summary>
-	private void RefreshAfterTreeDrop(TreeView movedTree, SongTreeNode moving)
+	internal void RefreshAfterTreeDrop(TreeView movedTree, SongTreeNode moving)
 	{
 		var snapshots = _trees.Values.Select(tree =>
 		{
@@ -3853,7 +3870,7 @@ public sealed class MainWindow : Window
 		UpdateCapturedTreeDropTarget();
 	}
 
-	private void ShowTreeDropHighlight(
+	internal void ShowTreeDropHighlight(
 		Border marker,
 		SongTreeDropPlacement placement)
 	{
@@ -3943,7 +3960,7 @@ public sealed class MainWindow : Window
 
 	/// <summary>Resolve the command tier from the active view, not from
 	/// the focused control. Unsupported editors cannot fall through.</summary>
-	private void UpdateSongUndoActions()
+	internal void UpdateSongUndoActions()
 	{
 		bool inDocumentTrees = _documentView is not null &&
 			ReferenceEquals(_mainContent.Content, _documentView);
