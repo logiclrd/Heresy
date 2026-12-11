@@ -1,7 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Input;
 using Avalonia.Headless;
@@ -33,9 +31,9 @@ public sealed class PatternStatusViewportTests
 	{
 		(Window owner, PatternEditorControl editor) =
 			OpenEditor(width: 1050, height: 780);
-		ScrollViewer scroll = Field<ScrollViewer>(editor, "_statusScroll");
-		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
-		Grid body = Field<Grid>(editor, "_gridAndStatus");
+		ScrollViewer scroll = editor._statusScroll;
+		TextBlock diagnostic = editor._message;
+		Grid body = editor.GridAndStatusForTesting!;
 		Border border = body.Children.OfType<Border>()
 			.Single(b => ReferenceEquals(b.Child, scroll));
 
@@ -62,16 +60,15 @@ public sealed class PatternStatusViewportTests
 	{
 		(Window owner, PatternEditorControl editor) =
 			OpenEditor(width: 1040, height: 780);
-		ScrollViewer status = Field<ScrollViewer>(editor, "_statusScroll");
-		ScrollViewer grid = Field<ScrollViewer>(editor, "_scroll");
-		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
-		TextBlock hint = Field<TextBlock>(editor, "_effectHint");
-		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
-		uint revision = Workspace(editor).Document.AudioRevision;
+		ScrollViewer status = editor._statusScroll;
+		ScrollViewer grid = editor._scroll;
+		TextBlock diagnostic = editor._message;
+		TextBlock hint = editor._effectHint;
+		uint revision = editor._workspace.Document.AudioRevision;
 
 		diagnostic.Text = "Ready.";
-		cursor.SetPosition(0, 0, PatternCellField.Note);
-		RefreshHint(editor);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Note);
+		editor.RefreshCursorVisuals();
 		owner.UpdateLayout();
 		hint.IsVisible.Should().BeFalse();
 		status.ScrollBarMaximum.Y.Should().Be(0);
@@ -82,8 +79,8 @@ public sealed class PatternStatusViewportTests
 
 		diagnostic.Text = string.Join(" ", Enumerable.Repeat(
 			"A multiline diagnostic that needs a scrollbar.", 75));
-		cursor.SetPosition(0, 0, PatternCellField.EffectCommand);
-		RefreshHint(editor);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.EffectCommand);
+		editor.RefreshCursorVisuals();
 		owner.UpdateLayout();
 		hint.IsVisible.Should().BeTrue();
 		status.ScrollBarMaximum.Y.Should().BeGreaterThan(0);
@@ -97,14 +94,14 @@ public sealed class PatternStatusViewportTests
 		hint.Text.Should().Contain("Type a tracker command");
 
 		diagnostic.Text = "Ready.";
-		cursor.SetPosition(0, 0, PatternCellField.Note);
-		RefreshHint(editor);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Note);
+		editor.RefreshCursorVisuals();
 		owner.UpdateLayout();
 		hint.IsVisible.Should().BeFalse();
 		status.ScrollBarMaximum.Y.Should().Be(0);
 		status.Bounds.Height.Should().BeApproximately(statusHeight, 0.6);
 		grid.Viewport.Height.Should().BeApproximately(gridHeight, 0.01);
-		Workspace(editor).Document.AudioRevision.Should().Be(revision);
+		editor._workspace.Document.AudioRevision.Should().Be(revision);
 		owner.Close();
 	}
 
@@ -113,15 +110,14 @@ public sealed class PatternStatusViewportTests
 	{
 		(Window owner, PatternEditorControl editor) =
 			OpenEditor(width: 960, height: 720);
-		ScrollViewer scroll = Field<ScrollViewer>(editor, "_statusScroll");
-		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
-		TextBlock hint = Field<TextBlock>(editor, "_effectHint");
-		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
+		ScrollViewer scroll = editor._statusScroll;
+		TextBlock diagnostic = editor._message;
+		TextBlock hint = editor._effectHint;
 		double fixedHeight = scroll.Bounds.Height;
 		diagnostic.Text = string.Join(" ", Enumerable.Repeat(
 			"Error that must remain visible when the effect hint appears.", 12));
-		cursor.SetPosition(0, 0, PatternCellField.EffectCommand);
-		RefreshHint(editor);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.EffectCommand);
+		editor.RefreshCursorVisuals();
 		owner.UpdateLayout();
 		hint.IsVisible.Should().BeTrue();
 		owner.Width = 450;
@@ -140,17 +136,16 @@ public sealed class PatternStatusViewportTests
 		try
 		{
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-			var status = Field<ScrollViewer>(editor, "_statusScroll");
-			var grid = Field<ScrollViewer>(editor, "_scroll");
-			var diagnostic = Field<TextBlock>(editor, "_message");
-			var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+			var cells = editor.CellBordersForTesting;
+			var status = editor._statusScroll;
+			var grid = editor._scroll;
+			var diagnostic = editor._message;
 			var apply = editor.GetVisualDescendants().OfType<Button>()
 				.Single(b => Equals(b.Content, "Apply layout"));
 			var splitter = editor.GetVisualDescendants().OfType<GridSplitter>()
 				.Single(b => b.Name == "PatternStatusSplitter");
-			uint revision = Workspace(editor).Document.AudioRevision;
-			cursor.SetPosition(20, 1, PatternCellField.Note);
+			uint revision = editor._workspace.Document.AudioRevision;
+			editor.SetCursorPositionForTesting(20, 1, PatternCellField.Note);
 			grid.Offset = new Vector(0, Math.Max(0, grid.ScrollBarMaximum.Y));
 			window.UpdateLayout();
 			Assert.That(cells[(20, 1)].Focus(), Is.True);
@@ -171,8 +166,8 @@ public sealed class PatternStatusViewportTests
 			Assert.That(cells[(20, 1)].Focus(), Is.True);
 			Press(Key.Tab, KeyModifiers.Control);
 			Assert.That(status.IsKeyboardFocusWithin, Is.True);
-			Assert.That(cursor.Row, Is.EqualTo(20));
-			Assert.That(cursor.Channel, Is.EqualTo(1));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(20));
+			Assert.That(editor.CursorForTesting.Channel, Is.EqualTo(1));
 			Assert.That(diagnostic, Is.InstanceOf<SelectableTextBlock>());
 
 			diagnostic.Text = string.Join(" ", Enumerable.Repeat("Long instructions.", 200));
@@ -199,7 +194,7 @@ public sealed class PatternStatusViewportTests
 			diagnostic.FontSize += 2;
 			window.UpdateLayout();
 			Assert.That(status.Bounds.Height, Is.EqualTo(resized).Within(1));
-			Assert.That(Workspace(editor).Document.AudioRevision, Is.EqualTo(revision));
+			Assert.That(editor._workspace.Document.AudioRevision, Is.EqualTo(revision));
 		}
 		finally { window.Close(); }
 	}
@@ -237,16 +232,4 @@ public sealed class PatternStatusViewportTests
 		return (owner, editor);
 	}
 
-	private static T Field<T>(PatternEditorControl editor, string name)
-		=> (T)typeof(PatternEditorControl).GetField(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static DocumentWorkspace Workspace(PatternEditorControl editor)
-		=> Field<DocumentWorkspace>(editor, "_workspace");
-
-	private static void RefreshHint(PatternEditorControl editor)
-		=> typeof(PatternEditorControl).GetMethod(
-			"RefreshCursorVisuals", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, null);
 }

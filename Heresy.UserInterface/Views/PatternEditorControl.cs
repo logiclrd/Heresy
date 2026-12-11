@@ -84,7 +84,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private readonly Window _owner;
-	private readonly DocumentWorkspace _workspace;
+	internal readonly DocumentWorkspace _workspace;
 	private readonly PatternEditorContext _context;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
@@ -114,7 +114,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Width = 106,
 		VerticalAlignment = VerticalAlignment.Center,
 	};
-	private readonly PatternEditMaskStatusCell _editMaskDisplay = new();
+	internal readonly PatternEditMaskStatusCell _editMaskDisplay = new();
 	private readonly TextBlock _editVolumeDisplay =
 		new()
 		{
@@ -144,8 +144,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private PlaybackPatternPosition? _f7StartPosition;
 	private bool _f7AwaitingClear, _initialF7Follow, _reenableFollowReveal;
 	private long _followStartGeneration;
-	private readonly TextBlock _message;
-	private readonly ScrollViewer _statusScroll = new()
+	internal readonly TextBlock _message;
+	internal readonly ScrollViewer _statusScroll = new()
 	{
 		Focusable = true,
 		IsTabStop = true,
@@ -166,13 +166,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private double _statusLineHeight = 16;
 	// Context guidance is independent of the diagnostic/status message:
 	// cursor movement and mouse hover must never erase actual failures.
-	private readonly TextBlock _effectHint = new()
+	internal readonly TextBlock _effectHint = new()
 	{
 		TextWrapping = TextWrapping.Wrap,
 		Foreground = Brushes.Gray,
 		IsVisible = false,
 	};
-	private readonly TextBlock _title =
+	internal readonly TextBlock _title =
 		new()
 		{
 			FontSize = 20,
@@ -247,6 +247,19 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_cursor.ExpandedEffectIndex, _cursor.ExpandedField);
 	internal PatternSelectionRegion? SelectionRegionForTesting => _selection.Region;
 	internal int SkipRowsForTesting => _noteInputState.SkipRows;
+	internal Grid? GridAndStatusForTesting => _gridAndStatus;
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> NoteFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_noteFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> OctaveFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_octaveFields);
+	internal PatternEditMask EditMaskForTesting => _noteInputState.EditMask;
+
+	// Deliberately change only the model state, not the toolbar projection.
+	internal void SetInputSkipRowsForTesting(int rows) => _noteInputState.SkipRows = rows;
+	internal void SetInputSourceForTesting(ObjectId source) => _noteInputState.SourceId = source;
+	internal void SetInputEditMaskForTesting(PatternEditMask mask) => _noteInputState.EditMask = mask;
+	internal void SetExpandedCursorSelectionForTesting(PatternCell cell, int index,
+		ExpandedEffectField field) => _cursor.SetExpandedSelection(cell, index, field);
 
 	// Position the cursor without the editor's surrounding focus, scroll
 	// and visual updates, for tests that exercise those paths separately.
@@ -1050,7 +1063,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_titleEditor.SelectAll();
 	}
 
-	private void OnTitleEditorKeyDown(object? sender, KeyEventArgs e)
+	internal void OnTitleEditorKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Key == Key.Escape)
 		{
@@ -1066,7 +1079,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void CloseTitleEdit(bool commit)
+	internal void CloseTitleEdit(bool commit)
 	{
 		DataPatternDefinition? pattern = _editingTitlePattern;
 		if (pattern is null)
@@ -1173,7 +1186,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void RefreshGrid()
+	internal void RefreshGrid()
 	{
 		// Display indices can change when the context is rebuilt.
 		_lastFollowedDisplayRow = null;
@@ -2857,7 +2870,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void OnCellTextInput(
+	internal void OnCellTextInput(
 		int row,
 		int channel,
 		TextInputEventArgs e)
@@ -4872,7 +4885,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
 
-	private void RefreshCursorVisuals()
+	internal void RefreshCursorVisuals()
 	{
 		bool focused = GridHasKeyboardFocus;
 		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;

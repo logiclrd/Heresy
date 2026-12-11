@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -118,10 +117,9 @@ public sealed class PatternEffectStatusHintTests
 			new SetTempoPatternEffect(120));
 		PatternEditorControl editor = new(new Window(), workspace, pattern,
 			() => { }, _ => { });
-		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
-		TextBlock hint = Field<TextBlock>(editor, "_effectHint");
-		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
-		Grid body = Field<Grid>(editor, "_gridAndStatus");
+		TextBlock diagnostic = editor._message;
+		TextBlock hint = editor._effectHint;
+		Grid body = editor.GridAndStatusForTesting!;
 		Border status = body.Children.OfType<Border>()
 			.Single(b => b.Child is ScrollViewer viewer
 				&& viewer.Content is StackPanel p
@@ -137,33 +135,33 @@ public sealed class PatternEffectStatusHintTests
 		diagnostic.Text = existingDiagnostic;
 		uint revision = workspace.Document.AudioRevision;
 
-		cursor.SetPosition(0, 0, PatternCellField.EffectCommand);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.EffectCommand);
+		editor.RefreshCursorVisuals();
 		hint.IsVisible.Should().BeTrue();
 		hint.Text.Should().Be("Expand stacked effects with Enter.");
 		diagnostic.Text.Should().Be(existingDiagnostic);
 
-		cursor.SetExpandedSelection(mixed, 1, ExpandedEffectField.Native);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetExpandedCursorSelectionForTesting(mixed, 1, ExpandedEffectField.Native);
+		editor.RefreshCursorVisuals();
 		hint.Text.Should().Be("Configure effect with Enter.");
 		diagnostic.Text.Should().Be(existingDiagnostic);
 
-		cursor.SetExpandedSelection(mixed, 0, ExpandedEffectField.Command);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetExpandedCursorSelectionForTesting(mixed, 0, ExpandedEffectField.Command);
+		editor.RefreshCursorVisuals();
 		hint.Text.Should().Contain("Enter collapses");
 		diagnostic.Text.Should().Be(existingDiagnostic);
 
-		cursor.SetPosition(1, 0, PatternCellField.EffectCommand);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(1, 0, PatternCellField.EffectCommand);
+		editor.RefreshCursorVisuals();
 		hint.Text.Should().Be("Configure effect with Enter.");
 		diagnostic.Text.Should().Be(existingDiagnostic);
 
-		cursor.SetPosition(2, 0, PatternCellField.EffectParameter);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(2, 0, PatternCellField.EffectParameter);
+		editor.RefreshCursorVisuals();
 		hint.Text.Should().Contain("right-click");
 
-		cursor.SetPosition(2, 0, PatternCellField.Note);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(2, 0, PatternCellField.Note);
+		editor.RefreshCursorVisuals();
 		hint.IsVisible.Should().BeFalse();
 		hint.Text.Should().BeEmpty();
 		diagnostic.Text.Should().Be(existingDiagnostic);
@@ -180,29 +178,19 @@ public sealed class PatternEffectStatusHintTests
 			new SetPlaybackFrequencyPatternEffect(440));
 		PatternEditorControl editor = new(new Window(), workspace, pattern,
 			() => { }, _ => { });
-		TextBlock diagnostic = Field<TextBlock>(editor, "_message");
-		TextBlock hint = Field<TextBlock>(editor, "_effectHint");
-		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
+		TextBlock diagnostic = editor._message;
+		TextBlock hint = editor._effectHint;
 		diagnostic.Text = "A persistent editing failure.";
-		cursor.SetPosition(0, 0, PatternCellField.EffectCommand);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.EffectCommand);
 
-		Invoke(editor, "RefreshGrid");
+		editor.RefreshGrid();
 		hint.Text.Should().Be("Configure effect with Enter.");
 		diagnostic.Text.Should().Be("A persistent editing failure.");
 
 		pattern.Grid[0, 0]!.Effects.Clear();
-		Invoke(editor, "RefreshGrid");
+		editor.RefreshGrid();
 		hint.Text.Should().Contain("Type a tracker command A–Z");
 		diagnostic.Text.Should().Be("A persistent editing failure.");
 	}
 
-	private static T Field<T>(PatternEditorControl editor, string name)
-		=> (T)typeof(PatternEditorControl).GetField(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static void Invoke(PatternEditorControl editor, string name)
-		=> typeof(PatternEditorControl).GetMethod(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, null);
 }

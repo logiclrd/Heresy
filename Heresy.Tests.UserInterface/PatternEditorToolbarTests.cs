@@ -1,7 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 
@@ -40,13 +38,13 @@ public sealed class PatternEditorToolbarTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-			var notes = Field<Dictionary<(int, int), Border>>(editor, "_noteFields");
+			var cells = editor.CellBordersForTesting;
+			var notes = editor.NoteFieldsForTesting;
 			var first = cells[(0, 0)];
 			Assert.That(first.IsKeyboardFocusWithin, Is.True);
 			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
 			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
-			var rows = Field<TextBox>(editor, "_rowCount");
+			var rows = editor._rowCount;
 			Assert.That(rows.Focus(), Is.True);
 			Assert.That(first.IsKeyboardFocusWithin, Is.False);
 			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.Gray));
@@ -161,8 +159,7 @@ public sealed class PatternEditorToolbarTests
 			workspace, "Verse", rowCount: 2, channelCount: 1);
 		PatternEditorControl editor = new(
 			new Window(), workspace, pattern, () => { }, _ => { });
-		PatternEditMaskStatusCell actual = Field<PatternEditMaskStatusCell>(
-			editor, "_editMaskDisplay");
+		PatternEditMaskStatusCell actual = editor._editMaskDisplay;
 		actual.Should().NotBeNull();
 		DockPanel root = (DockPanel)editor.Content!;
 		DockPanel header = (DockPanel)root.Children[0];
@@ -194,19 +191,19 @@ public sealed class PatternEditorToolbarTests
 		uint revision = workspace.Document.DocumentRevision;
 		uint audioRevision = workspace.Document.AudioRevision;
 
-		Invoke(editor, "BeginTitleEdit");
-		TextBox input = Field<TextBox>(editor, "_titleEditor");
+		editor.BeginTitleEdit();
+		TextBox input = editor._titleEditor;
 		input.IsVisible.Should().BeTrue();
 		input.Text.Should().Be("Verse");
 		input.Text = "  New Verse  ";
-		Invoke(editor, "CloseTitleEdit", true);
+		editor.CloseTitleEdit(true);
 
 		pattern.Name.Should().Be("New Verse");
 		workspace.Document.GetSectionRoot(SongTreeSection.Patterns)
 			.Children.OfType<SongTreeObject>().Single().Name.Should().Be("New Verse");
 		workspace.Document.DocumentRevision.Should().Be(revision + 1);
 		workspace.Document.AudioRevision.Should().Be(audioRevision);
-		Field<TextBlock>(editor, "_title").Text.Should().Be("New Verse");
+		editor._title.Text.Should().Be("New Verse");
 		input.IsVisible.Should().BeFalse();
 		notification.Should().Contain("Renamed pattern");
 	}
@@ -221,31 +218,21 @@ public sealed class PatternEditorToolbarTests
 			new Window(), workspace, pattern, () => { }, _ => { });
 		uint revision = workspace.Document.DocumentRevision;
 
-		Invoke(editor, "BeginTitleEdit");
-		TextBox input = Field<TextBox>(editor, "_titleEditor");
+		editor.BeginTitleEdit();
+		TextBox input = editor._titleEditor;
 		input.Text = "Discarded";
-		Invoke(editor, "CloseTitleEdit", false);
+		editor.CloseTitleEdit(false);
 		// A later LostFocus cannot commit an already-cancelled edit.
-		Invoke(editor, "CloseTitleEdit", true);
+		editor.CloseTitleEdit(true);
 		pattern.Name.Should().Be("Original");
 		input.IsVisible.Should().BeFalse();
 
-		Invoke(editor, "BeginTitleEdit");
+		editor.BeginTitleEdit();
 		input.Text = "  ";
-		Invoke(editor, "CloseTitleEdit", true);
+		editor.CloseTitleEdit(true);
 		pattern.Name.Should().Be("Original");
 		workspace.Document.DocumentRevision.Should().Be(revision);
-		Field<TextBlock>(editor, "_title").Text.Should().Be("Original");
+		editor._title.Text.Should().Be("Original");
 	}
 
-	private static T Field<T>(PatternEditorControl editor, string name)
-		=> (T)typeof(PatternEditorControl).GetField(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static void Invoke(PatternEditorControl editor,
-		string name, params object[] arguments)
-		=> typeof(PatternEditorControl).GetMethod(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, arguments);
 }

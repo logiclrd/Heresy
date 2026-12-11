@@ -67,7 +67,7 @@ public sealed class F2RenameShortcutTests
 			work, "Verse", rowCount: 4, channelCount: 1);
 		PatternEditorControl editor = new(new Window(), work, pattern,
 			() => { }, _ => { });
-		TextBox titleEditor = Field<TextBox>(editor, "_titleEditor");
+		TextBox titleEditor = editor._titleEditor;
 		uint revision = work.Document.DocumentRevision;
 		uint audio = work.Document.AudioRevision;
 
@@ -86,8 +86,7 @@ public sealed class F2RenameShortcutTests
 		Assert.That(titleEditor.Text, Is.EqualTo("Verse"));
 		titleEditor.Text = "Discard";
 		var escape = KeyEvent(Key.Escape);
-		typeof(PatternEditorControl).GetMethod("OnTitleEditorKeyDown", PrivateInstance)!
-			.Invoke(editor, new object?[] { titleEditor, escape });
+		editor.OnTitleEditorKeyDown(titleEditor, escape);
 		Assert.That(escape.Handled, Is.True);
 		Assert.That(pattern.Name, Is.EqualTo("Verse"));
 		Assert.That(titleEditor.IsVisible, Is.False);
@@ -97,8 +96,7 @@ public sealed class F2RenameShortcutTests
 		await PressGrid(editor, second);
 		titleEditor.Text = "Verse II";
 		var enter = KeyEvent(Key.Enter);
-		typeof(PatternEditorControl).GetMethod("OnTitleEditorKeyDown", PrivateInstance)!
-			.Invoke(editor, new object?[] { titleEditor, enter });
+		editor.OnTitleEditorKeyDown(titleEditor, enter);
 		Assert.That(enter.Handled, Is.True);
 		Assert.That(pattern.Name, Is.EqualTo("Verse II"));
 		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
@@ -163,9 +161,7 @@ public sealed class F2RenameShortcutTests
 	private static async Task PressGrid(
 		PatternEditorControl editor, KeyEventArgs e)
 	{
-		Task task = (Task)typeof(PatternEditorControl)
-			.GetMethod("OnCellKeyDownAsync", PrivateInstance)!
-			.Invoke(editor, [0, 0, e])!;
+		Task task = editor.OnCellKeyDownAsync(0, 0, e);
 		await task;
 	}
 }
