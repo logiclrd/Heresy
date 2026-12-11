@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -103,9 +102,7 @@ public sealed class TrackerEffectPickerTests
             new SetPlaybackFrequencyPatternEffect(440));
         strip.SetEffects(new[] { tracker, native });
 
-        ContextMenu menu = (ContextMenu)typeof(PatternEffectStripControl)
-            .GetMethod("BuildContextMenu", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(strip, new object[] { 1, native })!;
+        ContextMenu menu = strip.BuildContextMenu(1, native);
         MenuItem picker = Items(menu).Single(x =>
             (string?)x.Header == "Insert Tracker Effect...");
         Assert.That(Items(menu).Any(x =>
@@ -220,17 +217,12 @@ public sealed class TrackerEffectPickerTests
 
     private static Avalonia.Media.Color StickerColor(int key)
     {
-        Color[] palette =
-            (Color[])typeof(PatternEffectStripControl).GetField(
-                "Palette", BindingFlags.NonPublic | BindingFlags.Static)!
-                .GetValue(null)!;
-        return palette[Math.Abs(key % palette.Length)];
+        var palette = PatternEffectStripControl.PaletteForTesting;
+        return palette[Math.Abs(key % palette.Count)];
     }
 
     private static void InvokePicker(
         PatternEditorControl editor, int row, int channel,
         int? index, bool after, char command)
-        => typeof(PatternEditorControl).GetMethod(
-            "InsertTrackerEffectAt", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, new object?[] { row, channel, index, after, command });
+        => editor.InsertTrackerEffectAt(row, channel, index, after, command);
 }

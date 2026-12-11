@@ -40,6 +40,8 @@ public sealed class PatternEffectStripControl : UserControl
 		Color.FromRgb(198, 40, 40),
 	];
 
+	internal static System.Collections.Generic.IReadOnlyList<Color> PaletteForTesting => Array.AsReadOnly(Palette);
+
 	internal readonly Canvas _canvas = new();
 	private readonly double _viewportWidth;
 	private readonly double _collapsedWidth;
@@ -458,7 +460,7 @@ public sealed class PatternEffectStripControl : UserControl
 			pointer.Capture(null);
 	}
 
-	private ContextMenu BuildContextMenu(
+	internal ContextMenu BuildContextMenu(
 		int index,
 		PatternEffectViewModel effect)
 	{

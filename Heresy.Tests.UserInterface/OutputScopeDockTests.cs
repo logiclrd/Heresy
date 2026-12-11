@@ -1,7 +1,5 @@
 using System;
 using System.Linq;
-using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -88,11 +86,7 @@ public sealed class OutputScopeDockTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-			var cells = (Dictionary<(int, int), Border>)typeof(PatternEditorControl)
-				.GetField("_cellBorders", flags)!.GetValue(editor)!;
-			var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
-				.GetField("_cursor", flags)!.GetValue(editor)!;
+			var cells = editor.CellBordersForTesting;
 			void Press(Key key, PhysicalKey physical, string text = "",
 				RawInputModifiers modifiers = RawInputModifiers.None)
 			{
@@ -122,7 +116,7 @@ public sealed class OutputScopeDockTests
 			}
 			Assert.That(cells[(1, 0)].Focus(), Is.True);
 			Press(Key.Down, PhysicalKey.ArrowDown);
-			Assert.That(cursor.Row, Is.EqualTo(2));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
 			Press(Key.X, PhysicalKey.X, "x");
 			Assert.That(pattern.Grid[2, 0]!.Note, Is.TypeOf<StartPatternNote>());
 			host.DockTo(OutputScopeDockEdge.Top);

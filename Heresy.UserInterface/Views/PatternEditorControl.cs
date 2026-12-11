@@ -283,6 +283,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	internal void SetInputSkipRowsForTesting(int rows) => _noteInputState.SkipRows = rows;
 	internal void SetInputSourceForTesting(ObjectId source) => _noteInputState.SourceId = source;
 	internal void SetInputEditMaskForTesting(PatternEditMask mask) => _noteInputState.EditMask = mask;
+	internal void SelectInputChordForTesting(PatternChordType chord) => _chordInputState.Select(chord);
 	internal void SetExpandedCursorSelectionForTesting(PatternCell cell, int index,
 		ExpandedEffectField field) => _cursor.SetExpandedSelection(cell, index, field);
 
@@ -295,6 +296,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	// Last completed row-shift profile, deliberately independent of the
 	// persistent song and its audio revision.
 	private PatternRowMutationTiming? _lastRowMutationTiming;
+	internal PatternRowMutationTiming? LastRowMutationTimingForTesting => _lastRowMutationTiming;
 	private (int Row, int Channel)? _expandedCell;
 	// Editor coordinates survive tab rebuilds, cursor changes and scrolling.
 	// A new visual under an unmoved pointer is not a new hover gesture.
@@ -1339,7 +1341,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// once and redraw the affected row/channel cells in place, preserving
 	/// all existing UI controls, focus, selection and scroll offsets.
 	/// </summary>
-	private bool ApplyRowMutation(PatternRowMutationKind kind, bool allChannels)
+	internal bool ApplyRowMutation(PatternRowMutationKind kind, bool allChannels)
 	{
 		long started = Stopwatch.GetTimestamp();
 		PatternEditorRow current = _context.GetRow(_cursor.Row);
@@ -4071,7 +4073,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// item; the same cursor-selection/sequence-mapping route handles
 	/// native and tracker stack edits.
 	/// </summary>
-	private void InsertTrackerEffectAt(
+	internal void InsertTrackerEffectAt(
 		int row, int channel, int? effectIndex, bool after, char command)
 	{
 		if (!PatternEffectCodec.TryCreateTracker(
