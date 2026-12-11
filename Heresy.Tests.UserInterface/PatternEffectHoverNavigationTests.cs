@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -44,10 +42,8 @@ public sealed class PatternEffectHoverNavigationTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-			var strips = Field<Dictionary<(int, int), PatternEffectStripControl>>(
-				editor, "_effectStrips");
-			var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+			var cells = editor.CellBordersForTesting;
+			var strips = editor.EffectStripsForTesting;
 			var first = strips[(0, 0)];
 			Assert.That(cells[(0, 0)].Focus(), Is.True);
 			window.UpdateLayout();
@@ -79,23 +75,23 @@ public sealed class PatternEffectHoverNavigationTests
 			await Move(away);
 			await Move(point);
 			Assert.That(first.IsExpanded, Is.True, "moving onto a tab expands it");
-			Assert.That(cursor.Field, Is.EqualTo(PatternCellField.Note));
-			Assert.That(cursor.IsExpanded, Is.False, "hover away from the effect cursor is visual only");
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
+			Assert.That(editor.CursorForTesting.IsExpanded, Is.False, "hover away from the effect cursor is visual only");
 
 			for (int i = 0; i < 6; i++)
 			{
 				bool down = i % 2 == 0;
 				await Press(down ? Key.Down : Key.Up,
 					down ? PhysicalKey.ArrowDown : PhysicalKey.ArrowUp);
-				Assert.That(cursor.Row, Is.EqualTo(down ? 1 : 0));
-				Assert.That(cells[(cursor.Row, 0)].IsKeyboardFocusWithin, Is.True);
+				Assert.That(editor.CursorForTesting.Row, Is.EqualTo(down ? 1 : 0));
+				Assert.That(cells[(editor.CursorForTesting.Row, 0)].IsKeyboardFocusWithin, Is.True);
 				Assert.That(first.IsExpanded, Is.False, "keyboard navigation collapses the visual stack");
 				// Some platforms issue pointer notifications as the visual
 				// tree is rebuilt. Even an identical-coordinate move must
 				// not be interpreted as a renewed hover gesture.
 				await Move(point);
 				Assert.That(first.IsExpanded, Is.False, "stationary pointer cannot reopen the stack");
-				Assert.That(cursor.IsExpanded, Is.False);
+				Assert.That(editor.CursorForTesting.IsExpanded, Is.False);
 			}
 
 			// A real movement, even within the same collapsed tab, rearms
@@ -109,16 +105,16 @@ public sealed class PatternEffectHoverNavigationTests
 			// Explicit keyboard expansion remains independent of hover.
 			for (int i = 0; i < 4; i++)
 				await Press(Key.Right, PhysicalKey.ArrowRight);
-			Assert.That(cursor.Field, Is.EqualTo(PatternCellField.EffectCommand));
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.EffectCommand));
 			await Press(Key.Enter, PhysicalKey.Enter);
 			Assert.That(first.IsExpanded, Is.True);
-			Assert.That(cursor.IsExpanded, Is.True);
+			Assert.That(editor.CursorForTesting.IsExpanded, Is.True);
 			await Press(Key.Right, PhysicalKey.ArrowRight);
-			Assert.That(cursor.IsExpanded, Is.True);
-			Assert.That(cursor.ExpandedField, Is.EqualTo(ExpandedEffectField.Parameter));
+			Assert.That(editor.CursorForTesting.IsExpanded, Is.True);
+			Assert.That(editor.CursorForTesting.ExpandedField, Is.EqualTo(ExpandedEffectField.Parameter));
 			await Press(Key.Enter, PhysicalKey.Enter);
 			Assert.That(first.IsExpanded, Is.False);
-			Assert.That(cursor.IsExpanded, Is.False);
+			Assert.That(editor.CursorForTesting.IsExpanded, Is.False);
 
 			// Genuine movement to another row still expands that row's stack.
 			await Move(TabPoint(strips[(1, 0)]));
@@ -159,10 +155,8 @@ public sealed class PatternEffectHoverNavigationTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-			var strips = Field<Dictionary<(int, int), PatternEffectStripControl>>(
-				editor, "_effectStrips");
-			var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+			var cells = editor.CellBordersForTesting;
+			var strips = editor.EffectStripsForTesting;
 			Assert.That(cells[(0, 0)].Focus(), Is.True);
 			async Task Settle()
 			{
@@ -178,13 +172,13 @@ public sealed class PatternEffectHoverNavigationTests
 			}
 			for (int i = 0; i < 4; i++)
 				await Press(Key.Right, PhysicalKey.ArrowRight);
-			Assert.That(cursor.Field, Is.EqualTo(PatternCellField.EffectCommand));
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.EffectCommand));
 			await Press(Key.Enter, PhysicalKey.Enter);
 			Assert.That(strips[(0, 0)].IsExpanded, Is.True);
-			Assert.That(cursor.ExpandedField, Is.EqualTo(ExpandedEffectField.Command));
+			Assert.That(editor.CursorForTesting.ExpandedField, Is.EqualTo(ExpandedEffectField.Command));
 			await Press(Key.Enter, PhysicalKey.Enter);
 			Assert.That(strips[(0, 0)].IsExpanded, Is.False);
-			Assert.That(cursor.IsExpanded, Is.False);
+			Assert.That(editor.CursorForTesting.IsExpanded, Is.False);
 
 			await Press(Key.Down, PhysicalKey.ArrowDown);
 			await Press(Key.Enter, PhysicalKey.Enter);
@@ -192,7 +186,7 @@ public sealed class PatternEffectHoverNavigationTests
 			Assert.That(strip.IsExpanded, Is.True);
 			Point Tab(int index, double x)
 			{
-				Border tab = Field<Canvas>(strip, "_canvas").Children.OfType<Border>().ElementAt(index);
+				Border tab = strip._canvas.Children.OfType<Border>().ElementAt(index);
 				return tab.TranslatePoint(new Point(x, tab.Bounds.Height / 2), window)!.Value;
 			}
 			uint doc = workspace.Document.DocumentRevision;
@@ -207,8 +201,8 @@ public sealed class PatternEffectHoverNavigationTests
 					await Settle();
 					window.MouseUp(point, MouseButton.Left);
 					await Settle();
-					Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(index));
-					Assert.That(cursor.ExpandedField, Is.EqualTo(x < 20
+					Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.EqualTo(index));
+					Assert.That(editor.CursorForTesting.ExpandedField, Is.EqualTo(x < 20
 						? ExpandedEffectField.Command : ExpandedEffectField.Parameter));
 					Assert.That(populated.Effects, Is.EqualTo(original));
 					Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc));
@@ -216,7 +210,7 @@ public sealed class PatternEffectHoverNavigationTests
 				}
 			}
 
-			Rectangle? Outline() => Field<Rectangle?>(strip, "_dragOutline");
+			Rectangle? Outline() => strip.DragOutlineForTesting;
 			Point start = Tab(0, 10), end = Tab(1, 35);
 			window.MouseMove(start);
 			window.MouseDown(start, MouseButton.Left);
@@ -232,7 +226,7 @@ public sealed class PatternEffectHoverNavigationTests
 			Assert.That(Outline()!.StrokeThickness, Is.EqualTo(2.0));
 			Assert.That(Outline()!.StrokeDashArray, Is.EqualTo(new[] { 1.0, 2.0 }));
 			Assert.That(Canvas.GetLeft(Outline()!), Is.EqualTo(
-				Canvas.GetLeft(Field<Canvas>(strip, "_canvas").Children[0])));
+				Canvas.GetLeft(strip._canvas.Children[0])));
 			window.MouseMove(start);
 			await Settle();
 			Assert.That(Outline(), Is.Not.Null, "drag stays active after returning to origin");
@@ -248,7 +242,7 @@ public sealed class PatternEffectHoverNavigationTests
 			window.MouseMove(start + new Vector(3, 3));
 			await Settle();
 			Assert.That(Outline(), Is.Not.Null, "diagonal movement crosses radial threshold");
-			Field<IPointer>(strip, "_dragPointer").Capture(null);
+			strip.ReleaseDragCaptureForTesting();
 			await Settle();
 			Assert.That(Outline(), Is.Null);
 			window.MouseUp(start, MouseButton.Left);
@@ -267,7 +261,7 @@ public sealed class PatternEffectHoverNavigationTests
 			await Settle();
 			Assert.That(Outline(), Is.Null);
 			Assert.That(populated.Effects, Is.EqualTo(new[] { original[1], original[0], original[2] }));
-			Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+			Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.EqualTo(1));
 			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(doc + 1));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
 
@@ -280,12 +274,9 @@ public sealed class PatternEffectHoverNavigationTests
 			window.MouseUp(end, MouseButton.Left);
 			await Settle();
 			Assert.That(populated.Effects, Is.EqualTo(original));
-			Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(0));
+			Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.EqualTo(0));
 		}
 		finally { window.Close(); }
 	}
 
-	private static T Field<T>(object owner, string name)
-		=> (T)owner.GetType().GetField(name,
-			BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 }

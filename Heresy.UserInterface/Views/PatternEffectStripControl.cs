@@ -40,7 +40,7 @@ public sealed class PatternEffectStripControl : UserControl
 		Color.FromRgb(198, 40, 40),
 	];
 
-	private readonly Canvas _canvas = new();
+	internal readonly Canvas _canvas = new();
 	private readonly double _viewportWidth;
 	private readonly double _collapsedWidth;
 	private readonly double _rowHeight;
@@ -73,6 +73,11 @@ public sealed class PatternEffectStripControl : UserControl
 	private Point _dragStart;
 	private bool _dragActive;
 	private Rectangle? _dragOutline;
+	internal Rectangle? DragOutlineForTesting => _dragOutline;
+
+	// Exercise the ordinary capture-loss path without synthesizing another
+	// pointer gesture or exposing the captured pointer for arbitrary writes.
+	internal void ReleaseDragCaptureForTesting() => _dragPointer!.Capture(null);
 
 	public PatternEffectStripControl(
 		double viewportWidth,

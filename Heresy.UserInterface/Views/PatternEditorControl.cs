@@ -253,6 +253,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	internal IReadOnlyDictionary<(int Row, int Channel), Border> OctaveFieldsForTesting
 		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_octaveFields);
 	internal PatternEditMask EditMaskForTesting => _noteInputState.EditMask;
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> VolumeTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_volumeTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> VolumeFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_volumeFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl> EffectStripsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl>(_effectStrips);
 
 	// Deliberately change only the model state, not the toolbar projection.
 	internal void SetInputSkipRowsForTesting(int rows) => _noteInputState.SkipRows = rows;
@@ -2751,7 +2757,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private async void OnOwnerDeactivated(
+	internal async void OnOwnerDeactivated(
 		object? sender,
 		EventArgs e)
 	{

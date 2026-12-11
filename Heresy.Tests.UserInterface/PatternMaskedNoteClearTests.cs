@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -179,9 +178,8 @@ public sealed class PatternMaskedNoteClearTests
 
 			PatternEditorControl editor = Editor(workspace,
 				PatternEditorContext.ForPattern(workspace.Document, pattern));
-			PatternNoteInputState input = Input(editor);
-			input.EditMask = (PatternEditMask)bits;
-			input.SkipRows = 2;
+			editor.SetInputEditMaskForTesting((PatternEditMask)bits);
+			editor.SetInputSkipRowsForTesting(2);
 			SetCursor(editor, 0, 0, PatternCellField.Note);
 			uint audioBefore = workspace.Document.AudioRevision;
 			uint documentBefore = workspace.Document.DocumentRevision;
@@ -194,15 +192,15 @@ public sealed class PatternMaskedNoteClearTests
 			Assert.That(target.Note, Is.Null, "mask bits " + bits);
 			Assert.That(target.Effects, Is.Empty, "mask bits " + bits);
 			Assert.That(target.SourceId,
-				Is.EqualTo((input.EditMask & PatternEditMask.Source) != 0
+				Is.EqualTo((editor.EditMaskForTesting & PatternEditMask.Source) != 0
 					? ObjectId.None : source.Id));
 			Assert.That(target.Volume, Is.EqualTo(
-				(input.EditMask & PatternEditMask.Volume) != 0
+				(editor.EditMaskForTesting & PatternEditMask.Volume) != 0
 					? (double?)null : 0.75));
 			Assert.That(pattern.Grid[0, 1]!.Note, Is.TypeOf<PatternNoteOff>());
-			Assert.That(Cursor(editor).Row, Is.EqualTo(2));
-			Assert.That(Cursor(editor).Channel, Is.Zero);
-			Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Note));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
+			Assert.That(editor.CursorForTesting.Channel, Is.Zero);
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioBefore + 1));
 			Assert.That(workspace.Document.DocumentRevision,
 				Is.EqualTo(documentBefore + 1));
@@ -210,10 +208,10 @@ public sealed class PatternMaskedNoteClearTests
 			// On Dvorak the emitted letter 'v' must not enter a second
 			// effect or reset the cursor to the just-cleared display row.
 			Text(editor, 0, 0, glyph);
-			Assert.That(Cursor(editor).Row, Is.EqualTo(2));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
 			Assert.That(workspace.Document.AudioRevision,
 				Is.EqualTo(audioBefore + 1));
-			Assert.That(input.EditMask, Is.EqualTo((PatternEditMask)bits));
+			Assert.That(editor.EditMaskForTesting, Is.EqualTo((PatternEditMask)bits));
 		}
 	}
 
@@ -241,8 +239,8 @@ public sealed class PatternMaskedNoteClearTests
 		PatternEditorContext context =
 			PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
 		PatternEditorControl editor = Editor(workspace, context);
-		Input(editor).EditMask = PatternEditMask.Note;
-		Input(editor).SkipRows = 3;
+		editor.SetInputEditMaskForTesting(PatternEditMask.Note);
+		editor.SetInputSkipRowsForTesting(3);
 		SetCursor(editor, 1, 1, PatternCellField.Note);
 		uint revision = workspace.Document.AudioRevision;
 
@@ -251,10 +249,10 @@ public sealed class PatternMaskedNoteClearTests
 		Assert.That(target.Effects, Is.Empty);
 		Assert.That(target.SourceId, Is.EqualTo(narrow.Id));
 		Assert.That(target.Volume, Is.EqualTo(0.5));
-		Assert.That(Cursor(editor).Row, Is.EqualTo(4));
-		Assert.That(Cursor(editor).Channel, Is.Zero,
+		Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
+		Assert.That(editor.CursorForTesting.Channel, Is.Zero,
 			"the intermediate one-channel Pattern permanently clamps the channel");
-		Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Note));
+		Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
 		Assert.That(last.Grid[1, 0]!.Note, Is.TypeOf<PatternNoteOff>());
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
@@ -263,12 +261,12 @@ public sealed class PatternMaskedNoteClearTests
 		PatternEditorContext repeated =
 			PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
 		PatternEditorControl repeatedEditor = Editor(workspace, repeated);
-		Input(repeatedEditor).EditMask = PatternEditMask.None;
-		Input(repeatedEditor).SkipRows = 0;
+		repeatedEditor.SetInputEditMaskForTesting(PatternEditMask.None);
+		repeatedEditor.SetInputSkipRowsForTesting(0);
 		SetCursor(repeatedEditor, 7, 1, PatternCellField.Note);
 		uint beforeNoop = workspace.Document.AudioRevision;
 		await Press(repeatedEditor, 7, 1, PhysicalKey.Period, Key.OemPeriod, ".");
-		Assert.That(Cursor(repeatedEditor).Row, Is.EqualTo(7));
+		Assert.That(repeatedEditor.CursorForTesting.Row, Is.EqualTo(7));
 		Assert.That(target.SourceId, Is.EqualTo(narrow.Id));
 		Assert.That(target.Volume, Is.EqualTo(0.5));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(beforeNoop));
@@ -286,7 +284,7 @@ public sealed class PatternMaskedNoteClearTests
 		target.Effects.Add(new TrackerPitchSlideDownPatternEffect(0x52));
 		PatternEditorControl editor = Editor(workspace,
 			PatternEditorContext.ForPattern(workspace.Document, pattern));
-		Input(editor).SkipRows = 3;
+		editor.SetInputSkipRowsForTesting(3);
 		SetCursor(editor, 0, 0, PatternCellField.Octave);
 		uint revision = workspace.Document.AudioRevision;
 
@@ -300,9 +298,9 @@ public sealed class PatternMaskedNoteClearTests
 		{
 			await Press(editor, 0, 0, physical, logical, symbol);
 			Text(editor, 0, 0, symbol);
-			Assert.That(Cursor(editor).Row, Is.Zero);
-			Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Octave));
-			Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Default));
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Octave));
+			Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Default));
 			Assert.That(target.Note, Is.TypeOf<StartPatternNote>());
 			Assert.That(target.Volume, Is.EqualTo(0.5));
 			Assert.That(target.Effects, Has.Count.EqualTo(1));
@@ -314,23 +312,11 @@ public sealed class PatternMaskedNoteClearTests
 		DocumentWorkspace workspace, PatternEditorContext context) =>
 		new(new Window(), workspace, context, () => { }, _ => { });
 
-	private static PatternNoteInputState Input(PatternEditorControl editor) =>
-		(PatternNoteInputState)typeof(PatternEditorControl).GetField(
-			"_noteInputState", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static PatternEffectCursor Cursor(PatternEditorControl editor) =>
-		(PatternEffectCursor)typeof(PatternEditorControl).GetField(
-			"_cursor", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
 	private static void SetCursor(PatternEditorControl editor,
 		int row, int channel, PatternCellField field)
 	{
-		Cursor(editor).SetPosition(row, channel, field);
-		typeof(PatternEditorControl).GetMethod(
-			"RefreshCursorVisuals", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, null);
+		editor.SetCursorPositionForTesting(row, channel, field);
+		editor.RefreshCursorVisuals();
 	}
 
 	private static async Task<KeyEventArgs> Press(PatternEditorControl editor,
@@ -342,16 +328,12 @@ public sealed class PatternMaskedNoteClearTests
 			Key = logical,
 			KeySymbol = symbol,
 		};
-		Task task = (Task)typeof(PatternEditorControl).GetMethod(
-			"OnCellKeyDownAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [row, channel, e])!;
+		Task task = editor.OnCellKeyDownAsync(row, channel, e);
 		await task;
 		return e;
 	}
 
 	private static void Text(PatternEditorControl editor,
 		int row, int channel, string glyph) =>
-		typeof(PatternEditorControl).GetMethod(
-			"OnCellTextInput", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [row, channel, new TextInputEventArgs { Text = glyph }]);
+		editor.OnCellTextInput(row, channel, new TextInputEventArgs { Text = glyph });
 }
