@@ -670,6 +670,10 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
+	// An inspector rebuild replaces controls, not the user's tool session.
+	// Key by shared Envelope identity, independent of graph node/history.
+	private readonly Dictionary<ObjectId, NodeEnvelopeEditorControl.ScaleToolState> _envelopeScaleTools = [];
+
 	private void RebuildInspector()
 	{
 		// Other graph updates may rebuild this panel without a selection
@@ -684,6 +688,8 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			return;
 		_historyControls.Clear();
 		_historyTexts.Clear();
+		if (_embeddedHistoryEnvelope is { } outgoingEnvelope)
+			_envelopeScaleTools[outgoingEnvelope.HistoryObjectId] = outgoingEnvelope.CaptureScaleToolState();
 		_embeddedHistoryEnvelope = null;
 		_embeddedHistoryScript?.EndHistorySession();
 		_embeddedHistoryScript = null;
@@ -1567,6 +1573,8 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				_message.Text = message;
 				_changed(message);
 			});
+		if (_envelopeScaleTools.TryGetValue(nodes.Id, out var scaleTool))
+			editor.RestoreScaleToolState(scaleTool);
 		BindEmbeddedEnvelopeHistory(editor, nodes, node.Id);
 		_inspector.Children.Add(editor);
 	}

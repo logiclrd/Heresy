@@ -964,6 +964,28 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		}
 	}
 
+	// Tool state belongs to the view session, not the authored Envelope
+	// or its history snapshots. Preserve even unfinished numeric text.
+	internal sealed record ScaleToolState(NodeEnvelopeScaleMode Mode, string? Time, string? Value);
+
+	internal ScaleToolState CaptureScaleToolState()
+		=> new(_acceptedScaleMode, _scaleTime.Text, _scaleValue.Text);
+
+	internal void RestoreScaleToolState(ScaleToolState state)
+	{
+		_changingScaleMode = true;
+		try
+		{
+			_acceptedScaleMode = state.Mode;
+			_scaleMode.SelectedIndex = (int)state.Mode;
+			// These are already in the selected mode's units. Restoring a
+			// percentage selection must not convert the numbers again.
+			_scaleTime.Text = state.Time;
+			_scaleValue.Text = state.Value;
+		}
+		finally { _changingScaleMode = false; }
+	}
+
 	private void ChangeScaleMode()
 	{
 		if (_changingScaleMode || _scaleMode.SelectedIndex < 0) return;

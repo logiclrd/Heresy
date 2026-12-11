@@ -1503,7 +1503,11 @@ multipliers are supported. Time is quantized to TimeSpan ticks. Scale
 preserves loop mode, display range, and unrelated parameter drafts.
 Invalid node text must be corrected before scaling; each actual transform
 is one authored audio edit/Undo step, with no edit for an identity
-transform. Scale inputs/mode are editor-local controls, not song data.
+transform. Scale inputs/mode are editor-local controls, not song data. Undo/Redo does not
+rewind them. The Synth inspector retains the latest raw Scale text and
+mode per shared Envelope for its editor session, including across
+inspector reconstruction and node selection; percentage values are
+restored in their existing units.
 
 Loop mode is above both Sustain indices in the existing four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally

@@ -175,6 +175,44 @@ public sealed class NodeEnvelopeScaleTests
 	}
 
 	[AvaloniaTest]
+	public void SynthInspectorScaleToolStateFollowsEnvelopeIdentityAcrossSelection()
+	{
+		var work = new DocumentWorkspace();
+		var first = Create(work);
+		var second = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Other");
+		var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
+		FmSynthDocumentEditor.UpdateNode(work, synth, new FmEnvelopeNode(0, first.Id));
+		int alias = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, first.Id, 300, 100);
+		int other = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, second.Id, 600, 100);
+		var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
+		NodeEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+			.Children.OfType<NodeEnvelopeEditorControl>().Single();
+		void Select(int id) => typeof(FmSynthEditorControl).GetMethod("SelectNode", Flags)!.Invoke(editor, [id]);
+		void Check(int mode, string time, string value)
+		{
+			Assert.That(Field<ComboBox>(Child(), "_scaleMode").SelectedIndex, Is.EqualTo(mode));
+			Assert.That(Field<TextBox>(Child(), "_scaleTime").Text, Is.EqualTo(time));
+			Assert.That(Field<TextBox>(Child(), "_scaleValue").Text, Is.EqualTo(value));
+		}
+		uint revision = work.Document.DocumentRevision;
+		Field<ComboBox>(Child(), "_scaleMode").SelectedIndex = 1;
+		Field<TextBox>(Child(), "_scaleTime").Text = "250";
+		Field<TextBox>(Child(), "_scaleValue").Text = "-50";
+		Select(other);
+		Check(0, "1", "1");
+		Field<ComboBox>(Child(), "_scaleMode").SelectedIndex = 4;
+		Field<TextBox>(Child(), "_scaleTime").Text = "4";
+		Select(alias);
+		Check(1, "250", "-50");
+		Select(0);
+		Check(1, "250", "-50");
+		Select(other);
+		Check(4, "4", "1");
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(editor.CanUndo, Is.False);
+	}
+
+	[AvaloniaTest]
 	public void SynthHostedScaleUsesParentHistoryAndRemapsClippedNodes()
 	{
 		var work = new DocumentWorkspace();
@@ -193,11 +231,32 @@ public sealed class NodeEnvelopeScaleTests
 		AssertCurve(e.Nodes, [0, .5, 2.5], [2, -1, 2]);
 		Assert.That((e.SustainStartIndex, e.SustainEndIndex), Is.EqualTo((0, 1)));
 		Assert.That(nodes.Text, Does.Contain("# curve").And.Contain("# middle"));
+		NodeEnvelopeEditorControl CurrentChild() => Field<StackPanel>(editor, "_inspector")
+			.Children.OfType<NodeEnvelopeEditorControl>().Single();
+		void AssertTool(int mode, string time, string value)
+		{
+			var current = CurrentChild();
+			Assert.That(Field<ComboBox>(current, "_scaleMode").SelectedIndex, Is.EqualTo(mode));
+			Assert.That(Field<TextBox>(current, "_scaleTime").Text, Is.EqualTo(time));
+			Assert.That(Field<TextBox>(current, "_scaleValue").Text, Is.EqualTo(value));
+		}
 		editor.ReplayHistory(false);
 		AssertCurve(e.Nodes, [0, 1, 2, 4], [2, 4, -2, 1]);
 		Assert.That(editor.CanUndo, Is.False);
+		AssertTool(2, "-1.5", "1");
+
+		// Change the current tool, not the document. Redo must neither
+		// rewind those settings nor re-convert percentage input.
+		var current = CurrentChild();
+		Field<ComboBox>(current, "_scaleMode").SelectedIndex = 1;
+		Field<TextBox>(current, "_scaleTime").Text = "125.0";
+		Field<TextBox>(current, "_scaleValue").Text = "bad";
+		Assert.That(editor.CanRedo, Is.True);
 		editor.ReplayHistory(true);
 		AssertCurve(e.Nodes, [0, .5, 2.5], [2, -1, 2]);
 		Assert.That(editor.CanRedo, Is.False);
+		AssertTool(1, "125.0", "bad");
+		editor.ReplayHistory(false);
+		AssertTool(1, "125.0", "bad");
 	}
 }
