@@ -1,9 +1,7 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -25,9 +23,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SongObjectTypeSourceSelectorTests
 {
-	private const BindingFlags PrivateInstance =
-		BindingFlags.Instance | BindingFlags.NonPublic;
-
 	private static Color GetColour(Control content)
 	{
 		Border badge = (Border)content;
@@ -51,9 +46,7 @@ public sealed class SongObjectTypeSourceSelectorTests
 			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
-		ComboBox source = (ComboBox)typeof(InstrumentEditorControl)
-			.GetMethod("BuildSourceBox", PrivateInstance)!
-			.Invoke(editor, new object?[] { sampleId })!;
+		ComboBox source = editor.BuildSourceBox(sampleId);
 		Assert.That(source.SelectedItem, Is.Not.Null);
 		Assert.That(source.ItemTemplate, Is.Not.Null);
 		Assert.That(GetColour(RenderChoice(source, source.SelectedItem!)),
@@ -94,8 +87,7 @@ public sealed class SongObjectTypeSourceSelectorTests
 
 		FmSynthEditorControl editor = new(
 			workspace, synth, () => { }, _ => { });
-		StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", PrivateInstance)!.GetValue(editor)!;
+		StackPanel inspector = editor._inspector;
 		ComboBox selector = inspector.Children.OfType<ComboBox>()
 			.First(c => c.Items.OfType<object>().Any(x =>
 				x.ToString()!.Contains("Kick")));
@@ -109,8 +101,7 @@ public sealed class SongObjectTypeSourceSelectorTests
 			synth, _ => { }, (_, _, _) => { }, (_, _, _) => { },
 			(_, _, _, _) => { },
 			document: workspace.Document);
-		var nodes = (Dictionary<int, Border>)typeof(FmSynthGraphCanvas)
-			.GetField("_nodeControls", PrivateInstance)!.GetValue(canvas)!;
+		var nodes = canvas.NodeControlsForTesting;
 		Border node = nodes[nodeId];
 		Grid root = (Grid)node.Child!;
 		StackPanel layout = root.Children.OfType<StackPanel>().Single();
@@ -122,8 +113,7 @@ public sealed class SongObjectTypeSourceSelectorTests
 
 		sample.Name = "Renamed Kick";
 		canvas.Refresh();
-		nodes = (Dictionary<int, Border>)typeof(FmSynthGraphCanvas)
-			.GetField("_nodeControls", PrivateInstance)!.GetValue(canvas)!;
+		nodes = canvas.NodeControlsForTesting;
 		root = (Grid)nodes[nodeId].Child!;
 		layout = root.Children.OfType<StackPanel>().Single();
 		statusRow = layout.Children.OfType<Border>()

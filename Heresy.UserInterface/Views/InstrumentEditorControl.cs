@@ -1482,7 +1482,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return false;
 	}
 
-	private bool HandleGridNavigation(KeyEventArgs e)
+	internal bool HandleGridNavigation(KeyEventArgs e)
 	{
 		bool rowBoundary = e.Key is Key.Home or Key.End
 			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
@@ -1652,7 +1652,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return true;
 	}
 
-	private ComboBox BuildSourceBox(ObjectId? selectedId)
+	internal ComboBox BuildSourceBox(ObjectId? selectedId)
 	{
 		List<SourceChoice> options =
 			[new SourceChoice(null, "")];

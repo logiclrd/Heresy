@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -35,10 +34,10 @@ public sealed class NodeEnvelopeEditorControlTests
 			workspace, envelope, msg => notification = msg);
 		uint initial = workspace.Document.AudioRevision;
 
-		TextBox nodes = Field<TextBox>(editor, "_nodesInput");
-		TextBox start = Field<TextBox>(editor, "_sustainStart");
-		TextBox end = Field<TextBox>(editor, "_sustainEnd");
-		ComboBox mode = Field<ComboBox>(editor, "_loopMode");
+		TextBox nodes = editor._nodesInput;
+		TextBox start = editor._sustainStart;
+		TextBox end = editor._sustainEnd;
+		ComboBox mode = editor._loopMode;
 		nodes.Text = "0, -0.5\n0.25, 1.5\n0.5, 0.25\n0.8, 0";
 		start.Text = "1";
 		end.Text = "3";
@@ -78,7 +77,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		envelope.Nodes[2].Value.Should().Be(1.5,
 			"the invalid node retains its previously accepted coordinates and sorts with the valid edits");
 		nodes.Text.Should().Contain("0, 1");
-		Field<TextBlock>(editor, "_message").Text.Should()
+		editor._message.Text.Should()
 			.Contain("Invalid node");
 	}
 
@@ -89,9 +88,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		NodeEnvelopeDefinition env =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Scale");
 		NodeEnvelopeEditorControl editor = new(workspace, env, _ => { });
-		TextBox vmin = Field<TextBox>(editor, "_vmin");
-		TextBox vmax = Field<TextBox>(editor, "_vmax");
-		ComboBox loop = Field<ComboBox>(editor, "_loopMode");
+		TextBox vmin = editor._vmin;
+		TextBox vmax = editor._vmax;
+		ComboBox loop = editor._loopMode;
 		uint audio = workspace.Document.AudioRevision;
 		uint document = workspace.Document.DocumentRevision;
 
@@ -112,7 +111,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		FocusLoss(vmax);
 		env.Vmax.Should().Be(20);
 		workspace.Document.DocumentRevision.Should().Be(document + 2);
-		Field<TextBlock>(editor, "_message").Text.Should().Contain("less than");
+		editor._message.Text.Should().Contain("less than");
 
 		vmax.Text = "20";
 		FocusLoss(vmax);
@@ -132,8 +131,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace work = new();
 		var env = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
 		var editor = new NodeEnvelopeEditorControl(work, env, _ => { });
-		TextBox min = Field<TextBox>(editor, "_vmin");
-		TextBox max = Field<TextBox>(editor, "_vmax");
+		TextBox min = editor._vmin;
+		TextBox max = editor._vmax;
 		TextBox first = minFirst ? min : max;
 		TextBox second = minFirst ? max : min;
 		uint revision = work.Document.DocumentRevision;
@@ -170,8 +169,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace work = new();
 		var env = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
 		var editor = new NodeEnvelopeEditorControl(work, env, _ => { });
-		TextBox min = Field<TextBox>(editor, "_vmin");
-		TextBox max = Field<TextBox>(editor, "_vmax");
+		TextBox min = editor._vmin;
+		TextBox max = editor._vmax;
 		uint revision = work.Document.DocumentRevision;
 		min.Text = first;
 		FocusLoss(min);
@@ -198,9 +197,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		NodeEnvelopeDefinition env =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Symmetry");
 		NodeEnvelopeEditorControl editor = new(workspace, env, _ => { });
-		ValueRangeLinkToggle toggle = Field<ValueRangeLinkToggle>(editor, "_rangeLink");
-		TextBox min = Field<TextBox>(editor, "_vmin");
-		TextBox max = Field<TextBox>(editor, "_vmax");
+		ValueRangeLinkToggle toggle = editor._rangeLink;
+		TextBox min = editor._vmin;
+		TextBox max = editor._vmax;
 		Assert.That(toggle.IsChecked, Is.False,
 			"the original Envelope display range 0..1 is asymmetric");
 		uint audio = workspace.Document.AudioRevision;
@@ -245,7 +244,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(initial + 5));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
 		NodeEnvelopeEditorControl reopened = new(workspace, env, _ => { });
-		Assert.That(Field<ValueRangeLinkToggle>(reopened, "_rangeLink").IsChecked,
+		Assert.That(reopened._rangeLink.IsChecked,
 			Is.True);
 	}
 
@@ -256,12 +255,12 @@ public sealed class NodeEnvelopeEditorControlTests
 		NodeEnvelopeDefinition env =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Ranges");
 		NodeEnvelopeEditorControl editor = new(workspace, env, _ => { });
-		ValueRangeLinkToggle toggle = Field<ValueRangeLinkToggle>(editor, "_rangeLink");
+		ValueRangeLinkToggle toggle = editor._rangeLink;
 		toggle.IsChecked = true;
 		uint revision = workspace.Document.DocumentRevision;
-		TextBox min = Field<TextBox>(editor, "_vmin");
-		TextBox max = Field<TextBox>(editor, "_vmax");
-		TextBox nodes = Field<TextBox>(editor, "_nodesInput");
+		TextBox min = editor._vmin;
+		TextBox max = editor._vmax;
+		TextBox nodes = editor._nodesInput;
 		nodes.Text = "not a node";
 		min.Text = "1"; // Linked positive Vmin would violate Vmin < Vmax.
 		FocusLoss(min);
@@ -270,7 +269,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		Assert.That(env.Vmax, Is.EqualTo(0.5));
 		Assert.That(max.Text, Is.EqualTo("0.5"));
 		Assert.That(nodes.Text, Is.EqualTo("not a node"));
-		Assert.That(Field<TextBlock>(editor, "_message").Text,
+		Assert.That(editor._message.Text,
 			Does.Contain("less than"));
 		min.Text = "-2";
 		FocusLoss(min);
@@ -288,8 +287,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Curve");
 		NodeEnvelopeEditorControl editor = new(workspace, envelope, _ => { });
-		TextBox nodes = Field<TextBox>(editor, "_nodesInput");
-		TextBox vmin = Field<TextBox>(editor, "_vmin");
+		TextBox nodes = editor._nodesInput;
+		TextBox vmin = editor._vmin;
 		nodes.Text = "not a time";
 		uint audio = workspace.Document.AudioRevision;
 		uint document = workspace.Document.DocumentRevision;
@@ -302,7 +301,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		workspace.Document.DocumentRevision.Should().Be(document + 1);
 		FocusLoss(nodes);
 		workspace.Document.DocumentRevision.Should().Be(document + 1);
-		Field<TextBlock>(editor, "_message").Text.Should()
+		editor._message.Text.Should()
 			.Contain("Invalid node");
 	}
 
@@ -322,9 +321,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			new(workspace, envelope, _ => { });
 		FmSynthEditorControl fm =
 			new(workspace, synth, () => { }, _ => { });
-		StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(fm)!;
+		StackPanel inspector = fm._inspector;
 		NodeEnvelopeEditorControl sharedInspector =
 			inspector.Children.OfType<NodeEnvelopeEditorControl>().Single();
 		Window host = new()
@@ -335,8 +332,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		host.Show();
 		try
 		{
-			TextBox standaloneNodes = Field<TextBox>(standalone, "_nodesInput");
-			TextBox fmNodes = Field<TextBox>(sharedInspector, "_nodesInput");
+			TextBox standaloneNodes = standalone._nodesInput;
+			TextBox fmNodes = sharedInspector._nodesInput;
 			int signals = 0;
 			envelope.Changed += (_, _) => signals++;
 
@@ -347,20 +344,20 @@ public sealed class NodeEnvelopeEditorControlTests
 				EnvelopeSustainLoopMode.PingPong, -2, 4);
 			standaloneNodes.Text.Should().Contain("0.37");
 			fmNodes.Text.Should().Contain("0.37");
-			Field<TextBox>(sharedInspector, "_sustainStart")
+			sharedInspector._sustainStart
 				.Text.Should().Be("1");
-			Field<TextBox>(sharedInspector, "_sustainEnd")
+			sharedInspector._sustainEnd
 				.Text.Should().Be("2");
-			Field<ComboBox>(sharedInspector, "_loopMode")
+			sharedInspector._loopMode
 				.SelectedItem.Should().Be(EnvelopeSustainLoopMode.PingPong);
-			Field<TextBox>(standalone, "_vmin").Text.Should().Be("-2");
+			standalone._vmin.Text.Should().Be("-2");
 			signals.Should().Be(1,
 				"compound accepted changes notify object observers only once");
 
-			TextBox fmVmax = Field<TextBox>(sharedInspector, "_vmax");
+			TextBox fmVmax = sharedInspector._vmax;
 			fmVmax.Text = "8";
 			FocusLoss(fmVmax);
-			Field<TextBox>(standalone, "_vmax").Text.Should().Be("8");
+			standalone._vmax.Text.Should().Be("8");
 			signals.Should().Be(2);
 
 			// A raw-node acceptance on one editor updates the other.
@@ -389,8 +386,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		host.Show();
 		try
 		{
-			TextBox draft = Field<TextBox>(first, "_nodesInput");
-			TextBox current = Field<TextBox>(second, "_nodesInput");
+			TextBox draft = first._nodesInput;
+			TextBox current = second._nodesInput;
 			draft.Text = "0, 0\n0.01, 1.25\n0.11, 0.7\n0.41, 0";
 			current.Text = "0, 0\n0.01, 0.25\n0.11, 0.7\n0.41, 0";
 			uint revision = workspace.Document.AudioRevision;
@@ -400,7 +397,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			draft.Text.Should().Contain("0.25");
 			draft.Text.Should().NotContain("1.25",
 				"the latest accepted edit replaces another view's pending draft");
-			Field<TextBlock>(first, "_message").Text.Should()
+			first._message.Text.Should()
 				.Contain("replaced");
 
 			FocusLoss(draft);
@@ -430,9 +427,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		host.Show();
 		try
 		{
-			Field<TextBox>(editor, "_nodesInput").Text =
+			editor._nodesInput.Text =
 				"0, 0\n0.01, 1.8\n0.11, 0.7\n0.41, 0";
-			TextBox vmin = Field<TextBox>(editor, "_vmin");
+			TextBox vmin = editor._vmin;
 			vmin.Text = "-3";
 			uint audio = workspace.Document.AudioRevision;
 			uint document = workspace.Document.DocumentRevision;
@@ -453,7 +450,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Layout");
 		NodeEnvelopeEditorControl editor = new(workspace, envelope, _ => { });
 		StackPanel body = (StackPanel)editor.Content!;
-		TextBox nodes = Field<TextBox>(editor, "_nodesInput");
+		TextBox nodes = editor._nodesInput;
 		body.Children.Should().Contain(nodes);
 		body.Children.OfType<Button>().Select(b => b.Content)
 			.Should().NotContain("Set nodes");
@@ -462,9 +459,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		Grid grid = body.Children.OfType<Grid>().Single();
 		grid.MaxWidth.Should().Be(800);
 		grid.ColumnDefinitions.Should().HaveCount(4);
-		TextBox start = Field<TextBox>(editor, "_sustainStart");
-		TextBox end = Field<TextBox>(editor, "_sustainEnd");
-		Grid.GetRow(Field<ComboBox>(editor, "_loopMode")).Should().Be(0);
+		TextBox start = editor._sustainStart;
+		TextBox end = editor._sustainEnd;
+		Grid.GetRow(editor._loopMode).Should().Be(0);
 		Grid.GetRow(start).Should().Be(1);
 		Grid.GetRow(end).Should().Be(1);
 		Grid.GetColumn(start).Should().Be(1);
@@ -481,8 +478,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		range.Children.OfType<ValueRangeLinkToggle>().Should().ContainSingle();
 		range.Children.OfType<StackPanel>()
 			.SelectMany(x => x.Children.OfType<TextBox>())
-			.Should().Equal(Field<TextBox>(editor, "_vmin"),
-				Field<TextBox>(editor, "_vmax"));
+			.Should().Equal(editor._vmin,
+				editor._vmax);
 	}
 
 	[AvaloniaTest]
@@ -497,8 +494,8 @@ public sealed class NodeEnvelopeEditorControlTests
 		try
 		{
 			host.UpdateLayout();
-			TextBox nodes = Field<TextBox>(editor, "_nodesInput");
-			TextBox min = Field<TextBox>(editor, "_vmin");
+			TextBox nodes = editor._nodesInput;
+			TextBox min = editor._vmin;
 			Assert.That(nodes.Focus(), Is.True);
 			uint audio = workspace.Document.AudioRevision;
 			nodes.Text = "0, 0\n0.01, 0.8\n0.11, 0.2\n0.41, 0";
@@ -528,11 +525,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		try
 		{
 			host.UpdateLayout();
-			var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
-			var surface = (Control)typeof(NodeEnvelopeGraphControl)
-				.GetField("_surface", BindingFlags.Instance | BindingFlags.NonPublic)!
-				.GetValue(graph)!;
-			var nodes = Field<TextBox>(editor, "_nodesInput");
+			var graph = editor._graph;
+			var surface = (Control)graph._surface;
+			var nodes = editor._nodesInput;
 			uint revision = workspace.Document.AudioRevision;
 			Assert.That(nodes.Focus(), Is.True);
 			string accepted = nodes.Text!;
@@ -555,9 +550,9 @@ public sealed class NodeEnvelopeEditorControlTests
 			nodes.Text = "invalid";
 			nodes.CaretIndex = 3;
 			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(-1));
-			Assert.That(Field<TextBox>(editor, "_vmin").Focus(), Is.True);
+			Assert.That(editor._vmin.Focus(), Is.True);
 			Assert.That(surface.IsEnabled, Is.False);
-			Assert.That(GraphField<Button>(graph, "_replaceInvalid").IsVisible, Is.True);
+			Assert.That(graph._replaceInvalid.IsVisible, Is.True);
 			Assert.That(nodes.Text, Is.EqualTo("invalid"));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(nodes.Focus(), Is.True);
@@ -578,16 +573,16 @@ public sealed class NodeEnvelopeEditorControlTests
 		try
 		{
 			host.UpdateLayout();
-			var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
-			var nodes = Field<TextBox>(editor, "_nodesInput");
-			var surface = GraphField<Control>(graph, "_surface");
+			var graph = editor._graph;
+			var nodes = editor._nodesInput;
+			var surface = graph._surface;
 			Assert.That(surface.Focus(), Is.True);
 			host.UpdateLayout();
 			scroll.Offset = new Avalonia.Vector(0, 0);
 			host.UpdateLayout();
 			var offset = scroll.Offset;
 			uint revision = workspace.Document.AudioRevision;
-			GraphSelect(graph, 1);
+			graph.SelectNode(1);
 			// Model a delayed native TextPresenter request after selection.
 			nodes.BringIntoView();
 			host.UpdateLayout();
@@ -608,7 +603,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace workspace = new();
 		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Precision");
 		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
-		var nodes = Field<TextBox>(editor, "_nodesInput");
+		var nodes = editor._nodesInput;
 		nodes.Text = "# attack\n0, 0\n0.1234567, 0.987654321\n\n# rest\n0.11, 0.7\n0.41, 0";
 		Assert.That(editor.TryCommitPendingFields(), Is.True);
 		Assert.That(envelope.Nodes[2].Time.Ticks, Is.EqualTo(1234567));
@@ -635,9 +630,9 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace workspace = new();
 		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Partial");
 		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
-		var nodes = Field<TextBox>(editor, "_nodesInput");
-		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
-		var surface = GraphField<Control>(graph, "_surface");
+		var nodes = editor._nodesInput;
+		var graph = editor._graph;
+		var surface = graph._surface;
 		Window host = new() { Width = 900, Height = 900, Content = editor };
 		host.Show();
 		try
@@ -655,14 +650,14 @@ public sealed class NodeEnvelopeEditorControlTests
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 			Assert.That(surface.IsEnabled, Is.True);
 			Assert.That(surface.Focus(), Is.True);
-			GraphSelect(graph, 1);
+			graph.SelectNode(1);
 			revision = workspace.Document.AudioRevision;
 			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
 				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(nodes.SelectedText, Is.EqualTo("0.0123, abc"));
 			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
-			GraphSelect(graph, 2);
+			graph.SelectNode(2);
 			Assert.That(nodes.SelectionBrush, Is.EqualTo(Brushes.Gray));
 			surface.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
 				Key = Key.Up, PhysicalKey = PhysicalKey.ArrowUp, KeyModifiers = KeyModifiers.Shift });
@@ -683,10 +678,10 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace workspace = new();
 		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Recovery");
 		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
-		var nodes = Field<TextBox>(editor, "_nodesInput");
-		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
-		var surface = GraphField<Control>(graph, "_surface");
-		var replace = GraphField<Button>(graph, "_replaceInvalid");
+		var nodes = editor._nodesInput;
+		var graph = editor._graph;
+		var surface = graph._surface;
+		var replace = graph._replaceInvalid;
 		uint revision = workspace.Document.AudioRevision;
 		string original = nodes.Text!;
 		nodes.Text = original + "\n# draft\nbroken";
@@ -716,7 +711,7 @@ public sealed class NodeEnvelopeEditorControlTests
 		DocumentWorkspace workspace = new();
 		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Ordering");
 		var editor = new NodeEnvelopeEditorControl(workspace, envelope, _ => { });
-		var nodes = Field<TextBox>(editor, "_nodesInput");
+		var nodes = editor._nodesInput;
 		nodes.Text = "0.005, 0\n0.11, 1\n0.11, 0.7\n0.41, 0.2";
 		Assert.That(editor.TryCommitPendingFields(), Is.False);
 		Assert.That(envelope.Nodes[0].Time, Is.EqualTo(TimeSpan.Zero));
@@ -727,14 +722,6 @@ public sealed class NodeEnvelopeEditorControlTests
 		Assert.That(editor.TryCommitPendingFields(), Is.True);
 	}
 
-	private static T GraphField<T>(NodeEnvelopeGraphControl graph, string name)
-		=> (T)typeof(NodeEnvelopeGraphControl).GetField(name,
-			BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(graph)!;
-
-	private static void GraphSelect(NodeEnvelopeGraphControl graph, int index)
-		=> typeof(NodeEnvelopeGraphControl).GetMethod("SelectNode",
-			BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(graph, [index]);
-
 	[AvaloniaTest]
 	public void SaveAndBackFocusAndFlashFirstInvalidLineUsingFocusedThemeBrush()
 	{
@@ -742,11 +729,10 @@ public sealed class NodeEnvelopeEditorControlTests
 		var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Feedback");
 		int backCount = 0;
 		var standalone = new EnvelopeEditorControl(workspace, envelope, () => backCount++, _ => { });
-		var editor = (NodeEnvelopeEditorControl)typeof(EnvelopeEditorControl)
-			.GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(standalone)!;
-		var nodes = Field<TextBox>(editor, "_nodesInput");
-		var graph = Field<NodeEnvelopeGraphControl>(editor, "_graph");
-		var surface = GraphField<Control>(graph, "_surface");
+		var editor = standalone._editor;
+		var nodes = editor._nodesInput;
+		var graph = editor._graph;
+		var surface = graph._surface;
 		var back = (Button)((DockPanel)((DockPanel)standalone.Content!).Children[0]).Children[0];
 		Window host = new() { Width = 900, Height = 900, Content = standalone };
 		host.Show();
@@ -765,9 +751,7 @@ public sealed class NodeEnvelopeEditorControlTests
 			Assert.That(nodes.SelectedText, Is.EqualTo("0.01, broken"));
 			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
 			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
-			void Advance(double seconds) => typeof(NodeEnvelopeEditorControl)
-				.GetMethod("AdvanceInvalidFlashAt", BindingFlags.Instance | BindingFlags.NonPublic)!
-				.Invoke(editor, [seconds]);
+			void Advance(double seconds) => editor.AdvanceInvalidFlashAt(seconds);
 			Advance(0.5);
 			Assert.That(((ISolidColorBrush)nodes.SelectionBrush!).Color, Is.EqualTo(Colors.Red));
 			Advance(1.5);
@@ -821,16 +805,6 @@ public sealed class NodeEnvelopeEditorControlTests
 		}
 		finally { host.Close(); }
 	}
-
-	private static T Field<T>(NodeEnvelopeEditorControl editor, string name)
-		=> (T)typeof(NodeEnvelopeEditorControl).GetField(
-			name, BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
-
-	private static void Invoke(NodeEnvelopeEditorControl editor, string name)
-		=> typeof(NodeEnvelopeEditorControl).GetMethod(
-			name, BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(editor, []);
 
 	private static void FocusLoss(Control control)
 		=> control.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));

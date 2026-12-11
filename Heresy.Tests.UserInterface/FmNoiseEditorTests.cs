@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -31,9 +30,7 @@ public sealed class FmNoiseEditorTests
             "native noise has only an output port, no pitch or other input");
         FmSynthDocumentEditor.SetOutputNode(workspace, synth, noiseId);
         FmSynthEditorControl editor = new(workspace, synth, () => {}, _ => {});
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         Assert.That(inspector.Children.OfType<TextBlock>()
             .Any(t => t.Text?.Contains("native output sample rate",
                 StringComparison.OrdinalIgnoreCase) == true), Is.True);
@@ -66,9 +63,7 @@ public sealed class FmNoiseEditorTests
         int changes = 0;
         FmSynthEditorControl editor = new(workspace, synth,
             () => {}, _ => changes++);
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         StackPanel range = inspector.Children.OfType<StackPanel>()
             .Single(x => x.Name == "ValueRangeFields");
         TextBox Field(string label)

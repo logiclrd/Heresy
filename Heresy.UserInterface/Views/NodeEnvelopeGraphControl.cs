@@ -23,7 +23,7 @@ public sealed class NodeEnvelopeGraphControl : UserControl
 	private readonly NodeEnvelopeDefinition _envelope;
 	internal readonly NodeEnvelopeGraphSurface _surface;
 	private readonly Grid _graphButtons;
-	private readonly Button _replaceInvalid = new()
+	internal readonly Button _replaceInvalid = new()
 	{
 		Content = "Replace invalid node data",
 		HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,

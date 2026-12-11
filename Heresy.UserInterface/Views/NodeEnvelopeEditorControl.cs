@@ -1182,7 +1182,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	private void AdvanceInvalidFlash()
 		=> AdvanceInvalidFlashAt(_invalidFlashClock.Elapsed.TotalSeconds);
 
-	private void AdvanceInvalidFlashAt(double seconds)
+	internal void AdvanceInvalidFlashAt(double seconds)
 	{
 		if (_flashingNode < 0 || seconds >= 2 || _nodesInput.IsFocused != _flashFocused)
 		{

@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -189,7 +188,7 @@ public sealed class MainWindowSongUndoTests
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 var editor = (ScriptEnvelopeEditorControl)window._mainContent.Content!;
-                Assert.That(Field<TextBox>(editor, "_source").Focus(), Is.True);
+                Assert.That(editor._source.Focus(), Is.True);
                 return editor;
             }
             void KeyChord(bool forward)
@@ -208,7 +207,7 @@ public sealed class MainWindowSongUndoTests
             }
 
             var editorA = await Open(first);
-            var source = Field<TextBox>(editorA, "_source");
+            var source = editorA._source;
             Assert.That(work.CanUndoSong, Is.True);
             Assert.That(undo.IsEnabled, Is.False);
             KeyChord(false); // exhausted local cursor, no song replay
@@ -242,7 +241,7 @@ public sealed class MainWindowSongUndoTests
             Assert.That(undo.IsEnabled, Is.False);
             KeyChord(false);
             Assert.That(work.Document, Is.SameAs(original));
-            Field<TextBox>(editorB, "_source").Text = "0.75";
+            editorB._source.Text = "0.75";
             Assert.That(editorB.TrySaveScriptSource(), Is.True);
             Refresh(window, "Returned");
             Assert.That(editorB.CanUndo, Is.False);
@@ -268,7 +267,7 @@ public sealed class MainWindowSongUndoTests
             // truncate an existing song-level Redo branch.
             var reopened = await Open((ScriptEnvelopeDefinition)work.Document.Objects[b]);
             Assert.That(reopened.CanUndo, Is.False);
-            Field<TextBox>(reopened, "_source").Text = "0.125";
+            reopened._source.Text = "0.125";
             KeyChord(false);
             Assert.That(reopened.HasUnsavedScriptSource, Is.False);
             Assert.That(reopened.CanUndo, Is.False);
@@ -308,7 +307,7 @@ public sealed class MainWindowSongUndoTests
             SetEditor(window, editor);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextBox>(editor, "_source");
+            var source = editor._source;
             source.Text = "0.5";
             Assert.That(editor.TrySaveScriptSource(), Is.True);
             editor.ReplayHistory(false);
@@ -400,9 +399,6 @@ public sealed class MainWindowSongUndoTests
         }
         finally { if (!closed) { work.New(); window.Close(); } }
     }
-
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
 
     private sealed class TempDir : IDisposable
     {
