@@ -41,6 +41,9 @@ jobs:
       shell: bash
       run: bash build/compare-generation-trace-il.sh
 
+    - name: Verify Debug solution compilation
+      run: dotnet build Heresy.slnx -c Debug
+
     - name: Execute test suite
       run: dotnet test -p:Configuration=Release --logger "console;verbosity=normal"
 

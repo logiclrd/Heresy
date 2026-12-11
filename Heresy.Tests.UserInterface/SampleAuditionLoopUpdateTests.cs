@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -32,13 +31,13 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void WaveformCommitRestartsLatchedNoteAtItsOriginalPitch()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         events.Clear();
 
         SampleLoop updated = new(SampleLoopMode.Forward, 12, 40);
-        Invoke(dialog, "CommitWaveformLoop", updated);
+        dialog.CommitWaveformLoop(updated);
         sample.Loop.Should().Be(updated);
         events.Should().ContainSingle();
         events[0].Target.Should().Be(
@@ -47,7 +46,7 @@ public sealed class SampleAuditionLoopUpdateTests
             new NoteCutCommand(),
             new StartNoteCommand(sample.Id, PitchMultiplier: 1.0));
 
-        Invoke(dialog, "CommitWaveformLoop",
+        dialog.CommitWaveformLoop(
             new SampleLoop(SampleLoopMode.Forward, 25, 45));
         events.Should().HaveCount(2,
             "latched preview voices remain eligible for loop-edit restarts");
@@ -57,20 +56,20 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void FocusLossCommitRestartsAllLatchedVoicesWithoutApply()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         double fifth = Math.Pow(2, 7.0 / 12);
         playback.HandleAsync(new PianoPreviewNoteOn(2, 7, fifth, true))
             .GetAwaiter().GetResult();
-        Field<ComboBox>(dialog, "_loopMode").SelectedItem =
+        dialog._loopMode.SelectedItem =
             SampleLoopMode.Forward;
         sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
         events.Clear();
-        Field<TextBox>(dialog, "_loopStart").Text = "7";
-        Field<TextBox>(dialog, "_loopEnd").Text = "35";
+        dialog._loopStart.Text = "7";
+        dialog._loopEnd.Text = "35";
 
-        Invoke(dialog, "CommitLoopFields");
+        dialog.CommitLoopFields();
 
         sample.Loop.Should().Be(
             new SampleLoop(SampleLoopMode.Forward, 7, 35));
@@ -90,25 +89,25 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void NoLoopChangeDoesNotRetriggerLatchedPreview()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         events.Clear();
-        Invoke(dialog, "CommitWaveformLoop", sample.Loop);
-        Invoke(dialog, "CommitLoopFields");
+        dialog.CommitWaveformLoop(sample.Loop);
+        dialog.CommitLoopFields();
         events.Should().BeEmpty();
     }
 
     [AvaloniaTest]
     public void StoppedNotesAreNotRestartedBySubsequentLoopChanges()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         playback.HandleAsync(new PianoPreviewStopAll())
             .GetAwaiter().GetResult();
         events.Clear();
-        Invoke(dialog, "CommitWaveformLoop",
+        dialog.CommitWaveformLoop(
             new SampleLoop(SampleLoopMode.Forward, 10, 20));
         events.Should().BeEmpty();
     }
@@ -116,15 +115,15 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void LocalLoopUndoAndRedoRestartLatchedVoicesAndNoOpDoesNotRestart()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         events.Clear();
         SampleLoop initial = sample.Loop;
         SampleLoop changed = new(SampleLoopMode.Forward, 12, 40);
-        Invoke(dialog, "CommitWaveformLoop", changed);
-        MenuItem undo = Field<MenuItem>(dialog, "_undo");
-        MenuItem redo = Field<MenuItem>(dialog, "_redo");
+        dialog.CommitWaveformLoop(changed);
+        MenuItem undo = dialog._undo;
+        MenuItem redo = dialog._redo;
         undo.IsEnabled.Should().BeTrue();
         redo.IsEnabled.Should().BeFalse();
         events.Clear();
@@ -140,7 +139,7 @@ public sealed class SampleAuditionLoopUpdateTests
         sample.Loop.Should().Be(changed);
         events.Should().ContainSingle();
         events.Clear();
-        Invoke(dialog, "ReplayHistory", true);
+        dialog.ReplayHistory(true);
         events.Should().BeEmpty();
     }
 
@@ -159,11 +158,11 @@ public sealed class SampleAuditionLoopUpdateTests
         folder.Children.Add(alias);
         work.Document.MarkChanged(false);
         SampleEditorDialog dialog = new(work, sample);
-        TextBox name = Field<TextBox>(dialog, "_name");
-        TextBox start = Field<TextBox>(dialog, "_loopStart");
-        TextBox end = Field<TextBox>(dialog, "_loopEnd");
-        ComboBox mode = Field<ComboBox>(dialog, "_loopMode");
-        MenuItem undo = Field<MenuItem>(dialog, "_undo");
+        TextBox name = dialog._name;
+        TextBox start = dialog._loopStart;
+        TextBox end = dialog._loopEnd;
+        ComboBox mode = dialog._loopMode;
+        MenuItem undo = dialog._undo;
         var originalAudio = SampleHistoryPayload.Capture(sample);
         name.Text = "Renamed";
         // Invalid active range must not change the mode or add history.
@@ -174,7 +173,7 @@ public sealed class SampleAuditionLoopUpdateTests
         sample.Name.Should().Be("Original");
         work.Document.DocumentRevision.Should().Be(revision);
         end.Text.Should().Be("0", "invalid input reverts to committed values");
-        Invoke(dialog, "CommitNameField");
+        dialog.CommitNameField();
         // Set the range and mode in one selection commit for this fixture.
         start.Text = "10";
         end.Text = "40";
@@ -212,25 +211,25 @@ public sealed class SampleAuditionLoopUpdateTests
             SampleHistoryPayload original = SampleHistoryPayload.Capture(sample);
             // A metadata-only Undo must not change persisted asset ownership.
             var asset = sample.Asset;
-            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            dialog.ReplayHistory(false);
             sample.Asset.Should().BeSameAs(asset);
             sample.PendingAsset.Should().BeNull();
 
             string replacement = Path.Combine(directory, "replacement.wav");
             File.WriteAllBytes(replacement, Wave(-8192));
-            Invoke(dialog, "CommitRelink", replacement);
+            dialog.CommitRelink(replacement);
             SampleHistoryPayload changed = SampleHistoryPayload.Capture(sample);
             changed.Encoding.Sha256.Should().NotBe(original.Encoding.Sha256);
             File.Delete(replacement);
             File.Delete(path);
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.PcmData.Should().BeSameAs(original.Pcm);
             sample.PendingAsset.Should().BeSameAs(original.Encoding);
-            Invoke(dialog, "ReplayHistory", true);
+            dialog.ReplayHistory(true);
             sample.PcmData.Should().BeSameAs(changed.Pcm);
             sample.PendingAsset.Should().BeSameAs(changed.Encoding);
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             string restoredPath = Path.Combine(directory, "restored.hm");
             work.SaveAs(restoredPath);
             var restored = (SampleDefinition)SongDocumentStorage.Load(restoredPath).Objects[sample.Id];
@@ -243,7 +242,7 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void RealModalWindowKeyboardAndMenuShareLocalHistory()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, _) = Setup();
         dialog.Show();
         try
         {
@@ -252,28 +251,28 @@ public sealed class SampleAuditionLoopUpdateTests
             MenuItem[] top = menu.Items.OfType<MenuItem>().ToArray();
             top.Select(item => item.Header).Should().Equal("_File", "_Edit");
             top[0].Items.OfType<MenuItem>().Should().ContainSingle()
-                .Which.Should().BeSameAs(Field<MenuItem>(dialog, "_closeMenuItem"));
+                .Which.Should().BeSameAs(dialog._closeMenuItem);
             top[1].Items.OfType<MenuItem>().Should().Equal(
-                Field<MenuItem>(dialog, "_undo"), Field<MenuItem>(dialog, "_redo"));
-            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeFalse();
-            Field<MenuItem>(dialog, "_redo").IsEnabled.Should().BeFalse();
-            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
-            TextBox name = Field<TextBox>(dialog, "_name");
+                dialog._undo, dialog._redo);
+            dialog._undo.IsEnabled.Should().BeFalse();
+            dialog._redo.IsEnabled.Should().BeFalse();
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            TextBox name = dialog._name;
             name.Focus().Should().BeTrue();
             dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             sample.Loop.Mode.Should().Be(SampleLoopMode.None);
-            Field<MenuItem>(dialog, "_redo").IsEnabled.Should().BeTrue();
+            dialog._redo.IsEnabled.Should().BeTrue();
             dialog.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             dialog.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
-            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            dialog._undo.IsEnabled.Should().BeTrue();
             name.Focus().Should().BeTrue();
             name.Text = "Renamed";
             name.CaretIndex = 2;
             name.SelectionStart = 1;
             name.SelectionEnd = 3;
-            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            dialog._undo.IsEnabled.Should().BeTrue();
             dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             name.Text.Should().Be("Test Sample");
@@ -292,15 +291,15 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void RealFocusLossCommitsAndFocusedLoopUndoWorksWithoutApply()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, _) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var name = Field<TextBox>(dialog, "_name");
-            var mode = Field<ComboBox>(dialog, "_loopMode");
-            var start = Field<TextBox>(dialog, "_loopStart");
-            var end = Field<TextBox>(dialog, "_loopEnd");
+            var name = dialog._name;
+            var mode = dialog._loopMode;
+            var start = dialog._loopStart;
+            var end = dialog._loopEnd;
             name.Focus().Should().BeTrue();
             name.Text = "New name";
             start.Focus().Should().BeTrue();
@@ -335,7 +334,7 @@ public sealed class SampleAuditionLoopUpdateTests
             sample.Loop.EndFrameExclusive.Should().Be(40);
             // Closing commits the last still-focused valid field.
             name.Text = "Final name";
-            Field<MenuItem>(dialog, "_closeMenuItem").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            dialog._closeMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             sample.Name.Should().Be("Final name");
             dialog.IsVisible.Should().BeFalse();
         }
@@ -345,15 +344,14 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void InvalidFocusedDraftUndoRestoresTextAndCaretWithoutConsumingAuthoredHistory()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, work) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var start = Field<TextBox>(dialog, "_loopStart");
-            var name = Field<TextBox>(dialog, "_name");
-            var work = Field<DocumentWorkspace>(dialog, "_workspace");
-            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            var start = dialog._loopStart;
+            var name = dialog._name;
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 12, 40));
             start.Focus().Should().BeTrue();
             start.Text = "-1";
             start.CaretIndex = 1;
@@ -369,11 +367,11 @@ public sealed class SampleAuditionLoopUpdateTests
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 12, 40));
             name.Focus().Should().BeTrue();
             name.Text = "";
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             name.Text.Should().Be("Test Sample");
             AssertCaretAtEnd(name);
             work.Document.DocumentRevision.Should().Be(revision);
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
         }
         finally { dialog.Close(); }
@@ -382,16 +380,15 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void TypedBoundaryPushesOppositeEndpointAndReplaysAsOneEdit()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, work) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var start = Field<TextBox>(dialog, "_loopStart");
-            var end = Field<TextBox>(dialog, "_loopEnd");
-            var name = Field<TextBox>(dialog, "_name");
-            var work = Field<DocumentWorkspace>(dialog, "_workspace");
-            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            var start = dialog._loopStart;
+            var end = dialog._loopEnd;
+            var name = dialog._name;
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 12, 40));
             uint revision = work.Document.AudioRevision;
             start.Focus().Should().BeTrue();
             start.Text = "50";
@@ -404,13 +401,13 @@ public sealed class SampleAuditionLoopUpdateTests
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 19, 20));
             start.Text.Should().Be("19");
             work.Document.AudioRevision.Should().Be(revision + 2);
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 50, 51));
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 12, 40));
-            Invoke(dialog, "ReplayHistory", true);
+            dialog.ReplayHistory(true);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 50, 51));
-            Invoke(dialog, "ReplayHistory", true);
+            dialog.ReplayHistory(true);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 19, 20));
 
             // Equality also requires a one-frame active interval.
@@ -435,17 +432,16 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void InactiveLoopBoundaryEditsRespectExclusiveEndWithoutChangingUntouchedDefault()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, work) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var start = Field<TextBox>(dialog, "_loopStart");
-            var end = Field<TextBox>(dialog, "_loopEnd");
-            var name = Field<TextBox>(dialog, "_name");
-            var undo = Field<MenuItem>(dialog, "_undo");
-            var redo = Field<MenuItem>(dialog, "_redo");
-            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            var start = dialog._loopStart;
+            var end = dialog._loopEnd;
+            var name = dialog._name;
+            var undo = dialog._undo;
+            var redo = dialog._redo;
             uint revision = work.Document.AudioRevision;
             SampleLoop initial = new(SampleLoopMode.None, 0, 0);
             start.Focus().Should().BeTrue();
@@ -481,14 +477,14 @@ public sealed class SampleAuditionLoopUpdateTests
             work.Document.AudioRevision.Should().Be(revision + 4);
 
             // The initial empty range remains a valid historical value.
-            for (int i = 0; i < 4; i++) Invoke(dialog, "ReplayHistory", false);
+            for (int i = 0; i < 4; i++) dialog.ReplayHistory(false);
             sample.Loop.Should().Be(initial);
             undo.IsEnabled.Should().BeFalse();
             start.Focus().Should().BeTrue();
             end.Focus().Should().BeTrue();
             sample.Loop.Should().Be(initial);
             redo.IsEnabled.Should().BeTrue();
-            for (int i = 0; i < 4; i++) Invoke(dialog, "ReplayHistory", true);
+            for (int i = 0; i < 4; i++) dialog.ReplayHistory(true);
             sample.Loop.Should().Be(pushedStart);
             redo.IsEnabled.Should().BeFalse();
         }
@@ -498,22 +494,21 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void ExplicitZeroEndClearsRangeAndModeInOneHistoryStep()
     {
-        var (dialog, sample, _, _) = Setup();
+        var (dialog, sample, _, _, work) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var start = Field<TextBox>(dialog, "_loopStart");
-            var end = Field<TextBox>(dialog, "_loopEnd");
-            var name = Field<TextBox>(dialog, "_name");
-            var mode = Field<ComboBox>(dialog, "_loopMode");
-            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            var start = dialog._loopStart;
+            var end = dialog._loopEnd;
+            var name = dialog._name;
+            var mode = dialog._loopMode;
             SampleLoop empty = new(SampleLoopMode.None, 0, 0);
 
             foreach (SampleLoopMode originalMode in Enum.GetValues<SampleLoopMode>())
             {
                 SampleLoop original = new(originalMode, 12, 40);
-                Invoke(dialog, "CommitWaveformLoop", original);
+                dialog.CommitWaveformLoop(original);
                 uint revision = work.Document.AudioRevision;
                 end.Focus().Should().BeTrue();
                 end.Text = "0";
@@ -524,11 +519,11 @@ public sealed class SampleAuditionLoopUpdateTests
                 mode.SelectedItem.Should().Be(SampleLoopMode.None);
                 work.Document.AudioRevision.Should().Be(revision + 1);
 
-                Invoke(dialog, "ReplayHistory", false);
+                dialog.ReplayHistory(false);
                 sample.Loop.Should().Be(original);
                 mode.SelectedItem.Should().Be(originalMode);
                 work.Document.AudioRevision.Should().Be(revision + 2);
-                Invoke(dialog, "ReplayHistory", true);
+                dialog.ReplayHistory(true);
                 sample.Loop.Should().Be(empty);
                 mode.SelectedItem.Should().Be(SampleLoopMode.None);
                 work.Document.AudioRevision.Should().Be(revision + 3);
@@ -537,7 +532,7 @@ public sealed class SampleAuditionLoopUpdateTests
             // A reset remains the same editable baseline as a new import.
             mode.SelectedItem = SampleLoopMode.Forward;
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(empty);
             start.Focus().Should().BeTrue();
             start.Text = "22";
@@ -550,15 +545,14 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void LoopModeSelectionCommitsImmediatelyAndReplayDoesNotCreateAnotherStep()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, work) = Setup();
         dialog.Show();
         try
         {
             dialog.UpdateLayout();
-            var mode = Field<ComboBox>(dialog, "_loopMode");
-            var undo = Field<MenuItem>(dialog, "_undo");
-            var redo = Field<MenuItem>(dialog, "_redo");
-            var work = Field<DocumentWorkspace>(dialog, "_workspace");
+            var mode = dialog._loopMode;
+            var undo = dialog._undo;
+            var redo = dialog._redo;
             playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
             events.Clear();
             uint revision = work.Document.AudioRevision;
@@ -573,17 +567,17 @@ public sealed class SampleAuditionLoopUpdateTests
             work.Document.AudioRevision.Should().Be(revision + 2);
             events.Should().HaveCount(2);
             undo.IsEnabled.Should().BeTrue();
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Mode.Should().Be(SampleLoopMode.Forward);
             mode.SelectedItem.Should().Be(SampleLoopMode.Forward);
             work.Document.AudioRevision.Should().Be(revision + 3);
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.None, 0, 0));
             mode.SelectedItem.Should().Be(SampleLoopMode.None);
             undo.IsEnabled.Should().BeFalse();
             redo.IsEnabled.Should().BeTrue();
-            Invoke(dialog, "ReplayHistory", true);
-            Invoke(dialog, "ReplayHistory", true);
+            dialog.ReplayHistory(true);
+            dialog.ReplayHistory(true);
             sample.Loop.Mode.Should().Be(SampleLoopMode.PingPong);
             mode.SelectedItem.Should().Be(SampleLoopMode.PingPong);
             redo.IsEnabled.Should().BeFalse();
@@ -596,19 +590,19 @@ public sealed class SampleAuditionLoopUpdateTests
     [AvaloniaTest]
     public void FileCloseUsesNormalWindowCloseAndDisposesOnlyLocalHistory()
     {
-        var (dialog, sample, playback, events) = Setup();
+        var (dialog, sample, playback, events, _) = Setup();
         dialog.Show();
         try
         {
-            Invoke(dialog, "CommitWaveformLoop", new SampleLoop(SampleLoopMode.Forward, 10, 30));
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 10, 30));
             var committed = sample.Loop;
-            Field<MenuItem>(dialog, "_undo").IsEnabled.Should().BeTrue();
+            dialog._undo.IsEnabled.Should().BeTrue();
             playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
             events.Clear();
             int closing = 0, closed = 0;
             dialog.Closing += (_, _) => closing++;
             dialog.Closed += (_, _) => closed++;
-            var close = Field<MenuItem>(dialog, "_closeMenuItem");
+            var close = dialog._closeMenuItem;
             close.Header.Should().Be("_Close");
             close.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             closing.Should().Be(1);
@@ -616,14 +610,15 @@ public sealed class SampleAuditionLoopUpdateTests
             dialog.IsVisible.Should().BeFalse();
             sample.Loop.Should().Be(committed, "Close is not an undo or cancel of committed edits");
             playback.HasVoices.Should().BeFalse();
-            Invoke(dialog, "ReplayHistory", false);
+            dialog.ReplayHistory(false);
             sample.Loop.Should().Be(committed, "the closed dialog's local history cannot replay");
         }
         finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
-        PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events)
+        PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events,
+        DocumentWorkspace Workspace)
         Setup()
     {
         DocumentWorkspace workspace = new();
@@ -641,8 +636,8 @@ public sealed class SampleAuditionLoopUpdateTests
                 return Task.CompletedTask;
             }));
         return (dialog, sample,
-            Field<PianoPreviewPlaybackController>(dialog, "_previewPlayback"),
-            events);
+            dialog._previewPlayback,
+            events, workspace);
     }
 
     private static byte[] Wave(short value = 0)
@@ -669,14 +664,4 @@ public sealed class SampleAuditionLoopUpdateTests
         box.SelectionEnd.Should().Be(length);
     }
 
-    private static T Field<T>(SampleEditorDialog dialog, string name)
-        => (T)typeof(SampleEditorDialog)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(dialog)!;
-
-    private static void Invoke(SampleEditorDialog dialog,
-        string method, params object[] arguments)
-        => typeof(SampleEditorDialog)
-            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(dialog, arguments);
 }

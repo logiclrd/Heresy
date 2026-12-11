@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.IO;
-using System.Reflection;
 
 using Avalonia.Headless.NUnit;
 using Heresy.UserInterface;
@@ -45,13 +44,9 @@ public sealed class DocumentCompilationWarmupTests
 		string path = Path.Combine(temp.Path, "warmup.hm.json");
 		author.SaveAs(path);
 		MainWindow window = new();
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-		var workspace = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!
-			.GetValue(window)!;
-		var warmup = (DocumentCompilationWarmup)typeof(MainWindow).GetField("_compilationWarmup", flags)!
-			.GetValue(window)!;
-		void Refresh() => typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!
-			.Invoke(window, ["Opened", null]);
+		var workspace = window._workspace;
+		var warmup = window._compilationWarmup;
+		void Refresh() => window.RefreshDocumentView("Opened", null);
 		window.Show();
 		try
 		{

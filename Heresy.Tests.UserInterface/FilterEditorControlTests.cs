@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -27,7 +26,7 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace = new();
 		FilterDefinition definition = FilterDocumentEditor.CreateFilter(workspace, "Sweep");
 		FilterEditorControl editor = NewEditor(workspace, definition);
-		ComboBox selector = Field<ComboBox>(editor, "_kind");
+		ComboBox selector = editor._kind;
 
 		ComboBoxItem[] options = selector.Items.OfType<ComboBoxItem>().ToArray();
 		Assert.That(options.Length, Is.EqualTo(FilterCatalogue.MenuItems.Count));
@@ -48,28 +47,28 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace = new();
 		FilterDefinition definition = FilterDocumentEditor.CreateFilter(workspace, "Sweep");
 		FilterEditorControl editor = NewEditor(workspace, definition);
-		Dictionary<string, Control> controls =
-			Field<Dictionary<string, Control>>(editor, "_editors");
+		IReadOnlyDictionary<string, Control> controls =
+			editor.EditorsForTesting;
 		TextBox cutoff = (TextBox)controls["CutoffHz"];
-		TextBox name = Field<TextBox>(editor, "_name");
-		TextBlock message = Field<TextBlock>(editor, "_message");
+		TextBox name = editor._name;
+		TextBlock message = editor._message;
 		uint revision = workspace.Document.AudioRevision;
 
 		cutoff.Text = "NaN";
 		name.Text = "low";
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(message.Text, Does.Contain("finite"));
 		Assert.That(definition.GetStage(1).Name, Is.EqualTo("stage1"));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 
 		cutoff.Text = "2400";
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(definition.GetStage(1).Name, Is.EqualTo("low"));
 		Assert.That(definition.GetStage(1).DefaultParameters["CutoffHz"]
 			.NumericValue, Is.EqualTo(2400));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 	}
 
@@ -79,14 +78,14 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace = new();
 		FilterDefinition definition = FilterDocumentEditor.CreateFilter(workspace, "Phase");
 		FilterEditorControl editor = NewEditor(workspace, definition);
-		ComboBox selector = Field<ComboBox>(editor, "_kind");
+		ComboBox selector = editor._kind;
 		ComboBoxItem choice = selector.Items.OfType<ComboBoxItem>()
 			.Single(item => item.Tag is FilterKind kind
 				&& kind == FilterKind.FirBandPass);
 		selector.SelectedItem = choice;
 
-		Dictionary<string, Control> fields =
-			Field<Dictionary<string, Control>>(editor, "_editors");
+		IReadOnlyDictionary<string, Control> fields =
+			editor.EditorsForTesting;
 		Assert.That(fields.Keys, Does.Contain("TapCount"));
 		Assert.That(fields.Keys, Does.Contain("PhaseResponse"));
 		Assert.That(fields["TapCount"], Is.TypeOf<TextBox>());
@@ -98,12 +97,12 @@ public sealed class FilterEditorControlTests
 		((TextBox)fields["LowCutoffHz"]).Text = "6000";
 		((TextBox)fields["HighCutoffHz"]).Text = "1000";
 		uint audio = workspace.Document.AudioRevision;
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(definition.GetStage(1).Kind, Is.EqualTo(FilterKind.OnePole));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio));
 
 		((TextBox)fields["HighCutoffHz"]).Text = "9000";
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(definition.GetStage(1).Kind, Is.EqualTo(FilterKind.FirBandPass));
 		Assert.That(definition.GetStage(1).DefaultParameters["PhaseResponse"]
 			.ChoiceValue, Is.EqualTo("Minimum"));
@@ -118,21 +117,21 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace = new();
 		FilterDefinition definition = FilterDocumentEditor.CreateFilter(workspace, "Shared");
 		FilterEditorControl editor = NewEditor(workspace, definition);
-		TextBox name = Field<TextBox>(editor, "_name");
+		TextBox name = editor._name;
 		name.Text = "local_draft";
 		FilterStageDefinition otherEditorBaseline = definition.GetStage(1);
 		FilterDocumentEditor.ApplyStage(workspace, definition, 1,
 			otherEditorBaseline, "remote", FilterKind.OnePole,
 			otherEditorBaseline.DefaultParameters);
 		uint revision = workspace.Document.AudioRevision;
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(definition.GetStage(1).Name, Is.EqualTo("remote"));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 		Assert.That(name.Text, Is.EqualTo("local_draft"));
-		Assert.That(Field<TextBlock>(editor, "_message").Text,
+		Assert.That(editor._message.Text,
 			Does.Contain("Reload"));
 
-		Call(editor, "ReloadStage");
+		editor.ReloadStage();
 		Assert.That(name.Text, Is.EqualTo("remote"));
 	}
 
@@ -146,15 +145,15 @@ public sealed class FilterEditorControlTests
 		FilterStageDefinition original = definition.GetStage(1);
 		long originalGeneration = use.GetStageGenerationForPersistence(1);
 		FilterEditorControl editor = NewEditor(workspace, definition);
-		ComboBox selector = Field<ComboBox>(editor, "_kind");
+		ComboBox selector = editor._kind;
 		selector.SelectedItem = selector.Items.OfType<ComboBoxItem>()
 			.Single(item => item.Tag is FilterKind kind && kind == FilterKind.FirBandPass);
-		Field<TextBox>(editor, "_name").Text = "band";
-		var fields = Field<Dictionary<string, Control>>(editor, "_editors");
+		editor._name.Text = "band";
+		var fields = editor.EditorsForTesting;
 		((TextBox)fields["TapCount"]).Text = "255";
 		((ComboBox)fields["PhaseResponse"]).SelectedItem = "Minimum";
 		uint revision = workspace.Document.AudioRevision;
-		Call(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		FilterStageDefinition changed = definition.GetStage(1);
 		Assert.That(changed.Kind, Is.EqualTo(FilterKind.FirBandPass));
 		Assert.That(use.GetOverrides(1), Is.Empty);
@@ -189,15 +188,14 @@ public sealed class FilterEditorControlTests
 		var editor = NewEditor(workspace, definition);
 		int next = definition.NextStageIdForPersistence;
 		uint revision = workspace.Document.AudioRevision;
-		Call(editor, "AddStage");
+		editor.AddStage();
 		Assert.That(definition.Stages.Select(stage => stage.StageId), Is.EqualTo(new[] { 1, 2, 3 }));
 		Assert.That(definition.NextStageIdForPersistence, Is.EqualTo(next + 1));
-		typeof(FilterEditorControl).GetMethod("MoveStage", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [-1]);
+		editor.MoveStage(-1);
 		Assert.That(definition.Stages.Select(stage => stage.StageId), Is.EqualTo(new[] { 1, 3, 2 }));
-		var list = Field<ListBox>(editor, "_stages");
+		var list = editor._stages;
 		list.SelectedItem = list.Items.OfType<ListBoxItem>().Single(item => (int)item.Tag! == 2);
-		Call(editor, "RemoveStage");
+		editor.RemoveStage();
 		Assert.That(definition.Stages.Select(stage => stage.StageId), Is.EqualTo(new[] { 1, 3 }));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
 		editor.ReplayHistory(false);
@@ -219,28 +217,23 @@ public sealed class FilterEditorControlTests
 	[AvaloniaTest]
 	public void MainWindowMenuAndKeyboardRestoreDraftAndCommittedStageWithCaret()
 	{
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
-		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		var work = window._workspace;
 		window.Show();
 		try
 		{
 			var filter = FilterDocumentEditor.CreateFilter(work, "Filter");
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
-			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowFilterEditor"
-				&& method.GetParameters().Length == 2
-				&& method.GetParameters()[0].ParameterType == typeof(FilterDefinition))
-				.Invoke(window, [filter, null]);
+			window.RefreshDocumentView("Created", null);
+			window.ShowFilterEditor(filter, null);
 			window.UpdateLayout();
-			var editor = (FilterEditorControl)((ContentControl)typeof(MainWindow)
-				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
-			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
-			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
-			var name = Field<TextBox>(editor, "_name");
+			var editor = (FilterEditorControl)(window._mainContent).Content!;
+			var undo = window.UndoSongMenuItemForTesting!;
+			var redo = window.RedoSongMenuItemForTesting!;
+			var name = editor._name;
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(name.Focus(), Is.True);
 			name.Text = "low";
-			Call(editor, "ApplyDraft");
+			editor.ApplyDraft();
 			Assert.That(filter.GetStage(1).Name, Is.EqualTo("low"));
 			Assert.That(undo.IsEnabled, Is.True);
 			name.Text = "uncommitted";
@@ -260,10 +253,10 @@ public sealed class FilterEditorControlTests
 			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
 			Assert.That(filter.GetStage(1).Name, Is.EqualTo("low"));
 			name.Text = "draft";
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.True, "draft blocks departure");
 			editor.ReplayHistory(false);
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Return", null]);
+			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.False);
 			Assert.That(undo.IsEnabled, Is.True);
 			undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -275,31 +268,26 @@ public sealed class FilterEditorControlTests
 	[AvaloniaTest]
 	public void FocusedNumericDraftUndoKeepsUnappliedHighShelfTypeAndOtherFields()
 	{
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
-		var work = (DocumentWorkspace)typeof(MainWindow).GetField("_workspace", flags)!.GetValue(window)!;
+		var work = window._workspace;
 		window.Show();
 		try
 		{
 			var filter = FilterDocumentEditor.CreateFilter(work, "Filter");
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!.Invoke(window, ["Created", null]);
-			typeof(MainWindow).GetMethods(flags).Single(method => method.Name == "ShowFilterEditor"
-				&& method.GetParameters().Length == 2
-				&& method.GetParameters()[0].ParameterType == typeof(FilterDefinition))
-				.Invoke(window, [filter, null]);
+			window.RefreshDocumentView("Created", null);
+			window.ShowFilterEditor(filter, null);
 			window.UpdateLayout();
-			var editor = (FilterEditorControl)((ContentControl)typeof(MainWindow)
-				.GetField("_mainContent", flags)!.GetValue(window)!).Content!;
-			var undo = (MenuItem)typeof(MainWindow).GetField("_undoSongMenuItem", flags)!.GetValue(window)!;
-			var redo = (MenuItem)typeof(MainWindow).GetField("_redoSongMenuItem", flags)!.GetValue(window)!;
-			var selector = Field<ComboBox>(editor, "_kind");
+			var editor = (FilterEditorControl)(window._mainContent).Content!;
+			var undo = window.UndoSongMenuItemForTesting!;
+			var redo = window.RedoSongMenuItemForTesting!;
+			var selector = editor._kind;
 			var highShelf = selector.Items.OfType<ComboBoxItem>().Single(item =>
 				item.Tag is FilterKind kind && kind == FilterKind.BiquadHighShelf);
 			uint revision = work.Document.DocumentRevision;
 			uint audio = work.Document.AudioRevision;
 			selector.SelectedItem = highShelf;
 			window.UpdateLayout();
-			var fields = Field<Dictionary<string, Control>>(editor, "_editors");
+			var fields = editor.EditorsForTesting;
 			Assert.That(fields.Count, Is.EqualTo(3));
 			var gain = (TextBox)fields["GainDb"];
 			var cutoff = (TextBox)fields["CutoffHz"];
@@ -341,7 +329,7 @@ public sealed class FilterEditorControlTests
 			// An applied kind change is a domain checkpoint. A subsequent
 			// focused parameter draft must not consume that checkpoint.
 			selector.SelectedItem = highShelf;
-			Call(editor, "ApplyDraft");
+			editor.ApplyDraft();
 			Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.BiquadHighShelf));
 			window.UpdateLayout();
 			cutoff = (TextBox)fields["CutoffHz"];
@@ -365,8 +353,8 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace = new();
 		FilterDefinition definition = FilterDocumentEditor.CreateFilter(workspace, "Shared");
 		var editor = NewEditor(workspace, definition);
-		Field<TextBox>(editor, "_name").Text = "local";
-		Call(editor, "ApplyDraft");
+		editor._name.Text = "local";
+		editor.ApplyDraft();
 		FilterStageDefinition baseline = definition.GetStage(1);
 		FilterDocumentEditor.ApplyStage(workspace, definition, 1, baseline,
 			"remote", baseline.Kind, baseline.DefaultParameters);
@@ -374,10 +362,10 @@ public sealed class FilterEditorControlTests
 		editor.ReplayHistory(false);
 		Assert.That(definition.GetStage(1).Name, Is.EqualTo("remote"));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-		Call(editor, "ReloadStage");
+		editor.ReloadStage();
 		Assert.That(editor.CanUndo, Is.False);
-		Field<TextBox>(editor, "_name").Text = "new_local";
-		Call(editor, "ApplyDraft");
+		editor._name.Text = "new_local";
+		editor.ApplyDraft();
 		Assert.That(editor.CanUndo, Is.True);
 		editor.ReplayHistory(false);
 		Assert.That(definition.GetStage(1).Name, Is.EqualTo("remote"));
@@ -387,13 +375,4 @@ public sealed class FilterEditorControlTests
 		DocumentWorkspace workspace, FilterDefinition definition)
 		=> new(workspace, definition, () => { }, _ => { });
 
-	private static T Field<T>(FilterEditorControl editor, string name)
-		=> (T)typeof(FilterEditorControl)
-			.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static void Call(FilterEditorControl editor, string method)
-		=> typeof(FilterEditorControl).GetMethod(
-			method, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, null);
 }

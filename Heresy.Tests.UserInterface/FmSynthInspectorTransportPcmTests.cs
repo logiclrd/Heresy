@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -185,9 +184,7 @@ public sealed class FmSynthInspectorTransportPcmTests
                     throw;
                 }
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         Control Field(string label)
         {
             int index = inspector.Children.Select((c, i) => (c, i))
@@ -256,9 +253,7 @@ public sealed class FmSynthInspectorTransportPcmTests
         // A second control family (Constant) traverses the same worker
         // queue and updates the *already sounding* Maximum operator.
         published = NewSignal();
-        typeof(FmSynthEditorControl).GetMethod("SelectNode",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [low]);
+        editor.SelectNode(low);
         Enter((TextBox)Field("Value"), "0.95");
         await WaitForPublication();
         Assert.Multiple(() =>
@@ -503,17 +498,11 @@ public sealed class FmSynthInspectorTransportPcmTests
         int changedCallbacks = 0;
         FilterEditorControl editor = new(workspace, shared,
             () => { }, _ => changedCallbacks++);
-        Dictionary<string, Control> controls =
-            (Dictionary<string, Control>)typeof(FilterEditorControl)
-                .GetField("_editors", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(editor)!;
+        IReadOnlyDictionary<string, Control> controls =
+            editor.EditorsForTesting;
         TextBox cutoff = (TextBox)controls["CutoffHz"];
-        TextBlock message = (TextBlock)typeof(FilterEditorControl)
-            .GetField("_message", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-        void Apply() => typeof(FilterEditorControl)
-            .GetMethod("ApplyDraft", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, null);
+        TextBlock message = editor._message;
+        void Apply() => editor.ApplyDraft();
 
         cutoff.Text = "NaN";
         Apply();
@@ -691,25 +680,14 @@ public sealed class FmSynthInspectorTransportPcmTests
                     throw;
                 }
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         FilterInstanceEditorControl configured = inspector.Children
             .OfType<FilterInstanceEditorControl>().Single();
-        Dictionary<string, CheckBox> overrides =
-            (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                .GetField("_overrideToggles",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(configured)!;
-        Dictionary<string, Control> fields =
-            (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                .GetField("_editors",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(configured)!;
-        void Apply() => typeof(FilterInstanceEditorControl)
-            .GetMethod("ApplyDraft",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(configured, null);
+        IReadOnlyDictionary<string, CheckBox> overrides =
+            configured.OverrideTogglesForTesting;
+        IReadOnlyDictionary<string, Control> fields =
+            configured.EditorsForTesting;
+        void Apply() => configured.ApplyDraft();
         uint audioRevision = workspace.Document.AudioRevision;
         uint documentRevision = workspace.Document.DocumentRevision;
 
@@ -917,20 +895,11 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl filterEditor = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(filterEditor)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(filterEditor)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(filterEditor, null);
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                filterEditor.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                filterEditor.EditorsForTesting;
+            void Apply() => filterEditor.ApplyDraft();
 
             async Task Change(string parameter, double value, int ordinal)
             {
@@ -1095,20 +1064,11 @@ public sealed class FmSynthInspectorTransportPcmTests
             });
         FilterInstanceEditorControl filterEditor = Inspector(editor)
             .Children.OfType<FilterInstanceEditorControl>().Single();
-        Dictionary<string, CheckBox> overrides =
-            (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                .GetField("_overrideToggles",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(filterEditor)!;
-        Dictionary<string, Control> fields =
-            (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                .GetField("_editors",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(filterEditor)!;
-        void Apply() => typeof(FilterInstanceEditorControl)
-            .GetMethod("ApplyDraft",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(filterEditor, null);
+        IReadOnlyDictionary<string, CheckBox> overrides =
+            filterEditor.OverrideTogglesForTesting;
+        IReadOnlyDictionary<string, Control> fields =
+            filterEditor.EditorsForTesting;
+        void Apply() => filterEditor.ApplyDraft();
         uint audio = workspace.Document.AudioRevision;
         uint document = workspace.Document.DocumentRevision;
 
@@ -1367,24 +1327,12 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl instanceEditor = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(instanceEditor, null);
-            TextBlock message = (TextBlock)typeof(FilterInstanceEditorControl)
-                .GetField("_message",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(instanceEditor)!;
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                instanceEditor.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                instanceEditor.EditorsForTesting;
+            void Apply() => instanceEditor.ApplyDraft();
+            TextBlock message = instanceEditor._message;
 
             // Invalid numeric draft must be refused atomically before ANY
             // detached compilation, even on gain/shelf-specific controls.
@@ -1623,24 +1571,12 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl instanceEditor = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(instanceEditor, null);
-            TextBlock message = (TextBlock)typeof(FilterInstanceEditorControl)
-                .GetField("_message",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(instanceEditor)!;
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                instanceEditor.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                instanceEditor.EditorsForTesting;
+            void Apply() => instanceEditor.ApplyDraft();
+            TextBlock message = instanceEditor._message;
 
             // Invalid numeric draft must be refused atomically before ANY
             // detached compilation, even on gain/shelf-specific controls.
@@ -1839,20 +1775,11 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl configured = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(configured, null);
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                configured.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                configured.EditorsForTesting;
+            void Apply() => configured.ApplyDraft();
             overrides[item.Parameter].IsChecked = true;
             if (item.Choice is not null)
                 ((ComboBox)fields[item.Parameter]).SelectedItem = item.Choice;
@@ -2061,20 +1988,11 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl configured = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(configured, null);
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                configured.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                configured.EditorsForTesting;
+            void Apply() => configured.ApplyDraft();
             overrides[item.Parameter].IsChecked = true;
             if (item.Choice is not null)
                 ((ComboBox)fields[item.Parameter]).SelectedItem = item.Choice;
@@ -2338,24 +2256,12 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl instanceEditor = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(instanceEditor, null);
-            TextBlock message = (TextBlock)typeof(FilterInstanceEditorControl)
-                .GetField("_message",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(instanceEditor)!;
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                instanceEditor.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                instanceEditor.EditorsForTesting;
+            void Apply() => instanceEditor.ApplyDraft();
+            TextBlock message = instanceEditor._message;
 
             // Invalid numeric draft must be refused atomically before ANY
             // detached compilation, even on gain/shelf-specific controls.
@@ -2587,20 +2493,11 @@ public sealed class FmSynthInspectorTransportPcmTests
                 });
             FilterInstanceEditorControl configured = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(configured)!;
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(configured, null);
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                configured.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                configured.EditorsForTesting;
+            void Apply() => configured.ApplyDraft();
             overrides[item.Parameter].IsChecked = true;
             if (item.Choice is not null)
                 ((ComboBox)fields[item.Parameter]).SelectedItem = item.Choice;
@@ -2885,9 +2782,7 @@ public sealed class FmSynthInspectorTransportPcmTests
                     pending.Add(task);
                     return task;
                 });
-            typeof(FmSynthEditorControl).GetMethod("SelectNode",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(editor, [modulator]);
+            editor.SelectNode(modulator);
             TextBox value = Field<TextBox>(Inspector(editor), "Value");
             Enter(value, revisedControl.ToString("R", CultureInfo.InvariantCulture));
             await Task.WhenAll(pending.ToArray())
@@ -3084,31 +2979,20 @@ public sealed class FmSynthInspectorTransportPcmTests
                     pending.Add(task);
                     return task;
                 });
-            typeof(FmSynthEditorControl).GetMethod("SelectNode",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(editor, [filterId]);
+            editor.SelectNode(filterId);
             FilterInstanceEditorControl instanceEditor = Inspector(editor)
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            Dictionary<string, CheckBox> overrides =
-                (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                    .GetField("_overrideToggles",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
-            Dictionary<string, Control> fields =
-                (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                    .GetField("_editors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(instanceEditor)!;
+            IReadOnlyDictionary<string, CheckBox> overrides =
+                instanceEditor.OverrideTogglesForTesting;
+            IReadOnlyDictionary<string, Control> fields =
+                instanceEditor.EditorsForTesting;
             overrides[item.Parameter].IsChecked = true;
             if (item.Choice is string window)
                 ((ComboBox)fields[item.Parameter]).SelectedItem = window;
             else
                 ((TextBox)fields[item.Parameter]).Text =
                     item.Number!.Value.ToString("R", CultureInfo.InvariantCulture);
-            void Apply() => typeof(FilterInstanceEditorControl)
-                .GetMethod("ApplyDraft",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(instanceEditor, null);
+            void Apply() => instanceEditor.ApplyDraft();
             Apply();
             await Task.WhenAll(pending.ToArray())
                 .WaitAsync(TimeSpan.FromSeconds(12));
@@ -3218,9 +3102,7 @@ public sealed class FmSynthInspectorTransportPcmTests
                 pending.Add(publication);
                 return publication;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         int sourceLabel = inspector.Children.Select((control, i) => (control, i))
             .Single(x => x.control is TextBlock text
                 && text.Text == "Source (Sample / Instrument / Synth)").i;
@@ -3623,21 +3505,15 @@ public sealed class FmSynthInspectorTransportPcmTests
                 .Single(x => Equals(x.Content, "Edit shared Volume envelope…"));
             open.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(
                 Button.ClickEvent));
-            Dictionary<ObjectId, Window> openEditors =
-                (Dictionary<ObjectId, Window>)typeof(FmSynthEditorControl)
-                    .GetField("_sharedVolumeEditors",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(editor)!;
+            IReadOnlyDictionary<ObjectId, Window> openEditors =
+                editor.SharedVolumeEditorsForTesting;
             Assert.That(openEditors.TryGetValue(volume.Id, out volumeWindow),
                 Is.True, "actual modeless shared editor opens from Source");
             Assert.That(volumeWindow, Is.Not.Null);
             NodeEnvelopeEditorControl volumeEditor =
                 (NodeEnvelopeEditorControl)((DockPanel)volumeWindow!.Content!)
                     .Children.OfType<ScrollViewer>().Single().Content!;
-            TextBox nodes = (TextBox)typeof(NodeEnvelopeEditorControl)
-                .GetField("_nodesInput",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(volumeEditor)!;
+            TextBox nodes = volumeEditor._nodesInput;
             nodes.Text = "0, 0.5";
             nodes.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(
                 Avalonia.Input.InputElement.LostFocusEvent));
@@ -3775,9 +3651,7 @@ public sealed class FmSynthInspectorTransportPcmTests
                 pending.Add(task);
                 return task;
             });
-        typeof(FmSynthEditorControl).GetMethod("SelectNode",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [source]);
+        editor.SelectNode(source);
         void SelectSource(string label)
         {
             ComboBox selector = Field<ComboBox>(
@@ -5571,25 +5445,15 @@ public sealed class FmSynthInspectorTransportPcmTests
             });
         FilterInstanceEditorControl embedded = Inspector(editor).Children
             .OfType<FilterInstanceEditorControl>().Single();
-        ListBox stages = (ListBox)typeof(FilterInstanceEditorControl)
-            .GetField("_stages", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(embedded)!;
+        ListBox stages = embedded._stages;
         void Edit(int stageIndex, string parameter, string value)
         {
             stages.SelectedIndex = stageIndex;
-            var toggles = (Dictionary<string, CheckBox>)
-                typeof(FilterInstanceEditorControl).GetField(
-                    "_overrideToggles", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .GetValue(embedded)!;
-            var fields = (Dictionary<string, Control>)
-                typeof(FilterInstanceEditorControl).GetField(
-                    "_editors", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .GetValue(embedded)!;
+            var toggles = embedded.OverrideTogglesForTesting;
+            var fields = embedded.EditorsForTesting;
             toggles[parameter].IsChecked = true;
             ((TextBox)fields[parameter]).Text = value;
-            typeof(FilterInstanceEditorControl).GetMethod("ApplyDraft",
-                BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(embedded, null);
+            embedded.ApplyDraft();
         }
         async Task Change(string label, int stageIndex,
             string parameter, double nextValue)
@@ -5904,8 +5768,7 @@ public sealed class FmSynthInspectorTransportPcmTests
     }
 
     private static StackPanel Inspector(FmSynthEditorControl editor)
-        => (StackPanel)typeof(FmSynthEditorControl).GetField("_inspector",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+        => editor._inspector;
 
     private static void Enter(TextBox box, string value)
     {

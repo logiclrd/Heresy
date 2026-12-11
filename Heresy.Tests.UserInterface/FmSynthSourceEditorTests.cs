@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -40,9 +39,7 @@ public sealed class FmSynthSourceEditorTests
                 publications++;
                 return Task.CompletedTask;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         Grid row = inspector.Children.OfType<Grid>().Single();
         StackPanel waveformControls = row.Children.OfType<StackPanel>().Single();
         ComboBox waveform = waveformControls.Children.OfType<ComboBox>().Single();
@@ -110,9 +107,7 @@ public sealed class FmSynthSourceEditorTests
             workspace, synth, 230, 90);
         FmSynthDocumentEditor.SetOutputNode(workspace, synth, sourceId);
         FmSynthEditorControl editor = new(workspace, synth, () => {}, _ => {});
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         int index = inspector.Children
             .Select((child, i) => (child, i))
             .Single(x => x.child is TextBlock label

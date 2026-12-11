@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -210,9 +209,7 @@ public sealed class FmValueRangeSymmetryTests
 
     private static StackPanel RangeRow(FmSynthEditorControl editor)
     {
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         return inspector.Children.OfType<StackPanel>()
             .Single(x => x.Name == "ValueRangeFields");
     }

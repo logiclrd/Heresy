@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -191,18 +189,13 @@ public sealed class PatternOctaveKeyboardTests
 		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote();
 		PatternEditorControl editor = new(
 			new Window(), workspace, pattern, () => { }, _ => { });
-		PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
-		PatternNoteInputState input = Field<PatternNoteInputState>(
-			editor, "_noteInputState");
 		var octaveFields =
-			Field<Dictionary<(int Row, int Channel), Border>>(
-				editor, "_octaveFields");
+			editor.OctaveFieldsForTesting;
 		var noteFields =
-			Field<Dictionary<(int Row, int Channel), Border>>(
-				editor, "_noteFields");
+			editor.NoteFieldsForTesting;
 
-		cursor.SetPosition(0, 0, PatternCellField.Octave);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Octave);
+		editor.RefreshCursorVisuals();
 		octaveFields[(0, 0)].BorderBrush.Should().Be(Brushes.Gray,
 			"this detached editor has a logical cursor but no keyboard focus");
 		noteFields[(0, 0)].BorderBrush.Should().Be(Brushes.Transparent);
@@ -216,25 +209,25 @@ public sealed class PatternOctaveKeyboardTests
 		{
 			await Press(editor, 0, 0, physical, key, symbol);
 			Text(editor, 0, 0, symbol);
-			cursor.Row.Should().Be(0);
-			cursor.Field.Should().Be(PatternCellField.Octave);
+			editor.CursorForTesting.Row.Should().Be(0);
+			editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 		}
-		input.EditMask.Should().Be(PatternEditMask.Default);
+		editor.EditMaskForTesting.Should().Be(PatternEditMask.Default);
 		workspace.Document.AudioRevision.Should().Be(revision);
 
-		input.SkipRows = 0;
+		editor.SetInputSkipRowsForTesting(0);
 		await Press(editor, 0, 0, PhysicalKey.Digit8, Key.D8, "8");
 		Text(editor, 0, 0, "8");
 		((StartPatternNote)pattern.Grid[0, 0]!.Note!)
 			.PitchMultiplier.Should().BeApproximately(16.0, 1e-11);
-		cursor.Row.Should().Be(0);
-		cursor.Field.Should().Be(PatternCellField.Octave);
+		editor.CursorForTesting.Row.Should().Be(0);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
 
-		input.SkipRows = 2;
+		editor.SetInputSkipRowsForTesting(2);
 		await Press(editor, 0, 0, PhysicalKey.NumPad9, Key.NumPad9, "9");
-		cursor.Row.Should().Be(2);
-		cursor.Field.Should().Be(PatternCellField.Octave);
+		editor.CursorForTesting.Row.Should().Be(2);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 		workspace.Document.AudioRevision.Should().Be(revision + 2);
 	}
 
@@ -251,20 +244,18 @@ public sealed class PatternOctaveKeyboardTests
 		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
 		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
 		PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
-		var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-		var input = Field<PatternNoteInputState>(editor, "_noteInputState");
-		var noteFields = Field<Dictionary<(int, int), Border>>(editor, "_noteFields");
-		var octaveFields = Field<Dictionary<(int, int), Border>>(editor, "_octaveFields");
-		var cells = Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-		input.SourceId = source.Id;
-		cursor.SetPosition(0, 0, PatternCellField.Octave);
-		Invoke(editor, "RefreshCursorVisuals");
+		var noteFields = editor.NoteFieldsForTesting;
+		var octaveFields = editor.OctaveFieldsForTesting;
+		var cells = editor.CellBordersForTesting;
+		editor.SetInputSourceForTesting(source.Id);
+		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Octave);
+		editor.RefreshCursorVisuals();
 		for (int row = 0; row < 4; row++)
 		{
 			if (row > 0)
 				await Press(editor, row - 1, 0, PhysicalKey.ArrowDown, Key.Down, "");
-			cursor.Row.Should().Be(row);
-			cursor.Field.Should().Be(PatternCellField.Octave);
+			editor.CursorForTesting.Row.Should().Be(row);
+			editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 			noteFields[(row, 0)].BorderBrush.Should().Be(
 				row % 2 == 0 ? Brushes.Transparent : Brushes.Gray);
 			octaveFields[(row, 0)].BorderBrush.Should().Be(
@@ -272,41 +263,37 @@ public sealed class PatternOctaveKeyboardTests
 			cells[(row, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		}
 		// Either pitch focus stop draws the full pitch-region border on CUT.
-		cursor.SetPosition(3, 0, PatternCellField.Note);
-		Invoke(editor, "RefreshCursorVisuals");
+		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Note);
+		editor.RefreshCursorVisuals();
 		noteFields[(3, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		octaveFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
 		Grid.GetColumnSpan(noteFields[(3, 0)]).Should().Be(2);
-		cursor.SetPosition(3, 0, PatternCellField.Octave);
-		Invoke(editor, "RefreshCursorVisuals");
-		input.SkipRows = 2;
+		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Octave);
+		editor.RefreshCursorVisuals();
+		editor.SetInputSkipRowsForTesting(2);
 		await Press(editor, 3, 0, PhysicalKey.Z, Key.Z, "z");
 		Text(editor, 3, 0, "z");
 		pattern.Grid[3, 0]!.Note.Should().BeOfType<StartPatternNote>();
-		cursor.Row.Should().Be(5);
-		cursor.Field.Should().Be(PatternCellField.Note);
-		cursor.SetPosition(1, 0, PatternCellField.Octave);
-		Invoke(editor, "RefreshCursorVisuals");
-		input.SkipRows = 0;
-		input.EditMask = PatternEditMask.None;
+		editor.CursorForTesting.Row.Should().Be(5);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Note);
+		editor.SetCursorPositionForTesting(1, 0, PatternCellField.Octave);
+		editor.RefreshCursorVisuals();
+		editor.SetInputSkipRowsForTesting(0);
+		editor.SetInputEditMaskForTesting(PatternEditMask.None);
 		await Press(editor, 1, 0, PhysicalKey.Z, Key.Z, "z");
 		Text(editor, 1, 0, "z");
 		pattern.Grid[1, 0]!.Note.Should().BeOfType<PatternNoteOff>();
-		cursor.Field.Should().Be(PatternCellField.Octave);
-		input.EditMask = PatternEditMask.Default;
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
+		editor.SetInputEditMaskForTesting(PatternEditMask.Default);
 		await Press(editor, 1, 0, PhysicalKey.Digit2, Key.D2, "2");
 		Text(editor, 1, 0, "2");
 		pattern.Grid[1, 0]!.Note.Should().BeOfType<StartPatternNote>();
-		cursor.Row.Should().Be(1);
-		cursor.Field.Should().Be(PatternCellField.Note);
+		editor.CursorForTesting.Row.Should().Be(1);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Note);
 		noteFields[(1, 0)].BorderBrush.Should().Be(Brushes.Gray);
 		octaveFields[(1, 0)].BorderBrush.Should().Be(Brushes.Transparent);
 	}
 
-	private static T Field<T>(PatternEditorControl editor, string name)
-		=> (T)typeof(PatternEditorControl).GetField(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
 
 	private static async Task Press(PatternEditorControl editor, int row,
 		int channel, PhysicalKey physical, Key logical, string symbol)
@@ -317,21 +304,14 @@ public sealed class PatternOctaveKeyboardTests
 			Key = logical,
 			KeySymbol = symbol,
 		};
-		Task task = (Task)typeof(PatternEditorControl).GetMethod(
-			"OnCellKeyDownAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [row, channel, e])!;
+		Task task = editor.OnCellKeyDownAsync(row, channel, e);
 		await task;
 		e.Handled.Should().BeTrue();
 	}
 
 	private static void Text(PatternEditorControl editor, int row,
 		int channel, string value) =>
-		Invoke(editor, "OnCellTextInput", row, channel,
+		editor.OnCellTextInput(row, channel,
 			new TextInputEventArgs { Text = value });
 
-	private static void Invoke(PatternEditorControl editor,
-		string name, params object[] args) =>
-		typeof(PatternEditorControl).GetMethod(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, args);
 }

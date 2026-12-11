@@ -26,10 +26,10 @@ public sealed class PatternNoteEditorDialog : Window
 
 
 	private readonly ComboBox _kind;
-	private readonly TextBox _pitch;
+	internal readonly TextBox _pitch;
 	private readonly TextBox _speed;
-	private readonly CheckBox _mixdown;
-	private readonly TextBlock _message;
+	internal readonly CheckBox _mixdown;
+	internal readonly TextBlock _message;
 
 	public PatternNoteEditorDialog(
 		SongDocument document,

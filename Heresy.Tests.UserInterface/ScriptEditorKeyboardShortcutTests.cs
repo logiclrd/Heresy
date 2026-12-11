@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,12 +24,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptEditorKeyboardShortcutTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
 
-    private static T Field<T>(object target, string name) =>
-        (T)target.GetType().GetField(name, PrivateInstance)!
-            .GetValue(target)!;
 
     private static KeyEventArgs Press(
         Control origin, Key key, KeyModifiers modifiers = KeyModifiers.None)
@@ -47,7 +41,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
 
     private static void ShowEditor(MainWindow window, Control editor)
     {
-        Field<ContentControl>(window, "_mainContent").Content = editor;
+        window.SetEditorContentForTesting(editor);
         window.UpdateLayout();
     }
 
@@ -58,7 +52,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
         {
             RecordingTransport transport = new();
             MainWindow window = new(transport);
-            DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+            DocumentWorkspace workspace = window._workspace;
             window.Show();
             try
             {
@@ -82,7 +76,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                     updated = sequence.Source + "\n// current draft";
                 }
                 ShowEditor(window, editor);
-                TextEditor source = Field<TextEditor>(editor, "_source");
+                TextEditor source = editor._source;
                 source.Text = updated;
                 Assert.That(editor.HasUnsavedScriptSource, Is.True);
 
@@ -130,7 +124,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
         foreach (bool patternKind in new[] { true, false })
         {
             MainWindow window = new();
-            DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+            DocumentWorkspace workspace = window._workspace;
             window.Show();
             try
             {
@@ -142,8 +136,8 @@ public sealed class ScriptEditorKeyboardShortcutTests
                         ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence"),
                         () => { }, _ => { });
                 ShowEditor(window, editor);
-                TextEditor source = Field<TextEditor>(editor, "_source");
-                Button save = Field<Button>(editor, "_saveSource");
+                TextEditor source = editor._source;
+                Button save = editor._saveSource;
                 source.Text += "\n// committed from text focus";
                 KeyEventArgs first = Press(source, Key.S, KeyModifiers.Control);
                 Assert.That(first.Handled, Is.True);
@@ -161,7 +155,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 Assert.That(editor.TryHandleSourceSaveShortcut(save),
                     Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
 
-                ComboBox elsewhere = Field<ComboBox>(editor, "_reference");
+                ComboBox elsewhere = editor._reference;
                 Assert.That(editor.TryHandleSourceSaveShortcut(elsewhere),
                     Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
                 Assert.That(FileMenuKeyboard.TryGetCommand(
@@ -191,7 +185,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 : new ScriptEditorControl(workspace,
                     ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence"),
                     () => { }, _ => { }, testRequested: () => auditionCalls++);
-            TextEditor source = Field<TextEditor>(editor, "_source");
+            TextEditor source = editor._source;
             source.Text += "\n// new note logic";
             Assert.That(Press(source.TextArea, Key.S, KeyModifiers.Control).Handled,
                 Is.True);
@@ -208,7 +202,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     public void ControlSInScriptInstrumentCommitsOnlyItsAssociatedSourceGroup()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -217,11 +211,11 @@ public sealed class ScriptEditorKeyboardShortcutTests
             ScriptInstrumentEditorControl editor =
                 new(workspace, definition, () => { }, _ => { });
             ShowEditor(window, editor);
-            TextBox selector = Field<TextBox>(editor, "_expression");
-            TextBox pitch = Field<TextBox>(editor, "_pitchExpression");
-            TextBox nna = Field<TextBox>(editor, "_nnaExpression");
-            Button saveExpressions = Field<Button>(editor, "_saveExpressions");
-            Button saveNna = Field<Button>(editor, "_saveNnaExpression");
+            TextBox selector = editor._expression;
+            TextBox pitch = editor._pitchExpression;
+            TextBox nna = editor._nnaExpression;
+            Button saveExpressions = editor._saveExpressions;
+            Button saveNna = editor._saveNnaExpression;
 
             selector.Text = "0";
             pitch.Text = "Semitone(-2)";
@@ -252,7 +246,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 "invalid source must remain in the editable buffer");
             Assert.That(Press(saveNna, Key.S, KeyModifiers.Control).Handled, Is.True);
             Assert.That(editor.TryHandleSourceSaveShortcut(
-                Field<TextBox>(editor, "_nnaFadeMilliseconds")),
+                editor._nnaFadeMilliseconds),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
         }
         finally
@@ -266,7 +260,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     public void EnvelopeControlSAppliesBothFieldsFromEitherFieldOrSave()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -275,9 +269,9 @@ public sealed class ScriptEditorKeyboardShortcutTests
             ScriptEnvelopeEditorControl editor =
                 new(workspace, definition, () => { }, _ => { });
             ShowEditor(window, editor);
-            TextBox source = Field<TextBox>(editor, "_source");
-            TextBox release = Field<TextBox>(editor, "_release");
-            Button save = Field<Button>(editor, "_save");
+            TextBox source = editor._source;
+            TextBox release = editor._release;
+            Button save = editor._save;
 
             release.Text = "3.25";
             source.Text = "0.75";

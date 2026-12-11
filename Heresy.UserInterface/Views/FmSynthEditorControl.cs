@@ -41,28 +41,35 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action<string> _changed;
 	private readonly Func<Task>? _publishSynthEditAsync;
 	private uint _lastNotifiedAudioRevision;
-	private readonly FmSynthGraphCanvas _canvas;
+	internal readonly FmSynthGraphCanvas _canvas;
 	private readonly PianoPreviewPlaybackController _previewPlayback;
 	private readonly PianoTestControl _pianoTest;
 	private readonly Dictionary<ObjectId, Window> _sharedVolumeEditors = [];
+	internal IReadOnlyDictionary<ObjectId, Window> SharedVolumeEditorsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<ObjectId, Window>(_sharedVolumeEditors);
 	private bool _embeddedScriptPromptInProgress;
 	public IScriptSourceEditor? ActiveScriptSourceEditor =>
 		_inspector.Children.OfType<ScriptEnvelopeEditorControl>().FirstOrDefault();
 
-	private readonly StackPanel _inspector =
+	internal readonly StackPanel _inspector =
 		new()
 		{
 			Spacing = 8,
 			Margin = new Thickness(10),
 		};
-	private readonly TextBlock _message =
+	internal readonly TextBlock _message =
 		new()
 		{
 			TextWrapping = TextWrapping.Wrap,
 		};
 
 	private int? _selectedNodeId;
+	internal int? SelectedNodeIdForTesting => _selectedNodeId;
+
+	// Override only the selection identity, without rebuilding the inspector.
+	internal void SetSelectedNodeIdForTesting(int? id) => _selectedNodeId = id;
 	private FmSynthConnectionCandidate? _selectedConnection;
+	internal FmSynthConnectionCandidate? SelectedConnectionForTesting => _selectedConnection;
 	// The selected Filter's embedded inspector survives shared-definition
 	// commits: replacing it would silently discard an unsaved per-use draft.
 	private int? _activeFilterInspectorNodeId;
@@ -306,7 +313,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 	private Control BuildAuditionArea() => _pianoTest;
 
-	private void AddConstant()
+	internal void AddConstant()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -357,7 +364,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void AddNoise()
+	internal void AddNoise()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -404,7 +411,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void AddMulti()
+	internal void AddMulti()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -435,7 +442,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void AddOperator()
+	internal void AddOperator()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -541,7 +548,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void SelectNode(
+	internal void SelectNode(
 		int nodeId)
 	{
 		if (TryDeferScriptSourceNavigation(() => SelectNode(nodeId)))
@@ -557,7 +564,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		RebuildInspector();
 	}
 
-	private void SelectConnection(FmSynthConnectionCandidate connection)
+	internal void SelectConnection(FmSynthConnectionCandidate connection)
 	{
 		if (TryDeferScriptSourceNavigation(() => SelectConnection(connection)))
 			return;
@@ -594,7 +601,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		_canvas.SetSelectedNode(_selectedNodeId);
 	}
 
-	private void MoveNode(
+	internal void MoveNode(
 		int nodeId,
 		double x,
 		double y)
@@ -615,7 +622,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void ConnectNodes(
+	internal void ConnectNodes(
 		int sourceNodeId,
 		int targetNodeId,
 		int targetInputIndex)
@@ -850,7 +857,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 	/// <summary>The button and Delete key share identical graph mutation,
 	/// selection, notification and failure semantics.</summary>
-	private void RemoveNode(int nodeId)
+	internal void RemoveNode(int nodeId)
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -1291,7 +1298,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			value => UpdateSoundSource(node.Id, exponential: value));
 	}
 
-	private void OpenSharedInstrumentVolumeEditor(NodeEnvelopeDefinition envelope)
+	internal void OpenSharedInstrumentVolumeEditor(NodeEnvelopeDefinition envelope)
 	{
 		if (_sharedVolumeEditors.TryGetValue(envelope.Id, out Window? existing))
 		{
@@ -2157,7 +2164,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void OnSharedFilterDefinitionCommitted(int filterNodeId)
+	internal void OnSharedFilterDefinitionCommitted(int filterNodeId)
 	{
 		_canvas.Refresh();
 		ApplyGraphSelection();
@@ -2493,7 +2500,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		_canvas.RevealNewNode(nodeId);
 	}
 
-	private void AfterGraphChange(
+	internal void AfterGraphChange(
 		int? selectedNodeId,
 		string message)
 	{
@@ -2650,7 +2657,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		public override string ToString() => DisplayName;
 	}
 
-	private sealed record EnvelopeChoice(
+	internal sealed record EnvelopeChoice(
 		ObjectId Id,
 		string DisplayName)
 	{

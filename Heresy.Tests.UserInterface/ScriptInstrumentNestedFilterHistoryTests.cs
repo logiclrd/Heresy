@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,24 +24,21 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptInstrumentNestedFilterHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void Cancel(InstrumentFilterDialog dialog)
-        => typeof(InstrumentFilterDialog).GetMethod("Cancel", Flags)!.Invoke(dialog, null);
+        => dialog.Cancel();
     private static double Cutoff(FilterInstance use)
         => use.GetStageParameters(1).GetParameter("CutoffHz").NumericValue;
     private static FilterInstanceEditorControl Child(InstrumentFilterDialog dialog)
-        => Field<FilterInstanceEditorControl>(dialog, "_editor");
+        => dialog._editor;
     private static TextBox Value(InstrumentFilterDialog dialog)
-        => (TextBox)Field<Dictionary<string, Control>>(Child(dialog), "_editors")["CutoffHz"];
+        => (TextBox)Child(dialog).EditorsForTesting["CutoffHz"];
     private static void Set(InstrumentFilterDialog dialog, string value)
     {
         var child = Child(dialog);
-        Field<Dictionary<string, CheckBox>>(child, "_overrideToggles")["CutoffHz"].IsChecked = true;
+        child.OverrideTogglesForTesting["CutoffHz"].IsChecked = true;
         Value(dialog).Text = value;
-        Click(Field<Button>(child, "_apply"));
+        Click(child._apply);
     }
     private static void Undo(InstrumentFilterDialog dialog)
     {
@@ -71,15 +67,15 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         {
             owner.UpdateLayout();
             await Drain();
-            Field<ListBox>(editor, "_tones").SelectedIndex = 0;
-            var sourceText = Field<TextBox>(editor, "_expression");
-            var ratio = Field<TextBox>(editor, "_ratio");
+            editor._tones.SelectedIndex = 0;
+            var sourceText = editor._expression;
+            var ratio = editor._ratio;
             sourceText.Text = "0";
             double Current() => Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!);
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -92,7 +88,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
                 Assert.That(active.IsVisible, Is.False);
                 dialog = null;
                 await Drain();
-                Assert.That(Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog"), Is.Null);
+                Assert.That(editor.ActiveFilterDialogForTesting, Is.Null);
             }
             uint revision = work.Document.AudioRevision;
             ratio.Text = "1.5"; // unrelated staged row field
@@ -108,7 +104,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Undo(active);
             Assert.That(Value(active).Text, Is.EqualTo("2400"));
-            Field<MenuItem>(active, "_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            active._redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Value(active).Text = "bad";
             active.Close();
@@ -159,7 +155,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
     public async Task NewlySelectedFilterAcceptanceIsOneParentCheckpointAndStaleRowCannotPublish()
     {
         MainWindow owner = new() { Width = 1500, Height = 1400 };
-        var work = Field<DocumentWorkspace>(owner, "_workspace");
+        var work = owner._workspace;
         var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
         var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script");
         var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
@@ -171,18 +167,17 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         async Task Drain() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         try
         {
-            Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!
-                .Invoke(owner, new object?[] { editor, null }), Is.EqualTo(true));
+            Assert.That(owner.TrySetEditorContent(editor), Is.True);
             owner.UpdateLayout();
             await Drain();
-            var rows = Field<ListBox>(editor, "_tones");
+            var rows = editor._tones;
             rows.SelectedIndex = 0;
-            Field<ComboBox>(editor, "_filter").SelectedIndex = 1;
+            editor._filter.SelectedIndex = 1;
             uint revision = work.Document.AudioRevision;
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -195,19 +190,19 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             dialog = null;
             await Drain();
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
-            Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
+            Assert.That(editor.GetToneFilterNumericParameterForTesting(1, "CutoffHz"), Is.EqualTo(2400));
             Assert.That(rows.SelectedIndex, Is.Zero);
             Assert.That(rows.SelectedItem!.ToString(), Does.Contain($"Filter:{filter.Id.Value}"));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
-            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.True);
+            Assert.That(owner.UndoSongMenuItemForTesting!.IsEnabled, Is.True);
             Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update selected")));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1), "No extra Update is necessary.");
             owner.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             owner.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             Assert.That(instrument.ToneSpecifications[0].FilterConfiguration, Is.Null);
             Assert.That(rows.SelectedIndex, Is.Zero);
-            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.False);
-            Assert.That(Field<MenuItem>(owner, "_redoSongMenuItem").IsEnabled, Is.True);
+            Assert.That(owner.UndoSongMenuItemForTesting!.IsEnabled, Is.False);
+            Assert.That(owner.RedoSongMenuItemForTesting!.IsEnabled, Is.True);
             owner.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             owner.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
@@ -252,14 +247,14 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         {
             owner.UpdateLayout();
             await Drain();
-            var sound = Field<ComboBox>(editor, "_sound");
+            var sound = editor._sound;
             sound.SelectedItem = sound.Items.Cast<object>().Single(x => x.ToString()!.StartsWith("Source [", StringComparison.Ordinal));
-            Field<ComboBox>(editor, "_filter").SelectedIndex = 1;
+            editor._filter.SelectedIndex = 1;
             uint revision = work.Document.AudioRevision;
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -274,7 +269,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(instrument.ToneSpecifications, Is.Empty);
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
-            Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
+            Assert.That(editor.GetToneFilterNumericParameterForTesting(1, "CutoffHz"), Is.EqualTo(2400));
             Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Add tone")));
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));

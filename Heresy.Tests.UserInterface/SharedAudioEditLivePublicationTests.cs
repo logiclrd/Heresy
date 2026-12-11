@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -43,9 +42,7 @@ public sealed class SharedAudioEditLivePublicationTests
         SongPlaybackTransport playback = new(backend, factory);
         MainWindow window = new(playback);
         DocumentWorkspace workspace =
-            (DocumentWorkspace)typeof(MainWindow).GetField("_workspace",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            window._workspace;
         try
         {
             NodeEnvelopeDefinition envelope =
@@ -80,7 +77,7 @@ public sealed class SharedAudioEditLivePublicationTests
             // Editing before an audition must not start one.
             NodeEnvelopeEditorControl envelopeEditor =
                 new(workspace, envelope, _ => {});
-            TextBox nodes = Field<TextBox>(envelopeEditor, "_nodesInput");
+            TextBox nodes = envelopeEditor._nodesInput;
             nodes.Text = "not valid";
             uint revision = workspace.Document.AudioRevision;
             nodes.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(Avalonia.Input.InputElement.LostFocusEvent));
@@ -118,12 +115,11 @@ public sealed class SharedAudioEditLivePublicationTests
             // path, but must send the same shared-object notification.
             FilterEditorControl filterEditor =
                 new(workspace, filter, () => {}, _ => {});
-            Dictionary<string, Control> controls =
-                Field<Dictionary<string, Control>>(filterEditor, "_editors");
+            IReadOnlyDictionary<string, Control> controls = filterEditor.EditorsForTesting;
             TextBox cutoff = (TextBox)controls["CutoffHz"];
             revision = workspace.Document.AudioRevision;
             cutoff.Text = "2400";
-            Invoke(filterEditor, "ApplyDraft");
+            filterEditor.ApplyDraft();
             workspace.Document.AudioRevision.Should().Be(revision + 1);
             await WaitForPreparedCountAsync(factory, 4);
             factory.Prepared.ToArray().Select(x => x.Id).Should()
@@ -137,7 +133,7 @@ public sealed class SharedAudioEditLivePublicationTests
             backend.OpenCount.Should().Be(1);
 
             revision = workspace.Document.AudioRevision;
-            Invoke(filterEditor, "ApplyDraft");
+            filterEditor.ApplyDraft();
             workspace.Document.AudioRevision.Should().Be(revision);
             // Flush the command queue without changing audio so the
             // assertions are stable even when the UI fires and forgets.
@@ -166,9 +162,7 @@ public sealed class SharedAudioEditLivePublicationTests
         SongPlaybackTransport playback = new(backend, factory);
         MainWindow window = new(playback);
         DocumentWorkspace workspace =
-            (DocumentWorkspace)typeof(MainWindow).GetField("_workspace",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            window._workspace;
         try
         {
             ScriptEnvelopeDefinition envelope =
@@ -194,10 +188,10 @@ public sealed class SharedAudioEditLivePublicationTests
 
             ScriptEnvelopeEditorControl editor =
                 new(workspace, envelope, () => {}, _ => {});
-            TextBox source = Field<TextBox>(editor, "_source");
+            TextBox source = editor._source;
             uint revision = workspace.Document.AudioRevision;
             source.Text = "releaseSeconds < 0 ? 0.75 : 0.25";
-            Invoke(editor, "Apply");
+            editor.TrySaveScriptSource();
             workspace.Document.AudioRevision.Should().Be(revision + 1);
             await WaitForPreparedCountAsync(factory, 1);
             factory.Prepared.ToArray().Select(x => x.Id).Should().Equal(synthId);
@@ -210,7 +204,7 @@ public sealed class SharedAudioEditLivePublicationTests
             // either its revision or its shared-object event can change.
             revision = workspace.Document.AudioRevision;
             source.Text = "this is not valid C# !";
-            Invoke(editor, "Apply");
+            editor.TrySaveScriptSource();
             workspace.Document.AudioRevision.Should().Be(revision);
             await playback.PublishSharedObjectEditAsync(
                 workspace.Document, envelope.Id);
@@ -224,16 +218,6 @@ public sealed class SharedAudioEditLivePublicationTests
             window.Close();
         }
     }
-
-    private static T Field<T>(object editor, string name)
-        => (T)editor.GetType().GetField(name,
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
-
-    private static void Invoke(object editor, string method)
-        => editor.GetType().GetMethod(method,
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, []);
 
     private static async Task WaitForPreparedCountAsync(
         PublishingFactory factory, int expected)

@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -83,9 +82,7 @@ public sealed class FmSynthInspectorLivePcmTests
                 publications++;
                 return Task.CompletedTask;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         int operationLabel = inspector.Children
             .Select((control, index) => (control, index))
             .Single(entry => entry.control is TextBlock label
@@ -235,9 +232,7 @@ public sealed class FmSynthInspectorLivePcmTests
                 publications++;
                 return Task.CompletedTask;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         Control NextField(string label)
         {
             int index = inspector.Children
@@ -407,9 +402,7 @@ public sealed class FmSynthInspectorLivePcmTests
                 published++;
                 return Task.CompletedTask;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel inspector = editor._inspector;
         Control Field(string label)
         {
             int index = inspector.Children.Select((c, i) => (c, i))
@@ -489,12 +482,8 @@ public sealed class FmSynthInspectorLivePcmTests
                 published++;
                 return Task.CompletedTask;
             });
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-        void Select(int id) => typeof(FmSynthEditorControl)
-            .GetMethod("SelectNode", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, [id]);
+        StackPanel inspector = editor._inspector;
+        void Select(int id) => editor.SelectNode(id);
         Control Field(string name)
         {
             int index = inspector.Children.Select((c, i) => (c, i))
@@ -563,10 +552,7 @@ public sealed class FmSynthInspectorLivePcmTests
         FmSynthDocumentEditor.MoveNode(workspace, synth, a, 125, 180);
         FmSynthDocumentEditor.SetRoutingHint(workspace, synth, a,
             operationId, 0, [new FmSynthRoutePoint(220, 190)]);
-        typeof(FmSynthEditorControl)
-            .GetMethod("AfterGraphChange",
-                BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, [operationId, "Moved graph waypoint"]);
+        editor.AfterGraphChange(operationId, "Moved graph waypoint");
         Assert.Multiple(() =>
         {
             Assert.That(workspace.Document.AudioRevision,

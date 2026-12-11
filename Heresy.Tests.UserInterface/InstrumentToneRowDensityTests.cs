@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -67,9 +66,7 @@ public sealed class InstrumentToneRowDensityTests
 			}
 		}
 		// Header layout is also content-driven, not held to the previous 32px.
-		Grid headers = (Grid)typeof(InstrumentEditorControl)
-			.GetMethod("NewColumns", BindingFlags.NonPublic | BindingFlags.Static)!
-			.Invoke(null, null)!;
+		Grid headers = InstrumentEditorControl.NewColumns();
 		headers.MinHeight.Should().Be(0);
 	}
 
@@ -139,9 +136,7 @@ public sealed class InstrumentToneRowDensityTests
 			TextBox pitch = (TextBox)Column(regularGrid, 3).Child!;
 			pitch.Focus().Should().BeTrue();
 			pitch.IsFocused.Should().BeTrue();
-			InstrumentToneGridSelection selection =
-				Field<InstrumentToneGridSelection>(editor, "_selection");
-			selection.Focused.Should().Be(
+			editor.SelectionForTesting.Focused.Should().Be(
 				new InstrumentToneGridSelection.Cell(0, 3));
 			Column(regularGrid, 3).BorderBrush.Should().Be(
 				Avalonia.Media.Brushes.DeepSkyBlue);
@@ -162,25 +157,22 @@ public sealed class InstrumentToneRowDensityTests
 	{
 		var (editor, workspace) = EditorWithTallOptionalFields();
 		Window window = new() { Content = editor, Width = 1740, Height = 490 };
-		ListBox rows = Field<ListBox>(editor, "_rows");
-		InstrumentToneGridSelection selection =
-			Field<InstrumentToneGridSelection>(editor, "_selection");
-		InstrumentToneGridRow[] projected =
-			Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(84, 2), projected);
-		selection.Extend(new(80, 10), projected);
+		ListBox rows = editor._rows;
+		var projected = editor.ProjectedRowsForTesting;
+		editor.BeginSelectionForTesting(new(84, 2));
+		editor.ExtendSelectionForTesting(new(80, 10));
 		uint audioRevision = workspace.Document.AudioRevision;
 		window.Show();
 		try
 		{
-			rows.ScrollIntoView(projected.Length - 1);
+			rows.ScrollIntoView(projected.Count - 1);
 			rows.ScrollIntoView(0);
-			selection.Anchor.Should().Be(
+			editor.SelectionForTesting.Anchor.Should().Be(
 				new InstrumentToneGridSelection.Row(84));
-			selection.Extent.Should().Be(
+			editor.SelectionForTesting.Extent.Should().Be(
 				new InstrumentToneGridSelection.Row(80));
-			selection.Contains(new(82, 0), projected).Should().BeTrue();
-			selection.Contains(new(82, 10), projected).Should().BeTrue();
+			editor.SelectionContainsForTesting(new(82, 0)).Should().BeTrue();
+			editor.SelectionContainsForTesting(new(82, 10)).Should().BeTrue();
 			rows.ItemTemplate!.Build(null).Should().BeNull();
 			Border regular = BuildRow(editor, 0);
 			ComboBox combo = (ComboBox)Column((Grid)regular.Child!, 2).Child!;
@@ -217,14 +209,14 @@ public sealed class InstrumentToneRowDensityTests
 
 	private static Border BuildEntry(InstrumentEditorControl editor)
 	{
-		ListBox rows = Field<ListBox>(editor, "_rows");
+		ListBox rows = editor._rows;
 		return (Border)rows.ItemTemplate!.Build(
 			rows.ItemsSource!.Cast<InstrumentToneGridRow>().Single(r => r.IsEntry))!;
 	}
 
 	private static Border BuildRow(InstrumentEditorControl editor, int index)
 	{
-		ListBox rows = Field<ListBox>(editor, "_rows");
+		ListBox rows = editor._rows;
 		return (Border)rows.ItemTemplate!.Build(
 			rows.ItemsSource!.Cast<InstrumentToneGridRow>().Single(r => r.Index == index))!;
 	}
@@ -242,8 +234,5 @@ public sealed class InstrumentToneRowDensityTests
 		return [];
 	}
 
-	private static T Field<T>(InstrumentEditorControl editor, string name)
-		=> (T)typeof(InstrumentEditorControl).GetField(name,
-			BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
 
 }

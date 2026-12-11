@@ -2631,12 +2631,22 @@ public static class ScriptCompiler
 		}
 	}
 
+	internal static Type GeneratedPatternTypeForTesting(IIncrementalRawPatternNoteGenerator factory)
+		=> factory switch
+		{
+			CompiledIncrementalPatternGenerator strict => strict.ProgramType,
+			CompiledRelaxedPatternGenerator relaxed => relaxed.ProgramType,
+			_ => throw new ArgumentException("Expected a compiled Pattern generator.", nameof(factory)),
+		};
+
 	private sealed class CompiledIncrementalPatternGenerator
 		: IIncrementalRawPatternNoteGenerator
 	{
 		private readonly Type _programType;
 		private readonly int _rowCount;
 		private readonly int _channelCount;
+
+		public Type ProgramType => _programType;
 
 		public CompiledIncrementalPatternGenerator(
 			Type programType, int rowCount, int channelCount)
@@ -2716,6 +2726,8 @@ public static class ScriptCompiler
 		Type programType, int rowCount, int channelCount)
 		: IRawPatternNoteGenerator, IIncrementalRawPatternNoteGenerator
 	{
+		public Type ProgramType => programType;
+
 		private NoteEvent[] Collect(SequencingContext context)
 		{
 			NoteScheduleBuilder receiver = new();

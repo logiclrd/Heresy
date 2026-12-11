@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -27,17 +25,11 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SongTreeKeyboardInteractionTests
 {
-    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
-
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-
     private static void Refresh(MainWindow window, SongTreeNode? node)
-        => typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-            .Invoke(window, new object?[] { "Ready", node });
+        => window.RefreshDocumentView("Ready", node);
 
     private static TreeView Tree(MainWindow window, SongTreeSection section)
-        => Field<Dictionary<SongTreeSection, TreeView>>(window, "_trees")[section];
+        => window.GetTreeForTesting(section);
 
     private static TreeViewItem Row(ItemsControl tree)
         => tree.ItemsSource!.Cast<TreeViewItem>().Single();
@@ -60,7 +52,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task PatternRenameReselectsAndFocusesRebuiltNestedOccurrence()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var folder = SongTreeEditor.CreateFolder(workspace.Document,
             workspace.Document.GetSectionRoot(SongTreeSection.Patterns), "Folder");
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Original",
@@ -77,7 +69,7 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(original.Focus(), Is.True);
             uint audio = workspace.Document.AudioRevision;
             Assert.That(Press(original, Key.F2).Handled, Is.True);
-            var prompt = Field<TextPromptDialog>(window, "_activeRenamePrompt");
+            var prompt = window.ActiveRenamePromptForTesting!;
             Assert.That(prompt, Is.Not.Null);
             prompt.Close("Renamed");
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -91,7 +83,7 @@ public sealed class SongTreeKeyboardInteractionTests
 
             // The restored focus can immediately invoke the selected editor.
             Assert.That(Press(selected, Key.Enter).Handled, Is.True);
-            Assert.That(Field<ContentControl>(window, "_mainContent").Content,
+            Assert.That(window._mainContent.Content,
                 Is.InstanceOf<PatternEditorControl>());
         }
         finally { workspace.New(); window.Close(); }
@@ -101,7 +93,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task ContextRenameAndCancelRestoreTheOriginatingFolderPane()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var folder = SongTreeEditor.CreateFolder(workspace.Document,
             workspace.Document.GetSectionRoot(SongTreeSection.Filters), "Folder");
         Refresh(window, folder);
@@ -114,7 +106,7 @@ public sealed class SongTreeKeyboardInteractionTests
             var rename = row.ContextMenu!.Items.OfType<MenuItem>()
                 .Single(item => Equals(item.Header, "Rename..."));
             rename.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            var prompt = Field<TextPromptDialog>(window, "_activeRenamePrompt");
+            var prompt = window.ActiveRenamePromptForTesting!;
             Assert.That(prompt, Is.Not.Null);
             prompt.Close("Renamed folder");
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -125,7 +117,7 @@ public sealed class SongTreeKeyboardInteractionTests
 
             uint revision = workspace.Document.DocumentRevision;
             Assert.That(Press(selected, Key.F2).Handled, Is.True);
-            Field<TextPromptDialog>(window, "_activeRenamePrompt").Close((string?)null);
+            window.ActiveRenamePromptForTesting!.Close((string?)null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(tree.SelectedItem, Is.SameAs(selected));
             Assert.That(tree.IsKeyboardFocusWithin, Is.True);
@@ -138,7 +130,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task DeleteObjectUsesExistingConfirmation()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var folder = SongTreeEditor.CreateFolder(workspace.Document,
             workspace.Document.GetSectionRoot(SongTreeSection.Patterns), "Folder");
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Disposable",
@@ -179,7 +171,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task FolderDeleteConfirmsLiveObjectsAndUndoesSubtreeInOneStep()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var root = workspace.Document.GetSectionRoot(SongTreeSection.Patterns);
         var folder = SongTreeEditor.CreateFolder(workspace.Document, root, "Folder");
         var nested = SongTreeEditor.CreateFolder(workspace.Document, folder, "Nested");
@@ -241,7 +233,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public void EnterOnlyActivatesASelectedEditableObjectInTheTree()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var folder = SongTreeEditor.CreateFolder(workspace.Document,
             workspace.Document.GetSectionRoot(SongTreeSection.Patterns), "Folder");
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Script");
@@ -253,7 +245,7 @@ public sealed class SongTreeKeyboardInteractionTests
         {
             window.UpdateLayout();
             var tree = Tree(window, SongTreeSection.Patterns);
-            var main = Field<ContentControl>(window, "_mainContent");
+            var main = window._mainContent;
             var documentView = main.Content;
             var folderRow = (TreeViewItem)tree.SelectedItem!;
             Assert.That(Press(folderRow, Key.Enter).Handled, Is.False);
@@ -274,7 +266,7 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(Press(row, Key.Enter).Handled, Is.True);
             Assert.That(main.Content, Is.InstanceOf<ScriptEditorControl>());
             var editor = (ScriptEditorControl)main.Content!;
-            Assert.That(Field<AvaloniaEdit.TextEditor>(editor, "_source").Text,
+            Assert.That(editor._source.Text,
                 Is.EqualTo(pattern.Source));
         }
         finally { workspace.New(); window.Close(); }
@@ -284,7 +276,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task TreeActivationUsesCurrentSelectionAndBackRestoresFocus()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var first = ScriptDocumentEditor.CreateScriptPattern(workspace, "First");
         var second = ScriptDocumentEditor.CreateScriptPattern(workspace, "Second");
         var nodes = workspace.Document.GetSectionRoot(SongTreeSection.Patterns)
@@ -297,7 +289,7 @@ public sealed class SongTreeKeyboardInteractionTests
         {
             window.UpdateLayout();
             var tree = Tree(window, SongTreeSection.Patterns);
-            var main = Field<ContentControl>(window, "_mainContent");
+            var main = window._mainContent;
             var documentView = main.Content;
             var secondRow = tree.ItemsSource!.Cast<TreeViewItem>()
                 .Single(r => ReferenceEquals(((SongTreeItemViewModel)r.Tag!).Node, secondNode));
@@ -348,7 +340,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public void HomeEndNavigateVisibleTreeBoundariesAndRevealSelectedHeader()
     {
         MainWindow window = new() { Width = 1200, Height = 650 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var root = workspace.Document.GetSectionRoot(SongTreeSection.Patterns);
         for (int i = 0; i < 40; i++)
             SongTreeEditor.CreateFolder(workspace.Document, root, "Folder " + i);
@@ -388,7 +380,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task EscapeUsesBackButInlineRenameRetainsItsOwnCancellation()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pattern", 4, 1);
         var node = workspace.Document.GetSectionRoot(SongTreeSection.Patterns).Children.Single();
         Refresh(window, node);
@@ -397,14 +389,13 @@ public sealed class SongTreeKeyboardInteractionTests
         {
             window.UpdateLayout();
             var tree = Tree(window, SongTreeSection.Patterns);
-            var main = Field<ContentControl>(window, "_mainContent");
+            var main = window._mainContent;
             var documentView = main.Content;
             Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
             var editor = (PatternEditorControl)main.Content!;
             window.UpdateLayout();
-            typeof(PatternEditorControl).GetMethod("BeginTitleEdit", Flags)!
-                .Invoke(editor, null);
-            var title = Field<TextBox>(editor, "_titleEditor");
+            editor.BeginTitleEdit();
+            var title = editor._titleEditor;
             Assert.That(title.IsVisible, Is.True);
             title.Text = "Discard";
             Assert.That(Press(title, Key.Escape).Handled, Is.True);
@@ -425,7 +416,7 @@ public sealed class SongTreeKeyboardInteractionTests
     public async Task EscapeReturnsFromGenerationTraceBeforeLeavingScriptEditor()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         ScriptDocumentEditor.CreateScriptPattern(workspace, "Script");
         var node = workspace.Document.GetSectionRoot(SongTreeSection.Patterns).Children.Single();
         Refresh(window, node);
@@ -433,18 +424,16 @@ public sealed class SongTreeKeyboardInteractionTests
         try
         {
             window.UpdateLayout();
-            var main = Field<ContentControl>(window, "_mainContent");
+            var main = window._mainContent;
             var documentView = main.Content;
             var tree = Tree(window, SongTreeSection.Patterns);
             Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
             var editor = (ScriptEditorControl)main.Content!;
             window.UpdateLayout();
-            await (Task)typeof(ScriptEditorControl).GetMethod("StartGenerationTraceAsync", Flags)!
-                .Invoke(editor, null)!;
-            var traceVisible = typeof(ScriptEditorControl).GetProperty("IsGenerationTraceVisible", Flags)!;
-            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(true));
+            await editor.StartGenerationTraceAsync();
+            Assert.That(editor.IsGenerationTraceVisible, Is.True);
             Assert.That(Press(editor, Key.Escape).Handled, Is.True);
-            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(false));
+            Assert.That(editor.IsGenerationTraceVisible, Is.False);
             Assert.That(main.Content, Is.SameAs(editor));
             Assert.That(Press(editor, Key.Escape).Handled, Is.True);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);

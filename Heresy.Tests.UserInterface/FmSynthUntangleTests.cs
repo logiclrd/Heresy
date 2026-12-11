@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -17,7 +16,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthUntangleTests
 {
-	private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
 
 	[Test]
 	public void ReorderPreservesEveryOccurrenceAndRemapsHintsAtomically()
@@ -76,8 +74,8 @@ public sealed class FmSynthUntangleTests
 		// Last waypoint approaches above A even though B's node is lower.
 		FmSynthDocumentEditor.SetRoutingHint(work, synth, b, op, 3, [new(240, 250), new(320, -40)]);
 		var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-		typeof(FmSynthEditorControl).GetMethod("SelectNode", Flags)!.Invoke(editor, [op]);
-		var inspector = (StackPanel)typeof(FmSynthEditorControl).GetField("_inspector", Flags)!.GetValue(editor)!;
+		editor.SelectNode(op);
+		var inspector = editor._inspector;
 		Button Untangle() => inspector.Children.OfType<Button>().Single(button => Equals(button.Content, "Untangle"));
 		TextBox Inputs() => inspector.Children.OfType<TextBox>().Single(box => box.Text?.Contains(",") == true);
 		int[] Current() => ((FmOperatorNode)synth.Graph.Nodes.Single(n => n.Id == op)).InputNodeIds.ToArray();

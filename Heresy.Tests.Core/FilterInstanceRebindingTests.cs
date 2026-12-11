@@ -1,7 +1,5 @@
 using System;
-using System.Collections;
 using System.Linq;
-using System.Reflection;
 
 using Heresy.Core.Filters;
 using Heresy.Core.Objects;
@@ -39,15 +37,12 @@ public sealed class FilterInstanceRebindingTests
         Assert.That(rebound.Revision, Is.EqualTo(revision));
         Assert.That(rebound.GetOverrides(1), Is.Empty);
 
-        FieldInfo overrides = typeof(FilterInstance).GetField(
-            "_overrides", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        IDictionary originalState = (IDictionary)overrides.GetValue(configured)!;
-        IDictionary reboundState = (IDictionary)overrides.GetValue(rebound)!;
-        Assert.That(reboundState.Count, Is.EqualTo(originalState.Count));
-        Assert.That(reboundState.Count, Is.EqualTo(1),
+        Assert.That(rebound.StoredOverrideStageCountForTesting,
+            Is.EqualTo(configured.StoredOverrideStageCountForTesting));
+        Assert.That(rebound.StoredOverrideStageCountForTesting, Is.EqualTo(1),
             "inactive overrides must be retained rather than reconstructed from GetOverrides");
-        Assert.That(reboundState, Is.Not.SameAs(originalState));
-        Assert.That(reboundState[1], Is.Not.SameAs(originalState[1]));
+        Assert.That(rebound.SharesOverrideStorageForTesting(configured), Is.False);
+        Assert.That(rebound.SharesStageOverrideStorageForTesting(configured, 1), Is.False);
     }
 
     [Test]

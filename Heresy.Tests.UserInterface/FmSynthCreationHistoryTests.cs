@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -23,9 +22,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthCreationHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     [AvaloniaTest]
     public Task EnvelopeNewSelectorCreatesAndUndoesAtomically() => Exercise(false);
@@ -44,9 +40,9 @@ public sealed class FmSynthCreationHistoryTests
         window.Show();
         try
         {
-            typeof(FmSynthEditorControl).GetMethod("SelectNode", Flags)!.Invoke(view, [id]);
+            view.SelectNode(id);
             window.UpdateLayout();
-            StackPanel Inspector() => Field<StackPanel>(view, "_inspector");
+            StackPanel Inspector() => view._inspector;
             ComboBox Selector() => filter
                 ? Inspector().Children.OfType<StackPanel>().Single(panel =>
                     panel.Children.OfType<Button>().Any(button => Equals(button.Content, "Edit Definition...")))
@@ -59,8 +55,8 @@ public sealed class FmSynthCreationHistoryTests
                 if (name is null) prompt.Close((string?)null);
                 else
                 {
-                    Field<TextBox>(prompt, "_textBox").Text = name;
-                    typeof(TextPromptDialog).GetMethod("Accept", Flags)!.Invoke(prompt, null);
+                    prompt._textBox.Text = name;
+                    prompt.Accept();
                 }
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
@@ -73,7 +69,7 @@ public sealed class FmSynthCreationHistoryTests
             Assert.That(Selector().SelectedItem, Is.Null);
             await New("Created");
             Assert.That(work.Document.AudioRevision, Is.EqualTo(audio + 1),
-                Field<TextBlock>(view, "_message").Text);
+                view._message.Text);
             SongObject created = work.Document.Objects[objectId];
             Assert.That(created.Name, Is.EqualTo("Created"));
             Assert.That(Selector().SelectedItem, Is.Not.Null);
@@ -95,7 +91,7 @@ public sealed class FmSynthCreationHistoryTests
             view.ReplayHistory(false);
             window.UpdateLayout();
             Assert.That(work.Document.Objects.ContainsKey(objectId), Is.False,
-                Field<TextBlock>(view, "_message").Text);
+                view._message.Text);
             Assert.That(work.Document.NextUnallocatedObjectId, Is.EqualTo(objectId));
             Assert.That(work.Document.Tombstones.ContainsKey(objectId), Is.False);
             Assert.That(window.OwnedWindows, Is.Empty);

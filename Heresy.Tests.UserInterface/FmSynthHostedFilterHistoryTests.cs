@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -21,11 +20,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthHostedFilterHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object instance, string name)
-        => (T)instance.GetType().GetField(name, Flags)!.GetValue(instance)!;
-    private static void Call(object instance, string name, params object[] args)
-        => instance.GetType().GetMethod(name, Flags)!.Invoke(instance, args);
 
     [AvaloniaTest]
     public void SharedDefinitionUsesSynthCursorAndRestoresDormantGenerationsAfterClosing()
@@ -52,7 +46,7 @@ public sealed class FmSynthHostedFilterHistoryTests
         {
             Window Open()
             {
-                var row = Field<StackPanel>(editor, "_inspector").Children.OfType<StackPanel>()
+                var row = editor._inspector.Children.OfType<StackPanel>()
                     .Single(panel => panel.Children.OfType<Button>()
                         .Any(button => Equals(button.Content, "Edit Definition...")));
                 row.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -67,8 +61,8 @@ public sealed class FmSynthHostedFilterHistoryTests
             Assert.That(Open(), Is.SameAs(popup), "one modeless window per definition");
             popup.UpdateLayout();
             var definitionEditor = Child(popup);
-            var kind = Field<ComboBox>(definitionEditor, "_kind");
-            var name = Field<TextBox>(definitionEditor, "_name");
+            var kind = definitionEditor._kind;
+            var name = definitionEditor._name;
             Assert.That(Command(popup, 0).IsEnabled, Is.False);
             name.Focus();
             name.Text = "Unapplied";
@@ -80,7 +74,7 @@ public sealed class FmSynthHostedFilterHistoryTests
             Assert.That(editor.CanUndo, Is.False);
 
             // Earlier graph step, then an applied shared structural change.
-            Call(editor, "AddConstant");
+            editor.AddConstant();
             Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(4));
             var graph = synth.Graph;
             var node = (FmFilterNode)graph.Nodes.Single(n => n.Id == 1);
@@ -90,9 +84,9 @@ public sealed class FmSynthHostedFilterHistoryTests
                 .Single(choice => Equals(choice.Tag, FilterKind.FirLowPass));
             kind.SelectedItem = item;
             name.Text = "Changed_name";
-            Call(definitionEditor, "ApplyDraft");
+            definitionEditor.ApplyDraft();
             Assert.That(filter.GetStage(1).Kind, Is.EqualTo(FilterKind.FirLowPass),
-                Field<TextBlock>(definitionEditor, "_message").Text);
+                definitionEditor._message.Text);
             Assert.That(node.StaleConnections, Is.EqualTo(new[] { wire }));
             Assert.That(otherUse.GetOverrides(1), Is.Empty);
             Assert.That(Command(popup, 0).IsEnabled, Is.True);
@@ -110,13 +104,13 @@ public sealed class FmSynthHostedFilterHistoryTests
             Assert.That(node.StaleConnections, Is.EqualTo(new[] { wire }));
             Assert.That(name.IsFocused, Is.True);
             Assert.That(name.Text, Is.EqualTo("Changed_name"));
-            Call(editor, "SelectNode", 2);
-            Call(editor, "SelectNode", 0);
+            editor.SelectNode(2);
+            editor.SelectNode(0);
             popup.Close();
             Assert.That(owner.OwnedWindows, Is.Empty);
             editor.ReplayHistory(false);
             Assert.That(node.StaleConnections, Is.Empty);
-            Assert.That(Field<int?>(editor, "_selectedNodeId"), Is.EqualTo(2),
+            Assert.That(editor.SelectedNodeIdForTesting, Is.EqualTo(2),
                 "closed definition replay selects the last inspected matching use");
             editor.ReplayHistory(false);
             Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(3));

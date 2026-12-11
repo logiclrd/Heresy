@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -22,10 +21,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthNodeHandleProximityTests
 {
-    private static T Field<T>(FmSynthGraphCanvas canvas, string name)
-        => (T)typeof(FmSynthGraphCanvas)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(canvas)!;
 
     [Test]
     public void ZoneMeasuresPhysicalPixelsInsideOutsideAndAroundTrueCorners()
@@ -115,7 +110,7 @@ public sealed class FmSynthNodeHandleProximityTests
         try
         {
             window.UpdateLayout();
-            Canvas graph = Field<Canvas>(canvas, "_canvas");
+            Canvas graph = canvas._canvas;
             FmOperatorNode operation = synth.Graph.Nodes
                 .OfType<FmOperatorNode>().Single();
             double bottom = y + FmSynthConnectionPorts.GetNodeHeight(operation);
@@ -129,15 +124,15 @@ public sealed class FmSynthNodeHandleProximityTests
                 window)!.Value;
 
             window.MouseMove(outsideCorner);
-            Assert.That(Field<int?>(canvas, "_hoverNodeId"), Is.EqualTo(operatorId),
+            Assert.That(canvas.HoverNodeIdForTesting, Is.EqualTo(operatorId),
                 "the diagonal outside corner should reveal the operator handles");
             window.MouseMove(away);
-            Assert.That(Field<int?>(canvas, "_hoverNodeId"), Is.Not.EqualTo(operatorId),
+            Assert.That(canvas.HoverNodeIdForTesting, Is.Not.EqualTo(operatorId),
                 "moving beyond the 8px boundary clears the handles");
 
             window.MouseMove(outsideCorner);
             window.MouseDown(outsideCorner, MouseButton.Left);
-            Assert.That(Field<FmSynthConnectionPort?>(canvas, "_dragPort"),
+            Assert.That(canvas.DragPortForTesting,
                 Is.Not.Null, "an outside-corner handle begins a port drag");
             window.MouseMove(output);
             window.MouseUp(output, MouseButton.Left);
@@ -181,27 +176,27 @@ public sealed class FmSynthNodeHandleProximityTests
             window.UpdateLayout();
             scroll.Offset = new Vector(350, scroll.Offset.Y);
             window.UpdateLayout();
-            Canvas graph = Field<Canvas>(canvas, "_canvas");
+            Canvas graph = canvas._canvas;
             Point outsideOutput = graph.TranslatePoint(
                 new Point(620 + FmSynthGraphCanvas.NodeWidth + 7,
                     100 + FmSynthConnectionPorts.OutputCenterOffset),
                 window)!.Value;
             window.MouseMove(outsideOutput);
-            Assert.That(Field<int?>(canvas, "_hoverNodeId"), Is.EqualTo(oscillator));
+            Assert.That(canvas.HoverNodeIdForTesting, Is.EqualTo(oscillator));
 
-            FmSynthRoutePoint beforeCamera = Field<FmSynthRoutePoint>(canvas, "_camera");
+            FmSynthRoutePoint beforeCamera = canvas.CameraForTesting;
             FmSynthNodePosition beforePosition =
                 synth.NodePositions.Single(p => p.NodeId == oscillator);
             Point finish = outsideOutput + new Vector(0, 15);
             window.MouseDown(outsideOutput, MouseButton.Left);
-            Assert.That(Field<FmSynthConnectionPort?>(canvas, "_dragPort")?.NodeId,
+            Assert.That(canvas.DragPortForTesting?.NodeId,
                 Is.EqualTo(oscillator), "outside output must capture a port drag");
             window.MouseMove(finish);
             window.MouseUp(finish, MouseButton.Left);
             Assert.That(moved, Is.Empty);
             Assert.That(synth.NodePositions.Single(p => p.NodeId == oscillator),
                 Is.EqualTo(beforePosition));
-            Assert.That(Field<FmSynthRoutePoint>(canvas, "_camera"),
+            Assert.That(canvas.CameraForTesting,
                 Is.EqualTo(beforeCamera),
                 "wiring handles should not pan a scrolled graph");
         }

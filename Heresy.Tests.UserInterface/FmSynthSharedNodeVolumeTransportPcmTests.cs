@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -87,10 +86,10 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         NodeEnvelopeEditorControl editor = Inspector(synthEditor)
             .Children.OfType<NodeEnvelopeEditorControl>().Single();
-        TextBox nodes = Private<TextBox>(editor, "_nodesInput");
-        TextBox vmax = Private<TextBox>(editor, "_vmax");
-        TextBlock feedback = Private<TextBlock>(editor, "_message");
-        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
+        TextBox nodes = editor._nodesInput;
+        TextBox vmax = editor._vmax;
+        TextBlock feedback = editor._message;
+        TextBox nodeCommit = editor._nodesInput;
         uint startingAudio = workspace.Document.AudioRevision;
         uint startingDocument = workspace.Document.DocumentRevision;
 
@@ -253,9 +252,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         Window? volumeWindow = null;
         try
         {
-            typeof(FmSynthEditorControl).GetMethod("SelectNode",
-                BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(editor, [a]);
+            editor.SelectNode(a);
             StackPanel inspector = Inspector(editor);
             Button open = inspector.Children.OfType<Button>()
                 .Single(x => Equals(x.Content, "Edit shared Volume envelope…"));
@@ -263,15 +260,15 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 .Count(), Is.GreaterThan(0));
             Click(open);
 
-            Dictionary<ObjectId, Window> openWindows =
-                Private<Dictionary<ObjectId, Window>>(editor, "_sharedVolumeEditors");
+            IReadOnlyDictionary<ObjectId, Window> openWindows =
+                editor.SharedVolumeEditorsForTesting;
             Assert.That(openWindows.TryGetValue(volume.Id, out volumeWindow), Is.True,
                 "the actual modeless Volume action must open the shared editor");
             Assert.That(volumeWindow, Is.Not.Null);
             NodeEnvelopeEditorControl volumeEditor =
                 (NodeEnvelopeEditorControl)((DockPanel)volumeWindow!.Content!).Children.OfType<ScrollViewer>().Single().Content!;
-            TextBox nodes = Private<TextBox>(volumeEditor, "_nodesInput");
-            TextBox nodeCommit = Private<TextBox>(volumeEditor, "_nodesInput");
+            TextBox nodes = volumeEditor._nodesInput;
+            TextBox nodeCommit = volumeEditor._nodesInput;
 
             nodes.Text = "0, 0.25";
             CommitNodeText(nodeCommit);
@@ -444,18 +441,15 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             Window? popup = null;
             try
             {
-                typeof(FmSynthEditorControl).GetMethod("SelectNode",
-                    BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(editor, [sourceId]);
+                editor.SelectNode(sourceId);
                 Click(Inspector(editor).Children.OfType<Button>()
                     .Single(x => Equals(x.Content, "Edit shared Volume envelope…")));
-                var opened = Private<Dictionary<ObjectId, Window>>(
-                    editor, "_sharedVolumeEditors");
+                var opened = editor.SharedVolumeEditorsForTesting;
                 popup = opened[volume.Id];
                 NodeEnvelopeEditorControl volumeEditor = (NodeEnvelopeEditorControl)
                     ((DockPanel)popup.Content!).Children.OfType<ScrollViewer>().Single().Content!;
-                Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.25";
-                CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
+                volumeEditor._nodesInput.Text = "0, 0.25";
+                CommitNodeText(volumeEditor._nodesInput);
                 await Task.WhenAll(pending.ToArray())
                     .WaitAsync(TimeSpan.FromSeconds(8));
                 Assert.Multiple(() =>
@@ -537,8 +531,8 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                     // A later compatible Volume edit cannot erase that
                     // deliberately older Pitch generation or recolor its
                     // frozen 0.25 gain. Fresh notes receive 0.4.
-                    Private<TextBox>(volumeEditor, "_nodesInput").Text = "0, 0.4";
-                    CommitNodeText(Private<TextBox>(volumeEditor, "_nodesInput"));
+                    volumeEditor._nodesInput.Text = "0, 0.4";
+                    CommitNodeText(volumeEditor._nodesInput);
                     await Task.WhenAll(pending.ToArray())
                         .WaitAsync(TimeSpan.FromSeconds(8));
                     float[] afterVolume = backend.Render(25);
@@ -618,8 +612,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         {
             ComboBox choice = Choice();
             object item = choice.Items.OfType<object>().Single(option =>
-                option.GetType().GetProperty("Id")?.GetValue(option)
-                    is ObjectId id && id == target);
+                option is FmSynthEditorControl.EnvelopeChoice choiceItem && choiceItem.Id == target);
             choice.SelectedItem = item;
             await Task.WhenAll(publishes.ToArray());
             Assert.Multiple(() =>
@@ -771,8 +764,7 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         ComboBox choice = EnvelopeChoiceBox(editor);
         choice.SelectedItem = choice.Items.OfType<object>().Single(option =>
-            option.GetType().GetProperty("Id")?.GetValue(option)
-                is ObjectId selected && selected == second.Id);
+            option is FmSynthEditorControl.EnvelopeChoice choiceItem && choiceItem.Id == second.Id);
         await Task.WhenAll(publishes.ToArray());
         Assert.Multiple(() =>
         {
@@ -869,9 +861,9 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         ScriptEnvelopeEditorControl editor = Inspector(synthEditor).Children
             .OfType<ScriptEnvelopeEditorControl>().Single();
-        TextBox source = Private<TextBox>(editor, "_source");
-        TextBox release = Private<TextBox>(editor, "_release");
-        TextBlock feedback = Private<TextBlock>(editor, "_message");
+        TextBox source = editor._source;
+        TextBox release = editor._release;
+        TextBlock feedback = editor._message;
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
             .Single(button => Equals(button.Content, "Save"));
@@ -1084,10 +1076,10 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         NodeEnvelopeEditorControl editor = Inspector(synthEditor).Children
             .OfType<NodeEnvelopeEditorControl>().Single();
-        ComboBox mode = Private<ComboBox>(editor, "_loopMode");
-        TextBox start = Private<TextBox>(editor, "_sustainStart");
-        TextBox nodes = Private<TextBox>(editor, "_nodesInput");
-        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
+        ComboBox mode = editor._loopMode;
+        TextBox start = editor._sustainStart;
+        TextBox nodes = editor._nodesInput;
+        TextBox nodeCommit = editor._nodesInput;
 
         async Task Fade(string label, int ordinal,
             EnvelopeSustainLoopMode expectedMode, int expectedStart)
@@ -1286,9 +1278,9 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         ScriptEnvelopeEditorControl editor = Inspector(synthEditor).Children
             .OfType<ScriptEnvelopeEditorControl>().Single();
-        TextBox source = Private<TextBox>(editor, "_source");
-        TextBox release = Private<TextBox>(editor, "_release");
-        TextBlock feedback = Private<TextBlock>(editor, "_message");
+        TextBox source = editor._source;
+        TextBox release = editor._release;
+        TextBlock feedback = editor._message;
         Button apply = ((StackPanel)((ScrollViewer)editor.Content!).Content!)
             .Children.OfType<Button>()
             .Single(button => Equals(button.Content, "Save"));
@@ -1505,8 +1497,8 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
                 });
             ScriptEnvelopeEditorControl editor = Inspector(synthEditor)
                 .Children.OfType<ScriptEnvelopeEditorControl>().Single();
-            TextBox source = Private<TextBox>(editor, "_source");
-            TextBox release = Private<TextBox>(editor, "_release");
+            TextBox source = editor._source;
+            TextBox release = editor._release;
             Button apply = ((StackPanel)
                 ((ScrollViewer)editor.Content!).Content!)
                 .Children.OfType<Button>()
@@ -1697,11 +1689,11 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
             });
         NodeEnvelopeEditorControl editor = Inspector(synthEditor).Children
             .OfType<NodeEnvelopeEditorControl>().Single();
-        TextBox nodes = Private<TextBox>(editor, "_nodesInput");
-        TextBox start = Private<TextBox>(editor, "_sustainStart");
-        TextBox end = Private<TextBox>(editor, "_sustainEnd");
-        ComboBox mode = Private<ComboBox>(editor, "_loopMode");
-        TextBox nodeCommit = Private<TextBox>(editor, "_nodesInput");
+        TextBox nodes = editor._nodesInput;
+        TextBox start = editor._sustainStart;
+        TextBox end = editor._sustainEnd;
+        ComboBox mode = editor._loopMode;
+        TextBox nodeCommit = editor._nodesInput;
 
         int committedEdits = 0;
         async Task Change(string label, string text, int nextStart,
@@ -1885,11 +1877,8 @@ public sealed class FmSynthSharedNodeVolumeTransportPcmTests
         ]);
 
     private static StackPanel Inspector(FmSynthEditorControl editor)
-        => Private<StackPanel>(editor, "_inspector");
+        => editor._inspector;
 
-    private static T Private<T>(object instance, string name)
-        => (T)instance.GetType().GetField(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
 
     private static void CommitNodeText(TextBox nodes)
         => nodes.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));

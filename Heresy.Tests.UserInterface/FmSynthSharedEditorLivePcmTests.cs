@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -92,8 +91,8 @@ public sealed class FmSynthSharedEditorLivePcmTests
 
         ScriptEnvelopeEditorControl editor = new(workspace, envelope,
             () => { }, _ => { });
-        TextBox source = Field<TextBox>(editor, "_source");
-        TextBlock message = Field<TextBlock>(editor, "_message");
+        TextBox source = editor._source;
+        TextBlock message = editor._message;
         ScrollViewer scroll = (ScrollViewer)editor.Content!;
         StackPanel fields = (StackPanel)scroll.Content!;
         Button apply = fields.Children.OfType<Button>()
@@ -230,13 +229,11 @@ public sealed class FmSynthSharedEditorLivePcmTests
             current = next;
         };
         FilterEditorControl editor = new(workspace, filter, () => { }, _ => { });
-        Dictionary<string, Control> controls =
-            Field<Dictionary<string, Control>>(editor, "_editors");
+        IReadOnlyDictionary<string, Control> controls =
+            editor.EditorsForTesting;
         TextBox cutoff = (TextBox)controls["CutoffHz"];
-        TextBlock message = Field<TextBlock>(editor, "_message");
-        void Apply() => typeof(FilterEditorControl)
-            .GetMethod("ApplyDraft", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, null);
+        TextBlock message = editor._message;
+        void Apply() => editor.ApplyDraft();
         uint originalRevision = workspace.Document.AudioRevision;
         cutoff.Text = "NaN";
         Apply();
@@ -321,9 +318,6 @@ public sealed class FmSynthSharedEditorLivePcmTests
         => session.ApplyLiveEvent(ChannelTarget.Physical(0),
             [new StartNoteCommand(id)]);
 
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(target)!;
 
     private sealed class PcmResolver(ObjectId sourceId, ObjectId envelopeId)
         : ISoundResolver, IEnvelopeCurveResolver

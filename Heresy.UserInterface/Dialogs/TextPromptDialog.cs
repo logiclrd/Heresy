@@ -8,7 +8,7 @@ namespace Heresy.UserInterface.Dialogs;
 
 public sealed class TextPromptDialog : Window
 {
-	private readonly TextBox _textBox;
+	internal readonly TextBox _textBox;
 
 	public TextPromptDialog(
 		string title,
@@ -68,7 +68,7 @@ public sealed class TextPromptDialog : Window
 		};
 	}
 
-	private void Accept()
+	internal void Accept()
 	{
 		string value = (_textBox.Text ?? string.Empty).Trim();
 		if (value.Length == 0)

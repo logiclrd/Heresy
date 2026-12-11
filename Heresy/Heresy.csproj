@@ -26,4 +26,8 @@
 
 	<Import Project="..\build\SndFileNativeRuntime.targets" />
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="Heresy.Tests.UserInterface" />
+	</ItemGroup>
+
 </Project>

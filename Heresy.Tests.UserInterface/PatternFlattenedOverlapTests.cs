@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -223,11 +221,11 @@ public sealed class PatternFlattenedOverlapTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var backgrounds = Layers<Grid>(editor, "_cellTintLayers");
-        var fragments = Layers<Grid>(editor, "_rangeOverlayLayers");
-        var borders = Layers<Border>(editor, "_cellBorders");
-        var sourceFields = Layers<Border>(editor, "_sourceFields");
-        var effectStrips = Layers<PatternEffectStripControl>(editor, "_effectStrips");
+        var backgrounds = editor.CellTintLayersForTesting;
+        var fragments = editor.RangeOverlayLayersForTesting;
+        var borders = editor.CellBordersForTesting;
+        var sourceFields = editor.SourceFieldsForTesting;
+        var effectStrips = editor.EffectStripsForTesting;
         Grid conflictLayer = backgrounds[(1, 1)];
         AssertBrush(conflictLayer.Background, Red);
         AssertBrush(backgrounds[(0, 0)].Background, wide.SourceColourArgb!.Value);
@@ -252,7 +250,7 @@ public sealed class PatternFlattenedOverlapTests
         // Removing the earlier range removes ONLY the warning's red tint and
         // previous shadow; the later note and independent sticker remain.
         PatternDocumentEditor.SetNote(workspace, host, 0, 0, null);
-        Invoke(editor, "RefreshUnderlyingCell", host, 0, 0);
+        editor.RefreshUnderlyingCell(host, 0, 0);
         AssertBrush(conflictLayer.Background, later.SourceColourArgb!.Value);
         Assert.That(fragments[(1, 1)].Children, Has.Count.EqualTo(1));
         Assert.That(ToolTip.GetTip(sourceFields[(1, 1)]), Is.EqualTo(tooltipBefore));
@@ -262,7 +260,7 @@ public sealed class PatternFlattenedOverlapTests
 
         PatternDocumentEditor.SetNote(workspace, host, 0, 0,
             new StartPatternNote(wide.Id));
-        Invoke(editor, "RefreshUnderlyingCell", host, 0, 0);
+        editor.RefreshUnderlyingCell(host, 0, 0);
         AssertBrush(conflictLayer.Background, Red);
         Assert.That(fragments[(1, 1)].Children, Has.Count.EqualTo(2));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(beforeAudio + 2));
@@ -429,9 +427,9 @@ public sealed class PatternFlattenedOverlapTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var content = Layers<Grid>(editor, "_cellTintLayers");
-        var fragments = Layers<Grid>(editor, "_rangeOverlayLayers");
-        var effects = Layers<PatternEffectStripControl>(editor, "_effectStrips");
+        var content = editor.CellTintLayersForTesting;
+        var fragments = editor.RangeOverlayLayersForTesting;
+        var effects = editor.EffectStripsForTesting;
         Grid laterCell = content[(8, 1)];
         Grid cutRow = fragments[(12, 1)];
         Border originalBottom = (Border)fragments[(11, 1)].Children.Single();
@@ -442,7 +440,7 @@ public sealed class PatternFlattenedOverlapTests
 
         // Delete the host controller CUT, restoring the prior full footprint.
         PatternDocumentEditor.SetNote(workspace, host, 12, 0, null);
-        Invoke(editor, "RefreshUnderlyingCell", host, 12, 0);
+        editor.RefreshUnderlyingCell(host, 12, 0);
         Assert.That(fragments[(12, 1)].Children, Has.Count.EqualTo(1));
         Assert.That(((Border)fragments[(11, 1)].Children.Single())
             .BorderThickness.Bottom, Is.Zero);
@@ -455,7 +453,7 @@ public sealed class PatternFlattenedOverlapTests
         // row 8 remains a true conflict with the earlier two-channel range.
         PatternDocumentEditor.SetNote(workspace, host, 12, 0,
             new StartPatternNote(ordinary.Id));
-        Invoke(editor, "RefreshUnderlyingCell", host, 12, 0);
+        editor.RefreshUnderlyingCell(host, 12, 0);
         AssertBrush(content[(12, 0)].Background, ordinary.SourceColourArgb!.Value);
         Assert.That(fragments[(12, 1)].Children, Is.Empty);
         Assert.That(fragments[(11, 1)].Children, Has.Count.EqualTo(1));
@@ -475,12 +473,6 @@ public sealed class PatternFlattenedOverlapTests
         return pattern;
     }
 
-    private static Dictionary<(int Row, int Channel), T> Layers<T>(
-        PatternEditorControl editor, string field) where T : Control
-        => (Dictionary<(int Row, int Channel), T>)
-            typeof(PatternEditorControl).GetField(field,
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
     private static void AssertBrush(IBrush? brush, uint argb)
     {
         Assert.That(brush, Is.TypeOf<SolidColorBrush>());
@@ -494,8 +486,4 @@ public sealed class PatternFlattenedOverlapTests
         });
     }
 
-    private static void Invoke(PatternEditorControl editor, string name,
-        params object[] args)
-        => typeof(PatternEditorControl).GetMethod(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, args);
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -23,36 +22,29 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthEmbeddedEnvelopeHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-    private static void Call(object owner, string name, params object[] args)
-        => owner.GetType().GetMethod(name, Flags)!.Invoke(owner, args);
 
     [AvaloniaTest]
     public void EmbeddedFieldsShareMainWindowCursorAcrossGraphAndInspectorReconstruction()
     {
         MainWindow window = new() { Width = 1500, Height = 1000 };
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
             var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Shared");
             int envNode = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 300, 80);
-            Call(window, "RefreshDocumentView", "Created", null!);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowFmSynthEditor" && method.GetParameters().Length == 2)
-                .Invoke(window, [synth, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowFmSynthEditor(synth, null);
             window.UpdateLayout();
-            var editor = (FmSynthEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
-            StackPanel Inspector() => Field<StackPanel>(editor, "_inspector");
+            var editor = (FmSynthEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
+            StackPanel Inspector() => editor._inspector;
             TextBox Constant() => Inspector().Children.OfType<TextBox>().Single();
             NodeEnvelopeEditorControl Child() => Inspector().Children.OfType<NodeEnvelopeEditorControl>().Single();
-            TextBox Min() => Field<TextBox>(Child(), "_vmin");
-            TextBox Max() => Field<TextBox>(Child(), "_vmax");
+            TextBox Min() => Child()._vmin;
+            TextBox Max() => Child()._vmax;
             void Press(Key key, RawInputModifiers mods, PhysicalKey physical, string? text)
             {
                 window.KeyPress(key, mods, physical, text);
@@ -64,14 +56,14 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
             Assert.That(Constant().Focus(), Is.True);
             Constant().Text = "7";
             Press(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
-            Call(editor, "SelectNode", envNode);
+            editor.SelectNode(envNode);
             window.UpdateLayout();
             double originalMin = envelope.Vmin;
             Assert.That(Min().Focus(), Is.True);
             Min().Text = "-12";
             Assert.That(Max().Focus(), Is.True);
             Assert.That(envelope.Vmin, Is.EqualTo(-12));
-            Call(editor, "SelectNode", 0);
+            editor.SelectNode(0);
             window.UpdateLayout();
             Assert.That(Constant().Focus(), Is.True);
             Constant().Text = "9";
@@ -122,10 +114,10 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
         try
         {
             window.UpdateLayout();
-            NodeEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+            NodeEnvelopeEditorControl Child() => editor._inspector
                 .Children.OfType<NodeEnvelopeEditorControl>().Single();
-            TextBox Min() => Field<TextBox>(Child(), "_vmin");
-            TextBox Max() => Field<TextBox>(Child(), "_vmax");
+            TextBox Min() => Child()._vmin;
+            TextBox Max() => Child()._vmax;
             uint audio = work.Document.AudioRevision;
             uint revision = work.Document.DocumentRevision;
             Assert.That(Min().Focus(), Is.True);
@@ -172,11 +164,11 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
         try
         {
             window.UpdateLayout();
-            NodeEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+            NodeEnvelopeEditorControl Child() => editor._inspector
                 .Children.OfType<NodeEnvelopeEditorControl>().Single();
-            Control Surface() => Field<Control>(Field<NodeEnvelopeGraphControl>(Child(), "_graph"), "_surface");
+            NodeEnvelopeGraphSurface Surface() => Child()._graph._surface;
             var surface = Surface();
-            surface.GetType().GetMethod("Select")!.Invoke(surface, [2]);
+            surface.Select(2);
             Assert.That(surface.Focus(), Is.True);
             var original = envelope.Nodes.ToArray();
             uint audio = work.Document.AudioRevision;

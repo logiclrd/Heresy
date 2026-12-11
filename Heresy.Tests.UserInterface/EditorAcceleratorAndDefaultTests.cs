@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -27,10 +26,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class EditorAcceleratorAndDefaultTests
 {
-    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
 
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     private static KeyEventArgs Press(Control source, Key key, KeyModifiers modifiers = KeyModifiers.None)
     {
@@ -49,12 +45,10 @@ public sealed class EditorAcceleratorAndDefaultTests
     public void DocumentPaneAcceleratorsFocusTheCorrectTreeWithoutClaimingMenuKeys()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var work = Field<DocumentWorkspace>(window, "_workspace");
-        var trees = Field<Dictionary<SongTreeSection, TreeView>>(window, "_trees");
-        foreach (var section in trees.Keys)
+        var work = window._workspace;
+        foreach (var section in window.TreeSectionsForTesting)
             SongTreeEditor.CreateFolder(work.Document, work.Document.GetSectionRoot(section), "Folder");
-        typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-            .Invoke(window, new object?[] { "Ready", null });
+        window.RefreshDocumentView("Ready", null);
         window.Show();
         try
         {
@@ -73,7 +67,7 @@ public sealed class EditorAcceleratorAndDefaultTests
                 Control origin = window.FocusManager?.GetFocusedElement() as Control ?? window;
                 Press(origin, Key.LeftAlt, KeyModifiers.Alt);
                 Assert.That(Press(origin, key, KeyModifiers.Alt).Handled, Is.True);
-                var tree = trees[section];
+                var tree = window.GetTreeForTesting(section);
                 var focused = window.FocusManager?.GetFocusedElement() as Control ?? window;
                 focused.RaiseEvent(new KeyEventArgs
                 {
@@ -92,8 +86,7 @@ public sealed class EditorAcceleratorAndDefaultTests
                 // Invoke the application preview gate alone: the native
                 // menu is allowed to consume its own accelerator later.
                 KeyEventArgs args = new() { Key = menuKey, KeyModifiers = KeyModifiers.Alt, Source = window };
-                typeof(MainWindow).GetMethod("OnNavigationAndScriptShortcutPreviewKeyDown", Flags)!
-                    .Invoke(window, new object[] { window, args });
+                window.OnNavigationAndScriptShortcutPreviewKeyDown(window, args);
                 Assert.That(args.Handled, Is.False);
             }
             // Alt alone must still open the native menu.
@@ -125,9 +118,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<TextBox>(editor, "_rowCount");
-            var reference = Field<ComboBox>(editor, "_reference");
-            var source = Field<TextEditor>(editor, "_source");
+            var rows = editor._rowCount!;
+            var reference = editor._reference;
+            var source = editor._source;
             var buttons = editor.GetVisualDescendants().OfType<Button>().ToArray();
             var apply = buttons.Single(b => Equals(b.Content, "Apply layout"));
             var insert = buttons.Single(b => Equals(b.Content, "Insert object"));
@@ -175,9 +168,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var fields = Field<Dictionary<string, Control>>(editor, "_editors");
-            var name = Field<TextBox>(editor, "_name");
-            var kind = Field<ComboBox>(editor, "_kind");
+            var fields = editor.EditorsForTesting;
+            var name = editor._name;
+            var kind = editor._kind;
             var apply = editor.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Apply stage"));
             var old = (TextBox)fields["CutoffHz"];
@@ -255,10 +248,10 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-            var values = Field<Dictionary<string, Control>>(editor, "_editors");
-            var apply = Field<Button>(editor, "_apply");
-            var stages = Field<ListBox>(editor, "_stages");
+            var toggles = editor.OverrideTogglesForTesting;
+            var values = editor.EditorsForTesting;
+            var apply = editor._apply;
+            var stages = editor._stages;
             var toggle = toggles["CutoffHz"];
             var cutoff = (TextBox)values["CutoffHz"];
             Assert.That(toggle.Focus(), Is.True);
@@ -273,7 +266,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(publishes, Is.EqualTo(2));
             Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(2400));
             Assert.That(cutoff.IsFocused, Is.True);
-            Assert.That(Field<Button>(editor, "_reload").Focus(), Is.True);
+            Assert.That(editor._reload.Focus(), Is.True);
             Assert.That(apply.IsDefault, Is.False);
             stages.SelectedIndex = 1;
             window.UpdateLayout();
@@ -307,7 +300,7 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var rows = editor.EntryRowsForTesting;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Apply"));
@@ -352,7 +345,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(Start(0).Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.True);
             Assert.That(Apply(1).IsDefault, Is.False);
-            Assert.That(Field<TextBox>(editor, "_addStartRow").Focus(), Is.True);
+            Assert.That(editor._addStartRow.Focus(), Is.True);
             Assert.That(Apply(0).IsDefault, Is.False);
             Assert.That(Apply(1).IsDefault, Is.False);
         }
@@ -375,9 +368,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
-            var panel = Field<StackPanel>(editor, "_rows");
-            var all = Field<Button>(editor, "_applyAll");
+            var rows = editor.EntryRowsForTesting;
+            var panel = editor._rows;
+            var all = editor._applyAll;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             ComboBox Replacement(int index) => ((Grid)rows[index].Child!).Children.OfType<ComboBox>().Single();
             Button Apply(int index) => rows[index].GetVisualDescendants().OfType<Button>()

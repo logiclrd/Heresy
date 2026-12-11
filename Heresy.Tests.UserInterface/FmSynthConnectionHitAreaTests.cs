@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -21,9 +20,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthConnectionHitAreaTests
 {
-    private static T Field<T>(object owner, string fieldName)
-        => (T)owner.GetType().GetField(fieldName,
-            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 
     [AvaloniaTest]
     public void FourDipBufferAroundWireSelectsWithoutInsertingOrPanning()
@@ -46,12 +42,9 @@ public sealed class FmSynthConnectionHitAreaTests
         try
         {
             window.UpdateLayout();
-            Canvas graph = Field<Canvas>(canvas, "_canvas");
+            Canvas graph = canvas._canvas;
             FmSynthRenderedConnection wire =
-                ((FmSynthRenderedConnection[])typeof(FmSynthGraphCanvas)
-                    .GetMethod("GetRenderedConnections",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(canvas, null)!).Single();
+                (canvas.GetRenderedConnections()).Single();
             // Pick a long, unobstructed segment, then click 4.5 DIPs
             // from its centerline: outside the previous 1-DIP half-stroke
             // + 3-physical-pixel buffer at 100% display scaling, but inside
@@ -73,7 +66,7 @@ public sealed class FmSynthConnectionHitAreaTests
 
             window.MouseMove(click);
             window.MouseDown(click, MouseButton.Left);
-            Assert.That(Field<bool>(canvas, "_isBackgroundPanning"), Is.False,
+            Assert.That(canvas.IsBackgroundPanningForTesting, Is.False,
                 "the padded line hit must win before background panning");
             Assert.That(selected, Has.Count.EqualTo(1));
             Assert.That(selected[0], Is.EqualTo(wire.Connection));
@@ -81,8 +74,7 @@ public sealed class FmSynthConnectionHitAreaTests
             Assert.That(changedWaypoints, Is.Empty,
                 "a click without dragging must not introduce a waypoint");
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(document));
-            Assert.That(Field<FmSynthConnectionCandidate?>(
-                canvas, "_selectedConnection"), Is.EqualTo(wire.Connection));
+            Assert.That(canvas.SelectedConnectionForTesting, Is.EqualTo(wire.Connection));
         }
         finally { window.Close(); }
     }
@@ -113,8 +105,8 @@ public sealed class FmSynthConnectionHitAreaTests
         try
         {
             window.UpdateLayout();
-            Grid root = Field<Grid>(canvas, "_graphRoot");
-            Control layer = Field<Control>(canvas, "_connectionLayer");
+            Grid root = canvas._graphRoot;
+            Control layer = canvas.ConnectionLayerForTesting;
             // Exercise the full visual/event transform at 150% zoom,
             // rather than testing only bare model coordinates.
             root.RenderTransformOrigin =
@@ -122,10 +114,7 @@ public sealed class FmSynthConnectionHitAreaTests
             root.RenderTransform = new Avalonia.Media.ScaleTransform(1.5, 1.5);
             window.UpdateLayout();
             FmSynthRenderedConnection wire =
-                ((FmSynthRenderedConnection[])typeof(FmSynthGraphCanvas)
-                    .GetMethod("GetRenderedConnections",
-                        BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(canvas, null)!).Single();
+                (canvas.GetRenderedConnections()).Single();
             var segments = wire.Route.Zip(wire.Route.Skip(1),
                 (a, b) => (a, b)).ToArray();
             var horizontal = segments
@@ -191,7 +180,7 @@ public sealed class FmSynthConnectionHitAreaTests
         try
         {
             window.UpdateLayout();
-            Canvas graph = Field<Canvas>(canvas, "_canvas");
+            Canvas graph = canvas._canvas;
             // Distance sqrt(6²+5.5²) = 8.14 DIPs from the center:
             // beyond the previous eight-physical-pixel radius at 100%,
             // but within 4.5-DIP fill + 0.75-DIP stroke + 3-DIP buffer.
@@ -206,7 +195,7 @@ public sealed class FmSynthConnectionHitAreaTests
             Assert.That(selected, Has.Count.EqualTo(1));
             Assert.That(selected[0], Is.EqualTo(
                 new FmSynthConnectionCandidate(source, target, 0)));
-            Assert.That(Field<object?>(canvas, "_waypointDrag"), Is.Not.Null,
+            Assert.That(canvas.HasWaypointDragForTesting, Is.True,
                 "off-center press should pick an existing waypoint, not create one");
             window.MouseMove(end);
             window.MouseUp(end, MouseButton.Left);

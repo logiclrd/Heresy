@@ -14,4 +14,8 @@
 		<ProjectReference Include="..\Heresy.Scripting\Heresy.Scripting.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="Heresy.Tests.Playback" />
+	</ItemGroup>
+
 </Project>

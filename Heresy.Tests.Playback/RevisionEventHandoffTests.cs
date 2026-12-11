@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -52,14 +51,6 @@ public sealed class RevisionEventHandoffTests
 		return pattern;
 	}
 
-	private static void Prime(PreparedIncrementalAudioSource source)
-		=> typeof(PreparedIncrementalAudioSource).GetMethod("FindNextEvent",
-			BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(source, [1000L]);
-
-	private static object? Pending(PreparedIncrementalAudioSource source, string field)
-		=> typeof(PreparedIncrementalAudioSource).GetField(field,
-			BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(source);
-
 	[TestCase(false)]
 	[TestCase(true)]
 	public void PrefetchedEventRetainsExactRevisionThroughBothLookaheadSlots(bool deferAtEditorBoundary)
@@ -84,11 +75,12 @@ public sealed class RevisionEventHandoffTests
 		if (deferAtEditorBoundary)
 		{
 			Func<long?> boundary = () => source.NextFrame < 120 ? 120L : null;
-			typeof(PreparedIncrementalAudioSource).GetField("_editorNextPositionBoundaryFrame",
-				BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(source, boundary);
+			source.SetEditorNextPositionBoundaryFrameForTesting(boundary);
 		}
-		Prime(source);
-		Assert.That(Pending(source, deferAtEditorBoundary ? "_deferredStep" : "_pendingEvent"), Is.Not.Null);
+		source.FindNextEvent(1000L);
+		Assert.That(deferAtEditorBoundary
+			? source.DeferredStepForTesting is not null
+			: source.PendingEventForTesting is not null, Is.True);
 		// The deferred slot may initially hold a structural Advance at
 		// the same boundary; the normal render loop resumes it in order.
 		Assert.That(observed, Is.Empty);
@@ -126,14 +118,14 @@ public sealed class RevisionEventHandoffTests
 					observed.Add(revision);
 				return note;
 			});
-		Prime(source);
-		Assert.That(Pending(source, "_pendingEvent"), Is.Not.Null);
+		source.FindNextEvent(1000L);
+		Assert.That(source.PendingEventForTesting, Is.Not.Null);
 		next.Grid[0, 1]!.Volume = .25;
 		song.MarkPatternNoteFieldsChanged(next, 0, 1);
 		var second = song.CaptureManualSongRevision();
 		timeline.AddRoot(next.Id, revision: second);
 		Assert.That(source.Cancel(root), Is.True);
-		Assert.That(Pending(source, "_pendingEvent"), Is.Null);
+		Assert.That(source.PendingEventForTesting, Is.Null);
 		source.Render(140, new float[140]);
 		Assert.That(observed.Count, Is.EqualTo(1));
 		Assert.That(observed[0], Is.SameAs(second));

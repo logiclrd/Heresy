@@ -28,9 +28,9 @@ public sealed class PianoTestControl : UserControl
     private readonly Func<PianoPreviewEvent, Task> _onEvent;
     private readonly Func<bool> _hasVoices;
     private readonly Func<Task> _stopOwnVoices;
-    private readonly Border _testArea;
+    internal readonly Border _testArea;
     private readonly TextBlock _octave = new();
-    private readonly TextBlock _mode = new();
+    internal readonly TextBlock _mode = new();
     private Window? _owner;
     public PianoTestControl(
         Func<PianoPreviewEvent, Task> onEvent,
@@ -115,6 +115,8 @@ public sealed class PianoTestControl : UserControl
     }
 
     public int BaseOctave => _keyboard.BaseOctave;
+
+    internal void ClearCapsLockRepeatStateForTesting() => _capsRepeats.Clear();
 
     private void UpdateLabels()
     {

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -16,10 +15,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptSourceSaveControlTests
 {
-    private static T Field<T>(object target, string name) where T : class =>
-        (T)target.GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(target)!;
 
     [AvaloniaTest]
     public void ScriptSaveIsAboveReferencePaneForSequencesAndPatterns()
@@ -35,10 +30,10 @@ public sealed class ScriptSourceSaveControlTests
                     ScriptDocumentEditor.CreateScriptSequence(workspace, "Test"),
                     () => { }, _ => { });
 
-            DockPanel root = Field<DockPanel>(editor, "_sourceView");
+            DockPanel root = (DockPanel)editor._sourceView;
             ScrollViewer scroll = root.Children.OfType<ScrollViewer>().Single();
             StackPanel body = (StackPanel)scroll.Content!;
-            Button save = Field<Button>(editor, "_saveSource");
+            Button save = editor._saveSource;
             int saveIndex = body.Children.IndexOf(save);
             int referenceIndex = body.Children
                 .Select((child, index) => (child, index))
@@ -59,8 +54,8 @@ public sealed class ScriptSourceSaveControlTests
         DocumentWorkspace workspace = new();
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Test");
         ScriptEditorControl editor = new(workspace, sequence, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
-        Button save = Field<Button>(editor, "_saveSource");
+        TextEditor source = editor._source;
+        Button save = editor._saveSource;
         string original = source.Text ?? string.Empty;
         Assert.That(save.Content, Is.EqualTo("Save"));
         Assert.That(save.IsEnabled, Is.False);
@@ -97,11 +92,11 @@ public sealed class ScriptSourceSaveControlTests
         DocumentWorkspace workspace = new();
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Test");
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
-        Button save = Field<Button>(editor, "_saveSource");
-        Field<TextBox>(editor, "_rowCount").Text = "96";
+        Button save = editor._saveSource;
+        editor._rowCount!.Text = "96";
         Assert.That(editor.HasUnsavedScriptSource, Is.False);
         Assert.That(save.IsEnabled, Is.False);
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         source.Text += "\n// changed";
         Assert.That(save.IsEnabled, Is.True);
         editor.DiscardUnsavedScriptSource();
@@ -115,15 +110,15 @@ public sealed class ScriptSourceSaveControlTests
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(workspace, "Test");
         ScriptEnvelopeEditorControl editor =
             new(workspace, envelope, () => { }, _ => { });
-        TextBox source = Field<TextBox>(editor, "_source");
-        TextBox release = Field<TextBox>(editor, "_release");
-        Button save = Field<Button>(editor, "_save");
-        TextBlock message = Field<TextBlock>(editor, "_message");
+        TextBox source = editor._source;
+        TextBox release = editor._release;
+        Button save = editor._save;
+        TextBlock message = editor._message;
         var fields = (StackPanel)((ScrollViewer)editor.Content!).Content!;
         Assert.That(fields.Children.OfType<Button>().Count(), Is.EqualTo(2), "Back and one Save");
         Assert.That(fields.Children[3], Is.TypeOf<TextBlock>());
         Assert.That(fields.Children[4], Is.SameAs(release));
-        TextBlock expressionLabel = Field<TextBlock>(editor, "_expressionLabel");
+        TextBlock expressionLabel = editor._expressionLabel;
         Assert.That(fields.Children[5], Is.SameAs(expressionLabel));
         Assert.That(expressionLabel.Text, Is.EqualTo("Expression"));
         Assert.That(fields.Children[6], Is.SameAs(source));
@@ -166,12 +161,12 @@ public sealed class ScriptSourceSaveControlTests
             workspace, "Test", "-1");
         ScriptInstrumentEditorControl editor =
             new(workspace, instrument, () => { }, _ => { });
-        TextBox selector = Field<TextBox>(editor, "_expression");
-        TextBox pitch = Field<TextBox>(editor, "_pitchExpression");
-        TextBox nna = Field<TextBox>(editor, "_nnaExpression");
-        TextBox fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
-        Button saveExpressions = Field<Button>(editor, "_saveExpressions");
-        Button saveNna = Field<Button>(editor, "_saveNnaExpression");
+        TextBox selector = editor._expression;
+        TextBox pitch = editor._pitchExpression;
+        TextBox nna = editor._nnaExpression;
+        TextBox fade = editor._nnaFadeMilliseconds;
+        Button saveExpressions = editor._saveExpressions;
+        Button saveNna = editor._saveNnaExpression;
         Assert.That(saveExpressions.IsEnabled, Is.False);
         Assert.That(saveNna.IsEnabled, Is.False);
         fade.Text = "62";
@@ -209,9 +204,9 @@ public sealed class ScriptSourceSaveControlTests
             workspace, "Test", "-1");
         ScriptInstrumentEditorControl editor =
             new(workspace, instrument, () => { }, _ => { });
-        TextBox selector = Field<TextBox>(editor, "_expression");
-        TextBox pitch = Field<TextBox>(editor, "_pitchExpression");
-        TextBox nna = Field<TextBox>(editor, "_nnaExpression");
+        TextBox selector = editor._expression;
+        TextBox pitch = editor._pitchExpression;
+        TextBox nna = editor._nnaExpression;
         uint before = workspace.Document.AudioRevision;
         selector.Text = "0";
         pitch.Text = "1.5";

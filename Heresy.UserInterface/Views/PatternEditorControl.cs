@@ -84,7 +84,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private readonly Window _owner;
-	private readonly DocumentWorkspace _workspace;
+	internal readonly DocumentWorkspace _workspace;
 	private readonly PatternEditorContext _context;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
@@ -97,14 +97,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly HeldPhysicalKeyRepeatFilter _followRepeatKeys;
 	private readonly string _backLabel;
 	private readonly UserInterfaceConfiguration _configuration;
-	private readonly TextBox _rowCount;
+	internal readonly TextBox _rowCount;
 	private readonly TextBox _channelCount;
 	private readonly TextBox _minorHighlight;
 	private readonly TextBox _majorHighlight;
 	private readonly PatternSourceOption[] _noteSources;
-	private readonly ComboBox _noteSource;
-	private readonly ComboBox _noteOctave;
-	private readonly NumericUpDown _skipEditor = new()
+	internal readonly ComboBox _noteSource;
+	internal readonly ComboBox _noteOctave;
+	internal readonly NumericUpDown _skipEditor = new()
 	{
 		Minimum = 0,
 		Maximum = 128,
@@ -114,7 +114,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Width = 106,
 		VerticalAlignment = VerticalAlignment.Center,
 	};
-	private readonly PatternEditMaskStatusCell _editMaskDisplay = new();
+	internal readonly PatternEditMaskStatusCell _editMaskDisplay = new();
 	private readonly TextBlock _editVolumeDisplay =
 		new()
 		{
@@ -130,8 +130,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Margin = new Thickness(10, 2),
 			VerticalAlignment = VerticalAlignment.Center,
 		};
-	private readonly ScrollViewer _scroll;
-	private readonly CheckBox _followCheckbox = new()
+	internal readonly ScrollViewer _scroll;
+	internal readonly CheckBox _followCheckbox = new()
 	{
 		Content = "Follow",
 		IsChecked = true,
@@ -144,8 +144,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private PlaybackPatternPosition? _f7StartPosition;
 	private bool _f7AwaitingClear, _initialF7Follow, _reenableFollowReveal;
 	private long _followStartGeneration;
-	private readonly TextBlock _message;
-	private readonly ScrollViewer _statusScroll = new()
+	internal readonly TextBlock _message;
+	internal readonly ScrollViewer _statusScroll = new()
 	{
 		Focusable = true,
 		IsTabStop = true,
@@ -166,20 +166,20 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private double _statusLineHeight = 16;
 	// Context guidance is independent of the diagnostic/status message:
 	// cursor movement and mouse hover must never erase actual failures.
-	private readonly TextBlock _effectHint = new()
+	internal readonly TextBlock _effectHint = new()
 	{
 		TextWrapping = TextWrapping.Wrap,
 		Foreground = Brushes.Gray,
 		IsVisible = false,
 	};
-	private readonly TextBlock _title =
+	internal readonly TextBlock _title =
 		new()
 		{
 			FontSize = 20,
 			FontWeight = FontWeight.SemiBold,
 			VerticalAlignment = VerticalAlignment.Center,
 		};
-	private readonly TextBox _titleEditor = new()
+	internal readonly TextBox _titleEditor = new()
 	{
 		FontSize = 20,
 		FontWeight = FontWeight.SemiBold,
@@ -233,11 +233,70 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private PatternEffectCursor _cursor =
 		new(0, 0, PatternCellField.Note);
 	private Grid? _patternGrid;
+
+	// Fixture observations must follow the live grid and cursor without
+	// permitting replacement of editor-owned state or mutation of its maps.
+	internal Grid? PatternGridForTesting => _patternGrid;
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> CellBordersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_cellBorders);
+	internal IReadOnlyDictionary<int, Border> RowHeadersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<int, Border>(_rowHeaders);
+	internal (int Row, int Channel, PatternCellField Field, bool IsExpanded,
+		int ExpandedEffectIndex, ExpandedEffectField ExpandedField) CursorForTesting
+		=> (_cursor.Row, _cursor.Channel, _cursor.Field, _cursor.IsExpanded,
+			_cursor.ExpandedEffectIndex, _cursor.ExpandedField);
+	internal PatternSelectionRegion? SelectionRegionForTesting => _selection.Region;
+	internal int SkipRowsForTesting => _noteInputState.SkipRows;
+	internal Grid? GridAndStatusForTesting => _gridAndStatus;
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> NoteFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_noteFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> OctaveFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_octaveFields);
+	internal PatternEditMask EditMaskForTesting => _noteInputState.EditMask;
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> VolumeTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_volumeTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> VolumeFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_volumeFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl> EffectStripsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl>(_effectStrips);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> SourceFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_sourceFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> SourceTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_sourceTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> SourceNameBadgesForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_sourceNameBadges);
+	internal IReadOnlyDictionary<(int Row, int Channel), Grid> CellTintLayersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Grid>(_cellTintLayers);
+	internal IReadOnlyDictionary<(int Row, int Channel), Grid> RangeOverlayLayersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Grid>(_rangeOverlayLayers);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> NoteTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_noteTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> OctaveTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_octaveTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> NoteSuffixTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_noteSuffixTexts);
+	internal IReadOnlyList<PatternSourceOption> NoteSourcesForTesting => Array.AsReadOnly(_noteSources);
+	internal Flyout? SourceFlyoutForTesting => _sourceFlyout;
+	internal ListBox BuildSourcePopupListForTesting() => BuildSourcePopupList(_noteSources);
+
+	// Deliberately change only the model state, not the toolbar projection.
+	internal void SetInputSkipRowsForTesting(int rows) => _noteInputState.SkipRows = rows;
+	internal void SetInputSourceForTesting(ObjectId source) => _noteInputState.SourceId = source;
+	internal void SetInputEditMaskForTesting(PatternEditMask mask) => _noteInputState.EditMask = mask;
+	internal void SelectInputChordForTesting(PatternChordType chord) => _chordInputState.Select(chord);
+	internal void SetExpandedCursorSelectionForTesting(PatternCell cell, int index,
+		ExpandedEffectField field) => _cursor.SetExpandedSelection(cell, index, field);
+
+	// Position the cursor without the editor's surrounding focus, scroll
+	// and visual updates, for tests that exercise those paths separately.
+	internal void SetCursorPositionForTesting(int row, int channel, PatternCellField field)
+		=> _cursor.SetPosition(row, channel, field);
 	// Keep the active Source selector owned by Avalonia's flyout lifecycle.
 	private Flyout? _sourceFlyout;
 	// Last completed row-shift profile, deliberately independent of the
 	// persistent song and its audio revision.
 	private PatternRowMutationTiming? _lastRowMutationTiming;
+	internal PatternRowMutationTiming? LastRowMutationTimingForTesting => _lastRowMutationTiming;
 	private (int Row, int Channel)? _expandedCell;
 	// Editor coordinates survive tab rebuilds, cursor changes and scrolling.
 	// A new visual under an unmoved pointer is not a new hover gesture.
@@ -1016,7 +1075,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		e.Handled = true;
 	}
 
-	private void BeginTitleEdit()
+	internal void BeginTitleEdit()
 	{
 		if (_editingTitlePattern is not null)
 			return;
@@ -1031,7 +1090,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_titleEditor.SelectAll();
 	}
 
-	private void OnTitleEditorKeyDown(object? sender, KeyEventArgs e)
+	internal void OnTitleEditorKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Key == Key.Escape)
 		{
@@ -1047,7 +1106,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void CloseTitleEdit(bool commit)
+	internal void CloseTitleEdit(bool commit)
 	{
 		DataPatternDefinition? pattern = _editingTitlePattern;
 		if (pattern is null)
@@ -1085,7 +1144,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_changed($"Renamed pattern to {proposed}.");
 	}
 
-	private async Task ApplyLayoutAsync()
+	internal async Task ApplyLayoutAsync()
 	{
 		try
 		{
@@ -1154,7 +1213,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void RefreshGrid()
+	internal void RefreshGrid()
 	{
 		// Display indices can change when the context is rebuilt.
 		_lastFollowedDisplayRow = null;
@@ -1282,7 +1341,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// once and redraw the affected row/channel cells in place, preserving
 	/// all existing UI controls, focus, selection and scroll offsets.
 	/// </summary>
-	private bool ApplyRowMutation(PatternRowMutationKind kind, bool allChannels)
+	internal bool ApplyRowMutation(PatternRowMutationKind kind, bool allChannels)
 	{
 		long started = Stopwatch.GetTimestamp();
 		PatternEditorRow current = _context.GetRow(_cursor.Row);
@@ -1748,7 +1807,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		e.Handled = true;
 	}
 
-	private async Task OnCellKeyDownAsync(
+	internal async Task OnCellKeyDownAsync(
 		int row,
 		int channel,
 		KeyEventArgs e)
@@ -2719,7 +2778,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private async void OnOwnerDeactivated(
+	internal async void OnOwnerDeactivated(
 		object? sender,
 		EventArgs e)
 	{
@@ -2838,7 +2897,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void OnCellTextInput(
+	internal void OnCellTextInput(
 		int row,
 		int channel,
 		TextInputEventArgs e)
@@ -4014,7 +4073,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// item; the same cursor-selection/sequence-mapping route handles
 	/// native and tracker stack edits.
 	/// </summary>
-	private void InsertTrackerEffectAt(
+	internal void InsertTrackerEffectAt(
 		int row, int channel, int? effectIndex, bool after, char command)
 	{
 		if (!PatternEffectCodec.TryCreateTracker(
@@ -4045,7 +4104,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			row, channel, changed, $"Inserted tracker effect {command}");
 	}
 
-	private void ReorderEffectByDrag(
+	internal void ReorderEffectByDrag(
 		int row,
 		int channel,
 		int sourceIndex,
@@ -4134,7 +4193,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			$"{message} in {editorRow.Pattern.Name} row {editorRow.PatternRow}, channel {channel + 1}");
 	}
 
-	private void SelectExpandedEffect(
+	internal void SelectExpandedEffect(
 		int row,
 		int channel,
 		int effectIndex,
@@ -4473,7 +4532,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		badge.Background = Brushes.Transparent;
 	}
 
-	private void OpenSourcePopup(
+	internal void OpenSourcePopup(
 		int row,
 		int channel,
 		Border placementTarget)
@@ -4531,7 +4590,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		list.Focus();
 	}
 
-	private void RefreshCell(int row, int channel)
+	internal void RefreshCell(int row, int channel)
 	{
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -4605,7 +4664,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// Mixdown and musical suffixes directly after the pitch or CUT/OFF.
 	/// The Auto-sized indicator yields all unused space to Source. Long
 	/// combinations can ellipsize, with complete text in the tooltip.</summary>
-	private static void SetNoteParts(
+	internal static void SetNoteParts(
 		TextBlock note, TextBlock octave, TextBlock suffix,
 		string noteText, string prefix)
 	{
@@ -4734,7 +4793,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void RefreshUnderlyingCell(
+	internal void RefreshUnderlyingCell(
 		DataPatternDefinition pattern,
 		int patternRow,
 		int channel)
@@ -4853,7 +4912,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
 
-	private void RefreshCursorVisuals()
+	internal void RefreshCursorVisuals()
 	{
 		bool focused = GridHasKeyboardFocus;
 		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;

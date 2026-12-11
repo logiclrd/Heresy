@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -43,17 +42,17 @@ public sealed class PatternRowMutationPerformanceTests
                     cell.Effects.Add(new TrackerPitchSlideDownPatternEffect(0x11));
             }
         PatternEditorControl editor = Editor(workspace, pattern);
-        var before = Cells(editor);
+        var before = editor.CellBordersForTesting;
         Border focus = before[(80, 3)];
         Border neighbor = before[(79, 3)];
         Border sibling = before[(80, 4)];
-        Grid grid = Field<Grid>(editor, "_patternGrid");
+        Grid grid = editor.PatternGridForTesting!;
         PatternCell old80 = pattern.Grid[80, 3]!;
         PatternCell old81 = pattern.Grid[81, 3]!;
         PatternCell untouched = pattern.Grid[80, 4]!;
         uint revision = workspace.Document.AudioRevision;
-        Cursor(editor).SetPosition(80, 3, PatternCellField.Volume);
-        bool result = Apply(editor, PatternRowMutationKind.Insert, allChannels: false);
+        editor.SetCursorPositionForTesting(80, 3, PatternCellField.Volume);
+        bool result = editor.ApplyRowMutation(PatternRowMutationKind.Insert, allChannels: false);
         Assert.That(result, Is.True);
         Assert.Multiple(() =>
         {
@@ -62,16 +61,16 @@ public sealed class PatternRowMutationPerformanceTests
             Assert.That(pattern.Grid[82, 3], Is.SameAs(old81));
             Assert.That(pattern.Grid[80, 4], Is.SameAs(untouched));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
-            Assert.That(Cursor(editor).Row, Is.EqualTo(80));
-            Assert.That(Cursor(editor).Channel, Is.EqualTo(3));
-            Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Volume));
-            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(grid),
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(80));
+            Assert.That(editor.CursorForTesting.Channel, Is.EqualTo(3));
+            Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Volume));
+            Assert.That(editor.PatternGridForTesting!, Is.SameAs(grid),
                 "the row shift must not rebuild the Avalonia grid");
-            Assert.That(Cells(editor)[(80, 3)], Is.SameAs(focus));
-            Assert.That(Cells(editor)[(79, 3)], Is.SameAs(neighbor));
-            Assert.That(Cells(editor)[(80, 4)], Is.SameAs(sibling));
+            Assert.That(editor.CellBordersForTesting[(80, 3)], Is.SameAs(focus));
+            Assert.That(editor.CellBordersForTesting[(79, 3)], Is.SameAs(neighbor));
+            Assert.That(editor.CellBordersForTesting[(80, 4)], Is.SameAs(sibling));
         });
-        PatternRowMutationTiming timing = Timing(editor);
+        PatternRowMutationTiming timing = editor.LastRowMutationTimingForTesting!;
         Assert.Multiple(() =>
         {
             Assert.That(timing.CellsRepainted, Is.EqualTo(16));
@@ -81,7 +80,7 @@ public sealed class PatternRowMutationPerformanceTests
 
         // Delete restores the original sequence without changing cell IDs,
         // effect stack contents, allocations or unrelated channels.
-        result = Apply(editor, PatternRowMutationKind.Delete, allChannels: false);
+        result = editor.ApplyRowMutation(PatternRowMutationKind.Delete, allChannels: false);
         Assert.That(result, Is.True);
         Assert.Multiple(() =>
         {
@@ -89,8 +88,8 @@ public sealed class PatternRowMutationPerformanceTests
             Assert.That(pattern.Grid[81, 3], Is.SameAs(old81));
             Assert.That(pattern.Grid[80, 4], Is.SameAs(untouched));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
-            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(grid));
-            Assert.That(Cells(editor)[(80, 3)], Is.SameAs(focus));
+            Assert.That(editor.PatternGridForTesting!, Is.SameAs(grid));
+            Assert.That(editor.CellBordersForTesting[(80, 3)], Is.SameAs(focus));
         });
     }
 
@@ -117,24 +116,24 @@ public sealed class PatternRowMutationPerformanceTests
             workspace.Document, sequence, 0);
         PatternEditorControl editor = new(new Window(), workspace, context,
             () => { }, _ => { });
-        Grid grid = Field<Grid>(editor, "_patternGrid");
-        var controls = Cells(editor);
+        Grid grid = editor.PatternGridForTesting!;
+        var controls = editor.CellBordersForTesting;
         Border first = controls[(6, 1)];
         Border second = controls[(19, 1)]; // 8 + 5 + 6
         Border other = controls[(9, 0)];
         uint audioRevision = workspace.Document.AudioRevision;
-        Cursor(editor).SetPosition(4, 1, PatternCellField.EffectCommand);
-        Assert.That(Apply(editor, PatternRowMutationKind.Insert, allChannels: true), Is.True);
+        editor.SetCursorPositionForTesting(4, 1, PatternCellField.EffectCommand);
+        Assert.That(editor.ApplyRowMutation(PatternRowMutationKind.Insert, allChannels: true), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(reused.Grid[6, 1], Is.SameAs(moved));
             Assert.That(sibling.Grid[1, 0], Is.SameAs(siblingCell));
-            Assert.That(Cells(editor)[(6, 1)], Is.SameAs(first));
-            Assert.That(Cells(editor)[(19, 1)], Is.SameAs(second));
-            Assert.That(Cells(editor)[(9, 0)], Is.SameAs(other));
-            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(grid));
+            Assert.That(editor.CellBordersForTesting[(6, 1)], Is.SameAs(first));
+            Assert.That(editor.CellBordersForTesting[(19, 1)], Is.SameAs(second));
+            Assert.That(editor.CellBordersForTesting[(9, 0)], Is.SameAs(other));
+            Assert.That(editor.PatternGridForTesting!, Is.SameAs(grid));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioRevision + 1));
-            Assert.That(Timing(editor).CellsRepainted, Is.EqualTo(2 * 4 * 3));
+            Assert.That(editor.LastRowMutationTimingForTesting!.CellsRepainted, Is.EqualTo(2 * 4 * 3));
         });
     }
 
@@ -153,8 +152,8 @@ public sealed class PatternRowMutationPerformanceTests
                     cell.Effects.Add(new TrackerPitchSlideDownPatternEffect(0x25));
             }
         PatternEditorControl editor = Editor(workspace, pattern);
-        Cursor(editor).SetPosition(104, 2, PatternCellField.Note);
-        Grid original = Field<Grid>(editor, "_patternGrid");
+        editor.SetCursorPositionForTesting(104, 2, PatternCellField.Note);
+        Grid original = editor.PatternGridForTesting!;
         List<double> oldTimes = [], newTimes = [];
 
         // The legacy benchmark is the exact former handler:
@@ -166,25 +165,24 @@ public sealed class PatternRowMutationPerformanceTests
                 PatternDocumentEditor.InsertRow(workspace, pattern, 104, 2);
             else
                 PatternDocumentEditor.DeleteRow(workspace, pattern, 104, 2);
-            Invoke(editor, "RefreshGrid");
+            editor.RefreshGrid();
             oldTimes.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
 
-        Grid retained = Field<Grid>(editor, "_patternGrid");
+        Grid retained = editor.PatternGridForTesting!;
         for (int index = 0; index < 3; index++)
         {
-            bool result = Apply(editor,
-                index % 2 == 0 ? PatternRowMutationKind.Insert
+            bool result = editor.ApplyRowMutation(index % 2 == 0 ? PatternRowMutationKind.Insert
                     : PatternRowMutationKind.Delete,
                 allChannels: false);
             Assert.That(result, Is.True);
-            PatternRowMutationTiming t = Timing(editor);
+            PatternRowMutationTiming t = editor.LastRowMutationTimingForTesting!;
             newTimes.Add(t.Total.TotalMilliseconds);
             Assert.Multiple(() =>
             {
                 Assert.That(t.CellsRepainted, Is.EqualTo(24));
                 Assert.That(t.RealizedCells, Is.EqualTo(1024));
-                Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(retained),
+                Assert.That(editor.PatternGridForTesting!, Is.SameAs(retained),
                     "the optimized path must not construct a new grid");
                 Assert.That(t.CellRefresh, Is.GreaterThanOrEqualTo(TimeSpan.Zero));
                 Assert.That(t.Decorations, Is.GreaterThanOrEqualTo(TimeSpan.Zero));
@@ -210,28 +208,4 @@ public sealed class PatternRowMutationPerformanceTests
         DocumentWorkspace workspace, DataPatternDefinition pattern)
         => new(new Window(), workspace, pattern, () => { }, _ => { });
 
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(name,
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(target)!;
-
-    private static Dictionary<(int, int), Border> Cells(PatternEditorControl editor)
-        => Field<Dictionary<(int, int), Border>>(editor, "_cellBorders");
-
-    private static PatternEffectCursor Cursor(PatternEditorControl editor)
-        => Field<PatternEffectCursor>(editor, "_cursor");
-
-    private static PatternRowMutationTiming Timing(PatternEditorControl editor)
-        => Field<PatternRowMutationTiming>(editor, "_lastRowMutationTiming");
-
-    private static bool Apply(PatternEditorControl editor,
-        PatternRowMutationKind kind, bool allChannels)
-        => (bool)typeof(PatternEditorControl)
-            .GetMethod("ApplyRowMutation",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [kind, allChannels])!;
-
-    private static void Invoke(object target, string name)
-        => target.GetType().GetMethod(name,
-            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, null);
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -242,9 +241,8 @@ public sealed class InstrumentToneGridSelectionTests
 		owner.Show();
 		try
 		{
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			selection.BeginAt(new(84, 3), rows);
+			var rows = editor.ProjectedRowsForTesting;
+			editor.BeginSelectionForTesting(new(84, 3));
 			TextBox text = new() { Text = "123", CaretIndex = 1 };
 			bool Send(Key key, KeyModifiers modifiers = KeyModifiers.None,
 				object? source = null)
@@ -254,33 +252,30 @@ public sealed class InstrumentToneGridSelectionTests
 					Key = key, KeyModifiers = modifiers, Source = source ?? text,
 					RoutedEvent = InputElement.KeyDownEvent,
 				};
-				return (bool)typeof(InstrumentEditorControl)
-					.GetMethod("HandleGridNavigation",
-						BindingFlags.Instance | BindingFlags.NonPublic)!
-					.Invoke(editor, new object[] { e })!;
+				return editor.HandleGridNavigation(e);
 			}
 
 			Send(Key.Left, KeyModifiers.Shift).Should().BeFalse();
-			selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(84, 3));
+			editor.SelectionForTesting.Focused.Should().Be(new InstrumentToneGridSelection.Cell(84, 3));
 			text.CaretIndex = 0;
 			Send(Key.Left, KeyModifiers.Shift).Should().BeTrue();
-			selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
-			selection.Extent.Should().Be(selection.Anchor);
-			selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(84, 2));
+			editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+			editor.SelectionForTesting.Extent.Should().Be(editor.SelectionForTesting.Anchor);
+			editor.SelectionForTesting.Focused.Should().Be(new InstrumentToneGridSelection.Cell(84, 2));
 
 			text.CaretIndex = 1;
 			Send(Key.Down, KeyModifiers.Shift).Should().BeTrue();
-			selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
-			selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(83));
+			editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+			editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(83));
 
 			// Shift+Left from another selected row moves to its previous
 			// cell, but cannot shrink the two-row range or select columns.
 			text.CaretIndex = 0;
 			Send(Key.Left, KeyModifiers.Shift).Should().BeTrue();
-			selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
-			selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(83));
-			selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(83, 1));
-			selection.Contains(new(84, 10), rows).Should().BeTrue();
+			editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+			editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(83));
+			editor.SelectionForTesting.Focused.Should().Be(new InstrumentToneGridSelection.Cell(83, 1));
+			editor.SelectionContainsForTesting(new(84, 10), rows).Should().BeTrue();
 
 			ComboBox popup = new()
 			{
@@ -288,7 +283,7 @@ public sealed class InstrumentToneGridSelectionTests
 				IsDropDownOpen = true,
 			};
 			Send(Key.Down, source: popup).Should().BeFalse();
-			selection.Focused.Should().Be(new InstrumentToneGridSelection.Cell(83, 1));
+			editor.SelectionForTesting.Focused.Should().Be(new InstrumentToneGridSelection.Cell(83, 1));
 		}
 		finally
 		{
@@ -328,9 +323,8 @@ public sealed class InstrumentToneGridSelectionTests
 		window.Show();
 		try
 		{
-			var list = Field<ListBox>(editor, "_rows");
-			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			var list = editor._rows;
+			var rows = editor.ProjectedRowsForTesting;
 			uint revision = workspace.Document.AudioRevision;
 			async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
 			{
@@ -360,7 +354,7 @@ public sealed class InstrumentToneGridSelectionTests
 			void AssertCell(int row, int column)
 			{
 				var expected = new InstrumentToneGridSelection.Cell(rows[row].Index, column);
-				Assert.That(selection.Focused, Is.EqualTo(expected));
+				Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(expected));
 				Assert.That(list.SelectedIndex, Is.EqualTo(row));
 				var focused = (Visual)window.FocusManager!.GetFocusedElement()!;
 				Assert.That(new[] { focused }.Concat(focused.GetVisualAncestors())
@@ -378,7 +372,7 @@ public sealed class InstrumentToneGridSelectionTests
 			await Press(Key.Home);
 			AssertCell(2, 0);
 			await Press(Key.End, KeyModifiers.Control);
-			AssertCell(rows.Length - 1, 0);
+			AssertCell(rows.Count - 1, 0);
 			await Press(Key.Home, KeyModifiers.Control);
 			AssertCell(0, 0);
 			list.SelectedIndex = 3;
@@ -402,9 +396,8 @@ public sealed class InstrumentToneGridSelectionTests
 		window.Show();
 		try
 		{
-			var list = Field<ListBox>(editor, "_rows");
-			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
+			var list = editor._rows;
+			var rows = editor.ProjectedRowsForTesting;
 			uint revision = workspace.Document.AudioRevision;
 			async Task Drain()
 			{
@@ -419,10 +412,10 @@ public sealed class InstrumentToneGridSelectionTests
 			}
 			void AssertRange(int start, int end)
 			{
-				Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(start)));
-				Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(end)));
+				Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(start)));
+				Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(end)));
 			}
-			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 84);
+			list.SelectedIndex = InstrumentToneGridSelection.RowPosition(rows, 84);
 			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
 			await Drain();
 			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
@@ -434,7 +427,7 @@ public sealed class InstrumentToneGridSelectionTests
 			Press(Key.Up, RawInputModifiers.Shift, PhysicalKey.ArrowUp);
 			await Drain();
 			AssertRange(84, 83);
-			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			Assert.That(editor._divisions.Focus(), Is.True);
 			await Drain();
 			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
 			AssertRange(84, 83);
@@ -446,19 +439,18 @@ public sealed class InstrumentToneGridSelectionTests
 			// layout/dispatcher drain in between, as with held Shift+Down.
 			Press(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft);
 			await Drain();
-			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 0)));
+			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 0)));
 			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			Press(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			await Drain();
 			AssertRange(82, 80);
-			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(80, 0)));
+			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(80, 0)));
 			Assert.That(list.IsKeyboardFocusWithin, Is.True);
 
-			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			Assert.That(editor._divisions.Focus(), Is.True);
 			await Drain();
 			// Tab-style focus directly into a cell outside the old range.
-			var visible = Field<System.Collections.Generic.Dictionary<InstrumentToneGridSelection.Cell,
-				WeakReference<Border>>>(editor, "_visibleCells");
+			var visible = editor.VisibleCellsForTesting;
 			Assert.That(visible[new(81, 0)].TryGetTarget(out Border? target), Is.True);
 			Assert.That(target!.Focus(NavigationMethod.Tab), Is.True);
 			AssertRange(82, 80);
@@ -482,16 +474,12 @@ public sealed class InstrumentToneGridSelectionTests
 		window.Show();
 		try
 		{
-			InstrumentToneGridSelection selection =
-				Field<InstrumentToneGridSelection>(editor, "_selection");
-			InstrumentToneGridRow[] projected =
-				Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			ListBox list = Field<ListBox>(editor, "_rows");
+			var projected =
+				editor.ProjectedRowsForTesting;
+			ListBox list = editor._rows;
 			list.ScrollIntoView(1);
 			window.UpdateLayout();
-			var visible = Field<System.Collections.Generic.Dictionary<
-				InstrumentToneGridSelection.Cell, WeakReference<Border>>>(
-					editor, "_visibleCells");
+			var visible = editor.VisibleCellsForTesting;
 			Point Position(int toneIndex)
 			{
 				Border surface = visible[new(toneIndex, 0)]
@@ -509,15 +497,15 @@ public sealed class InstrumentToneGridSelectionTests
 			uint revision = workspace.Document.AudioRevision;
 			Click(Position(84), RawInputModifiers.None);
 			Click(Position(82), RawInputModifiers.Shift);
-			selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
-			selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
-			selection.Contains(new(83, 8), projected).Should().BeTrue(
+			editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+			editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+			editor.SelectionContainsForTesting(new(83, 8), projected).Should().BeTrue(
 				"Shift-click should include intervening complete rows");
 			window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
 			window.KeyRelease(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
-			selection.Contains(new(0, 9), projected).Should().BeTrue();
-			selection.Contains(new(84, 9), projected).Should().BeTrue();
-			selection.Contains(new(null, 0), projected).Should().BeFalse();
+			editor.SelectionContainsForTesting(new(0, 9), projected).Should().BeTrue();
+			editor.SelectionContainsForTesting(new(84, 9), projected).Should().BeTrue();
+			editor.SelectionContainsForTesting(new(null, 0), projected).Should().BeFalse();
 			workspace.Document.AudioRevision.Should().Be(revision,
 				"selection must never mutate the Instrument");
 		}
@@ -534,11 +522,9 @@ public sealed class InstrumentToneGridSelectionTests
 		window.Show();
 		try
 		{
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			var list = Field<ListBox>(editor, "_rows");
-			var visible = Field<System.Collections.Generic.Dictionary<
-				InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			var rows = editor.ProjectedRowsForTesting;
+			var list = editor._rows;
+			var visible = editor.VisibleCellsForTesting;
 			async Task Drain()
 			{
 				window.UpdateLayout();
@@ -559,10 +545,10 @@ public sealed class InstrumentToneGridSelectionTests
 			}
 			void Range(int anchor, int extent)
 			{
-				Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(anchor)));
-				Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(extent)));
+				Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(anchor)));
+				Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(extent)));
 				foreach (int i in Enumerable.Range(Math.Min(anchor, extent), Math.Abs(anchor - extent) + 1))
-					Assert.That(selection.Contains(new(i, 7), rows), Is.True);
+					Assert.That(editor.SelectionContainsForTesting(new(i, 7), rows), Is.True);
 			}
 			list.ScrollIntoView(1);
 			await Drain();
@@ -604,13 +590,11 @@ public sealed class InstrumentToneGridSelectionTests
 			workspace, "Projected");
 		InstrumentEditorControl editor =
 			new(workspace, instrument, () => { }, _ => { });
-		ListBox rows = Field<ListBox>(editor, "_rows");
-		InstrumentToneGridRow[] projected =
-			Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		InstrumentToneGridSelection selection =
-			Field<InstrumentToneGridSelection>(editor, "_selection");
-		selection.BeginAt(new(84, 2), projected);
-		selection.Extend(new(82, 5), projected);
+		ListBox rows = editor._rows;
+		var projected =
+			editor.ProjectedRowsForTesting;
+		editor.BeginSelectionForTesting(new(84, 2));
+		editor.ExtendSelectionForTesting(new(82, 5));
 		uint revision = workspace.Document.AudioRevision;
 
 		Border first = (Border)rows.ItemTemplate!.Build(
@@ -627,8 +611,8 @@ public sealed class InstrumentToneGridSelectionTests
 		AssertSelection(grid, 3, true);
 		AssertSelection(grid, 1, true);
 		AssertSelection(grid, 10, true);
-		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
-		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
+		editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(84));
+		editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
 		workspace.Document.AudioRevision.Should().Be(revision);
 	}
 
@@ -651,8 +635,4 @@ public sealed class InstrumentToneGridSelectionTests
 			new InstrumentToneGridSelection());
 	}
 
-	private static T Field<T>(InstrumentEditorControl editor, string name)
-		=> (T)typeof(InstrumentEditorControl).GetField(
-			name, BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
 }

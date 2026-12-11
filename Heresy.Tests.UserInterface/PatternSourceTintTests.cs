@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -197,12 +195,12 @@ public sealed class PatternSourceTintTests
             new TrackerVolumeSlidePatternEffect(0x12));
         PatternEditorControl editor = new(new Window(), workspace, pattern,
             () => { }, _ => { });
-        var notes = Fields(editor, "_noteFields");
-        var sources = Fields(editor, "_sourceFields");
-        var volumes = Fields(editor, "_volumeFields");
-        var cells = Fields(editor, "_cellBorders");
-        var tints = TintLayers(editor);
-        var effects = EffectStrips(editor);
+        var notes = editor.NoteFieldsForTesting;
+        var sources = editor.SourceFieldsForTesting;
+        var volumes = editor.VolumeFieldsForTesting;
+        var cells = editor.CellBordersForTesting;
+        var tints = editor.CellTintLayersForTesting;
+        var effects = editor.EffectStripsForTesting;
 
         // The entire inner grid has the translucent source background, not
         // the Note-only subfield. Its border parent's row shade remains a
@@ -231,7 +229,7 @@ public sealed class PatternSourceTintTests
         // A Source-only edit repaints *later* inherited whole cells in-place,
         // not their child fields, border/focus/selection shading or stickers.
         PatternDocumentEditor.SetSource(workspace, pattern, 0, 0, sourceB.Id);
-        Invoke(editor, "RefreshUnderlyingCell", pattern, 0, 0);
+        editor.RefreshUnderlyingCell(pattern, 0, 0);
         AssertTint(tints[(1, 0)], sourceB.SourceColourArgb!.Value);
         AssertTint(tints[(3, 0)], sourceB.SourceColourArgb!.Value);
         Assert.That(tints[(1, 0)].Background, Is.Not.SameAs(original));
@@ -244,15 +242,15 @@ public sealed class PatternSourceTintTests
 
         // Reapplying focus, row and selection presentation cannot erase the
         // independent cell tint. Note Off never acquires a source colour.
-        Invoke(editor, "RefreshCursorVisuals");
+        editor.RefreshCursorVisuals();
         Assert.That(tints[(1, 0)].Background, Is.SameAs(retained));
         PatternDocumentEditor.SetNote(workspace, pattern, 2, 0,
             new PatternNoteOff());
-        Invoke(editor, "RefreshUnderlyingCell", pattern, 2, 0);
+        editor.RefreshUnderlyingCell(pattern, 2, 0);
         Assert.That(tints[(1, 0)].Background, Is.SameAs(retained));
         Assert.That(tints[(2, 0)].Background, Is.SameAs(Brushes.Transparent));
         PatternDocumentEditor.SetSource(workspace, pattern, 0, 0, ObjectId.None);
-        Invoke(editor, "RefreshUnderlyingCell", pattern, 0, 0);
+        editor.RefreshUnderlyingCell(pattern, 0, 0);
         Assert.That(tints[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
         Assert.That(tints[(3, 0)].Background, Is.SameAs(Brushes.Transparent));
         Assert.That(notes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
@@ -290,8 +288,8 @@ public sealed class PatternSourceTintTests
             PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
         PatternEditorControl editor = new(new Window(), workspace, context,
             () => { }, _ => { });
-        var cells = Fields(editor, "_cellBorders");
-        var tints = TintLayers(editor);
+        var cells = editor.CellBordersForTesting;
+        var tints = editor.CellTintLayersForTesting;
         AssertTint(tints[(1, 0)], sourceA.SourceColourArgb!.Value);
         AssertTint(tints[(2, 0)], sourceA.SourceColourArgb!.Value);
         AssertTint(tints[(4, 0)], sourceB.SourceColourArgb!.Value);
@@ -304,7 +302,7 @@ public sealed class PatternSourceTintTests
         uint audio = workspace.Document.AudioRevision;
 
         PatternDocumentEditor.SetSource(workspace, selectA, 0, 0, sourceB.Id);
-        Invoke(editor, "RefreshUnderlyingCell", selectA, 0, 0);
+        editor.RefreshUnderlyingCell(selectA, 0, 0);
         Assert.That(tints[(1, 0)], Is.SameAs(previous));
         Assert.That(cells[(1, 0)], Is.SameAs(cell),
             "a downstream change must not rebuild the tracker grid");
@@ -324,29 +322,6 @@ public sealed class PatternSourceTintTests
         song.Add(source);
         return source;
     }
-
-    private static Dictionary<(int Row, int Channel), Grid> TintLayers(
-        PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), Grid>)
-            typeof(PatternEditorControl).GetField("_cellTintLayers",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), PatternEffectStripControl> EffectStrips(
-        PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), PatternEffectStripControl>)
-            typeof(PatternEditorControl).GetField("_effectStrips",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), Border> Fields(
-        PatternEditorControl editor, string name)
-        => (Dictionary<(int Row, int Channel), Border>)
-            typeof(PatternEditorControl).GetField(name,
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static void Invoke(PatternEditorControl editor, string name,
-        params object[] args)
-        => typeof(PatternEditorControl).GetMethod(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, args);
 
     private static void AssertTint(Grid field, uint argb)
     {

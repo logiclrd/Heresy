@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -36,9 +35,9 @@ public sealed class FilterInstanceEditorControlTests
 			Is.EqualTo(Avalonia.Controls.Primitives.ScrollBarVisibility.Auto));
 
 		Grid layout = (Grid)viewport.Content!;
-		Grid parameters = Field<Grid>(editor, "_parameters");
-		ListBox stages = Field<ListBox>(editor, "_stages");
-		TextBlock selectedStage = Field<TextBlock>(editor, "_stageLabel");
+		Grid parameters = editor._parameters;
+		ListBox stages = editor._stages;
+		TextBlock selectedStage = editor._stageLabel;
 		Assert.Multiple(() =>
 		{
 			Assert.That(parameters, Is.SameAs(layout),
@@ -57,7 +56,7 @@ public sealed class FilterInstanceEditorControlTests
 			.Any(t => t.Text == "Inherited default: 1000 Hz"
 				&& Grid.GetColumnSpan(t) == 2), Is.True);
 		stages.SelectedIndex = 1;
-		Assert.That(Field<Dictionary<string, Control>>(editor, "_editors").Keys,
+		Assert.That(editor.EditorsForTesting.Keys,
 			Does.Contain("GainDb"),
 			"switching stages must retain its normal inspector behavior");
 		VerifyParameterPairLayout(editor, "GainDb");
@@ -66,11 +65,9 @@ public sealed class FilterInstanceEditorControlTests
 	private static void VerifyParameterPairLayout(
 		FilterInstanceEditorControl editor, string name)
 	{
-		Grid layout = Field<Grid>(editor, "_parameters");
-		CheckBox toggle = Field<Dictionary<string, CheckBox>>(
-			editor, "_overrideToggles")[name];
-		Control value = Field<Dictionary<string, Control>>(
-			editor, "_editors")[name];
+		Grid layout = editor._parameters;
+		CheckBox toggle = editor.OverrideTogglesForTesting[name];
+		Control value = editor.EditorsForTesting[name];
 		Assert.Multiple(() =>
 		{
 			Assert.That(layout.Children.Contains(toggle), Is.True);
@@ -96,10 +93,10 @@ public sealed class FilterInstanceEditorControlTests
 				current = next;
 				publishes++;
 			}), _ => { }, synthBatchMode: true);
-		CheckBox batch = Field<CheckBox>(editor, "_batchChanges");
+		CheckBox batch = editor._batchChanges;
 		Assert.That(batch.IsChecked, Is.False);
-		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		var values = Field<Dictionary<string, Control>>(editor, "_editors");
+		var toggles = editor.OverrideTogglesForTesting;
+		var values = editor.EditorsForTesting;
 		TextBox cutoff = (TextBox)values["CutoffHz"];
 		toggles["CutoffHz"].IsChecked = true;
 		Assert.That(publishes, Is.EqualTo(1),
@@ -108,16 +105,15 @@ public sealed class FilterInstanceEditorControlTests
 		Assert.That(values["CutoffHz"], Is.SameAs(cutoff),
 			"auto-apply must preserve the next focused input");
 		cutoff.Text = "3900";
-		Invoke(editor, "ApplyOnFocusLoss");
+		editor.ApplyOnFocusLoss();
 		Assert.That(publishes, Is.EqualTo(2));
 		Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz")
 			.NumericValue, Is.EqualTo(3900));
-		Assert.That(Field<Dictionary<string, Control>>(
-			editor, "_editors")["CutoffHz"], Is.SameAs(cutoff));
-		Invoke(editor, "ApplyOnFocusLoss");
+		Assert.That(editor.EditorsForTesting["CutoffHz"], Is.SameAs(cutoff));
+		editor.ApplyOnFocusLoss();
 		Assert.That(publishes, Is.EqualTo(2), "clean input must not republish");
 		cutoff.Text = "not numeric";
-		Invoke(editor, "ApplyOnFocusLoss");
+		editor.ApplyOnFocusLoss();
 		Assert.That(publishes, Is.EqualTo(2));
 		Assert.That(((TextBox)values["CutoffHz"]).Text, Is.EqualTo("not numeric"));
 		Assert.That(editor.TryCommitPendingChanges(), Is.False,
@@ -127,13 +123,12 @@ public sealed class FilterInstanceEditorControlTests
 		Assert.That(publishes, Is.EqualTo(3));
 		// Explicit teardown commit reconstructs the editor; only subsequent
 		// focus-loss commits are required to preserve these new controls.
-		cutoff = (TextBox)Field<Dictionary<string, Control>>(
-			editor, "_editors")["CutoffHz"];
-		toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
+		cutoff = (TextBox)editor.EditorsForTesting["CutoffHz"];
+		toggles = editor.OverrideTogglesForTesting;
 		toggles["CutoffHz"].IsChecked = false;
 		Assert.That(publishes, Is.EqualTo(4), "unchecking publishes before focus loss");
 		Assert.That(current.GetOverrides(1), Is.Empty);
-		Assert.That(Field<Dictionary<string, Control>>(editor, "_editors")
+		Assert.That(editor.EditorsForTesting
 			["CutoffHz"], Is.SameAs(cutoff));
 		Assert.That(cutoff.Text, Is.EqualTo("1000"),
 			"reinheriting must immediately redisplay the shared default");
@@ -156,19 +151,19 @@ public sealed class FilterInstanceEditorControlTests
 			}), _ => { }, synthBatchMode: true,
 			initialBatchChanges: true,
 			batchChangesChanged: state => lastPreference = state);
-		CheckBox batch = Field<CheckBox>(editor, "_batchChanges");
+		CheckBox batch = editor._batchChanges;
 		Assert.That(batch.IsChecked, Is.True);
-		var apply = Field<Button>(editor, "_apply");
-		var reload = Field<Button>(editor, "_reload");
+		var apply = editor._apply;
+		var reload = editor._reload;
 		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
-		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		var values = Field<Dictionary<string, Control>>(editor, "_editors");
+		var toggles = editor.OverrideTogglesForTesting;
+		var values = editor.EditorsForTesting;
 		foreach (string name in new[] { "LowCutoffHz", "HighCutoffHz", "PhaseResponse" })
 			toggles[name].IsChecked = true;
 		((TextBox)values["LowCutoffHz"]).Text = "2000";
 		((TextBox)values["HighCutoffHz"]).Text = "9500";
 		((ComboBox)values["PhaseResponse"]).SelectedItem = "Minimum";
-		Invoke(editor, "ApplyOnFocusLoss");
+		editor.ApplyOnFocusLoss();
 		Assert.That(publishes, Is.Zero, "batch mode must defer focus-loss edits");
 		Assert.That(editor.TryCommitPendingChanges(), Is.True);
 		Assert.That(publishes, Is.EqualTo(1));
@@ -183,7 +178,7 @@ public sealed class FilterInstanceEditorControlTests
 			"changing batch preference alone cannot mutate the song");
 		batch.IsChecked = true;
 		Assert.That(apply.IsVisible && reload.IsVisible, Is.True);
-		var refreshed = Field<Dictionary<string, Control>>(editor, "_editors");
+		var refreshed = editor.EditorsForTesting;
 		((TextBox)refreshed["LowCutoffHz"]).Text = "2500";
 		batch.IsChecked = false;
 		Assert.That(publishes, Is.EqualTo(2),
@@ -204,11 +199,11 @@ public sealed class FilterInstanceEditorControlTests
 			new FilterInstanceEditSession(() => current,
 				next => current = next), _ => { },
 			synthBatchMode: true, initialBatchChanges: true);
-		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		var values = Field<Dictionary<string, Control>>(editor, "_editors");
+		var toggles = editor.OverrideTogglesForTesting;
+		var values = editor.EditorsForTesting;
 		toggles["CutoffHz"].IsChecked = true;
 		((TextBox)values["CutoffHz"]).Text = "bad";
-		ListBox stages = Field<ListBox>(editor, "_stages");
+		ListBox stages = editor._stages;
 		stages.SelectedIndex = 1;
 		Assert.That(stages.SelectedIndex, Is.Zero);
 		Assert.That(((TextBox)values["CutoffHz"]).Text, Is.EqualTo("bad"));
@@ -217,8 +212,7 @@ public sealed class FilterInstanceEditorControlTests
 		Assert.That(stages.SelectedIndex, Is.EqualTo(1));
 		Assert.That(current.GetStageParameters(1)
 			.GetParameter("CutoffHz").NumericValue, Is.EqualTo(2800));
-		Assert.That(Field<Dictionary<string, Control>>(
-			editor, "_editors").Keys, Does.Contain("GainDb"));
+		Assert.That(editor.EditorsForTesting.Keys, Does.Contain("GainDb"));
 	}
 
 	[AvaloniaTest]
@@ -227,11 +221,11 @@ public sealed class FilterInstanceEditorControlTests
 		FilterDefinition definition = new((ObjectId)40U, "Pole");
 		FilterInstance current = new(definition);
 		FilterInstanceEditorControl editor = Editor(() => current, x => current = x);
-		Dictionary<string, CheckBox> toggles =
-			Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		Dictionary<string, Control> values =
-			Field<Dictionary<string, Control>>(editor, "_editors");
-		Grid parameters = Field<Grid>(editor, "_parameters");
+		IReadOnlyDictionary<string, CheckBox> toggles =
+			editor.OverrideTogglesForTesting;
+		IReadOnlyDictionary<string, Control> values =
+			editor.EditorsForTesting;
+		Grid parameters = editor._parameters;
 		Assert.That(toggles.Keys, Is.EquivalentTo(
 			FilterCatalogue.GetParameters(FilterKind.OnePole).Select(x => x.Name)));
 		Assert.That(toggles.Values.All(x => x.IsChecked != true), Is.True);
@@ -252,23 +246,23 @@ public sealed class FilterInstanceEditorControlTests
 		int commits = 0;
 		FilterInstanceEditorControl editor = Editor(
 			() => current, x => { current = x; commits++; });
-		Dictionary<string, CheckBox> toggles =
-			Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		Dictionary<string, Control> inputs =
-			Field<Dictionary<string, Control>>(editor, "_editors");
+		IReadOnlyDictionary<string, CheckBox> toggles =
+			editor.OverrideTogglesForTesting;
+		IReadOnlyDictionary<string, Control> inputs =
+			editor.EditorsForTesting;
 		TextBox cutoff = (TextBox)inputs["CutoffHz"];
 		Assert.That(cutoff.IsEnabled, Is.False);
 		toggles["CutoffHz"].IsChecked = true;
 		Assert.That(cutoff.IsEnabled, Is.True);
 		cutoff.Text = "not a number";
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.Zero);
 		Assert.That(current.GetOverrides(1), Is.Empty);
-		Assert.That(Field<TextBlock>(editor, "_message").Text,
+		Assert.That(editor._message.Text,
 			Does.Contain("finite"));
 
 		cutoff.Text = "4200";
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.EqualTo(1));
 		Assert.That(current.GetStageParameters(1)
 			.GetParameter("CutoffHz").NumericValue, Is.EqualTo(4200));
@@ -276,14 +270,14 @@ public sealed class FilterInstanceEditorControlTests
 			.NumericValue, Is.EqualTo(1000));
 		Assert.That(current.GetOverrides(1).Count, Is.EqualTo(1));
 
-		toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
+		toggles = editor.OverrideTogglesForTesting;
 		toggles["CutoffHz"].IsChecked = false;
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.EqualTo(2));
 		Assert.That(current.GetOverrides(1), Is.Empty);
 		Assert.That(current.GetStageParameters(1)
 			.GetParameter("CutoffHz").NumericValue, Is.EqualTo(1000));
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.EqualTo(2), "No-op must not publish again.");
 	}
 
@@ -297,8 +291,8 @@ public sealed class FilterInstanceEditorControlTests
 		int commits = 0;
 		FilterInstanceEditorControl editor = Editor(
 			() => current, x => { current = x; commits++; });
-		var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		var inputs = Field<Dictionary<string, Control>>(editor, "_editors");
+		var toggles = editor.OverrideTogglesForTesting;
+		var inputs = editor.EditorsForTesting;
 		Assert.That(inputs["TapCount"], Is.TypeOf<TextBox>());
 		Assert.That(ToolTip.GetTip(inputs["TapCount"])?.ToString(),
 			Does.Contain("Structural"));
@@ -310,12 +304,12 @@ public sealed class FilterInstanceEditorControlTests
 		((TextBox)inputs["HighCutoffHz"]).Text = "3000";
 		((TextBox)inputs["TapCount"]).Text = "255";
 		((ComboBox)inputs["PhaseResponse"]).SelectedItem = "Minimum";
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.Zero);
 		Assert.That(current.GetOverrides(9), Is.Empty);
 
 		((TextBox)inputs["HighCutoffHz"]).Text = "12000";
-		Invoke(editor, "ApplyDraft");
+		editor.ApplyDraft();
 		Assert.That(commits, Is.EqualTo(1));
 		Assert.That(current.GetOverrides(9).Count, Is.EqualTo(4));
 		Assert.That(current.GetStageParameters(9).GetParameter("PhaseResponse")
@@ -333,28 +327,27 @@ public sealed class FilterInstanceEditorControlTests
 		FilterInstance current = new(definition);
 		FilterInstanceEditorControl one = Editor(() => current, x => current = x);
 		FilterInstanceEditorControl two = Editor(() => current, x => current = x);
-		var oneToggles = Field<Dictionary<string, CheckBox>>(one, "_overrideToggles");
-		var oneValues = Field<Dictionary<string, Control>>(one, "_editors");
+		var oneToggles = one.OverrideTogglesForTesting;
+		var oneValues = one.EditorsForTesting;
 		oneToggles["CutoffHz"].IsChecked = true;
 		((TextBox)oneValues["CutoffHz"]).Text = "3900";
 
-		var twoToggles = Field<Dictionary<string, CheckBox>>(two, "_overrideToggles");
-		var twoValues = Field<Dictionary<string, Control>>(two, "_editors");
+		var twoToggles = two.OverrideTogglesForTesting;
+		var twoValues = two.EditorsForTesting;
 		twoToggles["CutoffHz"].IsChecked = true;
 		((TextBox)twoValues["CutoffHz"]).Text = "1800";
-		Invoke(two, "ApplyDraft");
+		two.ApplyDraft();
 
 		one.NotifyConfigurationChanged();
 		Assert.That(((TextBox)oneValues["CutoffHz"]).Text, Is.EqualTo("3900"));
-		Assert.That(Field<TextBlock>(one, "_message").Text,
+		Assert.That(one._message.Text,
 			Does.Contain("preserved"));
-		Invoke(one, "ApplyDraft");
+		one.ApplyDraft();
 		Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz")
 			.NumericValue, Is.EqualTo(1800));
 		Assert.That(((TextBox)oneValues["CutoffHz"]).Text, Is.EqualTo("3900"));
-		Invoke(one, "Reload");
-		Assert.That(((TextBox)Field<Dictionary<string, Control>>(
-			one, "_editors")["CutoffHz"]).Text, Is.EqualTo("1800"));
+		one.Reload();
+		Assert.That(((TextBox)one.EditorsForTesting["CutoffHz"]).Text, Is.EqualTo("1800"));
 	}
 
 	[AvaloniaTest]
@@ -366,19 +359,19 @@ public sealed class FilterInstanceEditorControlTests
 		});
 		FilterInstance use = new(definition);
 		FilterInstanceEditorControl editor = Editor(() => use, x => use = x);
-		var checks = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-		var input = Field<Dictionary<string, Control>>(editor, "_editors");
+		var checks = editor.OverrideTogglesForTesting;
+		var input = editor.EditorsForTesting;
 		checks["CutoffHz"].IsChecked = true;
 		((TextBox)input["CutoffHz"]).Text = "2200";
-		ListBox stages = Field<ListBox>(editor, "_stages");
+		ListBox stages = editor._stages;
 		stages.SelectedIndex = 1;
 		Assert.That(stages.SelectedIndex, Is.EqualTo(0));
 		Assert.That(((TextBox)input["CutoffHz"]).Text, Is.EqualTo("2200"));
-		Invoke(editor, "Reload");
+		editor.Reload();
 		stages.SelectedIndex = 1;
-		Assert.That(Field<TextBlock>(editor, "_stageLabel").Text,
+		Assert.That(editor._stageLabel.Text,
 			Does.Contain("second"));
-		Assert.That(Field<Dictionary<string, Control>>(editor, "_editors")
+		Assert.That(editor.EditorsForTesting
 			.Keys, Does.Contain("GainDb"));
 	}
 
@@ -386,13 +379,4 @@ public sealed class FilterInstanceEditorControlTests
 		Func<FilterInstance> current, Action<FilterInstance> publish)
 		=> new(new FilterInstanceEditSession(current, publish), _ => { });
 
-	private static T Field<T>(FilterInstanceEditorControl editor, string name)
-		=> (T)typeof(FilterInstanceEditorControl)
-			.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-
-	private static void Invoke(FilterInstanceEditorControl editor, string name)
-		=> typeof(FilterInstanceEditorControl)
-			.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, null);
 }

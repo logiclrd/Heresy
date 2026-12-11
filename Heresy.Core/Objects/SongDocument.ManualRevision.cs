@@ -87,6 +87,9 @@ public sealed partial class SongDocument
 	private ManualCatalog? _manualRevisionHead;
 	private Dictionary<ObjectId, SongObject>? _manualRevisionMembers;
 
+	internal ManualCatalog? ManualRevisionHeadForTesting => _manualRevisionHead;
+	internal bool HasManualRevisionMembersForTesting => _manualRevisionMembers is not null;
+
 	/// <summary>
 	/// Authoring thread, between completed transactions. Advance all Data
 	/// Pattern object HEADs, then the song HEAD. Unchanged compatible

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -32,33 +31,23 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeEditorControl editor = new(
 			workspace, envelope, s => changed = s);
 		NodeEnvelopeGraphControl graph =
-			(NodeEnvelopeGraphControl)typeof(NodeEnvelopeEditorControl)
-				.GetField("_graph",
-					BindingFlags.Instance | BindingFlags.NonPublic)!
-				.GetValue(editor)!;
+			editor._graph;
 		uint revision = workspace.Document.AudioRevision;
 		EnvelopeNode[] nodes = envelope.Nodes.ToArray();
 		nodes[1] = new EnvelopeNode(
 			TimeSpan.FromMilliseconds(20), 2.5);
 		NodeEnvelopeGraphEdit request =
 			new(nodes, 2, 2, SelectedNodeIndex: 1);
-		typeof(NodeEnvelopeGraphControl).GetMethod(
-			"Commit", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(graph, [request]);
+		graph.Commit(request);
 		envelope.Nodes[1].Value.Should().Be(2.5);
 		envelope.Nodes[1].Time.Should().Be(TimeSpan.FromMilliseconds(20));
 		graph.SelectedNodeIndex.Should().Be(1);
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
 		changed.Should().Contain("Updated envelope");
-		TextBox text = (TextBox)typeof(NodeEnvelopeEditorControl)
-			.GetField("_nodesInput",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
+		TextBox text = editor._nodesInput;
 		text.Text.Should().Contain("0.02, 2.5");
 
-		typeof(NodeEnvelopeGraphControl).GetMethod(
-			"Commit", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(graph, [request]);
+		graph.Commit(request);
 		workspace.Document.AudioRevision.Should().Be(revision + 1,
 			"equivalent edits do not generate extra audio revisions");
 	}
@@ -75,29 +64,19 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeEditorControl editor =
 			new(workspace, envelope, _ => { });
 		NodeEnvelopeGraphControl graph =
-			(NodeEnvelopeGraphControl)typeof(NodeEnvelopeEditorControl)
-				.GetField("_graph", BindingFlags.Instance
-					| BindingFlags.NonPublic)!.GetValue(editor)!;
-		Button match = (Button)typeof(NodeEnvelopeGraphControl)
-			.GetField("_match", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		object surface = typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		MethodInfo select = surface.GetType().GetMethod("Select")!;
-		MethodInfo action = typeof(NodeEnvelopeGraphControl)
-			.GetMethod("MatchSelected", BindingFlags.Instance
-				| BindingFlags.NonPublic)!;
+			editor._graph;
+		Button match = graph._match;
+		var surface = graph._surface;
 		match.IsVisible.Should().BeFalse();
 		match.IsEnabled.Should().BeFalse();
 
-		select.Invoke(surface, [1]);
+		surface.Select(1);
 		match.IsVisible.Should().BeTrue();
 		match.IsEnabled.Should().BeTrue();
 		double oldOpposite = envelope.Nodes[2].Value;
 		TimeSpan oldTime = envelope.Nodes[1].Time;
 		uint revision = workspace.Document.AudioRevision;
-		action.Invoke(graph, []);
+		graph.MatchSelected();
 		envelope.Nodes[1].Value.Should().Be(oldOpposite);
 		envelope.Nodes[1].Time.Should().Be(oldTime);
 		envelope.Nodes[2].Value.Should().Be(oldOpposite);
@@ -107,16 +86,16 @@ public sealed class NodeEnvelopeGraphControlTests
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
 		match.IsVisible.Should().BeTrue();
 		match.IsEnabled.Should().BeFalse();
-		action.Invoke(graph, []);
+		graph.MatchSelected();
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
 
-		select.Invoke(surface, [2]);
+		surface.Select(2);
 		match.IsVisible.Should().BeTrue();
 		match.IsEnabled.Should().BeFalse();
-		select.Invoke(surface, [0]);
+		surface.Select(0);
 		match.IsVisible.Should().BeFalse();
 		match.IsEnabled.Should().BeFalse();
-		select.Invoke(surface, [-1]);
+		surface.Select(-1);
 		match.IsVisible.Should().BeFalse();
 	}
 
@@ -130,19 +109,13 @@ public sealed class NodeEnvelopeGraphControlTests
 			workspace, envelope, envelope.Nodes,
 			1, 2, EnvelopeSustainLoopMode.Forward);
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Button match = (Button)typeof(NodeEnvelopeGraphControl)
-			.GetField("_match", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		object surface = typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		surface.GetType().GetMethod("Select")!.Invoke(surface, [2]);
+		Button match = graph._match;
+		var surface = graph._surface;
+		surface.Select(2);
 		match.IsVisible.Should().BeTrue();
 		match.IsEnabled.Should().BeTrue();
 		uint revision = workspace.Document.AudioRevision;
-		typeof(NodeEnvelopeGraphControl).GetMethod(
-			"MatchSelected", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.Invoke(graph, []);
+		graph.MatchSelected();
 		envelope.Nodes[2].Value.Should().Be(1.0);
 		envelope.Nodes[1].Value.Should().Be(1.0);
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
@@ -167,29 +140,20 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeEditorControl editor =
 			new(workspace, envelope, _ => { });
 		NodeEnvelopeGraphControl graph =
-			(NodeEnvelopeGraphControl)typeof(NodeEnvelopeEditorControl)
-				.GetField("_graph", BindingFlags.Instance
-					| BindingFlags.NonPublic)!.GetValue(editor)!;
-		MethodInfo commit = typeof(NodeEnvelopeGraphControl)
-			.GetMethod("Commit", BindingFlags.Instance
-				| BindingFlags.NonPublic)!;
+			editor._graph;
 		uint revision = workspace.Document.AudioRevision;
 		NodeEnvelopeGraphEdit region = new(envelope.Nodes,
 			SustainStartIndex: 0, SustainEndIndex: 3,
 			SelectedNodeIndex: -1);
-		commit.Invoke(graph, [region]);
+		graph.Commit(region);
 		envelope.SustainStartIndex.Should().Be(0);
 		envelope.SustainEndIndex.Should().Be(3);
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
-		((TextBox)typeof(NodeEnvelopeEditorControl)
-			.GetField("_sustainStart", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(editor)!)
+		editor._sustainStart
 			.Text.Should().Be("0");
-		((TextBox)typeof(NodeEnvelopeEditorControl)
-			.GetField("_sustainEnd", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(editor)!)
+		editor._sustainEnd
 			.Text.Should().Be("3");
-		commit.Invoke(graph, [region]);
+		graph.Commit(region);
 		workspace.Document.AudioRevision.Should().Be(revision + 1);
 	}
 
@@ -202,46 +166,32 @@ public sealed class NodeEnvelopeGraphControlTests
 		EnvelopeDocumentEditor.UpdateNodeEnvelope(workspace, envelope,
 			envelope.Nodes, 1, 3, EnvelopeSustainLoopMode.Forward);
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		surface.Measure(new Size(440, 250));
 		surface.Arrange(new Rect(0, 0, 440, 250));
 		NodeEnvelopeGraphGeometry geometry =
-			(NodeEnvelopeGraphGeometry)surface.GetType()
-				.GetMethod("Layout", BindingFlags.Instance
-					| BindingFlags.NonPublic)!.Invoke(surface, [])!;
-		Type type = surface.GetType();
-		BindingFlags privateFlags = BindingFlags.NonPublic
-			| BindingFlags.Instance;
-		BindingFlags staticFlags = BindingFlags.NonPublic
-			| BindingFlags.Static;
-		object endpoint = type.GetField("EndpointCursor", staticFlags)!
-			.GetValue(null)!;
-		object range = type.GetField("RangeCursor", staticFlags)!
-			.GetValue(null)!;
-		object normal = type.GetField("NormalCursor", staticFlags)!
-			.GetValue(null)!;
-		MethodInfo hover = type.GetMethod(
-			"UpdateHoverCursor", privateFlags)!;
+			surface.Layout()!;
+		var endpoint = NodeEnvelopeGraphSurface.EndpointCursor;
+		var range = NodeEnvelopeGraphSurface.RangeCursor;
+		var normal = NodeEnvelopeGraphSurface.NormalCursor;
 		// Keep cursor tests away from node dots, which intentionally
 		// take precedence over their vertical guide hit regions.
 		double y = (geometry.Top + geometry.Bottom) / 2;
 
-		hover.Invoke(surface, [new Point(geometry.Point(1).X, y)]);
+		surface.UpdateHoverCursor(new Point(geometry.Point(1).X, y));
 		surface.Cursor.Should().BeSameAs(endpoint);
-		hover.Invoke(surface, [new Point(geometry.Point(2).X, y)]);
+		surface.UpdateHoverCursor(new Point(geometry.Point(2).X, y));
 		surface.Cursor.Should().BeSameAs(range);
-		hover.Invoke(surface, [new Point(geometry.Point(2).X + 2.01, y)]);
+		surface.UpdateHoverCursor(new Point(geometry.Point(2).X + 2.01, y));
 		surface.Cursor.Should().BeSameAs(normal);
-		hover.Invoke(surface, [new Point(geometry.Point(3).X, y)]);
+		surface.UpdateHoverCursor(new Point(geometry.Point(3).X, y));
 		surface.Cursor.Should().BeSameAs(endpoint);
 
-		type.GetField("_dragGuide", privateFlags)!.SetValue(surface, 3);
-		hover.Invoke(surface, [new Point(geometry.Point(2).X, y)]);
+		surface.SetDragGuideForTesting(3);
+		surface.UpdateHoverCursor(new Point(geometry.Point(2).X, y));
 		surface.Cursor.Should().BeSameAs(endpoint,
 			"cursor remains as it was at drag start");
-		type.GetMethod("CancelDrag")!.Invoke(surface, []);
+		surface.CancelDrag();
 		surface.Cursor.Should().BeSameAs(normal);
 	}
 
@@ -254,54 +204,36 @@ public sealed class NodeEnvelopeGraphControlTests
 		EnvelopeDocumentEditor.UpdateNodeEnvelope(workspace, envelope,
 			envelope.Nodes, 1, 3, EnvelopeSustainLoopMode.Forward);
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		object surface = typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		Type type = surface.GetType();
-		BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		var surface = graph._surface;
 		NodeEnvelopeGraphGeometry geometry = new(envelope.Nodes,
 			440, 250, envelope.Vmin, envelope.Vmax);
 		uint revision = workspace.Document.AudioRevision;
-		void Set(string field, object value) =>
-			type.GetField(field, flags)!.SetValue(surface, value);
-		int Preview(string field) =>
-			(int)type.GetField(field, flags)!.GetValue(surface)!;
-		void Start(int origin)
-		{
-			Set("_dragGuide", origin);
-			Set("_dragNode", -1);
-			Set("_originalSustainStart", 1);
-			Set("_originalSustainEnd", 3);
-			Set("_fixedLayout", geometry);
-			Set("_press", new Point(geometry.Point(origin).X,
-				geometry.Top + 10));
-			Set("_dragMoved", false);
-		}
-		void Move(int target) => type.GetMethod(
-			"UpdateDraggedPosition", flags)!.Invoke(surface,
-				[new Point(geometry.Point(target).X, geometry.Top + 10)]);
+		void Start(int origin) => surface.SetSustainDragOriginForTesting(
+			origin, 1, 3, geometry, new Point(geometry.Point(origin).X, geometry.Top + 10));
+		void Move(int target) => surface.UpdateDraggedPosition(
+			new Point(geometry.Point(target).X, geometry.Top + 10));
 
 		Start(1);
 		Move(3);
-		Preview("_previewSustainStart").Should().Be(3);
-		Preview("_previewSustainEnd").Should().Be(3);
-		type.GetMethod("CancelDrag")!.Invoke(surface, []);
+		surface.PreviewSustainStartForTesting.Should().Be(3);
+		surface.PreviewSustainEndForTesting.Should().Be(3);
+		surface.CancelDrag();
 		Start(1);
 		Move(0);
-		Preview("_previewSustainStart").Should().Be(0);
-		Preview("_previewSustainEnd").Should().Be(3);
-		type.GetMethod("CancelDrag")!.Invoke(surface, []);
+		surface.PreviewSustainStartForTesting.Should().Be(0);
+		surface.PreviewSustainEndForTesting.Should().Be(3);
+		surface.CancelDrag();
 
 		// Starting on guide 2 (inside [1,3]) must replace the range.
 		Start(2);
 		Move(0);
-		Preview("_previewSustainStart").Should().Be(0);
-		Preview("_previewSustainEnd").Should().Be(2);
+		surface.PreviewSustainStartForTesting.Should().Be(0);
+		surface.PreviewSustainEndForTesting.Should().Be(2);
 		workspace.Document.AudioRevision.Should().Be(revision,
 			"previews never commit audio changes");
-		type.GetMethod("CancelDrag")!.Invoke(surface, []);
-		Preview("_previewSustainStart").Should().Be(1);
-		Preview("_previewSustainEnd").Should().Be(3);
+		surface.CancelDrag();
+		surface.PreviewSustainStartForTesting.Should().Be(1);
+		surface.PreviewSustainEndForTesting.Should().Be(3);
 	}
 
 	[AvaloniaTest]
@@ -311,23 +243,18 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Cancel");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		object surface = typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
-		Type type = surface.GetType();
-		BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+		var surface = graph._surface;
 		uint revision = workspace.Document.AudioRevision;
-		type.GetField("_dragGuide", flags)!.SetValue(surface, 0);
-		type.GetField("_previewSustainStart", flags)!.SetValue(surface, 0);
-		type.GetField("_previewSustainEnd", flags)!.SetValue(surface, 3);
-		type.GetProperty("IsDragging")!.GetValue(surface)
+		surface.SetDragGuideForTesting(0);
+		surface.SetSustainPreviewForTesting(0, 3);
+		surface.IsDragging
 			.Should().Be(true);
-		type.GetMethod("CancelDrag")!.Invoke(surface, []);
-		type.GetProperty("IsDragging")!.GetValue(surface)
+		surface.CancelDrag();
+		surface.IsDragging
 			.Should().Be(false);
-		type.GetField("_previewSustainStart", flags)!.GetValue(surface)
+		surface.PreviewSustainStartForTesting
 			.Should().Be(envelope.SustainStartIndex);
-		type.GetField("_previewSustainEnd", flags)!.GetValue(surface)
+		surface.PreviewSustainEndForTesting
 			.Should().Be(envelope.SustainEndIndex);
 		workspace.Document.AudioRevision.Should().Be(revision);
 	}
@@ -339,22 +266,17 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Hover coordinates");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		Window host = new() { Width = 550, Height = 370, Content = graph };
 		host.Show();
 		try
 		{
-			BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 			NodeEnvelopeGraphGeometry geometry =
-				(NodeEnvelopeGraphGeometry)surface.GetType()
-					.GetMethod("Layout", flags)!.Invoke(surface, [])!;
+				surface.Layout()!;
 			uint before = workspace.Document.AudioRevision;
 			var (x, y) = geometry.Point(1);
 			host.MouseMove(new Point(x, y));
-			Point? hovered = (Point?)surface.GetType()
-				.GetField("_hoverPointer", flags)!.GetValue(surface);
+			Point? hovered = surface.HoverPointerForTesting;
 			Assert.That(hovered, Is.Not.Null);
 			Assert.That(geometry.HitNodes(hovered!.Value.X, hovered.Value.Y),
 				Does.Contain(1));
@@ -363,8 +285,7 @@ public sealed class NodeEnvelopeGraphControlTests
 
 			Point elsewhere = new(geometry.Right - 6, geometry.Top + 6);
 			host.MouseMove(elsewhere);
-			Point? moved = (Point?)surface.GetType()
-				.GetField("_hoverPointer", flags)!.GetValue(surface);
+			Point? moved = surface.HoverPointerForTesting;
 			Assert.That(moved, Is.Not.Null);
 			Assert.That(geometry.HitNodes(moved!.Value.X, moved.Value.Y),
 				Is.Empty, "the overlay has no matching card once pointer leaves a dot");
@@ -381,17 +302,13 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Pointer");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		Window host = new() { Width = 550, Height = 370, Content = graph };
 		host.Show();
 		try
 		{
 			NodeEnvelopeGraphGeometry geometry =
-				(NodeEnvelopeGraphGeometry)surface.GetType()
-					.GetMethod("Layout", BindingFlags.Instance
-						| BindingFlags.NonPublic)!.Invoke(surface, [])!;
+				surface.Layout()!;
 			Point GuidePosition(int i)
 			{
 				var (x, dotY) = geometry.Point(i);
@@ -436,20 +353,14 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Ctrl drag");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		Window host = new() { Width = 550, Height = 370, Content = graph };
 		host.Show();
 		try
 		{
-			BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-			Type type = surface.GetType();
 			NodeEnvelopeGraphGeometry layout =
-				(NodeEnvelopeGraphGeometry)type.GetMethod("Layout", flags)!
-					.Invoke(surface, [])!;
-			EnvelopeNode[] Preview() => (EnvelopeNode[])type
-				.GetField("_previewNodes", flags)!.GetValue(surface)!;
+				surface.Layout()!;
+			System.Collections.Generic.IReadOnlyList<EnvelopeNode> Preview() => surface.PreviewNodesForTesting;
 			var (x, y) = layout.Point(2);
 			Point start = surface.TranslatePoint(new Point(x, y), host)!.Value;
 			Point outside = surface.TranslatePoint(
@@ -497,20 +408,14 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Ctrl start");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		Window host = new() { Width = 550, Height = 370, Content = graph };
 		host.Show();
 		try
 		{
-			BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-			Type type = surface.GetType();
 			NodeEnvelopeGraphGeometry layout =
-				(NodeEnvelopeGraphGeometry)type.GetMethod("Layout", flags)!
-					.Invoke(surface, [])!;
-			EnvelopeNode[] Preview() => (EnvelopeNode[])type
-				.GetField("_previewNodes", flags)!.GetValue(surface)!;
+				surface.Layout()!;
+			System.Collections.Generic.IReadOnlyList<EnvelopeNode> Preview() => surface.PreviewNodesForTesting;
 			var (x, y) = layout.Point(2);
 			Point start = surface.TranslatePoint(new Point(x, y), host)!.Value;
 			Point outside = surface.TranslatePoint(
@@ -521,7 +426,7 @@ public sealed class NodeEnvelopeGraphControlTests
 			host.MouseMove(outside, RawInputModifiers.Control);
 			Preview()[2].Value.Should().BeApproximately(-0.07, 1e-10,
 				"Ctrl held at drag start bypasses Vmin");
-			type.GetMethod("CancelDrag")!.Invoke(surface, []);
+			surface.CancelDrag();
 			Preview()[2].Should().Be(envelope.Nodes[2]);
 			workspace.Document.AudioRevision.Should().Be(revision,
 				"lost capture/cancellation must discard the entire preview");
@@ -544,9 +449,7 @@ public sealed class NodeEnvelopeGraphControlTests
 				new(TimeSpan.FromSeconds(3), 0),
 			}, 1, 2, EnvelopeSustainLoopMode.Forward);
 		NodeEnvelopeGraphControl graph = new(workspace, env);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		Button before = new() { Content = "Before" };
 		Button after = new() { Content = "After" };
 		Window host = new() { Width = 650, Height = 500,
@@ -570,13 +473,11 @@ public sealed class NodeEnvelopeGraphControlTests
 			Press(Key.Home, RawInputModifiers.None, PhysicalKey.NumPad7);
 			Assert.That(graph.SelectedNodeIndex, Is.EqualTo(1));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-			var layout = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod(
-				"Layout", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(surface, [])!;
+			var layout = surface.Layout()!;
 			var expected = layout.NudgePixels(1, 0, -1, 1);
 			Press(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp);
 			Assert.That(env.Nodes[1], Is.EqualTo(expected));
-			layout = (NodeEnvelopeGraphGeometry)surface.GetType().GetMethod(
-				"Layout", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(surface, [])!;
+			layout = surface.Layout()!;
 			expected = layout.NudgePixels(1, 1, 1, 25);
 			Press(Key.NumPad3, RawInputModifiers.Shift, PhysicalKey.NumPad3);
 			Assert.That(env.Nodes[1], Is.EqualTo(expected));
@@ -600,12 +501,9 @@ public sealed class NodeEnvelopeGraphControlTests
 	public void CardinalKeypadDirectionsAreIndependentOfNumLock(
 		Key numeric, Key navigation, PhysicalKey physical, int x, int y)
 	{
-		MethodInfo direction = typeof(NodeEnvelopeGraphControl).Assembly
-			.GetType("Heresy.UserInterface.Views.NodeEnvelopeGraphSurface")!
-			.GetMethod("Direction", BindingFlags.Static | BindingFlags.NonPublic)!;
-		Assert.That(direction.Invoke(null, [numeric, physical]), Is.EqualTo((x, y)));
-		Assert.That(direction.Invoke(null, [navigation, physical]), Is.EqualTo((x, y)));
-		Assert.That(direction.Invoke(null, [numeric, default(PhysicalKey)]),
+		Assert.That(NodeEnvelopeGraphSurface.Direction(numeric, physical), Is.EqualTo((x, y)));
+		Assert.That(NodeEnvelopeGraphSurface.Direction(navigation, physical), Is.EqualTo((x, y)));
+		Assert.That(NodeEnvelopeGraphSurface.Direction(numeric, default(PhysicalKey)),
 			Is.EqualTo((x, y)));
 	}
 
@@ -616,15 +514,11 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Limits");
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", BindingFlags.Instance
-				| BindingFlags.NonPublic)!.GetValue(graph)!;
+		var surface = graph._surface;
 		surface.Measure(new Size(440, 250));
 		surface.Arrange(new Rect(0, 0, 440, 250));
-		MethodInfo layout = surface.GetType().GetMethod("Layout",
-			BindingFlags.Instance | BindingFlags.NonPublic)!;
 		NodeEnvelopeGraphGeometry before =
-			(NodeEnvelopeGraphGeometry)layout.Invoke(surface, [])!;
+			surface.Layout()!;
 		uint audio = workspace.Document.AudioRevision;
 		uint document = workspace.Document.DocumentRevision;
 
@@ -632,7 +526,7 @@ public sealed class NodeEnvelopeGraphControlTests
 			workspace, envelope, -12, 30);
 		graph.RefreshFromEnvelope();
 		NodeEnvelopeGraphGeometry after =
-			(NodeEnvelopeGraphGeometry)layout.Invoke(surface, [])!;
+			surface.Layout()!;
 		after.ValueLimitGuideYs.MinY.Should().BeApproximately(after.Y(-12), 1e-10);
 		after.ValueLimitGuideYs.MaxY.Should().BeApproximately(after.Y(30), 1e-10);
 		after.Y(0).Should().NotBe(before.Y(0),
@@ -649,7 +543,7 @@ public sealed class NodeEnvelopeGraphControlTests
 		surface.Measure(new Size(440, 400));
 		surface.Arrange(new Rect(0, 0, 440, 400));
 		NodeEnvelopeGraphGeometry taller =
-			(NodeEnvelopeGraphGeometry)layout.Invoke(surface, [])!;
+			surface.Layout()!;
 		taller.ValueLimitGuideYs.MinY.Should()
 			.BeGreaterThan(after.ValueLimitGuideYs.MinY);
 		taller.ValueLimitGuideYs.MaxY.Should()
@@ -667,17 +561,12 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeGraphControl graph = new(workspace, envelope);
 		graph.Measure(new Avalonia.Size(460, 310));
 		graph.Arrange(new Avalonia.Rect(0, 0, 460, 310));
-		Type type = typeof(NodeEnvelopeGraphControl);
-		BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-		Button fit = (Button)type.GetField("_fit", flags)!.GetValue(graph)!;
-		object surface = type.GetField("_surface", flags)!.GetValue(graph)!;
+		Button fit = graph._fit;
+		var surface = graph._surface;
 		Control surfaceControl = (Control)surface;
 		surfaceControl.Measure(new Avalonia.Size(460, 250));
 		surfaceControl.Arrange(new Avalonia.Rect(0, 0, 460, 250));
-		Type surfaceType = surface.GetType();
-		System.Reflection.FieldInfo domain = surfaceType.GetField(
-			"_timeDomainTicks", flags)!;
-		long initial = (long)domain.GetValue(surface)!;
+		long initial = surface.TimeDomainTicksForTesting;
 		initial.Should().Be(envelope.Nodes[^1].Time.Ticks);
 		fit.Content.Should().Be("↔");
 		fit.IsVisible.Should().BeFalse();
@@ -690,13 +579,13 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeGraphEdit edit = new(
 			shortened, envelope.SustainStartIndex,
 			envelope.SustainEndIndex, -1);
-		type.GetMethod("Commit", flags)!.Invoke(graph, [edit]);
-		((long)domain.GetValue(surface)!).Should().Be(initial,
+		graph.Commit(edit);
+		surface.TimeDomainTicksForTesting.Should().Be(initial,
 			"shrinking the final node must retain the zoomed-out time domain");
 		fit.IsVisible.Should().BeTrue();
 		uint audioBeforeFit = workspace.Document.AudioRevision;
-		surfaceType.GetMethod("FitTimeDomain")!.Invoke(surface, []);
-		((long)domain.GetValue(surface)!).Should()
+		surface.FitTimeDomain();
+		surface.TimeDomainTicksForTesting.Should()
 			.Be(shortened[^1].Time.Ticks);
 		fit.IsVisible.Should().BeFalse();
 		workspace.Document.AudioRevision.Should().Be(audioBeforeFit,
@@ -706,10 +595,10 @@ public sealed class NodeEnvelopeGraphControlTests
 		{
 			Time = TimeSpan.FromMilliseconds(750),
 		};
-		type.GetMethod("Commit", flags)!.Invoke(graph, [new NodeEnvelopeGraphEdit(
+		graph.Commit(new NodeEnvelopeGraphEdit(
 			shortened, envelope.SustainStartIndex,
-			envelope.SustainEndIndex, -1)]);
-		((long)domain.GetValue(surface)!).Should()
+			envelope.SustainEndIndex, -1));
+		surface.TimeDomainTicksForTesting.Should()
 			.Be(shortened[^1].Time.Ticks,
 				"the domain must expand when the final node passes its edge");
 		fit.IsVisible.Should().BeFalse();
@@ -729,20 +618,15 @@ public sealed class NodeEnvelopeGraphControlTests
 		NodeEnvelopeDefinition envelope =
 			EnvelopeDocumentEditor.CreateNodeEnvelope(workspace, "Click pairs");
 		EnvelopeEditorControl editor = new(workspace, envelope, () => { }, _ => { });
-		BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-		var child = (NodeEnvelopeEditorControl)typeof(EnvelopeEditorControl)
-			.GetField("_editor", flags)!.GetValue(editor)!;
-		var graph = (NodeEnvelopeGraphControl)typeof(NodeEnvelopeEditorControl)
-			.GetField("_graph", flags)!.GetValue(child)!;
-		Control surface = (Control)typeof(NodeEnvelopeGraphControl)
-			.GetField("_surface", flags)!.GetValue(graph)!;
+		var child = editor._editor;
+		var graph = child._graph;
+		var surface = graph._surface;
 		Window host = new() { Width = 900, Height = 850, Content = editor };
 		host.Show();
 		try
 		{
 			host.UpdateLayout();
-			var geometry = (NodeEnvelopeGraphGeometry)surface.GetType()
-				.GetMethod("Layout", flags)!.Invoke(surface, [])!;
+			var geometry = surface.Layout()!;
 			var (x0, y0) = geometry.Point(2);
 			var (x1, y1) = geometry.Point(3);
 			double x = (x0 + x1) / 2, y = (y0 + y1) / 2;
@@ -803,9 +687,7 @@ public sealed class NodeEnvelopeGraphControlTests
 			envelope.Nodes, 2, envelope.SustainStartIndex,
 			envelope.SustainEndIndex)!;
 
-		typeof(NodeEnvelopeGraphControl).GetMethod(
-			"Commit", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(graph, [deletion]);
+		graph.Commit(deletion);
 		envelope.Nodes.Should().HaveCount(3);
 		envelope.SustainStartIndex.Should().Be(2);
 		envelope.SustainEndIndex.Should().Be(2);

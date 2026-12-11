@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -21,11 +20,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthConfiguredFilterHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string field)
-        => (T)owner.GetType().GetField(field, Flags)!.GetValue(owner)!;
-    private static void Call(object owner, string method, params object[] args)
-        => owner.GetType().GetMethod(method, Flags)!.Invoke(owner, args);
 
     [AvaloniaTest]
     public void BatchDraftsAndCommittedOverridesRestoreLogicalNodeStageAndField()
@@ -43,15 +37,15 @@ public sealed class FmSynthConfiguredFilterHistoryTests
         window.Show();
         try
         {
-            void Select(int id) { Call(view, "SelectNode", id); window.UpdateLayout(); }
-            FilterInstanceEditorControl Use() => Field<StackPanel>(view, "_inspector")
+            void Select(int id) { view.SelectNode(id); window.UpdateLayout(); }
+            FilterInstanceEditorControl Use() => view._inspector
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            CheckBox Batch() => Field<CheckBox>(Use(), "_batchChanges");
-            CheckBox Toggle() => Field<Dictionary<string, CheckBox>>(Use(), "_overrideToggles")["CutoffHz"];
-            TextBox Cutoff() => (TextBox)Field<Dictionary<string, Control>>(Use(), "_editors")["CutoffHz"];
+            CheckBox Batch() => Use()._batchChanges;
+            CheckBox Toggle() => Use().OverrideTogglesForTesting["CutoffHz"];
+            TextBox Cutoff() => (TextBox)Use().EditorsForTesting["CutoffHz"];
             void Stage(int id)
             {
-                var stages = Field<ListBox>(Use(), "_stages");
+                var stages = Use()._stages;
                 stages.SelectedItem = stages.Items.OfType<ListBoxItem>().Single(item => Equals(item.Tag, id));
                 window.UpdateLayout();
             }
@@ -83,22 +77,22 @@ public sealed class FmSynthConfiguredFilterHistoryTests
 
             Toggle().IsChecked = true;
             Cutoff().Text = "3700";
-            Call(Use(), "ApplyDraft");
+            Use().ApplyDraft();
             Assert.That(Configuration(one).GetOverrides(stage)["CutoffHz"].NumericValue, Is.EqualTo(3700));
             Assert.That(Configuration(two).GetOverrides(stage), Is.Empty);
             Select(two);
             view.ReplayHistory(false);
             window.UpdateLayout();
-            Assert.That(Field<int?>(view, "_selectedNodeId"), Is.EqualTo(one));
+            Assert.That(view.SelectedNodeIdForTesting, Is.EqualTo(one));
             Assert.That(Configuration(one).GetOverrides(stage), Is.Empty);
-            Assert.That(((ListBoxItem)Field<ListBox>(Use(), "_stages").SelectedItem!).Tag, Is.EqualTo(stage));
+            Assert.That(((ListBoxItem)Use()._stages.SelectedItem!).Tag, Is.EqualTo(stage));
             Assert.That(Toggle().IsFocused, Is.True);
             view.ReplayHistory(true);
             Assert.That(Configuration(one).GetOverrides(stage)["CutoffHz"].NumericValue, Is.EqualTo(3700));
             Assert.That(Toggle().IsFocused, Is.True);
 
             Cutoff().Text = "4200";
-            Call(Use(), "ApplyDraft");
+            Use().ApplyDraft();
             view.ReplayHistory(false);
             Assert.That(Cutoff().Text, Is.EqualTo("3700"));
             Assert.That(Cutoff().IsFocused, Is.True);
@@ -128,11 +122,11 @@ public sealed class FmSynthConfiguredFilterHistoryTests
         window.Show();
         try
         {
-            Call(view, "SelectNode", id);
+            view.SelectNode(id);
             window.UpdateLayout();
-            FilterInstanceEditorControl Use() => Field<StackPanel>(view, "_inspector")
+            FilterInstanceEditorControl Use() => view._inspector
                 .Children.OfType<FilterInstanceEditorControl>().Single();
-            TextBox Cutoff() => (TextBox)Field<Dictionary<string, Control>>(Use(), "_editors")["CutoffHz"];
+            TextBox Cutoff() => (TextBox)Use().EditorsForTesting["CutoffHz"];
             Assert.That(Cutoff().Focus(), Is.True);
             Cutoff().Text = "3100";
             uint audio = work.Document.AudioRevision;
@@ -151,7 +145,7 @@ public sealed class FmSynthConfiguredFilterHistoryTests
             view.ReplayHistory(true);
             Assert.That(Cutoff().Text, Is.EqualTo("3100"));
             Assert.That(Cutoff().IsFocused, Is.True);
-            CheckBox Toggle() => Field<Dictionary<string, CheckBox>>(Use(), "_overrideToggles")["CutoffHz"];
+            CheckBox Toggle() => Use().OverrideTogglesForTesting["CutoffHz"];
             FilterInstance Current() => ((FmFilterNode)synth.Graph.Nodes.Single(n => n.Id == id)).Configuration!;
             uint beforeToggle = work.Document.AudioRevision;
             Assert.That(Toggle().Focus(), Is.True);

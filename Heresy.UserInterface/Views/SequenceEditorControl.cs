@@ -32,27 +32,29 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 	private readonly Action _close;
 	private readonly Action<string> _changed;
 	private readonly Action<int, ObjectId> _openPattern;
-	private readonly StackPanel _rows = new() { Spacing = 4 };
-	private readonly ScrollViewer _scroll = new()
+	internal readonly StackPanel _rows = new() { Spacing = 4 };
+	internal readonly ScrollViewer _scroll = new()
 	{
 		HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
 		VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 		Margin = new Thickness(10, 0),
 	};
 	private readonly Dictionary<int, Border> _entryRows = [];
+	internal IReadOnlyDictionary<int, Border> EntryRowsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<int, Border>(_entryRows);
 	private sealed record EntryFields(ComboBox Replacement, TextBox StartRow,
 		TextBlock Current, Button Open, Button Apply);
 	private readonly Dictionary<int, EntryFields> _entryFields = [];
-	private readonly Button _applyAll = new() { Content = "Apply All", IsEnabled = false,
+	internal readonly Button _applyAll = new() { Content = "Apply All", IsEnabled = false,
 		HorizontalAlignment = HorizontalAlignment.Left };
 	private bool _refreshingRows;
 	private readonly IBrush _playbackHighlightBrush;
 	private int? _playingOrder;
 	private bool _followScrollPosted;
 	private readonly TextBlock _rootStatus = new();
-	private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+	internal readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 	private readonly ComboBox _addPattern;
-	private readonly TextBox _addStartRow =
+	internal readonly TextBox _addStartRow =
 		new()
 		{
 			Text = "0",
@@ -64,7 +66,7 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 	private EditorHistorySession<SequenceHistoryState>? _history;
 	private bool _historyEnded;
 	private int _historyOrder = -1;
-	private readonly Button _setRoot = new() { Content = "Set as Song Root" };
+	internal readonly Button _setRoot = new() { Content = "Set as Song Root" };
 
 	private sealed record SequenceHistoryState(ObjectId Root, SequenceEntry[] Entries, int Order);
 	private sealed class SequenceHistoryComparer : IEqualityComparer<SequenceHistoryState>
@@ -427,7 +429,7 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 		return root;
 	}
 
-	private void RefreshRows()
+	internal void RefreshRows()
 	{
 		_patterns = SequencePatternCatalog.GetPatterns(_workspace.Document);
 		_addPattern.ItemsSource = _patterns;

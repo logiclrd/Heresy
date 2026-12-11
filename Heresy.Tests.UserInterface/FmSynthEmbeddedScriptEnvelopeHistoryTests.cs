@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 using Avalonia;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -26,35 +25,28 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-    private static void Call(object owner, string name, params object[] args)
-        => owner.GetType().GetMethod(name, Flags)!.Invoke(owner, args);
 
     [AvaloniaTest]
     public async Task GraphAndScriptDraftPromotionShareOneChronologyAcrossRebuilds()
     {
         MainWindow window = new() { Width = 1500, Height = 1000 };
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Script", "1.0");
         int node = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 300, 80);
         window.Show();
         try
         {
-            Call(window, "RefreshDocumentView", "Created", null!);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowFmSynthEditor" && method.GetParameters().Length == 2)
-                .Invoke(window, [synth, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowFmSynthEditor(synth, null);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var editor = (FmSynthEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            StackPanel Inspector() => Field<StackPanel>(editor, "_inspector");
+            var editor = (FmSynthEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            StackPanel Inspector() => editor._inspector;
             TextBox Constant() => Inspector().Children.OfType<TextBox>().Single();
             ScriptEnvelopeEditorControl Child() => Inspector().Children.OfType<ScriptEnvelopeEditorControl>().Single();
-            TextBox Source() => Field<TextBox>(Child(), "_source");
+            TextBox Source() => Child()._source;
             void Press(Key key, RawInputModifiers mods, PhysicalKey physical, string text)
             {
                 window.KeyPress(key, mods, physical, text);
@@ -66,7 +58,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Constant().Focus();
             Constant().Text = "7";
             Press(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
-            Call(editor, "SelectNode", node);
+            editor.SelectNode(node);
             window.UpdateLayout();
             Assert.That(Source().Focus(), Is.True);
             Source().CaretIndex = 3;
@@ -80,7 +72,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(Child().CanUndo, Is.False, "No independent local cursor");
             Assert.That(Child().TrySaveScriptSource(), Is.True);
-            Call(editor, "SelectNode", 0);
+            editor.SelectNode(0);
             window.UpdateLayout();
             Constant().Focus();
             Constant().Text = "9";
@@ -91,12 +83,12 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("1.0"));
             Assert.That(Source().Text, Is.EqualTo("0.25"));
             Assert.That(Child().HasUnsavedScriptSource, Is.True);
-            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression*"));
+            Assert.That(Child()._expressionLabel.Text, Is.EqualTo("Expression*"));
             Assert.That(Source().IsFocused, Is.True);
             uint draftRevision = work.Document.AudioRevision;
             Undo();
             Assert.That(Source().Text, Is.EqualTo("1.0"));
-            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression"));
+            Assert.That(Child()._expressionLabel.Text, Is.EqualTo("Expression"));
             Assert.That(Source().SelectionStart, Is.EqualTo(3));
             Assert.That(Source().SelectionEnd, Is.Zero);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(draftRevision));
@@ -108,7 +100,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("1.0"));
             Redo();
             Assert.That(envelope.Source, Is.EqualTo("0.25"));
-            Assert.That(Field<TextBlock>(Child(), "_expressionLabel").Text, Is.EqualTo("Expression"));
+            Assert.That(Child()._expressionLabel.Text, Is.EqualTo("Expression"));
             Redo();
             Assert.That(((FmConstantNode)synth.Graph.Nodes[0]).Value, Is.EqualTo(9));
             Assert.That(work.Document.Objects[envelope.Id], Is.SameAs(envelope));
@@ -130,13 +122,13 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            ScriptEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+            ScriptEnvelopeEditorControl Child() => editor._inspector
                 .Children.OfType<ScriptEnvelopeEditorControl>().Single();
-            TextBox Source() => Field<TextBox>(Child(), "_source");
-            TextBox Release() => Field<TextBox>(Child(), "_release");
+            TextBox Source() => Child()._source;
+            TextBox Release() => Child()._release;
             Source().Text = "0.5";
             Release().Text = "0.25";
-            Call(Child(), "Apply");
+            Child().TrySaveScriptSource();
             Assert.That(envelope.Source, Is.EqualTo("0.5"));
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.25)));
             uint revision = work.Document.AudioRevision;
@@ -150,7 +142,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("0.5"));
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.25)));
             Release().Text = "-1";
-            Call(Child(), "Apply");
+            Child().TrySaveScriptSource();
             editor.ReplayHistory(false);
             Assert.That(Release().Text, Is.EqualTo("0.25"));
             Assert.That(Release().CaretIndex, Is.EqualTo(4));
@@ -172,27 +164,27 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Shared", "1.0");
         int node = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 350, 180);
         var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-        var canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
+        var canvas = editor._canvas;
         Window window = new() { Width = 1500, Height = 900, Content = editor };
         window.Show();
         try
         {
-            Call(editor, "SelectNode", node);
+            editor.SelectNode(node);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var child = Field<StackPanel>(editor, "_inspector").Children.OfType<ScriptEnvelopeEditorControl>().Single();
-            Field<TextBox>(child, "_source").Text = "0.5";
-            var border = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[0];
+            var child = editor._inspector.Children.OfType<ScriptEnvelopeEditorControl>().Single();
+            child._source.Text = "0.5";
+            var border = canvas.NodeControlsForTesting[0];
             Point point = border.TranslatePoint(new Point(40, 32), window)!.Value;
             uint revision = work.Document.DocumentRevision;
             window.MouseMove(point);
             window.MouseDown(point, MouseButton.Left);
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
+            Assert.That(canvas.DragNodeIdForTesting, Is.Null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var dialog = window.OwnedWindows.OfType<UnsavedScriptSourceDialog>().Single();
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
+            Assert.That(canvas.DragNodeIdForTesting, Is.Null);
             // Release the original initiating press, then click Cancel
             // with real pointer input on the modal. No extra click needed.
             dialog.MouseUp(new Point(5, 5), MouseButton.Left);
@@ -206,8 +198,8 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             dialog.MouseUp(target, MouseButton.Left);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(window.OwnedWindows.OfType<UnsavedScriptSourceDialog>(), Is.Empty);
-            Assert.That(Field<int?>(editor, "_selectedNodeId"), Is.EqualTo(node));
-            Assert.That(Field<TextBox>(child, "_source").Text, Is.EqualTo("0.5"));
+            Assert.That(editor.SelectedNodeIdForTesting, Is.EqualTo(node));
+            Assert.That(child._source.Text, Is.EqualTo("0.5"));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
         }
         finally

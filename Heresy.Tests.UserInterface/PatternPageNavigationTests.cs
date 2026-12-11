@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -175,33 +174,28 @@ public sealed class PatternPageNavigationTests
 		owner.Content = editor;
 		owner.Show();
 		owner.UpdateLayout();
-		ScrollViewer scroll = (ScrollViewer)typeof(PatternEditorControl)
-			.GetField("_scroll", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
+		ScrollViewer scroll = editor._scroll;
 		scroll.Viewport.Height.Should().BeGreaterThan(56);
 		int pageRows =
 			PatternPageNavigation.RowsPerPage(scroll.Viewport.Height, 28);
 		pageRows.Should().BeGreaterThan(2);
 		int first = pageRows + 2;
-		PatternEffectCursor cursor = (PatternEffectCursor)typeof(PatternEditorControl)
-			.GetField("_cursor", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-		cursor.SetPosition(first, 1, PatternCellField.Octave);
+		editor.SetCursorPositionForTesting(first, 1, PatternCellField.Octave);
 		uint revision = workspace.Document.AudioRevision;
 
 		KeyEventArgs down = await Press(editor, first, 1, Key.PageDown);
 		down.Handled.Should().BeTrue();
-		cursor.Row.Should().Be(first + pageRows);
-		cursor.Channel.Should().Be(1);
-		cursor.Field.Should().Be(PatternCellField.Octave);
+		editor.CursorForTesting.Row.Should().Be(first + pageRows);
+		editor.CursorForTesting.Channel.Should().Be(1);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 		scroll.Offset.Y.Should().BeGreaterThan(0,
 			"Page Down must reveal an offscreen focused tracker row");
 
-		KeyEventArgs up = await Press(editor, cursor.Row, 1, Key.PageUp);
+		KeyEventArgs up = await Press(editor, editor.CursorForTesting.Row, 1, Key.PageUp);
 		up.Handled.Should().BeTrue();
-		cursor.Row.Should().Be(first);
-		cursor.Channel.Should().Be(1);
-		cursor.Field.Should().Be(PatternCellField.Octave);
+		editor.CursorForTesting.Row.Should().Be(first);
+		editor.CursorForTesting.Channel.Should().Be(1);
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
 		workspace.Document.AudioRevision.Should().Be(revision);
 	}
 
@@ -217,26 +211,18 @@ public sealed class PatternPageNavigationTests
 		owner.Content = editor;
 		owner.Show();
 		owner.UpdateLayout();
-		ScrollViewer scroll = (ScrollViewer)typeof(PatternEditorControl)
-			.GetField("_scroll", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
+		ScrollViewer scroll = editor._scroll;
 		int steps = PatternPageNavigation.RowsPerPage(scroll.Viewport.Height, 28);
 		steps.Should().BeGreaterThan(0);
-		PatternEffectCursor cursor = (PatternEffectCursor)typeof(PatternEditorControl)
-			.GetField("_cursor", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-		PatternSelectionState selection = (PatternSelectionState)typeof(PatternEditorControl)
-			.GetField("_selection", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-		cursor.SetPosition(25, 0, PatternCellField.Source);
+		editor.SetCursorPositionForTesting(25, 0, PatternCellField.Source);
 		uint revision = workspace.Document.AudioRevision;
 
 		KeyEventArgs key = await Press(editor, 25, 0,
 			Key.PageUp, KeyModifiers.Shift);
 		key.Handled.Should().BeTrue();
-		cursor.Row.Should().Be(Math.Max(0, 25 - steps));
-		cursor.Field.Should().Be(PatternCellField.Source);
-		selection.Region.Should().Be(
+		editor.CursorForTesting.Row.Should().Be(Math.Max(0, 25 - steps));
+		editor.CursorForTesting.Field.Should().Be(PatternCellField.Source);
+		editor.SelectionRegionForTesting.Should().Be(
 			new PatternSelectionRegion(Math.Max(0, 25 - steps), 0, 25, 0));
 		workspace.Document.AudioRevision.Should().Be(revision);
 	}
@@ -245,9 +231,7 @@ public sealed class PatternPageNavigationTests
 		int row, int channel, Key key, KeyModifiers modifiers = KeyModifiers.None)
 	{
 		KeyEventArgs e = new() { Key = key, KeyModifiers = modifiers };
-		Task task = (Task)typeof(PatternEditorControl).GetMethod(
-			"OnCellKeyDownAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [row, channel, e])!;
+		Task task = editor.OnCellKeyDownAsync(row, channel, e);
 		await task;
 		return e;
 	}

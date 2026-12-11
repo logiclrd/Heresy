@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -29,13 +28,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class DataSequencePlaybackShortcutsTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
-
-    private static T Field<T>(object target, string name) =>
-        (T)target.GetType().GetField(name, PrivateInstance)!
-            .GetValue(target)!;
-
     private static KeyEventArgs Press(Control target, Key key,
         KeyModifiers modifiers = KeyModifiers.None)
     {
@@ -54,7 +46,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -69,7 +61,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             SequenceDocumentEditor.SetRootSequence(workspace, other);
             SequenceEditorControl editor = Open(window, sequence);
 
-            KeyEventArgs f6 = Press(Field<TextBox>(editor, "_addStartRow"), Key.F6);
+            KeyEventArgs f6 = Press(editor._addStartRow, Key.F6);
             Assert.That(f6.Handled, Is.True);
             await Dispatcher.UIThread.InvokeAsync(() => { });
 
@@ -103,7 +95,7 @@ public sealed class DataSequencePlaybackShortcutsTests
 
         SequenceEditorControl editor =
             new(workspace, sequence, () => { }, _ => { }, (_, _) => { });
-        Dictionary<int, Border> rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+        IReadOnlyDictionary<int, Border> rows = editor.EntryRowsForTesting;
         Color highlightColor = new UserInterfaceConfiguration().PatternPlaybackRowHighlight;
         void AssertPlaying(int? playing)
         {
@@ -128,8 +120,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             new PlaybackPatternPosition(alternate.Id, 0, sequence.Id, 2));
         AssertPlaying(2);
 
-        typeof(SequenceEditorControl).GetMethod("RefreshRows", PrivateInstance)!
-            .Invoke(editor, null);
+        editor.RefreshRows();
         AssertPlaying(2);
 
         editor.SetPlaybackPosition(
@@ -153,7 +144,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -167,7 +158,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             transport.PublishPosition(
                 new PlaybackPatternPosition(pattern.Id, 2, sequence.Id, 1));
             SequenceEditorControl editor = Open(window, sequence);
-            Dictionary<int, Border> rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            IReadOnlyDictionary<int, Border> rows = editor.EntryRowsForTesting;
             Assert.That(rows[1].Background, Is.Not.SameAs(Brushes.Transparent),
                 "opening during active playback adopts the transport position");
 
@@ -179,7 +170,7 @@ public sealed class DataSequencePlaybackShortcutsTests
                 DispatcherPriority.Loaded);
             Assert.That(rows[1].Background, Is.SameAs(Brushes.Transparent));
             Assert.That(rows[23].Background, Is.Not.SameAs(Brushes.Transparent));
-            ScrollViewer scroll = Field<ScrollViewer>(editor, "_scroll");
+            ScrollViewer scroll = editor._scroll;
             Assert.That(scroll.Offset.Y, Is.GreaterThan(0),
                 "the playing order should be scrolled into view");
 
@@ -199,7 +190,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -208,18 +199,14 @@ public sealed class DataSequencePlaybackShortcutsTests
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, pattern.Id);
             var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            MethodInfo keydown = typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", PrivateInstance)!;
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
             for (int display = 0; display < 4; display++)
             {
                 bool selected = display % 2 == 0;
                 var key = new KeyEventArgs { Key = selected ? Key.D4 : Key.D8,
                     PhysicalKey = selected ? PhysicalKey.Digit4 : PhysicalKey.Digit8 };
-                await (Task)keydown.Invoke(editor, [display, 1, key])!;
+                await editor.OnCellKeyDownAsync(display, 1, key);
                 Assert.That(key.Handled, Is.True);
             }
             Assert.That(transport.ManualRows.Select(x => x.Cursor), Is.EqualTo(new[]
@@ -234,7 +221,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             Assert.That(transport.ManualRows.Select(x => x.SelectedChannel),
                 Is.EqualTo(new int?[] { 1, null, 1, null }));
             Assert.That(transport.AdHocCalls, Is.Zero);
-            Assert.That(Field<PatternEffectCursor>(editor, "_cursor").Row, Is.EqualTo(4));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
         }
         finally
         {
@@ -248,21 +235,17 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-            var scroll = Field<ScrollViewer>(editor, "_scroll");
-            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
-            var grid = Field<Grid>(editor, "_patternGrid");
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
+            var scroll = editor._scroll;
+            var headers = editor.RowHeadersForTesting;
+            var grid = editor.PatternGridForTesting!;
             async Task Settle()
             {
                 window.UpdateLayout();
@@ -274,7 +257,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             await Settle();
             Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * headers[0].Bounds.Height));
             const int first = 35;
-            cursor.SetPosition(first, 0, PatternCellField.Note);
+            editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
             scroll.Offset = new Vector(50, Center(first) - scroll.Viewport.Height * 0.65);
             await Settle();
             Vector before = scroll.Offset;
@@ -292,7 +275,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             await Settle();
             Assert.That(scroll.Offset.Y,
                 Is.EqualTo(before.Y + Center(first + 1) - Center(first)).Within(0.5));
-            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(first));
             Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
 
             // Restart while a previous highlight is present. The transport
@@ -305,7 +288,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             await Settle();
             Assert.That(scroll.Offset.Y, Is.EqualTo(Top(first)).Within(0.5));
             Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
-            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(first));
 
             // Start below the viewport, reveal to its very bottom, then
             // advance repeatedly. Each successor is initially offscreen.
@@ -330,7 +313,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             await Settle();
             Assert.That(scroll.Offset.Y, Is.EqualTo(Center(jump) - scroll.Viewport.Height / 2).Within(0.5));
             Assert.That(scroll.Offset.X, Is.EqualTo(before.X).Within(0.5));
-            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(first));
         }
         finally
         {
@@ -344,23 +327,19 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
-            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
-            var indicator = Field<PreparationStatusIndicator>(window, "_preparationIndicator");
+            window._preparationTimer.Stop();
+            var indicator = window._preparationIndicator;
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-            var scroll = Field<ScrollViewer>(editor, "_scroll");
-            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
-            var grid = Field<Grid>(editor, "_patternGrid");
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
+            var scroll = editor._scroll;
+            var headers = editor.RowHeadersForTesting;
+            var grid = editor.PatternGridForTesting!;
             async Task Settle()
             {
                 window.UpdateLayout();
@@ -371,7 +350,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
             await Settle();
             const int first = 35;
-            cursor.SetPosition(first, 0, PatternCellField.Note);
+            editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
             scroll.Offset = new Vector(50, Top(first) - scroll.Viewport.Height - 5);
             await Settle();
             double fullHeight = scroll.Viewport.Height;
@@ -394,11 +373,11 @@ public sealed class DataSequencePlaybackShortcutsTests
             Assert.That(scroll.Viewport.Height, Is.EqualTo(fullHeight).Within(0.5));
             Assert.That(scroll.Offset.Y + scroll.Viewport.Height, Is.EqualTo(Bottom(first + 1)).Within(0.5));
             Assert.That(scroll.Offset.X, Is.EqualTo(horizontal).Within(0.5));
-            Assert.That(cursor.Row, Is.EqualTo(first));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(first));
 
             // Without active Follow, use the edit cursor, not the old
             // playback position. Upper-half cursor remains top-relative.
-            Field<CheckBox>(editor, "_followCheckbox").IsChecked = false;
+            editor._followCheckbox.IsChecked = false;
             scroll.Offset = new Vector(horizontal, Top(first) - 20);
             await Settle();
             double upper = scroll.Offset.Y;
@@ -431,23 +410,19 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
-            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
+            window._preparationTimer.Stop();
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-            var scroll = Field<ScrollViewer>(editor, "_scroll");
-            var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
-            var grid = Field<Grid>(editor, "_patternGrid");
-            var follow = Field<CheckBox>(editor, "_followCheckbox");
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
+            var scroll = editor._scroll;
+            var headers = editor.RowHeadersForTesting;
+            var grid = editor.PatternGridForTesting!;
+            var follow = editor._followCheckbox;
             async Task Settle()
             {
                 window.UpdateLayout();
@@ -459,7 +434,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             double Center(int row) => (Top(row) + Bottom(row)) / 2;
             await Settle();
             const int playing = 35;
-            int editRow = cursor.Row;
+            int editRow = editor.CursorForTesting.Row;
             follow.IsChecked = false;
             transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, playing, null, null));
             await Settle();
@@ -497,7 +472,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             await Settle();
             Assert.That(scroll.Offset.Y + scroll.Viewport.Height,
                 Is.EqualTo(Bottom(playing + 2)).Within(0.5));
-            Assert.That(cursor.Row, Is.EqualTo(editRow));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(editRow));
         }
         finally
         {
@@ -509,14 +484,9 @@ public sealed class DataSequencePlaybackShortcutsTests
     private static SequenceEditorControl Open(
         MainWindow window, DataSequenceDefinition sequence)
     {
-        MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-            .Single(m => m.Name == "ShowSequenceEditor"
-                && m.GetParameters().Length == 2
-                && m.GetParameters()[0].ParameterType == typeof(DataSequenceDefinition));
-        show.Invoke(window, [sequence, null]);
+        window.ShowSequenceEditor(sequence, null);
         window.UpdateLayout();
-        return (SequenceEditorControl)Field<ContentControl>(
-            window, "_mainContent").Content!;
+        return (SequenceEditorControl)window._mainContent.Content!;
     }
 
     private sealed class RecordingTransport :

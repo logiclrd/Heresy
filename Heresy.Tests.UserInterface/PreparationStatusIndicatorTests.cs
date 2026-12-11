@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -48,12 +47,9 @@ public sealed class PreparationStatusIndicatorTests
 			Assert.That(bar.Focusable, Is.False);
 			Assert.That(bar.UseLayoutRounding, Is.True);
 		});
-		var type = typeof(ClassicCompilationProgressBar);
-		const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
-		var tick = type.GetMethod("TickBounds", flags)!;
-		Rect first = (Rect)tick.Invoke(null, [0])!;
-		Rect second = (Rect)tick.Invoke(null, [1])!;
-		Rect last = (Rect)tick.Invoke(null, [9])!;
+		Rect first = ClassicCompilationProgressBar.TickBounds(0);
+		Rect second = ClassicCompilationProgressBar.TickBounds(1);
+		Rect last = ClassicCompilationProgressBar.TickBounds(9);
 		Assert.Multiple(() =>
 		{
 			Assert.That(first, Is.EqualTo(new Rect(2, 2, 11, 17)));
@@ -61,21 +57,18 @@ public sealed class PreparationStatusIndicatorTests
 			Assert.That(last.Right, Is.EqualTo(bar.Bounds.Width - 2));
 			Assert.That(first.Bottom, Is.EqualTo(bar.Height - 2));
 		});
-		Color PaletteColor(string palette, string component)
-		{
-			object colors = type.GetField(palette, flags)!.GetValue(null)!;
-			return ((ISolidColorBrush)colors.GetType().GetProperty(component)!.GetValue(colors)!).Color;
-		}
+		var light = ClassicCompilationProgressBar.PaletteColorsForTesting(dark: false);
+		var dark = ClassicCompilationProgressBar.PaletteColorsForTesting(dark: true);
 		Assert.Multiple(() =>
 		{
-			Assert.That(PaletteColor("LightPalette", "Background"), Is.EqualTo(Color.Parse("#D4D0C8")));
-			Assert.That(PaletteColor("LightPalette", "Block"), Is.EqualTo(Color.Parse("#000080")));
-			Assert.That(PaletteColor("LightPalette", "TopLeft"), Is.EqualTo(Color.Parse("#808080")));
-			Assert.That(PaletteColor("LightPalette", "BottomRight"), Is.EqualTo(Color.Parse("#FFFFFF")));
-			Assert.That(PaletteColor("DarkPalette", "Background"), Is.EqualTo(Color.Parse("#202020")));
-			Assert.That(PaletteColor("DarkPalette", "Block"), Is.EqualTo(Color.Parse("#0000C0")));
-			Assert.That(PaletteColor("DarkPalette", "TopLeft"), Is.EqualTo(Color.Parse("#C0C0C0")));
-			Assert.That(PaletteColor("DarkPalette", "BottomRight"), Is.EqualTo(Color.Parse("#C0C0C0")));
+			Assert.That(light.Background, Is.EqualTo(Color.Parse("#D4D0C8")));
+			Assert.That(light.Block, Is.EqualTo(Color.Parse("#000080")));
+			Assert.That(light.TopLeft, Is.EqualTo(Color.Parse("#808080")));
+			Assert.That(light.BottomRight, Is.EqualTo(Color.Parse("#FFFFFF")));
+			Assert.That(dark.Background, Is.EqualTo(Color.Parse("#202020")));
+			Assert.That(dark.Block, Is.EqualTo(Color.Parse("#0000C0")));
+			Assert.That(dark.TopLeft, Is.EqualTo(Color.Parse("#C0C0C0")));
+			Assert.That(dark.BottomRight, Is.EqualTo(Color.Parse("#C0C0C0")));
 		});
 		bar.SetProgress(2, 3);
 		Assert.That(bar.FilledTicks, Is.EqualTo(6));
@@ -187,16 +180,14 @@ public sealed class PreparationStatusIndicatorTests
 	public void MainWindowHostsFullWidthIndicatorAndPreservesUpperPaneDivision()
 	{
 		MainWindow window = new();
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-		T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, flags)!.GetValue(window)!;
-		var indicator = Field<PreparationStatusIndicator>("_preparationIndicator");
-		var workspace = Field<DocumentWorkspace>("_workspace");
-		var status = Field<TextBlock>("_status");
-		var content = Field<ContentControl>("_mainContent");
-		var panes = Field<DocumentPaneGrid>("_documentView");
+		var indicator = window._preparationIndicator;
+		var workspace = window._workspace;
+		var status = window._status;
+		var content = window._mainContent;
+		var panes = (DocumentPaneGrid)window.DocumentViewForTesting!;
 		var upper = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 0);
 		var lower = panes.Children.OfType<Border>().First(pane => Grid.GetRow(pane) == 1);
-		var timer = Field<Avalonia.Threading.DispatcherTimer>("_preparationTimer");
+		var timer = window._preparationTimer;
 		window.Show();
 		try
 		{
@@ -232,8 +223,7 @@ public sealed class PreparationStatusIndicatorTests
 			window.UpdateLayout();
 			Assert.That(Bar(indicator).ActualThemeVariant, Is.EqualTo(ThemeVariant.Light));
 			workspace.New();
-			typeof(MainWindow).GetMethod("RefreshDocumentView", flags)!
-				.Invoke(window, ["New song", null]);
+			window.RefreshDocumentView("New song", null);
 			Assert.That(indicator.IsVisible, Is.False);
 			window.UpdateLayout();
 			Assert.That(content.Bounds.Height, Is.EqualTo(height));

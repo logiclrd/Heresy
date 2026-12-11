@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 
@@ -30,14 +31,16 @@ public sealed class NativePatternEffectEditorDialog : Window
 {
 	private readonly bool _creationMode;
 	private readonly Dictionary<string, Control> _inputs = [];
-	private readonly TextBlock _message = new()
+	internal IReadOnlyDictionary<string, Control> InputsForTesting =>
+		new ReadOnlyDictionary<string, Control>(_inputs);
+	internal readonly TextBlock _message = new()
 	{
 		TextWrapping = Avalonia.Media.TextWrapping.Wrap,
 	};
-	private readonly Grid _form = new();
-	private readonly ComboBox? _typeSelector;
+	internal readonly Grid _form = new();
+	internal readonly ComboBox? _typeSelector;
 	private readonly SongDocument? _document;
-	private readonly StackPanel _assistant = new() { Spacing = 7 };
+	internal readonly StackPanel _assistant = new() { Spacing = 7 };
 	private sealed record StageChoice(FilterStageDefinition Stage)
 	{
 		public override string ToString() =>
@@ -650,7 +653,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 		public override string ToString() => $"{Name} (#{Id.Value})";
 	}
 
-	private void OnDialogKeyDown(object? sender, KeyEventArgs e)
+	internal void OnDialogKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled || e.Key != Key.Enter
 			|| e.KeyModifiers != KeyModifiers.Control)

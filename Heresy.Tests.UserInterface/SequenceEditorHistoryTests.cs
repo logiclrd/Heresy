@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -23,8 +21,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SequenceEditorHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-
     [AvaloniaTest]
     public void AllDiscreteActionsReplayInPlaceAndPublishOneRevisionPerStep()
     {
@@ -44,7 +40,7 @@ public sealed class SequenceEditorHistoryTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var rows = editor.EntryRowsForTesting;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button RowButton(int index, string label) => rows[index].GetVisualDescendants()
                 .OfType<Button>().Single(b => Equals(b.Content, label));
@@ -59,14 +55,14 @@ public sealed class SequenceEditorHistoryTests
                 Assert.That(work.Document, Is.SameAs(song));
                 Assert.That(song.Objects[sequence.Id], Is.SameAs(sequence));
             }
-            Click(Field<Button>(editor, "_setRoot"));
+            Click(editor._setRoot);
             Assert.That(song.RootSequenceId, Is.EqualTo(sequence.Id));
-            Field<TextBox>(editor, "_addStartRow").Text = "7";
+            editor._addStartRow.Text = "7";
             Click(Named("Add Pattern"));
             Orders(new(pattern.Id, 0), new(other.Id, 1), new(pattern.Id, 7));
             Start(0).Text = "12";
             Start(1).Text = "21";
-            Click(Field<Button>(editor, "_applyAll"));
+            Click(editor._applyAll);
             Orders(new(pattern.Id, 12), new(other.Id, 21), new(pattern.Id, 7));
             Click(RowButton(2, "↑"));
             Orders(new(pattern.Id, 12), new(pattern.Id, 7), new(other.Id, 21));
@@ -110,10 +106,10 @@ public sealed class SequenceEditorHistoryTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var rows = editor.EntryRowsForTesting;
             TextBox Start() => ((Grid)rows[0].Child!).Children.OfType<TextBox>().Single();
             Start().Text = "5";
-            Click(Field<Button>(editor, "_applyAll"));
+            Click(editor._applyAll);
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(5));
             Start().Text = "invalid";
             uint revision = work.Document.AudioRevision;
@@ -126,7 +122,7 @@ public sealed class SequenceEditorHistoryTests
             Assert.That(sequence.Entries[0].StartRow, Is.Zero);
             Assert.That(Press(editor, Key.Z, KeyModifiers.Control | KeyModifiers.Shift).Handled, Is.True);
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(5));
-            typeof(SequenceEditorControl).GetMethod("EndHistorySession", Flags)!.Invoke(editor, []);
+            editor.EndHistorySession();
             SequenceEditorControl reopened = new(work, sequence, () => { }, _ => { }, (_, _) => { });
             window.Content = reopened;
             window.UpdateLayout();
@@ -146,10 +142,10 @@ public sealed class SequenceEditorHistoryTests
         SequenceDocumentEditor.InsertEntry(work, sequence, 0, missing.Id, 9);
         work.Document.Remove(missing.Id);
         SequenceEditorControl editor = new(work, sequence, () => { }, _ => { }, (_, _) => { });
-        var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+        var rows = editor.EntryRowsForTesting;
         ComboBox replacement = ((Grid)rows[0].Child!).Children.OfType<ComboBox>().Single();
         replacement.SelectedIndex = 0;
-        Click(Field<Button>(editor, "_applyAll"));
+        Click(editor._applyAll);
         Assert.That(sequence.Entries[0].PatternId, Is.EqualTo(live.Id));
         Press(editor, Key.Z);
         Assert.That(sequence.Entries[0], Is.EqualTo(new SequenceEntry(missing.Id, 9)));
@@ -161,31 +157,27 @@ public sealed class SequenceEditorHistoryTests
         Press(editor, Key.Z);
         Assert.That(sequence.Entries[0].PatternId, Is.EqualTo(live.Id));
         Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("outside"));
+        Assert.That(editor._message.Text, Does.Contain("outside"));
     }
 
     [AvaloniaTest]
     public void MainWindowMenuAndRealKeyboardRouteToActiveSequenceAfterRowRebuild()
     {
         MainWindow window = new();
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var pattern = PatternDocumentEditor.CreateDataPattern(work, "A");
             var sequence = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
             SequenceDocumentEditor.InsertEntry(work, sequence, 0, pattern.Id);
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Created", null]);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowSequenceEditor" && method.GetParameters().Length == 2
-                && method.GetParameters()[0].ParameterType == typeof(DataSequenceDefinition))
-                .Invoke(window, [sequence, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowSequenceEditor(sequence, null);
             window.UpdateLayout();
-            var editor = (SequenceEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
-            var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
+            var editor = (SequenceEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
+            var rows = editor.EntryRowsForTesting;
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button Add() => editor.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Add Pattern"));
@@ -210,7 +202,7 @@ public sealed class SequenceEditorHistoryTests
 
             Start(0).Text = "12";
             Assert.That(undo.IsEnabled, Is.False, "protect staged row drafts");
-            Click(Field<Button>(editor, "_applyAll"));
+            Click(editor._applyAll);
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(12));
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(Start(0).Focus(), Is.True);
@@ -226,8 +218,7 @@ public sealed class SequenceEditorHistoryTests
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(12));
             AssertCaretAtEnd(Start(0));
             Assert.That(work.Document.Objects[sequence.Id], Is.SameAs(sequence));
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Returned", null]);
+            window.RefreshDocumentView("Returned", null);
             Assert.That(undo.IsEnabled, Is.True);
             undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(((DataSequenceDefinition)work.Document.Objects[sequence.Id]).Entries,
@@ -247,9 +238,6 @@ public sealed class SequenceEditorHistoryTests
         Assert.That(box.SelectionStart, Is.EqualTo(length));
         Assert.That(box.SelectionEnd, Is.EqualTo(length));
     }
-
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     private static void Click(Button button)
         => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

@@ -3,7 +3,6 @@ using System.IO;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -52,12 +51,9 @@ public sealed class PatternSkipRealtimeEventOrderingTests
                 return playback.Task;
             }));
 
-        PatternNoteInputState input = Field<PatternNoteInputState>(
-            editor, "_noteInputState");
-        input.SourceId = sampleId;
-        input.SkipRows.Should().Be(1);
-        PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
-        cursor.Row.Should().Be(0);
+        editor.SetInputSourceForTesting(sampleId);
+        editor.SkipRowsForTesting.Should().Be(1);
+        editor.CursorForTesting.Row.Should().Be(0);
 
         KeyEventArgs keyDown = new()
         {
@@ -66,7 +62,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             KeyModifiers = KeyModifiers.None,
         };
         long before = Stopwatch.GetTimestamp();
-        Task action = InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, keyDown);
+        Task action = editor.OnCellKeyDownAsync(0, 0, keyDown);
         long after = Stopwatch.GetTimestamp();
         try
         {
@@ -76,16 +72,16 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             Assert.That(inputTimestamp, Is.Not.Null);
             Assert.That(inputTimestamp!.Value, Is.InRange(before, after));
             pattern.Grid[0, 0]!.Note.Should().BeOfType<StartPatternNote>();
-            cursor.Row.Should().Be(1, "Skip is applied synchronously at note entry");
+            editor.CursorForTesting.Row.Should().Be(1, "Skip is applied synchronously at note entry");
             keyDown.Handled.Should().BeTrue(
                 "the key event must be consumed before the live-audio await");
 
             // Avalonia may deliver the old source cell's TextInput before
             // asynchronous audio acknowledgement finishes.
             TextInputEventArgs trailingText = new() { Text = "z" };
-            Invoke(editor, "OnCellTextInput", 0, 0, trailingText);
+            editor.OnCellTextInput(0, 0, trailingText);
             trailingText.Handled.Should().BeTrue();
-            cursor.Row.Should().Be(1,
+            editor.CursorForTesting.Row.Should().Be(1,
                 "trailing text for the old row must never restore the cursor");
         }
         finally
@@ -94,8 +90,8 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             playback.TrySetResult();
             await action;
         }
-        cursor.Row.Should().Be(1);
-        cursor.Field.Should().Be(PatternCellField.Note);
+        editor.CursorForTesting.Row.Should().Be(1);
+        editor.CursorForTesting.Field.Should().Be(PatternCellField.Note);
     }
 
     [AvaloniaTest]
@@ -121,28 +117,27 @@ public sealed class PatternSkipRealtimeEventOrderingTests
                     cursor.PatternRow, selectedChannel, cursor.SequenceId, cursor.SequenceEntryIndex));
                 return playback.Task;
             });
-        var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-        Field<PatternNoteInputState>(editor, "_noteInputState").SkipRows = 3;
+        editor.SetInputSkipRowsForTesting(3);
         KeyEventArgs Eight() => new()
         { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8, KeyModifiers = KeyModifiers.None };
         long before = Stopwatch.GetTimestamp();
         KeyEventArgs first = Eight(), second = new() { Key = Key.D4, PhysicalKey = PhysicalKey.Digit4 };
-        Task one = InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, first);
+        Task one = editor.OnCellKeyDownAsync(0, 0, first);
         Task two = Task.CompletedTask;
         try
         {
             one.IsCompleted.Should().BeFalse();
             first.Handled.Should().BeTrue();
-            cursor.Row.Should().Be(1, "row audition advances one row regardless of note-entry skip");
+            editor.CursorForTesting.Row.Should().Be(1, "row audition advances one row regardless of note-entry skip");
             TextInputEventArgs trailing = new() { Text = "8" };
-            Invoke(editor, "OnCellTextInput", 0, 0, trailing);
+            editor.OnCellTextInput(0, 0, trailing);
             trailing.Handled.Should().BeTrue();
-            cursor.Row.Should().Be(1);
+            editor.CursorForTesting.Row.Should().Be(1);
             PatternDocumentEditor.SetVolume(workspace, child, 3, 0, .25);
-            two = InvokeAsync(editor, "OnCellKeyDownAsync", 1, 1, second);
+            two = editor.OnCellKeyDownAsync(1, 1, second);
             second.Handled.Should().BeTrue();
             two.IsCompleted.Should().BeFalse();
-            cursor.Row.Should().Be(2);
+            editor.CursorForTesting.Row.Should().Be(2);
             requests.Should().HaveCount(2);
             requests[0].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 0, null, null));
             requests[1].Cursor.Should().Be(new PatternEditorPlaybackCursor(pattern.Id, 1, null, null));
@@ -159,9 +154,9 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             ChildVolume(gestures[1]).Should().Be(.25);
             Assert.That(gestures[0].Revision.Metadata, Is.SameAs(gestures[1].Revision.Metadata));
             TextInputEventArgs fourTrailing = new() { Text = "4" };
-            Invoke(editor, "OnCellTextInput", 1, 1, fourTrailing);
+            editor.OnCellTextInput(1, 1, fourTrailing);
             fourTrailing.Handled.Should().BeTrue();
-            cursor.Row.Should().Be(2);
+            editor.CursorForTesting.Row.Should().Be(2);
             Assert.That(requests[0].Timestamp, Is.InRange(before, requests[1].Timestamp));
             Assert.That(requests[1].Timestamp, Is.LessThanOrEqualTo(Stopwatch.GetTimestamp()));
             legacy.Should().Be(0);
@@ -171,9 +166,9 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             playback.TrySetResult();
             await Task.WhenAll(one, two);
         }
-        cursor.Row.Should().Be(2, "late acknowledgements cannot move the cursor");
+        editor.CursorForTesting.Row.Should().Be(2, "late acknowledgements cannot move the cursor");
         var four = new KeyEventArgs { Key = Key.D4, PhysicalKey = PhysicalKey.Digit4 };
-        await InvokeAsync(editor, "OnCellKeyDownAsync", 2, 0, four);
+        await editor.OnCellKeyDownAsync(2, 0, four);
         four.Handled.Should().BeTrue();
         legacy.Should().Be(0, "both keys use the continuous path");
         requests.Should().HaveCount(3);
@@ -182,7 +177,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             .EnumerateRawSteps(new SequencingContext { ResolvePatternSourcesAtRowTime = true })
             .OfType<RawPatternStep.Emit>().SelectMany(e => e.Note.Commands)
             .OfType<StartNoteCommand>().Single().Volume.Should().Be(0);
-        cursor.Row.Should().Be(3);
+        editor.CursorForTesting.Row.Should().Be(3);
     }
 
     [AvaloniaTest]
@@ -216,23 +211,21 @@ public sealed class PatternSkipRealtimeEventOrderingTests
                     cursor.PatternRow, channel, cursor.SequenceId, cursor.SequenceEntryIndex, capture));
                 return playback.Task;
             });
-        var input = Field<PatternNoteInputState>(editor, "_noteInputState");
-        input.SourceId = sample;
-        input.SkipRows = 2;
-        var cursor = Field<PatternEffectCursor>(editor, "_cursor");
+        editor.SetInputSourceForTesting(sample);
+        editor.SetInputSkipRowsForTesting(2);
         int initial = context.InitialDisplayRow;
         uint revision = workspace.Document.ManualPreparationRevision;
         KeyEventArgs first = new() { Key = Key.Z, PhysicalKey = PhysicalKey.Z };
-        Task one = InvokeAsync(editor, "OnCellKeyDownAsync", initial, 0, first);
+        Task one = editor.OnCellKeyDownAsync(initial, 0, first);
         Task two = Task.CompletedTask;
         try
         {
             first.Handled.Should().BeTrue();
-            cursor.Row.Should().Be(initial + 2);
+            editor.CursorForTesting.Row.Should().Be(initial + 2);
             one.IsCompleted.Should().BeFalse();
-            Field<PatternChordInputState>(editor, "_chordInputState").Select(PatternChordType.Major);
+            editor.SelectInputChordForTesting(PatternChordType.Major);
             KeyEventArgs chord = new() { Key = Key.Z, PhysicalKey = PhysicalKey.Z };
-            two = InvokeAsync(editor, "OnCellKeyDownAsync", initial + 2, 0, chord);
+            two = editor.OnCellKeyDownAsync(initial + 2, 0, chord);
             chord.Handled.Should().BeTrue();
             two.IsCompleted.Should().BeFalse();
             requests.Should().HaveCount(2);
@@ -289,10 +282,10 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             () => { }, _ => { }, manualRowAudition: (_, _, _, _) =>
                 Task.FromException(new InvalidOperationException("Preparation failed")));
         var key = new KeyEventArgs { Key = Key.D8, PhysicalKey = PhysicalKey.Digit8 };
-        await InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, key);
+        await editor.OnCellKeyDownAsync(0, 0, key);
         key.Handled.Should().BeTrue();
-        Field<PatternEffectCursor>(editor, "_cursor").Row.Should().Be(1);
-        Field<TextBlock>(editor, "_message").Text.Should().Contain("Preparation failed");
+        editor.CursorForTesting.Row.Should().Be(1);
+        editor._message.Text.Should().Contain("Preparation failed");
     }
 
     [AvaloniaTest]
@@ -303,8 +296,7 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             workspace, "Skip Test", rowCount: 8, channelCount: 1);
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { });
-        Field<PatternNoteInputState>(editor, "_noteInputState").SkipRows = 3;
-        PatternEffectCursor cursor = Field<PatternEffectCursor>(editor, "_cursor");
+        editor.SetInputSkipRowsForTesting(3);
 
         KeyEventArgs keyDown = new()
         {
@@ -312,31 +304,15 @@ public sealed class PatternSkipRealtimeEventOrderingTests
             PhysicalKey = PhysicalKey.Z,
             KeyModifiers = KeyModifiers.None,
         };
-        await InvokeAsync(editor, "OnCellKeyDownAsync", 0, 0, keyDown);
+        await editor.OnCellKeyDownAsync(0, 0, keyDown);
         keyDown.Handled.Should().BeTrue();
-        cursor.Row.Should().Be(3);
-        cursor.Field.Should().Be(PatternCellField.Note);
+        editor.CursorForTesting.Row.Should().Be(3);
+        editor.CursorForTesting.Field.Should().Be(PatternCellField.Note);
 
         TextInputEventArgs trailingText = new() { Text = "z" };
-        Invoke(editor, "OnCellTextInput", 0, 0, trailingText);
+        editor.OnCellTextInput(0, 0, trailingText);
         trailingText.Handled.Should().BeTrue();
-        cursor.Row.Should().Be(3);
+        editor.CursorForTesting.Row.Should().Be(3);
     }
 
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(
-            name, BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(target)!;
-
-    private static Task InvokeAsync(object target, string name,
-        params object[] args)
-        => (Task)target.GetType().GetMethod(
-            name, BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(target, args)!;
-
-    private static void Invoke(object target, string name,
-        params object[] args)
-        => target.GetType().GetMethod(
-            name, BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(target, args);
 }

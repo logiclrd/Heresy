@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -19,9 +18,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class NodeEnvelopeScaleTests
 {
-	private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-	private static T Field<T>(object owner, string name)
-		=> (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 	private static NodeEnvelopeDefinition Create(DocumentWorkspace work)
 	{
 		var e = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Scale");
@@ -126,12 +122,12 @@ public sealed class NodeEnvelopeScaleTests
 		var work = new DocumentWorkspace();
 		var e = Create(work);
 		var editor = new EnvelopeEditorControl(work, e, () => { }, _ => { });
-		var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
-		var time = Field<TextBox>(child, "_scaleTime");
-		var value = Field<TextBox>(child, "_scaleValue");
-		var mode = Field<ComboBox>(child, "_scaleMode");
-		var scale = Field<Button>(child, "_scaleButton");
-		var nodes = Field<TextBox>(child, "_nodesInput");
+		var child = editor._editor;
+		var time = child._scaleTime;
+		var value = child._scaleValue;
+		var mode = child._scaleMode;
+		var scale = child._scaleButton;
+		var nodes = child._nodesInput;
 		void Click() => scale.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		uint revision = work.Document.DocumentRevision, audio = work.Document.AudioRevision;
 		Assert.That(time.Text, Is.EqualTo("1"));
@@ -185,23 +181,23 @@ public sealed class NodeEnvelopeScaleTests
 		int alias = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, first.Id, 300, 100);
 		int other = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, second.Id, 600, 100);
 		var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-		NodeEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+		NodeEnvelopeEditorControl Child() => editor._inspector
 			.Children.OfType<NodeEnvelopeEditorControl>().Single();
-		void Select(int id) => typeof(FmSynthEditorControl).GetMethod("SelectNode", Flags)!.Invoke(editor, [id]);
+		void Select(int id) => editor.SelectNode(id);
 		void Check(int mode, string time, string value)
 		{
-			Assert.That(Field<ComboBox>(Child(), "_scaleMode").SelectedIndex, Is.EqualTo(mode));
-			Assert.That(Field<TextBox>(Child(), "_scaleTime").Text, Is.EqualTo(time));
-			Assert.That(Field<TextBox>(Child(), "_scaleValue").Text, Is.EqualTo(value));
+			Assert.That(Child()._scaleMode.SelectedIndex, Is.EqualTo(mode));
+			Assert.That(Child()._scaleTime.Text, Is.EqualTo(time));
+			Assert.That(Child()._scaleValue.Text, Is.EqualTo(value));
 		}
 		uint revision = work.Document.DocumentRevision;
-		Field<ComboBox>(Child(), "_scaleMode").SelectedIndex = 1;
-		Field<TextBox>(Child(), "_scaleTime").Text = "250";
-		Field<TextBox>(Child(), "_scaleValue").Text = "-50";
+		Child()._scaleMode.SelectedIndex = 1;
+		Child()._scaleTime.Text = "250";
+		Child()._scaleValue.Text = "-50";
 		Select(other);
 		Check(0, "1", "1");
-		Field<ComboBox>(Child(), "_scaleMode").SelectedIndex = 4;
-		Field<TextBox>(Child(), "_scaleTime").Text = "4";
+		Child()._scaleMode.SelectedIndex = 4;
+		Child()._scaleTime.Text = "4";
 		Select(alias);
 		Check(1, "250", "-50");
 		Select(0);
@@ -220,25 +216,25 @@ public sealed class NodeEnvelopeScaleTests
 		var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
 		FmSynthDocumentEditor.UpdateNode(work, synth, new FmEnvelopeNode(0, e.Id));
 		var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-		var child = Field<StackPanel>(editor, "_inspector").Children.OfType<NodeEnvelopeEditorControl>().Single();
-		var nodes = Field<TextBox>(child, "_nodesInput");
+		var child = editor._inspector.Children.OfType<NodeEnvelopeEditorControl>().Single();
+		var nodes = child._nodesInput;
 		nodes.Text = "# curve\n0, 2\n1, 4\n# middle\n2, -2\n4, 1";
 		Assert.That(child.TryCommitPendingFields(), Is.True);
-		Field<ComboBox>(child, "_scaleMode").SelectedIndex = 2;
-		Field<TextBox>(child, "_scaleTime").Text = "-1.5";
-		Field<TextBox>(child, "_scaleValue").Text = "1";
-		Field<Button>(child, "_scaleButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		child._scaleMode.SelectedIndex = 2;
+		child._scaleTime.Text = "-1.5";
+		child._scaleValue.Text = "1";
+		child._scaleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		AssertCurve(e.Nodes, [0, .5, 2.5], [2, -1, 2]);
 		Assert.That((e.SustainStartIndex, e.SustainEndIndex), Is.EqualTo((0, 1)));
 		Assert.That(nodes.Text, Does.Contain("# curve").And.Contain("# middle"));
-		NodeEnvelopeEditorControl CurrentChild() => Field<StackPanel>(editor, "_inspector")
+		NodeEnvelopeEditorControl CurrentChild() => editor._inspector
 			.Children.OfType<NodeEnvelopeEditorControl>().Single();
 		void AssertTool(int mode, string time, string value)
 		{
 			var current = CurrentChild();
-			Assert.That(Field<ComboBox>(current, "_scaleMode").SelectedIndex, Is.EqualTo(mode));
-			Assert.That(Field<TextBox>(current, "_scaleTime").Text, Is.EqualTo(time));
-			Assert.That(Field<TextBox>(current, "_scaleValue").Text, Is.EqualTo(value));
+			Assert.That(current._scaleMode.SelectedIndex, Is.EqualTo(mode));
+			Assert.That(current._scaleTime.Text, Is.EqualTo(time));
+			Assert.That(current._scaleValue.Text, Is.EqualTo(value));
 		}
 		editor.ReplayHistory(false);
 		AssertCurve(e.Nodes, [0, 1, 2, 4], [2, 4, -2, 1]);
@@ -248,9 +244,9 @@ public sealed class NodeEnvelopeScaleTests
 		// Change the current tool, not the document. Redo must neither
 		// rewind those settings nor re-convert percentage input.
 		var current = CurrentChild();
-		Field<ComboBox>(current, "_scaleMode").SelectedIndex = 1;
-		Field<TextBox>(current, "_scaleTime").Text = "125.0";
-		Field<TextBox>(current, "_scaleValue").Text = "bad";
+		current._scaleMode.SelectedIndex = 1;
+		current._scaleTime.Text = "125.0";
+		current._scaleValue.Text = "bad";
 		Assert.That(editor.CanRedo, Is.True);
 		editor.ReplayHistory(true);
 		AssertCurve(e.Nodes, [0, .5, 2.5], [2, -1, 2]);

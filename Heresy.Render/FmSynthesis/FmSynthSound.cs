@@ -3179,6 +3179,13 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 
 	public SoundState CreateState() => CreateBoundState(1.0, 1.0);
 
+	// Capture local child clocks outside the PCM path. Require exactly one
+	// populated Multi, as in the retirement fixtures; never expose live voices.
+	internal static long[] MultiChildNextFramesForTesting(SoundState state)
+		=> ((FmSynthState)state).Multis.Single(voices => voices.Length > 0)
+			.Select(voice => ((FmSynthState)voice.Invocation.State).NextFrame)
+			.ToArray();
+
 	public SoundInvocation CreateInvocation(
 		double pitchMultiplier, double playbackSpeedMultiplier)
 	{

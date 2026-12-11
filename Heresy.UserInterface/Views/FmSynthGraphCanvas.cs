@@ -29,8 +29,8 @@ public sealed class FmSynthGraphCanvas : UserControl
 	private readonly Action<int, int, int> _connected;
 	private readonly Action<
 		int, int, int, IReadOnlyList<FmSynthRoutePoint>> _waypointsChanged;
-	private readonly Canvas _canvas = new();
-	private readonly Grid _graphRoot = new();
+	internal readonly Canvas _canvas = new();
+	internal readonly Grid _graphRoot = new();
 	private readonly Grid _graphScene = new();
 	private ScrollViewer? _scrollViewer;
 	private FmSynthGraphBounds _contentBounds;
@@ -61,6 +61,26 @@ public sealed class FmSynthGraphCanvas : UserControl
 	private bool _rootPortDrag;
 	private WaypointDrag? _waypointDrag;
 	private IPointer? _gesturePointer;
+
+	internal IReadOnlyDictionary<int, Border> NodeControlsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<int, Border>(_nodeControls);
+	internal IReadOnlyDictionary<int, FmSynthNodePosition> PositionsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<int, FmSynthNodePosition>(_positions);
+	internal Control ConnectionLayerForTesting => _connectionLayer;
+	internal int? SelectedNodeIdForTesting => _selectedNodeId;
+	internal FmSynthConnectionCandidate? SelectedConnectionForTesting => _selectedConnection;
+	internal int? DragNodeIdForTesting => _dragNodeId;
+	internal int? HoverNodeIdForTesting => _hoverNodeId;
+	internal FmSynthConnectionPort? DragPortForTesting => _dragPort;
+	internal FmSynthRoutePoint CameraForTesting => _camera;
+	internal FmSynthGraphBounds ContentBoundsForTesting => _contentBounds;
+	internal FmSynthGraphScrollRange ScrollRangeForTesting => _scrollRange;
+	internal bool IsBackgroundPanningForTesting => _isBackgroundPanning;
+	internal bool HasWaypointDragForTesting => _waypointDrag is not null;
+	internal bool HasGesturePointerForTesting => _gesturePointer is not null;
+
+	// Exercise the normal capture-loss path rather than resetting drag state.
+	internal void ReleaseGestureCaptureForTesting() => _gesturePointer!.Capture(null);
 	private IInputElement? _gestureCaptureOwner;
 
 	// The graph owns only an uncommitted preview until release. Panning
@@ -435,7 +455,7 @@ public sealed class FmSynthGraphCanvas : UserControl
 	/// waypoint ordering. The drag preview substitutes editor-only hints but
 	/// never mutates the document until the pointer is released.
 	/// </summary>
-	private FmSynthRenderedConnection[] GetRenderedConnections()
+	internal FmSynthRenderedConnection[] GetRenderedConnections()
 	{
 		FmSynthNode[] nodes = _synth.Graph.Nodes.ToArray();
 		List<FmSynthRenderedConnection> connections = [];

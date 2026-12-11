@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -25,10 +24,7 @@ public sealed class SynthUiTerminologyTests
         MainWindow window = new();
         try
         {
-            Grid document = (Grid)typeof(MainWindow)
-                .GetField("_documentView",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
+            Grid document = (Grid)window.DocumentViewForTesting!;
             Border patches = document.Children.OfType<Border>()
                 .Single(border => Grid.GetRow(border) == 1
                     && Grid.GetColumn(border) == 0);

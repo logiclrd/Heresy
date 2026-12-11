@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -20,10 +19,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthGraphNodePlacementTests
 {
-    private static T Field<T>(FmSynthGraphCanvas canvas, string name)
-        => (T)typeof(FmSynthGraphCanvas)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(canvas)!;
 
     private static FmSynthGraphCanvas Canvas(FmSynthDefinition synth)
         => new(synth, _ => { }, (_, _, _) => { }, (_, _, _) => { },
@@ -265,7 +260,7 @@ public sealed class FmSynthGraphNodePlacementTests
         {
             window.UpdateLayout();
             FmSynthRoutePoint oldCamera =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             FmSynthRoutePoint placement = canvas.FindUnobstructedSpawnPosition();
             int id = FmSynthDocumentEditor.AddConstantNode(
                 work, synth, 0.5, placement.X, placement.Y);
@@ -276,7 +271,7 @@ public sealed class FmSynthGraphNodePlacementTests
             canvas.RevealNewNode(id);
             window.UpdateLayout();
             FmSynthRoutePoint newCamera =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             Assert.That(newCamera, Is.Not.EqualTo(oldCamera),
                 "a fully occupied visible region must reveal the new node");
             double margin = FmSynthGraphExtentGeometry.Margin;
@@ -304,7 +299,7 @@ public sealed class FmSynthGraphNodePlacementTests
             canvas.RevealNewNode(secondId);
             window.UpdateLayout();
             FmSynthRoutePoint resizedCamera =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             Assert.That(second.X - margin,
                 Is.GreaterThanOrEqualTo(resizedCamera.X - epsilon));
             Assert.That(second.X + FmSynthGraphCanvas.NodeWidth + margin,

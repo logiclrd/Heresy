@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -105,24 +103,17 @@ public sealed class MainWindowTreeDropViewportTests
     private static void WithWindow(Action<MainWindow, SongDocument, TreeView, ScrollViewer> test)
     {
         MainWindow window = new() { Width = 1200, Height = 800 };
-        DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-            .GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(window)!;
+        DocumentWorkspace workspace = window._workspace;
         SongDocument song = workspace.Document;
         for (int n = 0; n < 60; n++)
             song.Add(new DataPatternDefinition(song.AllocateObjectId(), $"Pattern {n:00}"));
 
-        typeof(MainWindow).GetMethod("RefreshDocumentView",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(window, new object?[] { "Ready", null });
+        window.RefreshDocumentView("Ready", null);
 
         window.Show();
         try
         {
-            var trees = (Dictionary<SongTreeSection, TreeView>)typeof(MainWindow)
-                .GetField("_trees", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(window)!;
-            TreeView tree = trees[SongTreeSection.Patterns];
+            TreeView tree = window.GetTreeForTesting(SongTreeSection.Patterns);
             window.UpdateLayout();
             ScrollViewer viewer = tree.GetVisualDescendants().OfType<ScrollViewer>().First();
             Assert.That(viewer.Extent.Height, Is.GreaterThan(viewer.Viewport.Height + 400),
@@ -142,9 +133,7 @@ public sealed class MainWindowTreeDropViewportTests
 
     private static void RebuildAfterDrop(
         MainWindow window, TreeView tree, SongTreeNode moved) =>
-        typeof(MainWindow).GetMethod("RefreshAfterTreeDrop",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(window, new object[] { tree, moved });
+        window.RefreshAfterTreeDrop(tree, moved);
 
     private static void AssertVisible(TreeView tree, ScrollViewer viewer, SongTreeNode node)
     {

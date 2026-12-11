@@ -28,4 +28,8 @@
 		<ProjectReference Include="..\Heresy.Render.File\Heresy.Render.File.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="Heresy.Tests.UserInterface" />
+	</ItemGroup>
+
 </Project>

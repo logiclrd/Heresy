@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -22,20 +21,13 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthConnectionSelectionTests
 {
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(owner)!;
 
     private static void SelectConnection(FmSynthEditorControl editor,
         FmSynthConnectionCandidate connection)
-        => typeof(FmSynthEditorControl).GetMethod("SelectConnection",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [connection]);
+        => editor.SelectConnection(connection);
 
     private static void SelectNode(FmSynthEditorControl editor, int nodeId)
-        => typeof(FmSynthEditorControl).GetMethod("SelectNode",
-            BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(editor, [nodeId]);
+        => editor.SelectNode(nodeId);
 
     private static KeyEventArgs Key(Control target,
         Key key, KeyModifiers modifiers = KeyModifiers.None)
@@ -226,12 +218,9 @@ public sealed class FmSynthConnectionSelectionTests
         try
         {
             window.UpdateLayout();
-            Canvas graph = Field<Canvas>(canvas, "_canvas");
+            Canvas graph = canvas._canvas;
             FmSynthRenderedConnection[] connections =
-                (FmSynthRenderedConnection[])typeof(FmSynthGraphCanvas)
-                    .GetMethod("GetRenderedConnections",
-                        BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(canvas, null)!;
+                canvas.GetRenderedConnections();
             FmSynthRenderedConnection wire = connections.Single(
                 c => c.Connection.SourceNodeId == producer);
             FmSynthRoutePoint a = wire.Route[0];
@@ -245,10 +234,9 @@ public sealed class FmSynthConnectionSelectionTests
             window.MouseDown(wirePoint, MouseButton.Left);
             window.MouseUp(wirePoint, MouseButton.Left);
             Assert.That(selected, Has.Count.EqualTo(1));
-            Assert.That(Field<FmSynthConnectionCandidate?>(
-                canvas, "_selectedConnection"),
+            Assert.That(canvas.SelectedConnectionForTesting,
                 Is.EqualTo(wire.Connection));
-            Assert.That(Field<int?>(canvas, "_selectedNodeId"), Is.Null);
+            Assert.That(canvas.SelectedNodeIdForTesting, Is.Null);
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision),
                 "selecting a wire or clicking without moving is presentation-only");
 
@@ -259,9 +247,8 @@ public sealed class FmSynthConnectionSelectionTests
             window.MouseMove(nodePoint);
             window.MouseDown(nodePoint, MouseButton.Left);
             window.MouseUp(nodePoint, MouseButton.Left);
-            Assert.That(Field<FmSynthConnectionCandidate?>(
-                canvas, "_selectedConnection"), Is.Null);
-            Assert.That(Field<int?>(canvas, "_selectedNodeId"), Is.EqualTo(producer));
+            Assert.That(canvas.SelectedConnectionForTesting, Is.Null);
+            Assert.That(canvas.SelectedNodeIdForTesting, Is.EqualTo(producer));
         }
         finally { window.Close(); }
     }
@@ -279,14 +266,13 @@ public sealed class FmSynthConnectionSelectionTests
         List<string> changes = [];
         FmSynthEditorControl editor = new(
             work, synth, () => { }, changes.Add);
-        FmSynthGraphCanvas canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
+        FmSynthGraphCanvas canvas = editor._canvas;
         FmSynthConnectionCandidate edge = new(0, op, 2);
         uint audio = work.Document.AudioRevision;
 
         SelectConnection(editor, edge);
-        Assert.That(Field<int?>(editor, "_selectedNodeId"), Is.Null);
-        Assert.That(Field<FmSynthConnectionCandidate?>(
-            editor, "_selectedConnection"), Is.EqualTo(edge));
+        Assert.That(editor.SelectedNodeIdForTesting, Is.Null);
+        Assert.That(editor.SelectedConnectionForTesting, Is.EqualTo(edge));
         KeyEventArgs modified = Key(canvas, Avalonia.Input.Key.Delete,
             KeyModifiers.Control);
         Assert.That(modified.Handled, Is.False);
@@ -297,14 +283,13 @@ public sealed class FmSynthConnectionSelectionTests
         Assert.That(synth.Graph.Nodes.OfType<FmOperatorNode>()
             .Single().InputNodeIds, Is.EqualTo(new[] { 0, additional }));
         Assert.That(work.Document.AudioRevision, Is.EqualTo(audio + 1));
-        Assert.That(Field<FmSynthConnectionCandidate?>(
-            editor, "_selectedConnection"), Is.Null);
+        Assert.That(editor.SelectedConnectionForTesting, Is.Null);
         Assert.That(synth.Graph.Nodes.Any(n => n.Id == 0), Is.True);
         Assert.That(synth.Graph.Nodes.Any(n => n.Id == additional), Is.True);
         Assert.That(changes, Has.Count.EqualTo(1));
 
         SelectNode(editor, additional);
-        StackPanel inspector = Field<StackPanel>(editor, "_inspector");
+        StackPanel inspector = editor._inspector;
         TextBox field = inspector.Children.OfType<TextBox>().First();
         KeyEventArgs inField = Key(field, Avalonia.Input.Key.Delete);
         Assert.That(inField.Handled, Is.False);

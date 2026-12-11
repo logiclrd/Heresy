@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -23,10 +21,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternEditorHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-
     [AvaloniaTest]
     public async Task StaleCellInputCannotMutateEndedOrReplacedPatternHistory()
     {
@@ -42,13 +36,12 @@ public sealed class PatternEditorHistoryTests
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var cell = Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(0,0)];
+                var cell = editor.CellBordersForTesting[(0,0)];
                 Assert.That(cell.Focus(), Is.True);
                 // Model both the end-before-detach boundary and replacement
                 // of the document while an old routed event is in flight.
                 if (replaceDocument) work.New();
-                else typeof(PatternEditorControl).GetMethod("EndHistorySession", Flags)!
-                    .Invoke(editor, null);
+                else editor.EndHistorySession();
                 uint revision = work.Document.DocumentRevision;
                 var key = new KeyEventArgs
                 {
@@ -58,8 +51,7 @@ public sealed class PatternEditorHistoryTests
                     KeyModifiers = KeyModifiers.None,
                     KeySymbol = "q",
                 };
-                await (Task)typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", Flags)!
-                    .Invoke(editor, [0, 0, key])!;
+                await editor.OnCellKeyDownAsync(0, 0, key);
                 Assert.That(key.Handled, Is.True);
                 var input = new TextInputEventArgs
                 {
@@ -95,12 +87,12 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            Border Cell(int row, int channel) => Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(row,channel)];
+            Border Cell(int row, int channel) => editor.CellBordersForTesting[(row,channel)];
             Assert.That(Cell(0,0).Focus(), Is.True);
-            var originalGrid = Field<Grid>(editor, "_patternGrid");
+            var originalGrid = editor.PatternGridForTesting!;
             Border unchanged = Cell(7,1);
             Border changed = Cell(0,0);
-            var scroll = Field<ScrollViewer>(editor, "_scroll");
+            var scroll = editor._scroll;
             var originalOffset = scroll.Offset;
             uint revision = work.Document.AudioRevision;
             uint compatible = work.Document.ManualPreparationRevision;
@@ -129,7 +121,7 @@ public sealed class PatternEditorHistoryTests
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(editor.CanRedo, Is.True);
             Assert.That(Cell(0,0).IsKeyboardFocusWithin, Is.True);
-            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(originalGrid));
+            Assert.That(editor.PatternGridForTesting!, Is.SameAs(originalGrid));
             Assert.That(Cell(0,0), Is.SameAs(changed));
             Assert.That(Cell(7,1), Is.SameAs(unchanged));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
@@ -137,7 +129,7 @@ public sealed class PatternEditorHistoryTests
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(Cell(1,0).IsKeyboardFocusWithin, Is.True);
-            Assert.That(Field<Grid>(editor, "_patternGrid"), Is.SameAs(originalGrid));
+            Assert.That(editor.PatternGridForTesting!, Is.SameAs(originalGrid));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 4));
             var redone = work.Document.CaptureManualSongRevision();
@@ -176,9 +168,9 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            Border Cell(int row, int channel) => Field<Dictionary<(int,int), Border>>(editor, "_cellBorders")[(row,channel)];
-            var octave = Field<ComboBox>(editor, "_noteOctave");
-            var skip = Field<NumericUpDown>(editor, "_skipEditor");
+            Border Cell(int row, int channel) => editor.CellBordersForTesting[(row,channel)];
+            var octave = editor._noteOctave;
+            var skip = editor._skipEditor;
             Assert.That(Cell(0,0).Focus(), Is.True);
             Press(Key.Z, PhysicalKey.Z, "z");
             Press(Key.X, PhysicalKey.X, "x");
@@ -228,10 +220,10 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
                 window.UpdateLayout();
             }
-            var cells = Field<Dictionary<(int,int), Border>>(editor, "_cellBorders");
+            var cells = editor.CellBordersForTesting;
             Assert.That(cells[(0,0)].Focus(), Is.True);
             Note();
-            Assert.That(Field<TextBox>(editor, "_rowCount").Focus(), Is.True);
+            Assert.That(editor._rowCount.Focus(), Is.True);
             Assert.That(cells[(1,0)].Focus(), Is.True);
             Note();
             editor.ReplayHistory(false);
@@ -260,20 +252,17 @@ public sealed class PatternEditorHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-            typeof(PatternEditorControl).GetMethod("SelectExpandedEffect", Flags)!
-                .Invoke(editor, [0, 0, 0, ExpandedEffectField.Parameter]);
-            typeof(PatternEditorControl).GetMethod("ReorderEffectByDrag", Flags)!
-                .Invoke(editor, [0, 0, 0, 1]);
-            Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+            editor.SelectExpandedEffect(0, 0, 0, ExpandedEffectField.Parameter);
+            editor.ReorderEffectByDrag(0, 0, 0, 1);
+            Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.EqualTo(1));
             Assert.That(pattern.Grid[0,0]!.Effects[1], Is.TypeOf<TrackerSpeedPatternEffect>());
             editor.ReplayHistory(false);
-            Assert.That(cursor.IsExpanded, Is.True);
-            Assert.That(cursor.ExpandedEffectIndex, Is.Zero);
+            Assert.That(editor.CursorForTesting.IsExpanded, Is.True);
+            Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.Zero);
             Assert.That(pattern.Grid[0,0]!.Effects[0], Is.TypeOf<TrackerSpeedPatternEffect>());
             editor.ReplayHistory(true);
-            Assert.That(cursor.IsExpanded, Is.True);
-            Assert.That(cursor.ExpandedEffectIndex, Is.EqualTo(1));
+            Assert.That(editor.CursorForTesting.IsExpanded, Is.True);
+            Assert.That(editor.CursorForTesting.ExpandedEffectIndex, Is.EqualTo(1));
             Assert.That(pattern.Grid[0,0]!.Effects[1], Is.TypeOf<TrackerSpeedPatternEffect>());
         }
         finally { window.Close(); }
@@ -303,17 +292,16 @@ public sealed class PatternEditorHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var cursor = Field<PatternEffectCursor>(editor, "_cursor");
-            cursor.SetPosition(0, 0, PatternCellField.Note);
+            editor.SetCursorPositionForTesting(0, 0, PatternCellField.Note);
             window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
-            Field<TextBox>(editor, "_rowCount").Text = "8";
-            await (Task)typeof(PatternEditorControl).GetMethod("ApplyLayoutAsync", Flags)!.Invoke(editor, null)!;
+            editor._rowCount.Text = "8";
+            await editor.ApplyLayoutAsync();
             Assert.That(pattern.RowCount, Is.EqualTo(8));
             editor.ReplayHistory(false);
             Assert.That(pattern.RowCount, Is.EqualTo(4));
-            var rows = Field<TextBox>(editor, "_rowCount");
+            var rows = editor._rowCount;
             Assert.That(rows.IsFocused, Is.True);
             Assert.That(rows.CaretIndex, Is.EqualTo(rows.Text!.Length));
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());

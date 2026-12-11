@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -84,8 +83,8 @@ public sealed class PatternPhysicalPunctuationTests
             PatternDocumentEditor.CreateDataPattern(workspace, "A", 4, 2);
         PatternEditorControl editor = Editor(workspace, pattern);
         uint revision = workspace.Document.AudioRevision;
-        Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Default));
-        PatternEditMaskStatusCell mask = MaskCell(editor);
+        Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Default));
+        PatternEditMaskStatusCell mask = editor._editMaskDisplay;
         Assert.Multiple(() =>
         {
             Assert.That(mask.NoteSegment.Opacity, Is.EqualTo(1));
@@ -97,21 +96,21 @@ public sealed class PatternPhysicalPunctuationTests
         var first = await Press(editor, 0, 0,
             PhysicalKey.Comma, Key.W, "w");
         Assert.That(first.Handled, Is.True);
-        Assert.That(Input(editor).EditMask,
+        Assert.That(editor.EditMaskForTesting,
             Is.EqualTo(PatternEditMask.Source | PatternEditMask.Volume));
         Assert.That(mask.NoteSegment.Opacity, Is.EqualTo(0.6));
         Assert.That(mask.SourceSegment.Opacity, Is.EqualTo(1));
         Assert.That(mask.VolumeSegment.Opacity, Is.EqualTo(1));
         // A trailing text event must not trigger an unrelated command.
         Text(editor, 0, 0, "w");
-        Assert.That(Input(editor).EditMask,
+        Assert.That(editor.EditMaskForTesting,
             Is.EqualTo(PatternEditMask.Source | PatternEditMask.Volume));
         Assert.That(pattern.Grid[0, 0], Is.Null);
-        Assert.That(Cursor(editor).Row, Is.Zero);
+        Assert.That(editor.CursorForTesting.Row, Is.Zero);
 
         await Press(editor, 0, 0, PhysicalKey.Comma, Key.OemComma, ",");
         Text(editor, 0, 0, ",");
-        Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Default));
+        Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Default));
         Assert.That(mask.NoteSegment.Opacity, Is.EqualTo(1),
             "the physical comma must re-enable the Note bit and its visual");
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
@@ -120,15 +119,15 @@ public sealed class PatternPhysicalPunctuationTests
         // of what the operating system maps onto this same physical key.
         SetCursor(editor, 0, 0, PatternCellField.Source);
         await Press(editor, 0, 0, PhysicalKey.Comma, Key.Z, "z");
-        Assert.That(Input(editor).EditMask,
+        Assert.That(editor.EditMaskForTesting,
             Is.EqualTo(PatternEditMask.Note | PatternEditMask.Volume));
         Assert.That(mask.SourceSegment.Opacity, Is.EqualTo(0.6));
         Text(editor, 0, 0, "z");
-        Assert.That(Input(editor).EditMask,
+        Assert.That(editor.EditMaskForTesting,
             Is.EqualTo(PatternEditMask.Note | PatternEditMask.Volume));
         SetCursor(editor, 0, 0, PatternCellField.Volume);
         await Press(editor, 0, 0, PhysicalKey.Comma, Key.W, "w");
-        Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Note));
+        Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Note));
         Assert.That(mask.VolumeSegment.Opacity, Is.EqualTo(0.6));
         Assert.That(mask.EffectSegment.Opacity, Is.EqualTo(0.6));
         Text(editor, 0, 0, "w");
@@ -155,10 +154,10 @@ public sealed class PatternPhysicalPunctuationTests
         Assert.That(pattern.Grid[0, 0], Is.Null);
         Assert.That(pattern.Grid[0, 1]!.Note, Is.TypeOf<PatternNoteOff>());
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         Text(editor, 0, 0, "v");
         await Press(editor, 1, 0, PhysicalKey.Period, Key.OemPeriod, ".");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(2),
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2),
             "an already-empty Note cell must still advance");
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1),
             "clearing an already empty Note cell is a no-op");
@@ -197,7 +196,7 @@ public sealed class PatternPhysicalPunctuationTests
         Assert.That(pattern.Grid[0, 0]!.Note, Is.TypeOf<StartPatternNote>());
         Assert.That(pattern.Grid[0, 0]!.Effects[0],
             Is.EqualTo(new TrackerVolumeSlidePatternEffect(0x22)));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1),
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1),
             "Volume field clear retains the existing advance policy");
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
     }
@@ -217,8 +216,8 @@ public sealed class PatternPhysicalPunctuationTests
             Is.EqualTo(Math.Pow(2, 14.0 / 12.0)).Within(1e-12));
         Assert.That(((StartPatternNote)pattern.Grid[1, 0]!.Note!).PitchMultiplier,
             Is.EqualTo(Math.Pow(2, 16.0 / 12.0)).Within(1e-12));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(2));
-        Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Default));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
+        Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Default));
     }
 
     [AvaloniaTest]
@@ -263,7 +262,7 @@ public sealed class PatternPhysicalPunctuationTests
         Text(editor, 0, 0, ".");
         Assert.That(cell.Effects[0],
             Is.EqualTo(new EmptyTrackerPatternEffect(0x12)));
-        Assert.That(Input(editor).EditMask, Is.EqualTo(PatternEditMask.Default));
+        Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Default));
     }
 
     [AvaloniaTest]
@@ -348,13 +347,13 @@ public sealed class PatternPhysicalPunctuationTests
                 PhysicalKey.Period, Key.V, "v"); // physical QWERTY period on Dvorak
             Assert.That(pattern.Grid[row, 0], Is.Null);
             Assert.That(pattern.Grid[row, 1]!.Note, Is.TypeOf<PatternNoteOff>());
-            Assert.That(Cursor(editor).Row, Is.EqualTo(Math.Min(row + 1, 3)));
-            Assert.That(Cursor(editor).Channel, Is.Zero);
-            Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Note));
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(Math.Min(row + 1, 3)));
+            Assert.That(editor.CursorForTesting.Channel, Is.Zero);
+            Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
         }
         // Clamped at the last row, repeating Clear is still a harmless entry.
         await Press(editor, 3, 0, PhysicalKey.Period, Key.V, "v");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(3));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
     }
 
     [AvaloniaTest]
@@ -371,10 +370,10 @@ public sealed class PatternPhysicalPunctuationTests
         first.Volume = 0.75;
         first.Effects.Add(new TrackerPitchSlideDownPatternEffect(0x35));
         PatternEditorControl editor = Editor(workspace, pattern);
-        Input(editor).SkipRows = 3;
+        editor.SetInputSkipRowsForTesting(3);
         SetCursor(editor, 0, 0, PatternCellField.Source);
         await Press(editor, 0, 0, PhysicalKey.Period, Key.E, "e");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(3));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
         Assert.That(first.Note, Is.TypeOf<StartPatternNote>());
         Assert.That(first.SourceId.IsNone, Is.True);
         Assert.That(first.Volume, Is.EqualTo(0.75));
@@ -383,20 +382,20 @@ public sealed class PatternPhysicalPunctuationTests
 
         // Even an empty source field must advance, but Skip=0 stays put.
         await Press(editor, 3, 0, PhysicalKey.Period, Key.V, "v");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(6));
-        Input(editor).SkipRows = 0;
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(6));
+        editor.SetInputSkipRowsForTesting(0);
         await Press(editor, 6, 0, PhysicalKey.Period, Key.V, "v");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(6));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(6));
 
-        Input(editor).SkipRows = 2;
+        editor.SetInputSkipRowsForTesting(2);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
         await Press(editor, 0, 0, PhysicalKey.Period, Key.V, "v");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(2));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
         Assert.That(first.Volume, Is.Null);
         Assert.That(first.Note, Is.TypeOf<StartPatternNote>());
         SetCursor(editor, 2, 0, PatternCellField.Volume);
         await Press(editor, 2, 0, PhysicalKey.Period, Key.V, "v");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(4),
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4),
             "empty Volume clear must also move by the configured Skip");
     }
 
@@ -420,19 +419,19 @@ public sealed class PatternPhysicalPunctuationTests
             PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
         PatternEditorControl editor = new(new Window(), workspace,
             context, () => { }, _ => { });
-        Input(editor).SkipRows = 2;
+        editor.SetInputSkipRowsForTesting(2);
         SetCursor(editor, 1, 1, PatternCellField.Note);
         await Press(editor, 1, 1, PhysicalKey.Period, Key.V, "v");
         Assert.That(first.Grid[1, 1], Is.Null);
-        Assert.That(Cursor(editor).Row, Is.EqualTo(3),
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3),
             "Skip=2 must cross the Pattern boundary using display-row coordinates");
-        Assert.That(Cursor(editor).Channel, Is.Zero,
+        Assert.That(editor.CursorForTesting.Channel, Is.Zero,
             "narrower next Pattern clamps the active channel");
         Assert.That(second.Grid[0, 0]!.Note, Is.TypeOf<PatternNoteOff>());
         Assert.That(second.Grid[1, 0], Is.Null);
-        Input(editor).SkipRows = 1;
+        editor.SetInputSkipRowsForTesting(1);
         await Press(editor, 3, 0, PhysicalKey.Period, Key.OemPeriod, ".");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(4));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
     }
 
     [AvaloniaTest]
@@ -444,29 +443,29 @@ public sealed class PatternPhysicalPunctuationTests
         PatternCell cell = pattern.Grid.GetOrCreateCell(0, 0);
         cell.Effects.Add(new TrackerPitchSlideDownPatternEffect(0x52));
         PatternEditorControl editor = Editor(workspace, pattern);
-        Input(editor).SkipRows = 3;
+        editor.SetInputSkipRowsForTesting(3);
         SetCursor(editor, 0, 0, PatternCellField.EffectCommand);
         await Press(editor, 0, 0, PhysicalKey.E, Key.OemPeriod, "."); // Dvorak dot
         Text(editor, 0, 0, ".");
         Assert.That(cell.Effects[0], Is.EqualTo(new EmptyTrackerPatternEffect(0x52)));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(3));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
 
         // A bare Effect command is empty but remains an accepted Clear.
         SetCursor(editor, 3, 0, PatternCellField.EffectCommand);
         Text(editor, 3, 0, ".");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(6));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(6));
 
-        Input(editor).SkipRows = 2;
+        editor.SetInputSkipRowsForTesting(2);
         SetCursor(editor, 0, 0, PatternCellField.EffectParameter);
         Text(editor, 0, 0, ".");
         Assert.That(cell.Effects[0], Is.EqualTo(new EmptyTrackerPatternEffect(0)));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(2));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
         // Physical period maps to V on Dvorak, not Clear.
         SetCursor(editor, 0, 0, PatternCellField.EffectCommand);
         await Press(editor, 0, 0, PhysicalKey.Period, Key.V, "v");
         Text(editor, 0, 0, "v");
         Assert.That(cell.Effects[0], Is.EqualTo(new TrackerGlobalVolumePatternEffect(0)));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1),
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1),
             "normal effect typing keeps its existing one-row advance");
     }
 
@@ -490,26 +489,11 @@ public sealed class PatternPhysicalPunctuationTests
         DocumentWorkspace workspace, DataPatternDefinition pattern)
         => new(new Window(), workspace, pattern, () => { }, _ => { });
 
-    private static PatternEditMaskStatusCell MaskCell(PatternEditorControl editor)
-        => (PatternEditMaskStatusCell)typeof(PatternEditorControl)
-            .GetField("_editMaskDisplay", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-
-    private static PatternNoteInputState Input(PatternEditorControl editor)
-        => (PatternNoteInputState)typeof(PatternEditorControl)
-            .GetField("_noteInputState", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-
-    private static PatternEffectCursor Cursor(PatternEditorControl editor)
-        => (PatternEffectCursor)typeof(PatternEditorControl)
-            .GetField("_cursor", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-
     private static void SetCursor(
         PatternEditorControl editor, int row, int channel, PatternCellField field)
     {
-        Cursor(editor).SetPosition(row, channel, field);
-        Invoke(editor, "RefreshCursorVisuals");
+        editor.SetCursorPositionForTesting(row, channel, field);
+        editor.RefreshCursorVisuals();
     }
 
     private static async Task<KeyEventArgs> Press(
@@ -524,22 +508,14 @@ public sealed class PatternPhysicalPunctuationTests
             KeySymbol = symbol,
             KeyModifiers = mods,
         };
-        var task = (Task)typeof(PatternEditorControl)
-            .GetMethod("OnCellKeyDownAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, [row, channel, e])!;
+        var task = editor.OnCellKeyDownAsync(row, channel, e);
         await task;
         return e;
     }
 
     private static void Text(
         PatternEditorControl editor, int row, int channel, string text)
-        => Invoke(editor, "OnCellTextInput", row, channel,
+        => editor.OnCellTextInput(row, channel,
             new TextInputEventArgs { Text = text });
 
-    private static void Invoke(
-        PatternEditorControl editor, string name, params object[] args)
-        => typeof(PatternEditorControl)
-            .GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, args);
 }

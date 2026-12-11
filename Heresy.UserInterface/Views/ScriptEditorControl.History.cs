@@ -26,7 +26,8 @@ public sealed partial class ScriptEditorControl
     private EditorEditBoundary _textUpdateBoundary;
     private uint _scriptHistoryRevision;
     private Button? _historyRootButton;
-    private readonly TextBlock _rootStatus = new();
+    internal Button? HistoryRootButtonForTesting => _historyRootButton;
+    internal readonly TextBlock _rootStatus = new();
 
     private void RefreshScriptRootStatus()
     {

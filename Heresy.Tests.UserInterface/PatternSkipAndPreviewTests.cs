@@ -5,7 +5,6 @@ using AwesomeAssertions;
 using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Heresy.UserInterface.Views;
@@ -80,12 +79,7 @@ public sealed class PatternSkipAndPreviewTests
 			workspace, "Spinner", rowCount: 6, channelCount: 1);
 		PatternEditorControl editor = new(
 			new Window(), workspace, pattern, () => { }, _ => { });
-		NumericUpDown spinner = (NumericUpDown)typeof(PatternEditorControl)
-			.GetField("_skipEditor", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
-		PatternNoteInputState input = (PatternNoteInputState)typeof(PatternEditorControl)
-			.GetField("_noteInputState", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
+		NumericUpDown spinner = editor._skipEditor;
 		uint documentRevision = workspace.Document.DocumentRevision;
 		uint audioRevision = workspace.Document.AudioRevision;
 
@@ -94,11 +88,11 @@ public sealed class PatternSkipAndPreviewTests
 		spinner.Maximum.Should().Be(128);
 		spinner.Increment.Should().Be(1);
 		spinner.Value = 0;
-		input.SkipRows.Should().Be(0);
+		editor.SkipRowsForTesting.Should().Be(0);
 		spinner.Value = 25;
-		input.SkipRows.Should().Be(25);
+		editor.SkipRowsForTesting.Should().Be(25);
 		spinner.Value = 128;
-		input.SkipRows.Should().Be(128);
+		editor.SkipRowsForTesting.Should().Be(128);
 
 		KeyEventArgs shortcut = new()
 		{
@@ -106,13 +100,10 @@ public sealed class PatternSkipAndPreviewTests
 			Key = Key.D3,
 			KeyModifiers = KeyModifiers.Alt,
 		};
-		Task keyTask = (Task)typeof(PatternEditorControl)
-			.GetMethod("OnCellKeyDownAsync",
-				BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, [0, 0, shortcut])!;
+		Task keyTask = editor.OnCellKeyDownAsync(0, 0, shortcut);
 		await keyTask;
 		shortcut.Handled.Should().BeTrue();
-		input.SkipRows.Should().Be(3);
+		editor.SkipRowsForTesting.Should().Be(3);
 		spinner.Value.Should().Be(3);
 		workspace.Document.DocumentRevision.Should().Be(documentRevision);
 		workspace.Document.AudioRevision.Should().Be(audioRevision);

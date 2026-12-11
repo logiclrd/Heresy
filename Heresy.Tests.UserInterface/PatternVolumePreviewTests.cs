@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -59,8 +57,8 @@ public sealed class PatternVolumePreviewTests
                 int.Parse(initial) / 64.0);
         PatternEditorControl editor = Editor(workspace, pattern);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
-        TextBlock display = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
-        Border cell = Fields<Border>(editor, "_cellBorders")[(0, 0)];
+        TextBlock display = editor.VolumeTextsForTesting[(0, 0)];
+        Border cell = editor.CellBordersForTesting[(0, 0)];
         uint before = workspace.Document.AudioRevision;
 
         Type(editor, 0, 0, firstDigit);
@@ -74,7 +72,7 @@ public sealed class PatternVolumePreviewTests
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(committed / 64.0));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(
             before + (initial == committed.ToString("00") ? 0U : 1U)));
-        Assert.That(Cursor(editor).Row, Is.Zero,
+        Assert.That(editor.CursorForTesting.Row, Is.Zero,
             "focus-loss commit must not advance the tracker cursor");
         Assert.That(display.Text, Is.EqualTo(committed.ToString("00")));
         Assert.That(display.Inlines, Is.Empty);
@@ -94,14 +92,14 @@ public sealed class PatternVolumePreviewTests
         PatternDocumentEditor.SetVolume(workspace, pattern, 0, 0, 48.0 / 64.0);
         PatternEditorControl editor = Editor(workspace, pattern);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
-        TextBlock display = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+        TextBlock display = editor.VolumeTextsForTesting[(0, 0)];
         uint before = workspace.Document.AudioRevision;
 
         Type(editor, 0, 0, "6");
         Assert.That(((Run)display.Inlines![0]).Text, Is.EqualTo("6"));
         Assert.That(((Run)display.Inlines[1]).Text, Is.EqualTo("8"));
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(48.0 / 64.0));
-        Fields<Border>(editor, "_cellBorders")[(0, 0)]
+        editor.CellBordersForTesting[(0, 0)]
             .RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(1.0));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
@@ -129,21 +127,18 @@ public sealed class PatternVolumePreviewTests
             uint audioBefore = workspace.Document.AudioRevision;
             uint docBefore = workspace.Document.DocumentRevision;
             Type(editor, 0, 0, typed);
-            TextBlock display = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+            TextBlock display = editor.VolumeTextsForTesting[(0, 0)];
             Assert.That(string.Concat(((Run)display.Inlines![0]).Text,
                 ((Run)display.Inlines[1]).Text), Is.EqualTo(preview));
 
             KeyEventArgs backspace = new() { Key = Key.Back };
-            Task task = (Task)typeof(PatternEditorControl)
-                .GetMethod("OnCellKeyDownAsync",
-                    BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(editor, [0, 0, backspace])!;
+            Task task = editor.OnCellKeyDownAsync(0, 0, backspace);
             await task;
 
             Assert.That(backspace.Handled, Is.True);
-            Assert.That(Cursor(editor).Row, Is.Zero);
-            Assert.That(Cursor(editor).Channel, Is.Zero);
-            Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Volume));
+            Assert.That(editor.CursorForTesting.Row, Is.Zero);
+            Assert.That(editor.CursorForTesting.Channel, Is.Zero);
+            Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Volume));
             Assert.That(display.Text, Is.EqualTo(initial));
             Assert.That(display.Inlines, Is.Empty);
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioBefore));
@@ -151,7 +146,7 @@ public sealed class PatternVolumePreviewTests
             Assert.That(pattern.Grid[0, 0]?.Volume,
                 Is.EqualTo(initial == ".." ? (double?)null
                     : int.Parse(initial) / 64.0));
-            Fields<Border>(editor, "_cellBorders")[(0, 0)]
+            editor.CellBordersForTesting[(0, 0)]
                 .RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioBefore),
                 "cancelled first digit must not resurrect during focus loss");
@@ -179,23 +174,23 @@ public sealed class PatternVolumePreviewTests
         uint audioBefore = workspace.Document.AudioRevision;
 
         Type(editor, 0, 0, "6");
-        TextBlock first = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+        TextBlock first = editor.VolumeTextsForTesting[(0, 0)];
         Assert.That(string.Concat(((Run)first.Inlines![0]).Text,
             ((Run)first.Inlines[1]).Text), Is.EqualTo("60"));
         Type(editor, 0, 0, "9");
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(1.0));
         Assert.That(first.Text, Is.EqualTo("64"));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioBefore + 1));
 
         Type(editor, 1, 0, "9");
-        TextBlock second = Fields<TextBlock>(editor, "_volumeTexts")[(1, 0)];
+        TextBlock second = editor.VolumeTextsForTesting[(1, 0)];
         Assert.That(string.Concat(((Run)second.Inlines![0]).Text,
             ((Run)second.Inlines[1]).Text), Is.EqualTo("90"));
         Type(editor, 1, 0, "9");
         Assert.That(pattern.Grid[1, 0]!.Volume, Is.EqualTo(1.0));
         Assert.That(second.Text, Is.EqualTo("64"));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(2));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audioBefore + 2));
     }
 
@@ -211,15 +206,12 @@ public sealed class PatternVolumePreviewTests
         Type(editor, 0, 0, "4");
 
         KeyEventArgs key = new() { Key = Key.Down };
-        Task task = (Task)typeof(PatternEditorControl)
-            .GetMethod("OnCellKeyDownAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, [0, 0, key])!;
+        Task task = editor.OnCellKeyDownAsync(0, 0, key);
         await task;
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(40.0 / 64.0));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
-        Assert.That(Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)].Text,
+        Assert.That(editor.VolumeTextsForTesting[(0, 0)].Text,
             Is.EqualTo("40"));
     }
 
@@ -234,11 +226,11 @@ public sealed class PatternVolumePreviewTests
         Type(editor, 0, 0, "3");
         uint before = workspace.Document.AudioRevision;
 
-        Invoke(editor, "OnOwnerDeactivated", null!, EventArgs.Empty);
+        editor.OnOwnerDeactivated(null, EventArgs.Empty);
 
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(30.0 / 64.0));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
-        Assert.That(Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)].Text,
+        Assert.That(editor.VolumeTextsForTesting[(0, 0)].Text,
             Is.EqualTo("30"));
     }
 
@@ -340,8 +332,8 @@ public sealed class PatternVolumePreviewTests
         PatternDocumentEditor.SetVolume(workspace, pattern, 0, 0, 48.0 / 64.0);
         PatternEditorControl editor = Editor(workspace, pattern);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
-        var volumes = Fields<TextBlock>(editor, "_volumeTexts");
-        var fields = Fields<Border>(editor, "_volumeFields");
+        var volumes = editor.VolumeTextsForTesting;
+        var fields = editor.VolumeFieldsForTesting;
         TextBlock label = volumes[(0, 0)];
         uint revision = workspace.Document.AudioRevision;
         uint docRevision = workspace.Document.DocumentRevision;
@@ -363,8 +355,8 @@ public sealed class PatternVolumePreviewTests
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(52.0 / 64.0));
         Assert.That(label.Inlines, Is.Empty);
         Assert.That(label.Text, Is.EqualTo("52"));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
-        Assert.That(Cursor(editor).Field, Is.EqualTo(PatternCellField.Volume));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Volume));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
     }
 
@@ -376,7 +368,7 @@ public sealed class PatternVolumePreviewTests
             PatternDocumentEditor.CreateDataPattern(workspace, "Pattern", 3, 1);
         PatternEditorControl editor = Editor(workspace, pattern);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
-        TextBlock first = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+        TextBlock first = editor.VolumeTextsForTesting[(0, 0)];
         uint before = workspace.Document.AudioRevision;
 
         Type(editor, 0, 0, "6");
@@ -388,16 +380,16 @@ public sealed class PatternVolumePreviewTests
         Assert.That(first.Text, Is.EqualTo("64"));
         Assert.That(first.Inlines, Is.Empty);
         Assert.That(pattern.Grid[0, 0]!.Volume, Is.EqualTo(1.0));
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
 
         Type(editor, 1, 0, "7");
-        TextBlock second = Fields<TextBlock>(editor, "_volumeTexts")[(1, 0)];
+        TextBlock second = editor.VolumeTextsForTesting[(1, 0)];
         Assert.That(((Run)second.Inlines![0]).Text, Is.EqualTo("7"));
         Assert.That(((Run)second.Inlines[1]).Text, Is.EqualTo("0"));
         Assert.That(pattern.Grid[1, 0], Is.Null,
             "first digits including 7–9 remain only a preview");
-        Assert.That(Cursor(editor).Row, Is.EqualTo(1));
+        Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(before + 1));
     }
 
@@ -409,7 +401,7 @@ public sealed class PatternVolumePreviewTests
             PatternDocumentEditor.CreateDataPattern(workspace, "Pattern", 4, 2);
         PatternDocumentEditor.SetVolume(workspace, pattern, 0, 0, 0.5);
         PatternEditorControl editor = Editor(workspace, pattern);
-        TextBlock label = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+        TextBlock label = editor.VolumeTextsForTesting[(0, 0)];
         uint rev = workspace.Document.AudioRevision;
 
         SetCursor(editor, 0, 0, PatternCellField.Volume);
@@ -422,7 +414,7 @@ public sealed class PatternVolumePreviewTests
         // The next digit on the new row starts a new pair, not the
         // second digit of the old cell's abandoned pair.
         Type(editor, 1, 0, "3");
-        var next = Fields<TextBlock>(editor, "_volumeTexts")[(1, 0)];
+        var next = editor.VolumeTextsForTesting[(1, 0)];
         Assert.That(((Run)next.Inlines![0]).Text, Is.EqualTo("3"));
         Assert.That(pattern.Grid[1, 0], Is.Null);
 
@@ -441,10 +433,10 @@ public sealed class PatternVolumePreviewTests
         PatternEditorControl editor = Editor(workspace, pattern);
         SetCursor(editor, 0, 0, PatternCellField.Volume);
         Type(editor, 0, 0, "4");
-        Assert.That(Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)].Inlines,
+        Assert.That(editor.VolumeTextsForTesting[(0, 0)].Inlines,
             Has.Count.EqualTo(2));
-        Invoke(editor, "RefreshGrid");
-        TextBlock restored = Fields<TextBlock>(editor, "_volumeTexts")[(0, 0)];
+        editor.RefreshGrid();
+        TextBlock restored = editor.VolumeTextsForTesting[(0, 0)];
         Assert.That(restored.Text, Is.EqualTo(".."));
         Assert.That(restored.Inlines, Is.Empty);
         Assert.That(pattern.Grid[0, 0], Is.Null);
@@ -457,28 +449,12 @@ public sealed class PatternVolumePreviewTests
     private static void SetCursor(
         PatternEditorControl editor, int row, int channel, PatternCellField field)
     {
-        Cursor(editor).SetPosition(row, channel, field);
-        Invoke(editor, "RefreshCursorVisuals");
+        editor.SetCursorPositionForTesting(row, channel, field);
+        editor.RefreshCursorVisuals();
     }
 
-    private static PatternEffectCursor Cursor(PatternEditorControl editor)
-        => (PatternEffectCursor)typeof(PatternEditorControl)
-            .GetField("_cursor", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), T> Fields<T>(
-        PatternEditorControl editor, string name) where T : Control
-        => (Dictionary<(int Row, int Channel), T>)
-            typeof(PatternEditorControl)
-                .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(editor)!;
-
     private static void Type(PatternEditorControl editor, int row, int channel, string text)
-        => Invoke(editor, "OnCellTextInput", row, channel,
+        => editor.OnCellTextInput(row, channel,
             new TextInputEventArgs { Text = text });
 
-    private static void Invoke(PatternEditorControl editor, string name,
-        params object[] args)
-        => typeof(PatternEditorControl).GetMethod(name,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, args);
 }

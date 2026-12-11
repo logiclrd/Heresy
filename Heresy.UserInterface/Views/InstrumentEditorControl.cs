@@ -44,15 +44,42 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private readonly InstrumentToneGridModel _model;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
-	private readonly TextBox _divisions;
-	private readonly TextBox _offset;
-	private readonly ComboBox _nnaOverride;
-	private readonly TextBox _nnaFadeMilliseconds;
+	internal readonly TextBox _divisions;
+	internal readonly TextBox _offset;
+	internal readonly ComboBox _nnaOverride;
+	internal readonly TextBox _nnaFadeMilliseconds;
 	private InstrumentNnaOverride _loadedNnaOverride;
 	private TimeSpan _loadedNnaFade;
-	private readonly ListBox _rows;
+	internal readonly ListBox _rows;
 	private readonly InstrumentToneGridSelection _selection = new();
 	private InstrumentToneGridRow[] _projectedRows = [];
+
+	internal static IReadOnlyList<int> ColumnWidthsForTesting => Array.AsReadOnly(ColumnWidths);
+	internal IReadOnlyList<InstrumentToneGridRow> ProjectedRowsForTesting => Array.AsReadOnly(_projectedRows);
+	internal IReadOnlyList<InstrumentToneGridRow> ModelRowsForTesting => _model.Rows;
+	internal int? EntryIndexForTesting => _model.EntryIndex;
+	internal InstrumentToneGridCells EntryCellsForTesting => _model.EntryCells;
+	internal (InstrumentToneGridSelection.Row? Anchor, InstrumentToneGridSelection.Row? Extent,
+		InstrumentToneGridSelection.Cell? Focused) SelectionForTesting
+		=> (_selection.Anchor, _selection.Extent, _selection.Focused);
+	internal IReadOnlyDictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>> VisibleCellsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>(_visibleCells);
+
+	// Seed the underlying model or selection without the editor's surrounding
+	// history, refresh and focus operations. Selection setup uses the actual
+	// projected array, retaining the normal identity-based indexing.
+	internal void SetModelRowForTesting(int index, InstrumentToneGridCells cells)
+		=> _model.SetRow(index, cells);
+	internal void SetEntryDraftForTesting(int? index, InstrumentToneGridCells cells)
+		=> _model.SetEntryDraft(index, cells);
+	internal void BeginSelectionForTesting(InstrumentToneGridSelection.Cell cell)
+		=> _selection.BeginAt(cell, _projectedRows);
+	internal void ExtendSelectionForTesting(InstrumentToneGridSelection.Cell cell)
+		=> _selection.Extend(cell, _projectedRows);
+	internal bool SelectionContainsForTesting(InstrumentToneGridSelection.Cell cell)
+		=> _selection.Contains(cell, _projectedRows);
+	internal bool SelectionContainsForTesting(InstrumentToneGridSelection.Cell cell,
+		IReadOnlyList<InstrumentToneGridRow> rows) => _selection.Contains(cell, rows);
 	private readonly Dictionary<InstrumentToneGridSelection.Cell,
 		WeakReference<Border>> _visibleCells = [];
 	private bool _movingGridFocus;
@@ -62,7 +89,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private bool GridDropDownOpen => _openGridDropDown?.IsDropDownOpen == true;
 	private InstrumentToneGridSelection.Row? _shiftPointerAnchor;
 	private InstrumentToneGridSelection.Cell? _shiftPointerTarget;
-	private readonly TextBlock _message = new()
+	internal readonly TextBlock _message = new()
 	{
 		TextWrapping = TextWrapping.Wrap,
 	};
@@ -73,6 +100,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private EditorHistorySession<HistoryEntry>? _history;
 	private bool _ended, _replaying;
 	private InstrumentFilterDialog? _activeFilterDialog;
+	internal InstrumentFilterDialog? ActiveFilterDialogForTesting => _activeFilterDialog;
 	private bool _nestedFilterOpen => _activeFilterDialog is not null;
 	private int _rowGeneration;
 	private string? _headerTarget;
@@ -401,7 +429,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return root;
 	}
 
-	private static Grid NewColumns()
+	internal static Grid NewColumns()
 	{
 		// Let controls determine the needed height; the previous 32px floor
 		// needlessly expanded even the shortest row.
@@ -926,7 +954,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return border;
 	}
 
-	private void RequestClose()
+	internal void RequestClose()
 	{
 		if (_ended || _closingEditor || _nestedFilterOpen) return;
 		_closingEditor = true;
@@ -1046,7 +1074,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		catch (Exception ex) { _message.Text = ex.Message; return false; }
 	}
 
-	private void ApplyLookup()
+	internal void ApplyLookup()
 	{
 		try
 		{
@@ -1192,7 +1220,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		}
 	}
 
-	private void RefreshRows(int? selectedIndex = null)
+	internal void RefreshRows(int? selectedIndex = null)
 	{
 		try
 		{
@@ -1454,7 +1482,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return false;
 	}
 
-	private bool HandleGridNavigation(KeyEventArgs e)
+	internal bool HandleGridNavigation(KeyEventArgs e)
 	{
 		bool rowBoundary = e.Key is Key.Home or Key.End
 			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
@@ -1624,7 +1652,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		return true;
 	}
 
-	private ComboBox BuildSourceBox(ObjectId? selectedId)
+	internal ComboBox BuildSourceBox(ObjectId? selectedId)
 	{
 		List<SourceChoice> options =
 			[new SourceChoice(null, "")];
@@ -1741,15 +1769,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		grid.Children.Add(control);
 	}
 
-	private sealed record SourceChoice(ObjectId? Id, string Name)
+	internal sealed record SourceChoice(ObjectId? Id, string Name)
 	{
 		public override string ToString() => Name;
 	}
-	private sealed record FilterChoice(ObjectId? Id, string Name)
+	internal sealed record FilterChoice(ObjectId? Id, string Name)
 	{
 		public override string ToString() => Name;
 	}
-	private sealed record EnvelopeChoice(ObjectId? Id, string Name)
+	internal sealed record EnvelopeChoice(ObjectId? Id, string Name)
 	{
 		public override string ToString() => Name;
 	}
