@@ -25,7 +25,7 @@ namespace Heresy.Playback;
 public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSource, ICooperativeRenderStop, IDisposable
 {
 	private const int MaximumStepsPerRender = 1_000_000;
-	private sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
+	internal sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
 		ManualCatalog? Revision);
 
 	private readonly IncrementalRecursiveTimeline _timeline;
@@ -342,9 +342,18 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return true;
 	}
 
-	// Preserve the one-argument entry point used by the existing
-	// cancellation/prefetch regression tests.
-	private void FindNextEvent(long exclusiveFrame)
+	// Read-only inspection of the producer-owned lookahead slots.
+	internal PendingEvent? PendingEventForTesting => _pendingEvent;
+	internal IncrementalPatternTimelineStep? DeferredStepForTesting => _deferredStep;
+
+	// Deliberately set only the boundary callback; do not install an observer
+	// or modify any other editor-trace state.
+	internal void SetEditorNextPositionBoundaryFrameForTesting(Func<long?>? boundary)
+		=> _editorNextPositionBoundaryFrame = boundary;
+
+	// The normal render loop and cancellation/prefetch regressions use this
+	// entry point with manual clock advancement disabled.
+	internal void FindNextEvent(long exclusiveFrame)
 		=> FindNextEventCore(exclusiveFrame, advanceManualClock: false);
 
 	private void FindNextEventCore(long exclusiveFrame, bool advanceManualClock)

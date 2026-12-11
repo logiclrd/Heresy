@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -27,9 +26,7 @@ public sealed class MainWindowSharedAudioPublicationTests
 	{
 		RecordingTransport transport = new();
 		MainWindow window = new(transport);
-		DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-			.GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(window)!;
+		DocumentWorkspace workspace = window._workspace;
 		window.Show();
 		try
 		{
@@ -72,13 +69,8 @@ public sealed class MainWindowSharedAudioPublicationTests
 	{
 		RecordingTransport transport = new();
 		MainWindow window = new(transport);
-		DocumentWorkspace workspace = (DocumentWorkspace)typeof(MainWindow)
-			.GetField("_workspace", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(window)!;
-		TextBlock indicator = (TextBlock)typeof(MainWindow)
-			.GetField("_playbackSnapshotIndicator",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(window)!;
+		DocumentWorkspace workspace = window._workspace;
+		TextBlock indicator = window._playbackSnapshotIndicator;
 		window.Show();
 		try
 		{
@@ -86,9 +78,7 @@ public sealed class MainWindowSharedAudioPublicationTests
 			// voice without refreshing the base song snapshot. The indicator
 			// cannot truthfully claim that its *audio* must be old.
 			SongDocument document = workspace.Document;
-			typeof(MainWindow).GetField("_playbackSnapshot",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.SetValue(window, new PlaybackSnapshotInfo(
+			window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(
 					1, document, document.AudioRevision));
 			document.MarkChanged(affectsAudio: true);
 			Assert.That(indicator.IsVisible, Is.False,
@@ -96,37 +86,25 @@ public sealed class MainWindowSharedAudioPublicationTests
 
 			// One incompatible held note now matters, regardless of the
 			// unchanged session-base revision or other successful live edits.
-			typeof(MainWindow).GetField("_playbackSnapshot",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.SetValue(window, new PlaybackSnapshotInfo(
+			window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(
 					2, document, document.AudioRevision, OlderAudioVoiceCount: 1));
-			typeof(MainWindow).GetMethod("UpdatePlaybackSnapshotIndicator",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.Invoke(window, null);
+			window.UpdatePlaybackSnapshotIndicator();
 			Assert.That(indicator.IsVisible, Is.True);
 			Assert.That(indicator.Text, Is.EqualTo("Playback uses older audio"));
 			Assert.That(ToolTip.GetTip(indicator)?.ToString(),
 				Does.Contain("last affected note ends"));
 
 			// The last such note retires while current notes may continue.
-			typeof(MainWindow).GetField("_playbackSnapshot",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.SetValue(window, new PlaybackSnapshotInfo(
+			window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(
 					3, document, document.AudioRevision, OlderAudioVoiceCount: 0));
-			typeof(MainWindow).GetMethod("UpdatePlaybackSnapshotIndicator",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.Invoke(window, null);
+			window.UpdatePlaybackSnapshotIndicator();
 			Assert.That(indicator.IsVisible, Is.False);
 
 			// The old snapshot is not a different *document*. This remains
 			// separate from the genuine 'another song' warning.
-			typeof(MainWindow).GetField("_playbackSnapshot",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.SetValue(window, new PlaybackSnapshotInfo(
+			window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(
 					2, new SongDocument(), document.AudioRevision));
-			typeof(MainWindow).GetMethod("UpdatePlaybackSnapshotIndicator",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-				.Invoke(window, null);
+			window.UpdatePlaybackSnapshotIndicator();
 			Assert.That(indicator.Text, Is.EqualTo("Playback uses another song"));
 			Assert.That(ToolTip.GetTip(indicator)?.ToString(),
 				Does.Contain("another song document"),

@@ -265,9 +265,7 @@ public sealed class MainWindowSongUndoTests
             // Whole-song replay leaves an existing frozen playback
             // document alone. The indicator must distinguish it from the
             // newly restored authoring document.
-            typeof(MainWindow).GetField("_playbackSnapshot",
-                BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(window, new PlaybackSnapshotInfo(1, original, original.AudioRevision));
+            window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(1, original, original.AudioRevision));
             // Root/menu focus is not in the six tree controls; the active
             // song view nevertheless owns the keyboard shortcut.
             Assert.That(Press(window, Key.Z, KeyModifiers.Control).Handled, Is.True);
@@ -276,7 +274,7 @@ public sealed class MainWindowSongUndoTests
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[b]).Source, Is.EqualTo("1.0"));
             Assert.That(second.Source, Is.EqualTo("0.75"));
             Assert.That(work.IsModified, Is.False);
-            Assert.That(Field<TextBlock>(window, "_playbackSnapshotIndicator").Text,
+            Assert.That(window._playbackSnapshotIndicator.Text,
                 Is.EqualTo("Playback uses another song"));
             Assert.That(redo.IsEnabled, Is.True);
 

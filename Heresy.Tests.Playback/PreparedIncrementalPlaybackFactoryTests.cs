@@ -575,12 +575,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		// independent root's row-1 event is ready for frame 120, but
 		// the PCM render head is still on frame zero. Sequence order
 		// frames and Pattern cursors have different identity spaces.
-		MethodInfo prime = typeof(PreparedIncrementalAudioSource).GetMethod(
-			"FindNextEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		prime.Invoke(plan.Source, [1000L]);
-		FieldInfo pending = typeof(PreparedIncrementalAudioSource).GetField(
-			"_pendingEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		Assert.That(pending.GetValue(plan.Source), Is.Not.Null);
+		plan.Source.FindNextEvent(1000L);
+		Assert.That(plan.Source.PendingEventForTesting, Is.Not.Null);
 		Assert.That(plan.Source.NextFrame, Is.Zero);
 		Assert.That(plan.Source.Cancel(plan.RootInvocationId), Is.True);
 
@@ -627,9 +623,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		using PreparedIncrementalPlaybackPlan plan =
 			new PreparedIncrementalPlaybackFactory(Mono(1000))
 				.Create(document, sequenceId);
-		MethodInfo prime = typeof(PreparedIncrementalAudioSource).GetMethod(
-			"FindNextEvent", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		prime.Invoke(plan.Source, [1000L]);
+		plan.Source.FindNextEvent(1000L);
 		Assert.That(plan.Source.NextFrame, Is.Zero);
 		Assert.That(plan.Timeline.Elapsed,
 			Is.EqualTo(TimeSpan.FromMilliseconds(120)));
@@ -894,12 +888,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] intro = new float[1];
 		plan.Source.Render(1, intro);
 		Assert.That(intro[0], Is.EqualTo(1f).Within(1e-5f));
-		MethodInfo prime = typeof(PreparedIncrementalAudioSource).GetMethod(
-			"FindNextEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
-		prime.Invoke(plan.Source, [1000L]);
-		FieldInfo pendingField = typeof(PreparedIncrementalAudioSource).GetField(
-			"_pendingEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
-		Assert.That(pendingField.GetValue(plan.Source), Is.Not.Null,
+		plan.Source.FindNextEvent(1000L);
+		Assert.That(plan.Source.PendingEventForTesting, Is.Not.Null,
 			"The canceled middle Pattern has a future row-one note prefetched.");
 		Assert.That(plan.Source.Cancel(plan.RootInvocationId), Is.True);
 		Assert.That(plan.Timeline.IsInvocationActive(unrelatedRoot), Is.True);
@@ -2998,19 +2988,13 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
         // completion, exactly as the production single-event producer does.
         partitioned.Source.Render(1, chunks.AsSpan(0, 1));
         Assert.That(partitioned.Source.NextFrame, Is.EqualTo(1));
-        MethodInfo prime = typeof(PreparedIncrementalAudioSource).GetMethod(
-            "FindNextEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        FieldInfo pendingField = typeof(PreparedIncrementalAudioSource).GetField(
-            "_pendingEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        prime.Invoke(partitioned.Source, [500L]);
-        object pending = pendingField.GetValue(partitioned.Source)
+        partitioned.Source.FindNextEvent(500L);
+        var pending = partitioned.Source.PendingEventForTesting
             ?? throw new AssertionException(
                 "A future child event must actually be prefetched before completion.");
-        Type pendingType = pending.GetType();
-        long frame = (long)pendingType.GetProperty("Frame")!.GetValue(pending)!;
-        long cursor = (long)pendingType.GetProperty("Owner")!.GetValue(pending)!;
-        NoteEvent note = (NoteEvent)pendingType.GetProperty("Note")!
-            .GetValue(pending)!;
+        long frame = pending.Frame;
+        long cursor = pending.Owner;
+        NoteEvent note = pending.Note;
         Assert.Multiple(() =>
         {
             Assert.That(frame, Is.EqualTo(240L),
@@ -3028,7 +3012,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
         // *cursor* identity, without affecting an unrelated sibling voice.
         partitioned.Source.Render(41, chunks.AsSpan(1, 41));
         Assert.That(partitioned.Source.NextFrame, Is.EqualTo(42L));
-        Assert.That(pendingField.GetValue(partitioned.Source), Is.Null,
+        Assert.That(partitioned.Source.PendingEventForTesting, Is.Null,
             "the specific already-prefetched event must be invalidated at completion");
         int written = 42;
         int[] sizes = [1, 13, 3, 59, 2, 7, 31];

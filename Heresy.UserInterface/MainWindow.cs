@@ -123,7 +123,7 @@ public sealed class MainWindow : Window
 			Patterns = new[] { "*.wav" },
 		};
 
-	private readonly DocumentWorkspace _workspace;
+	internal readonly DocumentWorkspace _workspace;
 	private readonly ISongPlaybackTransport? _playbackTransport;
 	private readonly SongExportService _exportService;
 	private readonly AudioOutputSettings _audioOutputSettings;
@@ -135,7 +135,7 @@ public sealed class MainWindow : Window
 	private SongDocument? _observedDocument;
 	private PlaybackSnapshotInfo _playbackSnapshot;
 	private long _lastPlaybackSnapshotGeneration = -1;
-	private readonly TextBlock _playbackSnapshotIndicator = new()
+	internal readonly TextBlock _playbackSnapshotIndicator = new()
 	{
 		IsVisible = false,
 		VerticalAlignment = VerticalAlignment.Center,
@@ -4613,7 +4613,12 @@ public sealed class MainWindow : Window
 		});
 	}
 
-	private void UpdatePlaybackSnapshotIndicator()
+	// Deliberately bypass notification ordering and UI refresh so tests can
+	// exercise those transitions independently with a synthetic snapshot.
+	internal void SetPlaybackSnapshotForTesting(PlaybackSnapshotInfo snapshot)
+		=> _playbackSnapshot = snapshot;
+
+	internal void UpdatePlaybackSnapshotIndicator()
 	{
 		PlaybackSnapshotIndicatorState state =
 			PlaybackSnapshotIndicator.GetState(
