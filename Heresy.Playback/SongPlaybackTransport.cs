@@ -936,7 +936,7 @@ public sealed class SongPlaybackTransport
 	/// transport timer, never the mutable voice graph on PCM or SDL.
 	/// A missed update is owned by its voice and disappears upon retirement.
 	/// A session's original snapshot revision is deliberately unchanged.</summary>
-	private void PollOlderAudioVoices()
+	internal void PollOlderAudioVoices()
 	{
 		if (_sourceFactory is not IPlaybackOlderAudioReportProvider provider)
 			return;

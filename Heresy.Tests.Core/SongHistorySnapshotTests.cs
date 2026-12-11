@@ -1,8 +1,6 @@
 using System;
-using System.Collections;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
@@ -151,10 +149,7 @@ public sealed class SongHistorySnapshotTests
             Assert.That(instance.GetStageGenerationForPersistence(1), Is.EqualTo(1L));
             Assert.That(instance.GetOverrides(1), Is.Empty);
             Assert.That(instance.Revision, Is.EqualTo(use.Revision));
-            IDictionary dormant = (IDictionary)typeof(FilterInstance)
-                .GetField("_overrides", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(instance)!;
-            Assert.That(dormant.Count, Is.EqualTo(1));
+            Assert.That(instance.StoredOverrideStageCountForTesting, Is.EqualTo(1));
         }
         Assert.That(restoredNode.Connections, Is.EqualTo(configured.Connections));
         Assert.That(restoredNode.StaleConnections.Count, Is.EqualTo(1));

@@ -44,6 +44,14 @@ public sealed class FilterInstance
 	private readonly Dictionary<int, StageOverrides> _overrides = [];
 	private long _revision;
 
+	// Include dormant overrides in inspection, without exposing writable
+	// dictionaries. Identity checks distinguish copies from aliased storage.
+	internal int StoredOverrideStageCountForTesting => _overrides.Count;
+	internal bool SharesOverrideStorageForTesting(FilterInstance other)
+		=> ReferenceEquals(_overrides, other._overrides);
+	internal bool SharesStageOverrideStorageForTesting(FilterInstance other, int stageId)
+		=> ReferenceEquals(_overrides[stageId], other._overrides[stageId]);
+
 	public FilterInstance(FilterDefinition definition)
 	{
 		_definition = definition

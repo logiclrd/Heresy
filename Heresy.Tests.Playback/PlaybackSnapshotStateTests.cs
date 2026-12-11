@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
@@ -110,10 +109,7 @@ public sealed class PlaybackSnapshotStateTests
 
 		// Invoke the same timer entry point deterministically, rather than
 		// racing a wall-clock timer or a hardware audio device.
-		void Poll() => typeof(SongPlaybackTransport)
-			.GetMethod("PollOlderAudioVoices",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(transport, null);
+		void Poll() => transport.PollOlderAudioVoices();
 		factory.OlderAudioVoiceCount = 2;
 		Poll();
 		PlaybackSnapshotInfo two =

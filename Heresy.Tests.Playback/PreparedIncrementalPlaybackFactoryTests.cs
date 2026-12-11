@@ -2451,8 +2451,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] output = new float[1];
 		plan.Source.Render(1, output);
 		Assert.That(output[0], Is.EqualTo(0.5f).Within(1e-6f));
-		Assert.That(plan.Session.GetChannelState(0).CurrentVoice!.Sound
-			.GetType().Name, Is.EqualTo("SampleSound"),
+		Assert.That(plan.Session.GetChannelState(0).CurrentVoice!.Sound,
+			Is.TypeOf<SampleSound>(),
 			"Only selected recursive tone paths need invocation-unique sounds.");
 	}
 
@@ -2683,12 +2683,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 				.IsNoteFadeRequested, Is.False,
 				"S76 attenuates the Instrument voice, not the private child.");
 			// The PCM source is still generating its own events.
-			object privatePlayback = privateVoice.Sound.GetType().GetField(
-				"_playback", BindingFlags.NonPublic | BindingFlags.Instance)!
-				.GetValue(privateVoice.Sound)!;
-			var stream = (PreparedIncrementalAudioSource)privatePlayback
-				.GetType().GetProperty("Source")!.GetValue(privatePlayback)!;
-			Assert.That(stream.IsComplete, Is.False,
+			Assert.That(((PreparedRecursiveMixdownSound)privateVoice.Sound)
+				.IsPrivateProducerCompleteForTesting, Is.False,
 				"An outer Fade must not stop the private producer.");
 			Assert.That(childSession.InputEnded, Is.False,
 				"Fade must not impose Note Off or Cut on the already fading voices.");
@@ -2837,16 +2833,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 	}
 
 	private static int PreparedRegistrationCount(PreparedIncrementalPlaybackPlan plan)
-	{
-		FieldInfo resolverField = typeof(PlaybackSession).GetField(
-			"_soundResolver", BindingFlags.NonPublic | BindingFlags.Instance)!;
-		object resolver = resolverField.GetValue(plan.Session)!;
-		FieldInfo registrationsField = resolver.GetType().GetField(
-			"_preparedMixdowns", BindingFlags.NonPublic | BindingFlags.Instance)!;
-		object registrations = registrationsField.GetValue(resolver)!;
-		return (int)registrations.GetType().GetProperty("Count")!
-			.GetValue(registrations)!;
-	}
+		=> ((PlaybackSnapshotSoundResolver)plan.Session.SoundResolverForTesting)
+			.PreparedRegistrationCountForTesting;
 
 	[TestCase(false)]
 	[TestCase(true)]

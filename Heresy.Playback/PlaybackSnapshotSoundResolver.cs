@@ -39,6 +39,7 @@ internal sealed class PlaybackSnapshotSoundResolver
 	private Action<bool>? _expressionPreparation;
 	private readonly Dictionary<string, Func<double, double, double>> _parametricPrograms = new(StringComparer.Ordinal);
 	private readonly ConcurrentDictionary<ObjectId, ISound> _preparedMixdowns = new();
+	internal int PreparedRegistrationCountForTesting => _preparedMixdowns.Count;
 	private uint _nextPreparedId = uint.MaxValue;
 	private readonly PreparedToneFilterStageFactory? _toneFilterPlans;
 	private readonly bool _reserveSynthMultiHeadroom;

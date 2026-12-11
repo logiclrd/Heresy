@@ -180,6 +180,7 @@ public sealed class PlaybackSession
 	internal int RetiringVirtualFilterCount => _retiringVirtualFilters.Count;
 	private readonly NoteSchedule _schedule;
 	private readonly ISoundResolver _soundResolver;
+	internal ISoundResolver SoundResolverForTesting => _soundResolver;
 	private readonly TrackerTickClock _tickClock;
 	private readonly OrderedArrayMap<(long Owner, int Host), PlaybackChannelState>
 		_channels = new(capacity: 8);

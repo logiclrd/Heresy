@@ -115,8 +115,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Assert.That(restarted.NextFrame, Is.EqualTo(1L),
 				"The restarted child begins at frame zero, with Oxx forgotten.");
 			Assert.That(voice.SoundState.PlaybackOriginFrame, Is.EqualTo(140L));
-			Assert.That(voice.SoundState.GetType()
-				.GetProperty("SourceFrameOffset")!.GetValue(voice.SoundState),
+			Assert.That(PreparedRecursiveMixdownSound.GetSourceFrameOffsetForTesting(voice.SoundState),
 					Is.EqualTo(0L));
 		});
 	}
@@ -174,8 +173,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(firstChild.NextFrame, Is.EqualTo(257L));
-			Assert.That(original.SoundState.GetType()
-				.GetProperty("SourceFrameOffset")!.GetValue(original.SoundState),
+			Assert.That(PreparedRecursiveMixdownSound.GetSourceFrameOffsetForTesting(original.SoundState),
 					Is.EqualTo(256L));
 		});
 		float[] middle = new float[119];
@@ -191,8 +189,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Assert.That(secondChild.NextFrame, Is.EqualTo(257L),
 					"O00 recalls O01 from the preceding order in the parent channel, " +
 					"but creates a fresh private child at its own source frame 256.");
-			Assert.That(replacement.SoundState.GetType()
-				.GetProperty("SourceFrameOffset")!.GetValue(replacement.SoundState),
+			Assert.That(PreparedRecursiveMixdownSound.GetSourceFrameOffsetForTesting(replacement.SoundState),
 					Is.EqualTo(256L));
 			Assert.That(firstChild.NextFrame, Is.EqualTo(376L),
 					"The earlier child should not rewind when the next order begins.");
@@ -360,8 +357,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 			Assert.That(fresh, Is.Not.SameAs(old));
 			Assert.That(fresh.NextFrame, Is.EqualTo(31L));
 			Assert.That(outer.SoundState.PlaybackOriginFrame, Is.EqualTo(180L));
-			Assert.That(outer.SoundState.GetType().GetProperty(
-				"SourceFrameOffset")!.GetValue(outer.SoundState), Is.EqualTo(0L));
+			Assert.That(PreparedRecursiveMixdownSound.GetSourceFrameOffsetForTesting(outer.SoundState), Is.EqualTo(0L));
 			Assert.That(replayedSample.SoundState.PitchTrajectory.GetPosition(30),
 				Is.EqualTo(referenceSample.SoundState.PitchTrajectory.GetPosition(30))
 					.Within(1e-8),
