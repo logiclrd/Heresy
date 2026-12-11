@@ -12,4 +12,9 @@
 		<ProjectReference Include="..\Heresy.Core\Heresy.Core.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="Heresy.Tests.Render" />
+		<InternalsVisibleTo Include="Heresy.Tests.Playback" />
+	</ItemGroup>
+
 </Project>

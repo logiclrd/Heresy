@@ -43,6 +43,7 @@ tests supersede contradictory old prose.
 | Tracker audition latency investigation and measured qualification (historical) | [Tracker audition latency](tracker-audition-latency.md) |
 | Export, formats, progress, cancellation and parity | [Export workflow](export-workflow.md) |
 | Engine hot-path versus cooler-path managed allocations; author-script policy | [Managed allocation policy](allocation-policy.md) |
+| Compile-time access to internal implementation details in tests | [Test assembly access](test-assembly-access.md) |
 | Live song vs. frozen playback revisions | [Playback snapshots](playback-snapshots.md) |
 | Continuous manual 4/8/note/chord audition and revision-aware recursive definitions (#89/#94) | [Continuous Pattern audition](continuous-pattern-audition.md), [Revision publication design and qualification](recursive-pattern-generation-publication.md) |
 | Desktop splash, icon and maximize state | [Application branding](application-branding.md) |

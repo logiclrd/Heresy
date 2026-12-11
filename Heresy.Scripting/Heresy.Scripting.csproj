@@ -21,4 +21,8 @@
 			LogicalName="Heresy.Scripting.script-runtime-allow-list.txt" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="Heresy.Tests.Scripting" />
+	</ItemGroup>
+
 </Project>
