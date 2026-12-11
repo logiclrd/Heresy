@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,32 +24,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptSequencePlayHighlightTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
-
-    private static T Field<T>(object target, string name) =>
-        (T)target.GetType().GetField(name, PrivateInstance)!
-            .GetValue(target)!;
-
-    private static SequenceCallsite? ShownCallsite(ScriptEditorControl editor)
-    {
-        object renderer = Field<object>(editor, "_playbackRenderer");
-        return Field<SequenceCallsite?>(renderer, "_span");
-    }
-
-    private static IReadOnlyList<SequenceCallsite> ShownCallsites(ScriptEditorControl editor)
-    {
-        object renderer = Field<object>(editor, "_playbackRenderer");
-        return Field<IReadOnlyList<SequenceCallsite>>(renderer, "_spans");
-    }
-
-    private static IReadOnlyList<SequenceCallsite> ShownActiveNoteCallsites(
-        ScriptEditorControl editor)
-    {
-        object renderer = Field<object>(editor, "_playbackRenderer");
-        return Field<IReadOnlyList<SequenceCallsite>>(renderer, "_activeNoteSpans");
-    }
-
     [AvaloniaTest]
     public void SustainedNotesUseIndependentOverlayAndHonorSourceSession()
     {
@@ -58,7 +31,7 @@ public sealed class ScriptSequencePlayHighlightTests
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Note trace");
         pattern.Source = "Note(0, 0, _O(2)); Cut(8, 0);";
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         long session = EditorCallsiteSessionIds.Next();
         editor.BeginEditorPatternTrace(session);
 
@@ -70,9 +43,9 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorCallsiteSession = session,
             EditorActiveNoteCallsites = [note],
         });
-        Assert.That(ShownActiveNoteCallsites(editor),
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting,
             Is.EquivalentTo(new[] { note }));
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
 
         editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, 8, null, null)
         {
@@ -80,15 +53,15 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsites = [cut],
             EditorActiveNoteCallsites = [note],
         });
-        Assert.That(ShownActiveNoteCallsites(editor),
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting,
             Is.EquivalentTo(new[] { note }));
-        Assert.That(ShownCallsites(editor), Is.EquivalentTo(new[] { cut }));
+        Assert.That(editor.ShownCallsitesForTesting, Is.EquivalentTo(new[] { cut }));
         editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, 9, null, null)
         {
             EditorCallsiteSession = session,
             EditorActiveNoteCallsites = [],
         });
-        Assert.That(ShownActiveNoteCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.Empty);
 
         editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, 3, null, null)
         {
@@ -96,8 +69,8 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorActiveNoteCallsites = [note],
         });
         source.Text += " // changed after F6";
-        Assert.That(ShownActiveNoteCallsites(editor), Is.Empty);
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
     }
 
     private static KeyEventArgs Press(Control control, Key key)
@@ -118,7 +91,7 @@ public sealed class ScriptSequencePlayHighlightTests
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Test");
         pattern.Source = "Note(0, 0, _O(2)); ChannelFilter(0, 0);";
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         long session = EditorCallsiteSessionIds.Next();
         editor.BeginEditorPatternTrace(session);
         SequenceCallsite note = new(0, "Note(0, 0, _O(2))".Length);
@@ -131,22 +104,22 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsite = filter,
         };
         editor.SetPlaybackPosition(row);
-        Assert.That(ShownCallsites(editor), Is.EquivalentTo(new[] { note, filter }));
+        Assert.That(editor.ShownCallsitesForTesting, Is.EquivalentTo(new[] { note, filter }));
         Assert.That(source.Text, Is.EqualTo(pattern.Source));
 
         editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, 1, null, null)
         {
             EditorCallsiteSession = session,
         });
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
         editor.SetPlaybackPosition(row);
-        Assert.That(ShownCallsites(editor), Has.Count.EqualTo(2));
+        Assert.That(editor.ShownCallsitesForTesting, Has.Count.EqualTo(2));
 
         editor.SetPlaybackPosition(row with { EditorCallsiteSession = EditorCallsiteSessionIds.Next() });
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
         editor.SetPlaybackPosition(row);
         source.Text += " // modified";
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
     }
 
     [AvaloniaTest]
@@ -160,7 +133,7 @@ public sealed class ScriptSequencePlayHighlightTests
             + note + "; Cut(2, 0); Cut(4, 1);";
         ScriptEditorControl editor = new(
             workspace, pattern, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         long session = EditorCallsiteSessionIds.Next();
         editor.BeginEditorPatternTrace(session);
         SequenceCallsite callsite = new(
@@ -177,9 +150,9 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsites = [callsite],
             EditorActiveNoteCallsites = [callsite],
         });
-        IReadOnlyList<SequenceCallsite> initialGreen = ShownCallsites(editor);
+        IReadOnlyList<SequenceCallsite> initialGreen = editor.ShownCallsitesForTesting;
         IReadOnlyList<SequenceCallsite> initialBlue =
-            ShownActiveNoteCallsites(editor);
+            editor.ShownActiveNoteCallsitesForTesting;
         Assert.Multiple(() =>
         {
             Assert.That(initialGreen, Is.EqualTo(new[] { callsite }));
@@ -200,8 +173,8 @@ public sealed class ScriptSequencePlayHighlightTests
         });
         Assert.Multiple(() =>
         {
-            Assert.That(ShownCallsites(editor), Is.SameAs(initialGreen));
-            Assert.That(ShownActiveNoteCallsites(editor),
+            Assert.That(editor.ShownCallsitesForTesting, Is.SameAs(initialGreen));
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting,
                 Is.SameAs(initialBlue));
         });
 
@@ -214,8 +187,8 @@ public sealed class ScriptSequencePlayHighlightTests
         });
         Assert.Multiple(() =>
         {
-            Assert.That(ShownCallsites(editor), Is.Empty);
-            Assert.That(ShownActiveNoteCallsites(editor),
+            Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting,
                 Is.SameAs(initialBlue),
                 "the shared blue region survives the first voice's Cut");
         });
@@ -226,7 +199,7 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorCallsiteSession = session,
             EditorActiveNoteCallsites = [],
         });
-        Assert.That(ShownActiveNoteCallsites(editor), Is.Empty,
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.Empty,
             "blue disappears after the last live voice has ended");
         Assert.That(source.Text, Is.EqualTo(pattern.Source));
     }
@@ -242,7 +215,7 @@ public sealed class ScriptSequencePlayHighlightTests
             + "; if (sequenceIndex == 1) return " + play + "; return default;";
         ScriptEditorControl editor = new(
             workspace, sequence, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         int first = sequence.Source.IndexOf(play, StringComparison.Ordinal);
         int second = sequence.Source.IndexOf(
             play, first + play.Length, StringComparison.Ordinal);
@@ -264,9 +237,9 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPlayCallsite = secondSpan,
         };
         editor.SetPlaybackPosition(firstOrder);
-        Assert.That(ShownCallsite(editor), Is.EqualTo(firstSpan));
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(firstSpan));
         editor.SetPlaybackPosition(secondOrder);
-        Assert.That(ShownCallsite(editor), Is.EqualTo(secondSpan),
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(secondSpan),
             "Pattern identity does not determine the painted Play span");
 
         // A second invocation of the first authored site has no new
@@ -277,7 +250,7 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorCallsiteSession = session,
             EditorPlayCallsite = firstSpan,
         });
-        Assert.That(ShownCallsite(editor), Is.EqualTo(firstSpan));
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(firstSpan));
         Assert.That(source.Text, Is.EqualTo(sequence.Source),
             "only the overlay changes, never the user's script text");
     }
@@ -290,7 +263,7 @@ public sealed class ScriptSequencePlayHighlightTests
         sequence.Source = "return Play(_O(17));";
         ScriptEditorControl editor = new(workspace, sequence,
             () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         const int start = 7;
         SequenceCallsite callsite = new(start, "Play(_O(17))".Length);
 
@@ -302,7 +275,7 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPlayCallsite = callsite,
         };
         editor.SetPlaybackPosition(active);
-        Assert.That(ShownCallsite(editor), Is.EqualTo(callsite));
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(callsite));
         Assert.That(source.Text, Is.EqualTo(sequence.Source),
             "the overlay cannot rewrite or select the user's source");
 
@@ -312,26 +285,26 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorCallsiteSession = first,
             EditorPlayCallsite = callsite,
         });
-        Assert.That(ShownCallsite(editor), Is.Null);
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null);
         editor.SetPlaybackPosition(active);
-        Assert.That(ShownCallsite(editor), Is.EqualTo(callsite));
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(callsite));
 
         long second = EditorCallsiteSessionIds.Next();
         editor.BeginEditorSequenceTrace(second);
-        Assert.That(ShownCallsite(editor), Is.Null);
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null);
         editor.SetPlaybackPosition(active);
-        Assert.That(ShownCallsite(editor), Is.Null,
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null,
             "a prior session's delayed row events cannot be highlighted");
         editor.SetPlaybackPosition(active with { EditorCallsiteSession = second });
-        Assert.That(ShownCallsite(editor), Is.EqualTo(callsite));
+        Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(callsite));
 
         source.Text += " // updated after F6";
-        Assert.That(ShownCallsite(editor), Is.Null,
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null,
             "the source version changed while old audio kept running");
         editor.SetPlaybackPosition(active with { EditorCallsiteSession = second });
-        Assert.That(ShownCallsite(editor), Is.Null);
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null);
         editor.SetPlaybackPosition(null);
-        Assert.That(ShownCallsite(editor), Is.Null);
+        Assert.That(editor.ShownCallsiteForTesting, Is.Null);
     }
 
     [AvaloniaTest]
@@ -343,7 +316,7 @@ public sealed class ScriptSequencePlayHighlightTests
         pattern.Source = "Note(0, 0, _O(20)); Cut(2, 0);";
         ScriptEditorControl editor = new(
             workspace, pattern, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         long session = EditorCallsiteSessionIds.Next();
         editor.BeginEditorPatternTrace(session);
         SequenceCallsite note = new(0, "Note(0, 0, _O(20))".Length);
@@ -359,14 +332,14 @@ public sealed class ScriptSequencePlayHighlightTests
             };
 
         editor.SetPlaybackPosition(position);
-        IReadOnlyList<SequenceCallsite> initialGreen = ShownCallsites(editor);
+        IReadOnlyList<SequenceCallsite> initialGreen = editor.ShownCallsitesForTesting;
         IReadOnlyList<SequenceCallsite> initialBlue =
-            ShownActiveNoteCallsites(editor);
+            editor.ShownActiveNoteCallsitesForTesting;
         Assert.Multiple(() =>
         {
             Assert.That(initialGreen, Is.EquivalentTo(new[] { note, cut }));
             Assert.That(initialBlue, Is.EquivalentTo(new[] { note }));
-            Assert.That(ShownCallsite(editor), Is.EqualTo(cut));
+            Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(cut));
         });
 
         // New position records/arrays with unchanged displayed contents
@@ -376,8 +349,8 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsites = [note, cut],
             EditorActiveNoteCallsites = [note],
         });
-        Assert.That(ShownCallsites(editor), Is.SameAs(initialGreen));
-        Assert.That(ShownActiveNoteCallsites(editor),
+        Assert.That(editor.ShownCallsitesForTesting, Is.SameAs(initialGreen));
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting,
             Is.SameAs(initialBlue));
 
         // The renderer still sanitizes duplicated or malformed spans.
@@ -389,8 +362,8 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsites = [note, cut, note, invalid],
             EditorActiveNoteCallsites = [note, invalid, note],
         });
-        Assert.That(ShownCallsites(editor), Is.SameAs(initialGreen));
-        Assert.That(ShownActiveNoteCallsites(editor),
+        Assert.That(editor.ShownCallsitesForTesting, Is.SameAs(initialGreen));
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting,
             Is.SameAs(initialBlue));
 
         // A blue-only lifetime transition must invalidate blue without
@@ -402,9 +375,9 @@ public sealed class ScriptSequencePlayHighlightTests
         });
         Assert.Multiple(() =>
         {
-            Assert.That(ShownCallsites(editor), Is.SameAs(initialGreen));
-            Assert.That(ShownActiveNoteCallsites(editor), Is.Empty);
-            Assert.That(ShownActiveNoteCallsites(editor),
+            Assert.That(editor.ShownCallsitesForTesting, Is.SameAs(initialGreen));
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.Empty);
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting,
                 Is.Not.SameAs(initialBlue));
         });
 
@@ -414,17 +387,17 @@ public sealed class ScriptSequencePlayHighlightTests
             EditorPatternCallsites = [cut],
             EditorActiveNoteCallsites = [],
         });
-        Assert.That(ShownCallsites(editor),
+        Assert.That(editor.ShownCallsitesForTesting,
             Is.EquivalentTo(new[] { cut }));
-        Assert.That(ShownCallsites(editor), Is.Not.SameAs(initialGreen));
+        Assert.That(editor.ShownCallsitesForTesting, Is.Not.SameAs(initialGreen));
 
         // A text edit invalidates the session spans even if audio keeps
         // playing, and subsequent stale positions cannot reapply them.
         source.Text += " // source modified";
-        Assert.That(ShownCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
         editor.SetPlaybackPosition(position);
-        Assert.That(ShownCallsites(editor), Is.Empty);
-        Assert.That(ShownActiveNoteCallsites(editor), Is.Empty);
+        Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
+        Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.Empty);
     }
 
     [AvaloniaTest]
@@ -439,8 +412,8 @@ public sealed class ScriptSequencePlayHighlightTests
         try
         {
             window.UpdateLayout();
-            TextEditor source = Field<TextEditor>(editor, "_source");
-            CheckBox follow = Field<CheckBox>(editor, "_followPlayback");
+            TextEditor source = editor._source;
+            CheckBox follow = editor._followPlayback;
             Assert.That(follow.IsChecked, Is.False,
                 "following playback must be opt-in");
 
@@ -462,7 +435,7 @@ public sealed class ScriptSequencePlayHighlightTests
             };
             editor.BeginEditorSequenceTrace(session);
             editor.SetPlaybackPosition(active);
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.Null, "F6 alone must not request navigation");
 
             follow.IsChecked = true;
@@ -471,10 +444,10 @@ public sealed class ScriptSequencePlayHighlightTests
             {
                 EditorCallsiteSession = EditorCallsiteSessionIds.Next(),
             });
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.Null, "a stale session cannot request source navigation");
             editor.SetPlaybackPosition(active);
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.EqualTo(span),
                 "the current session should request AvaloniaEdit ScrollTo");
             Assert.Multiple(() =>
@@ -488,11 +461,11 @@ public sealed class ScriptSequencePlayHighlightTests
             // Repeated position updates retain the already-followed call;
             // a new genuine activation is required before following again.
             editor.SetPlaybackPosition(active);
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.EqualTo(span));
             source.Text += " // edited after F6";
             editor.SetPlaybackPosition(active);
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.Null, "edited source must suppress stale navigation");
         }
         finally { window.Close(); }
@@ -512,7 +485,7 @@ public sealed class ScriptSequencePlayHighlightTests
         try
         {
             window.UpdateLayout();
-            CheckBox follow = Field<CheckBox>(editor, "_followPlayback");
+            CheckBox follow = editor._followPlayback;
             follow.IsChecked = true;
             long session = EditorCallsiteSessionIds.Next();
             editor.BeginEditorPatternTrace(session);
@@ -525,9 +498,9 @@ public sealed class ScriptSequencePlayHighlightTests
                 EditorCallsiteSession = session,
                 EditorActiveNoteCallsites = [noteSpan],
             });
-            Assert.That(ShownActiveNoteCallsites(editor),
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting,
                 Is.EquivalentTo(new[] { noteSpan }));
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.Null, "blue lifetime snapshots must never request scrolling");
 
             editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, 8, null, null)
@@ -536,7 +509,7 @@ public sealed class ScriptSequencePlayHighlightTests
                 EditorPatternCallsites = [cutSpan],
                 EditorActiveNoteCallsites = [noteSpan],
             });
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.EqualTo(cutSpan),
                 "a new green Cut activation should request source navigation");
 
@@ -545,7 +518,7 @@ public sealed class ScriptSequencePlayHighlightTests
                 EditorCallsiteSession = session,
                 EditorActiveNoteCallsites = [noteSpan],
             });
-            Assert.That(Field<SequenceCallsite?>(editor, "_lastFollowedCallsite"),
+            Assert.That(editor.LastFollowedCallsiteForTesting,
                 Is.Null, "blue lifetime alone does not keep following the Cut");
         }
         finally { window.Close(); }
@@ -567,7 +540,7 @@ public sealed class ScriptSequencePlayHighlightTests
         {
             window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
-            TextEditor source = Field<TextEditor>(editor, "_source");
+            TextEditor source = editor._source;
 
             KeyEventArgs key = Press(source, Key.F6);
             Assert.That(key.Handled, Is.True);
@@ -584,13 +557,13 @@ public sealed class ScriptSequencePlayHighlightTests
             transport.Publish(visible);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor),
+            Assert.That(editor.ShownCallsiteForTesting,
                 Is.EqualTo(new SequenceCallsite(7, "Play(_O(17))".Length)));
 
             transport.Publish(null);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.Null);
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null);
 
             // A new F6 compiles a distinct session. Old queued events
             // cannot light a different playback snapshot's source.
@@ -600,7 +573,7 @@ public sealed class ScriptSequencePlayHighlightTests
             transport.Publish(visible);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.Null);
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null);
         }
         finally
         {
@@ -625,7 +598,7 @@ public sealed class ScriptSequencePlayHighlightTests
         {
             window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
-            TextEditor source = Field<TextEditor>(editor, "_source");
+            TextEditor source = editor._source;
             Assert.That(Press(source, Key.F6).Handled, Is.True);
             Assert.That(transport.TracePattern, Is.EqualTo(pattern.Id));
             Assert.That(transport.TracePatternSession, Is.Not.Null);
@@ -641,7 +614,7 @@ public sealed class ScriptSequencePlayHighlightTests
             transport.Publish(active);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.EqualTo(span));
+            Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(span));
 
             transport.Publish(new PlaybackPatternPosition((ObjectId)999U, 0, null, null)
             {
@@ -650,11 +623,11 @@ public sealed class ScriptSequencePlayHighlightTests
             });
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.Null);
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null);
             transport.Publish(active);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.EqualTo(span));
+            Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(span));
 
             long oldSession = transport.TracePatternSession!.Value;
             Assert.That(Press(source, Key.F6).Handled, Is.True);
@@ -662,7 +635,7 @@ public sealed class ScriptSequencePlayHighlightTests
             transport.Publish(active);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.Null);
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null);
 
             transport.Publish(active with
             {
@@ -670,14 +643,14 @@ public sealed class ScriptSequencePlayHighlightTests
             });
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.EqualTo(span));
+            Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(span));
             source.Text += "// modified";
-            Assert.That(ShownCallsite(editor), Is.Null,
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null,
                 "old spans cannot survive a changed author source buffer");
             transport.Publish(null);
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Background);
-            Assert.That(ShownCallsite(editor), Is.Null);
+            Assert.That(editor.ShownCallsiteForTesting, Is.Null);
         }
         finally
         {

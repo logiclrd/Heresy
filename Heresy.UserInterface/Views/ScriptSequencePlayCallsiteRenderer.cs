@@ -29,6 +29,12 @@ internal sealed class ScriptSequencePlayCallsiteRenderer : IBackgroundRenderer
     private IReadOnlyList<SequenceCallsite> _spans = [];
     private IReadOnlyList<SequenceCallsite> _activeNoteSpans = [];
 
+    // Preserve the actual immutable-by-contract list identities for tests
+    // that verify reuse when playback positions do not change.
+    internal SequenceCallsite? ShownCallsiteForTesting => _span;
+    internal IReadOnlyList<SequenceCallsite> ShownCallsitesForTesting => _spans;
+    internal IReadOnlyList<SequenceCallsite> ShownActiveNoteCallsitesForTesting => _activeNoteSpans;
+
     public KnownLayer Layer => KnownLayer.Background;
 
     public void SetSpan(SequenceCallsite? span, int documentLength)

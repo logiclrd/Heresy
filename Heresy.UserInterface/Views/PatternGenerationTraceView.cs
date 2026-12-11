@@ -28,19 +28,19 @@ internal sealed class PatternGenerationTraceView : UserControl
 {
     private readonly Action _back;
     private readonly Action<int> _navigate;
-    private readonly Button _cancel = new() { Content = "Cancel", IsEnabled = false };
-    private readonly ComboBox _order = new()
+    internal readonly Button _cancel = new() { Content = "Cancel", IsEnabled = false };
+    internal readonly ComboBox _order = new()
     {
         ItemsSource = new[] { "Original order", "Playback order", "Playback order by channel" },
         SelectedIndex = 0,
         HorizontalAlignment = HorizontalAlignment.Stretch,
     };
-    private readonly ListBox _events = new()
+    internal readonly ListBox _events = new()
     {
         SelectionMode = SelectionMode.Multiple,
     };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextEditor _snapshot = new()
+    internal readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
+    internal readonly TextEditor _snapshot = new()
     {
         IsReadOnly = true, ShowLineNumbers = true, WordWrap = false,
     };

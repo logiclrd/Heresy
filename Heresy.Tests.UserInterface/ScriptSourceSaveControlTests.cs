@@ -35,10 +35,10 @@ public sealed class ScriptSourceSaveControlTests
                     ScriptDocumentEditor.CreateScriptSequence(workspace, "Test"),
                     () => { }, _ => { });
 
-            DockPanel root = Field<DockPanel>(editor, "_sourceView");
+            DockPanel root = (DockPanel)editor._sourceView;
             ScrollViewer scroll = root.Children.OfType<ScrollViewer>().Single();
             StackPanel body = (StackPanel)scroll.Content!;
-            Button save = Field<Button>(editor, "_saveSource");
+            Button save = editor._saveSource;
             int saveIndex = body.Children.IndexOf(save);
             int referenceIndex = body.Children
                 .Select((child, index) => (child, index))
@@ -59,8 +59,8 @@ public sealed class ScriptSourceSaveControlTests
         DocumentWorkspace workspace = new();
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Test");
         ScriptEditorControl editor = new(workspace, sequence, () => { }, _ => { });
-        TextEditor source = Field<TextEditor>(editor, "_source");
-        Button save = Field<Button>(editor, "_saveSource");
+        TextEditor source = editor._source;
+        Button save = editor._saveSource;
         string original = source.Text ?? string.Empty;
         Assert.That(save.Content, Is.EqualTo("Save"));
         Assert.That(save.IsEnabled, Is.False);
@@ -97,11 +97,11 @@ public sealed class ScriptSourceSaveControlTests
         DocumentWorkspace workspace = new();
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Test");
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
-        Button save = Field<Button>(editor, "_saveSource");
-        Field<TextBox>(editor, "_rowCount").Text = "96";
+        Button save = editor._saveSource;
+        editor._rowCount!.Text = "96";
         Assert.That(editor.HasUnsavedScriptSource, Is.False);
         Assert.That(save.IsEnabled, Is.False);
-        TextEditor source = Field<TextEditor>(editor, "_source");
+        TextEditor source = editor._source;
         source.Text += "\n// changed";
         Assert.That(save.IsEnabled, Is.True);
         editor.DiscardUnsavedScriptSource();

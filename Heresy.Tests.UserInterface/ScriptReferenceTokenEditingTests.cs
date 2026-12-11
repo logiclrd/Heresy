@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -71,9 +70,7 @@ public sealed class ScriptReferenceTokenEditingTests
             };
         workspace.Document.Add(script);
         ScriptEditorControl editor = new(workspace, script, () => { }, _ => { });
-        StackPanel analysis = (StackPanel)typeof(ScriptEditorControl)
-            .GetField("_analysis", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(editor)!;
+        StackPanel analysis = editor._analysis;
         Button diagnostic = analysis.Children.OfType<Button>().Single(button =>
             button.Content is TextBlock text && text.Text!.Contains("HRS1001"));
         TextBlock message = (TextBlock)diagnostic.Content!;
@@ -95,9 +92,7 @@ public sealed class ScriptReferenceTokenEditingTests
         window.Show();
         try
         {
-            TextEditor source = (TextEditor)typeof(ScriptEditorControl)
-                .GetField("_source", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(editor)!;
+            TextEditor source = editor._source;
             window.UpdateLayout();
             source.CaretOffset = "_O(137)".Length;
             KeyEventArgs backspace = new()

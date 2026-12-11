@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -21,10 +20,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptEditorLocalHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(name, Flags)!.GetValue(target)!;
-
     private static void Press(Window window, Key key, PhysicalKey physical, string text,
         RawInputModifiers modifiers = RawInputModifiers.None)
     {
@@ -48,7 +43,7 @@ public sealed class ScriptEditorLocalHistoryTests
             Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextEditor>(editor, "_source");
+            var source = editor._source;
             var undo = window.UndoSongMenuItemForTesting!;
             var redo = window.RedoSongMenuItemForTesting!;
             Assert.That(source.TextArea.Focus(), Is.True);
@@ -109,8 +104,8 @@ public sealed class ScriptEditorLocalHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextEditor>(editor, "_source");
-            var rows = Field<TextBox>(editor, "_rowCount");
+            var source = editor._source;
+            var rows = editor._rowCount!;
             string initial = source.Text;
             Assert.That(source.TextArea.Focus(), Is.True);
             source.Document.Insert(source.Document.TextLength, "\n// first");
@@ -133,7 +128,7 @@ public sealed class ScriptEditorLocalHistoryTests
             Assert.That(rows.CaretIndex, Is.EqualTo(rows.Text!.Length));
             Assert.That(source.Text, Is.EqualTo(second));
             rows.Text = "96";
-            typeof(ScriptEditorControl).GetMethod("ApplyPatternLayout", Flags)!.Invoke(editor, null);
+            editor.ApplyPatternLayout();
             Assert.That(pattern.RowCount, Is.EqualTo(96));
             editor.ReplayHistory(false);
             Assert.That(pattern.RowCount, Is.EqualTo(64));
@@ -153,8 +148,8 @@ public sealed class ScriptEditorLocalHistoryTests
         try
         {
             sequenceWindow.UpdateLayout();
-            var root = Field<Button>(sequenceEditor, "_historyRootButton");
-            var status = Field<TextBlock>(sequenceEditor, "_rootStatus");
+            var root = sequenceEditor.HistoryRootButtonForTesting!;
+            var status = sequenceEditor._rootStatus;
             Assert.That(root.Content, Is.EqualTo("Set as Song Root"));
             Assert.That(root.IsEnabled, Is.True);
             Assert.That(status.Text, Is.EqualTo("○ Not song root"));
@@ -187,7 +182,7 @@ public sealed class ScriptEditorLocalHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextEditor>(editor, "_source");
+            var source = editor._source;
             Assert.That(source.TextArea.Focus(), Is.True);
             uint revision = workspace.Document.AudioRevision;
 

@@ -82,7 +82,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                     updated = sequence.Source + "\n// current draft";
                 }
                 ShowEditor(window, editor);
-                TextEditor source = Field<TextEditor>(editor, "_source");
+                TextEditor source = editor._source;
                 source.Text = updated;
                 Assert.That(editor.HasUnsavedScriptSource, Is.True);
 
@@ -142,8 +142,8 @@ public sealed class ScriptEditorKeyboardShortcutTests
                         ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence"),
                         () => { }, _ => { });
                 ShowEditor(window, editor);
-                TextEditor source = Field<TextEditor>(editor, "_source");
-                Button save = Field<Button>(editor, "_saveSource");
+                TextEditor source = editor._source;
+                Button save = editor._saveSource;
                 source.Text += "\n// committed from text focus";
                 KeyEventArgs first = Press(source, Key.S, KeyModifiers.Control);
                 Assert.That(first.Handled, Is.True);
@@ -161,7 +161,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 Assert.That(editor.TryHandleSourceSaveShortcut(save),
                     Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
 
-                ComboBox elsewhere = Field<ComboBox>(editor, "_reference");
+                ComboBox elsewhere = editor._reference;
                 Assert.That(editor.TryHandleSourceSaveShortcut(elsewhere),
                     Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
                 Assert.That(FileMenuKeyboard.TryGetCommand(
@@ -191,7 +191,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 : new ScriptEditorControl(workspace,
                     ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence"),
                     () => { }, _ => { }, testRequested: () => auditionCalls++);
-            TextEditor source = Field<TextEditor>(editor, "_source");
+            TextEditor source = editor._source;
             source.Text += "\n// new note logic";
             Assert.That(Press(source.TextArea, Key.S, KeyModifiers.Control).Handled,
                 Is.True);

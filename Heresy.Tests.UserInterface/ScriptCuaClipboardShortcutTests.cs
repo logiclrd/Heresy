@@ -56,7 +56,7 @@ public sealed class ScriptCuaClipboardShortcutTests
             window.Show();
             try
             {
-                TextEditor source = Field<TextEditor>(editor, "_source");
+                TextEditor source = editor._source;
                 source.Text = "alpha beta";
                 List<string> copied = [];
                 source.TextArea.TextCopied += (_, e) => copied.Add(e.Text);

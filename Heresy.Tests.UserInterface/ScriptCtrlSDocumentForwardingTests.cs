@@ -72,7 +72,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
                 workspace.SaveAs(path);
                 Assert.That(workspace.IsModified, Is.False);
 
-                TextEditor source = Field<TextEditor>(editor, "_source");
+                TextEditor source = editor._source;
                 source.Text += "\n// double-ctrls-marker";
                 Assert.That(editor.HasUnsavedScriptSource, Is.True);
                 Assert.That(CtrlS(source).Handled, Is.True);
@@ -122,7 +122,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
                     ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence"),
                     () => { }, _ => { },
                     documentSaveRequested: () => documentSaves++);
-            TextEditor source = Field<TextEditor>(editor, "_source");
+            TextEditor source = editor._source;
 
             source.Text += "\n// initial dirty source";
             Assert.That(CtrlS(source.TextArea).Handled, Is.True);
@@ -139,7 +139,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
             Assert.That(documentSaves, Is.EqualTo(2));
 
             Assert.That(editor.TryHandleSourceSaveShortcut(
-                Field<Button>(editor, "_saveSource")),
+                editor._saveSource),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
         }
     }

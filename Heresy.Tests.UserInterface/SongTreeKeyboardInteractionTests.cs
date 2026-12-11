@@ -272,7 +272,7 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(Press(row, Key.Enter).Handled, Is.True);
             Assert.That(main.Content, Is.InstanceOf<ScriptEditorControl>());
             var editor = (ScriptEditorControl)main.Content!;
-            Assert.That(Field<AvaloniaEdit.TextEditor>(editor, "_source").Text,
+            Assert.That(editor._source.Text,
                 Is.EqualTo(pattern.Source));
         }
         finally { workspace.New(); window.Close(); }

@@ -39,14 +39,15 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 	private readonly Action? _testRequested;
 	private readonly Action? _documentSaveRequested;
 
-	private readonly TextEditor _source;
-	private readonly Control _sourceView;
+	internal readonly TextEditor _source;
+	internal readonly Control _sourceView;
 	private readonly Grid _editorViews = new();
 	private PatternGenerationTraceView? _generationTrace;
+	internal PatternGenerationTraceView? GenerationTraceForTesting => _generationTrace;
 	private long _generationTraceFocusVersion;
 	private IReadOnlyList<ScriptSyntaxHighlightSpan> _sourceSyntaxSpans = [];
 	private string _appliedSource = string.Empty;
-	private readonly Button _saveSource = new()
+	internal readonly Button _saveSource = new()
 	{
 		Content = "Save",
 		MinWidth = 120,
@@ -64,19 +65,23 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 	private long? _editorTraceSession;
 	private string? _editorTraceSource;
 	private SequenceCallsite? _lastFollowedCallsite;
-	private readonly CheckBox _followPlayback = new()
+	internal SequenceCallsite? LastFollowedCallsiteForTesting => _lastFollowedCallsite;
+	internal SequenceCallsite? ShownCallsiteForTesting => _playbackRenderer.ShownCallsiteForTesting;
+	internal IReadOnlyList<SequenceCallsite> ShownCallsitesForTesting => _playbackRenderer.ShownCallsitesForTesting;
+	internal IReadOnlyList<SequenceCallsite> ShownActiveNoteCallsitesForTesting => _playbackRenderer.ShownActiveNoteCallsitesForTesting;
+	internal readonly CheckBox _followPlayback = new()
 	{
 		Content = "Follow F6 playback",
 		IsChecked = false,
 		VerticalAlignment = VerticalAlignment.Center,
 	};
-	private readonly ComboBox _reference;
-	private readonly TextBlock _message = new()
+	internal readonly ComboBox _reference;
+	internal readonly TextBlock _message = new()
 	{
 		TextWrapping = TextWrapping.Wrap,
 	};
 
-	private readonly StackPanel _analysis = new()
+	internal readonly StackPanel _analysis = new()
 	{
 		Spacing = 4,
 	};
@@ -85,7 +90,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 	private IReadOnlyList<ScriptReferenceVisualToken> _referenceTokens = [];
 	private string? _diagnosticHoverText;
 
-	private readonly TextBox? _rowCount;
+	internal readonly TextBox? _rowCount;
 	private readonly TextBox? _channelCount;
 
 	private ScriptReferenceAnalysisSnapshot? _syntaxSnapshot;
@@ -520,7 +525,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 		await _generationTrace.RunAsync(snapshot, _referenceTokens, _sourceSyntaxSpans);
 	}
 
-	private void ReturnFromGenerationTrace(bool focusSource)
+	internal void ReturnFromGenerationTrace(bool focusSource)
 	{
 		if (_generationTrace is null || !_generationTrace.IsVisible) return;
 		_generationTrace.Abandon();
@@ -544,7 +549,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 		}
 	}
 
-	private void NavigateFromGenerationTrace(int offset)
+	internal void NavigateFromGenerationTrace(int offset)
 	{
 		if (_generationTrace is not { } view) return;
 		string live = _source.Text ?? string.Empty;
@@ -1000,7 +1005,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 		}
 	}
 
-	private void ApplyPatternLayout()
+	internal void ApplyPatternLayout()
 	{
 		try
 		{
