@@ -132,7 +132,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             TextBox Release() => Child()._release;
             Source().Text = "0.5";
             Release().Text = "0.25";
-            Call(Child(), "Apply");
+            Child().TrySaveScriptSource();
             Assert.That(envelope.Source, Is.EqualTo("0.5"));
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.25)));
             uint revision = work.Document.AudioRevision;
@@ -146,7 +146,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             Assert.That(envelope.Source, Is.EqualTo("0.5"));
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.25)));
             Release().Text = "-1";
-            Call(Child(), "Apply");
+            Child().TrySaveScriptSource();
             editor.ReplayHistory(false);
             Assert.That(Release().Text, Is.EqualTo("0.25"));
             Assert.That(Release().CaretIndex, Is.EqualTo(4));
