@@ -468,12 +468,56 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				try { ParseSustainIndex(field, label); }
 				catch (ArgumentException error)
 				{
-					FocusRejectedSustain(field, error.Message);
-					break;
+					FocusRejectedText(field, error.Message);
+					return false;
 				}
 			}
+			FocusRejectedDisplayRange();
 		}
 		return valid && !_lineState.HasErrors;
+	}
+
+	/// <summary>Only explicit Save/leave validation restores range focus.
+	/// Ordinary focus loss must let the user reach the companion bound.
+	/// Prefer a malformed dirty value; for a relational failure select the
+	/// sole dirty bound, or the first (Vmin) when both remain dirty.</summary>
+	private void FocusRejectedDisplayRange()
+	{
+		bool dirtyMin = _vmin.Text != _loadedVminText;
+		bool dirtyMax = _vmax.Text != _loadedVmaxText;
+		if (!dirtyMin && !dirtyMax) return;
+
+		double min = _envelope.Vmin;
+		double max = _envelope.Vmax;
+		if (dirtyMin)
+		{
+			try { min = ParseDisplayBound(_vmin, "Vmin"); }
+			catch (ArgumentException error)
+			{
+				FocusRejectedText(_vmin, error.Message);
+				return;
+			}
+		}
+		if (dirtyMax)
+		{
+			try { max = ParseDisplayBound(_vmax, "Vmax"); }
+			catch (ArgumentException error)
+			{
+				FocusRejectedText(_vmax, error.Message);
+				return;
+			}
+		}
+
+		TextBox target = dirtyMin ? _vmin : _vmax;
+		if (_rangeLink.IsChecked == true)
+		{
+			if (dirtyMin) max = -min;
+			else min = -max;
+		}
+		string? diagnostic = _message.Text;
+		try { NodeEnvelopeDefinition.ValidateDisplayRange(min, max); }
+		catch (ArgumentException error) { diagnostic = error.Message; }
+		FocusRejectedText(target, diagnostic);
 	}
 
 	private void CommitSustainOnFocusLoss(TextBox field)
@@ -495,11 +539,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				|| field.Text == (ReferenceEquals(field, _sustainStart)
 					? _loadedStartText : _loadedEndText))
 				return;
-			FocusRejectedSustain(field, diagnostic);
+			FocusRejectedText(field, diagnostic);
 		}, DispatcherPriority.Input);
 	}
 
-	private void FocusRejectedSustain(TextBox field, string? diagnostic)
+	private void FocusRejectedText(TextBox field, string? diagnostic)
 	{
 		field.Focus();
 		field.CaretIndex = field.Text?.Length ?? 0;
@@ -517,9 +561,10 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		return index;
 	}
 
-	/// <summary>Each field commits against the currently accepted shared
-	/// Envelope, without reparsing raw node text or applying unrelated
-	/// pending inputs from this editor.</summary>
+	/// <summary>Commit against the currently accepted shared Envelope,
+	/// without applying unrelated drafts. The two display bounds are
+	/// one validation domain: when unlinked, a pending companion bound
+	/// participates in the same atomic edit.</summary>
 	private bool TryCommitField(Control field)
 	{
 		if (_loadingFields || _publishing)
@@ -562,16 +607,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 					? selected
 					: throw new ArgumentException("Select a sustain loop mode.")
 				: _envelope.SustainLoopMode;
-			double vmin = ReferenceEquals(field, _vmin)
-				? ParseDisplayBound(_vmin, "Vmin")
-				: _envelope.Vmin;
-			double vmax = ReferenceEquals(field, _vmax)
-				? ParseDisplayBound(_vmax, "Vmax")
-				: _envelope.Vmax;
+			bool editingMin = ReferenceEquals(field, _vmin);
+			bool editingMax = ReferenceEquals(field, _vmax);
+			bool editingRange = editingMin || editingMax;
 			bool linked = _rangeLink.IsChecked == true;
-			if (linked && ReferenceEquals(field, _vmin))
+			// The text/accepted-baseline difference already retains any
+			// rejected draft. Read both dirty bounds when either is committed
+			// in independent mode; never publish a partial invalid pair.
+			bool acceptMin = editingMin || (editingMax && !linked && _vmin.Text != _loadedVminText);
+			bool acceptMax = editingMax || (editingMin && !linked && _vmax.Text != _loadedVmaxText);
+			double vmin = acceptMin ? ParseDisplayBound(_vmin, "Vmin") : _envelope.Vmin;
+			double vmax = acceptMax ? ParseDisplayBound(_vmax, "Vmax") : _envelope.Vmax;
+			if (linked && editingMin)
 				vmax = -vmin;
-			else if (linked && ReferenceEquals(field, _vmax))
+			else if (linked && editingMax)
 				vmin = -vmax;
 
 			uint before = _workspace.Document.DocumentRevision;
@@ -587,12 +636,14 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			SyncFieldFromEnvelope(field);
 			if (pushedStart) SyncFieldFromEnvelope(_sustainStart);
 			if (pushedEnd) SyncFieldFromEnvelope(_sustainEnd);
-			if (linked && ReferenceEquals(field, _vmin))
-				SyncFieldFromEnvelope(_vmax);
-			else if (linked && ReferenceEquals(field, _vmax))
-				SyncFieldFromEnvelope(_vmin);
-			if (ReferenceEquals(field, _vmin) || ReferenceEquals(field, _vmax))
+			if (editingRange)
+			{
+				// Rebase both fields only after successful validation and
+				// publication; no second edit on later focus loss.
+				if (editingMax && (linked || acceptMin)) SyncFieldFromEnvelope(_vmin);
+				if (editingMin && (linked || acceptMax)) SyncFieldFromEnvelope(_vmax);
 				_graph.RefreshFromEnvelope();
+			}
 			_message.Text = "Envelope parameter updated.";
 			if (_workspace.Document.DocumentRevision != before)
 				_changed($"Updated envelope {_envelope.Name}");

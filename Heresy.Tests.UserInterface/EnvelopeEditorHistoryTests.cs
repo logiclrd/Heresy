@@ -301,6 +301,109 @@ public sealed class EnvelopeEditorHistoryTests
     }
 
     [AvaloniaTest]
+    [TestCase(true)]
+    [TestCase(false)]
+    public void RecoveredRangePairIsOneStandaloneHistoryStep(bool minFirst)
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
+        var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var min = Field<TextBox>(child, "_vmin");
+        var max = Field<TextBox>(child, "_vmax");
+        TextBox first = minFirst ? min : max;
+        TextBox second = minFirst ? max : min;
+        uint audio = work.Document.AudioRevision;
+        first.Text = minFirst ? "1" : "0";
+        first.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(envelope.Vmin, Is.Zero);
+        Assert.That(envelope.Vmax, Is.EqualTo(1));
+        second.Text = minFirst ? "2" : "-1";
+        second.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(envelope.Vmin, Is.EqualTo(minFirst ? 1 : -1));
+        Assert.That(envelope.Vmax, Is.EqualTo(minFirst ? 2 : 0));
+        editor.ReplayHistory(false);
+        Assert.That(envelope.Vmin, Is.Zero);
+        Assert.That(envelope.Vmax, Is.EqualTo(1));
+        Assert.That(editor.CanUndo, Is.False);
+        Assert.That(editor.CanRedo, Is.True);
+        editor.ReplayHistory(true);
+        Assert.That(envelope.Vmin, Is.EqualTo(minFirst ? 1 : -1));
+        Assert.That(envelope.Vmax, Is.EqualTo(minFirst ? 2 : 0));
+        Assert.That(editor.CanRedo, Is.False);
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+    }
+
+    [AvaloniaTest]
+    [TestCase("1", null, true, false, "less than")]
+    [TestCase(null, "0", false, false, "less than")]
+    [TestCase("2", "2", true, false, "less than")]
+    [TestCase("2", "bad", false, false, "Vmax must be finite")]
+    [TestCase("bad", "3", true, false, "Vmin must be finite")]
+    [TestCase("1", null, true, true, "less than")]
+    [TestCase(null, "-1", false, true, "less than")]
+    public void RangeValidationOnLeaveRestoresOffendingFieldWithoutBlockingOrdinaryFocusLoss(
+        string? minDraft, string? maxDraft, bool focusMin, bool linked, string diagnostic)
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
+        int closes = 0;
+        var editor = new EnvelopeEditorControl(work, envelope, () => closes++, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var min = Field<TextBox>(child, "_vmin");
+        var max = Field<TextBox>(child, "_vmax");
+        var header = (DockPanel)((DockPanel)editor.Content!).Children[0];
+        var back = header.Children.OfType<Button>().Single();
+        var window = new Window { Width = 900, Height = 900, Content = editor };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            if (linked) Field<ValueRangeLinkToggle>(child, "_rangeLink").IsChecked = true;
+            uint revision = work.Document.DocumentRevision;
+            double originalMin = envelope.Vmin, originalMax = envelope.Vmax;
+            if (minDraft is not null)
+            {
+                Assert.That(min.Focus(), Is.True);
+                min.Text = minDraft;
+            }
+            if (maxDraft is not null)
+            {
+                Assert.That(max.Focus(), Is.True);
+                max.Text = maxDraft;
+            }
+            Assert.That(back.Focus(), Is.True);
+            Dispatcher.UIThread.RunJobs();
+            Assert.That(back.IsFocused, Is.True, "ordinary range focus loss must not steal focus");
+            Assert.That(editor.TryCommitPendingFields(), Is.False);
+            var offending = focusMin ? min : max;
+            Assert.That(offending.IsFocused, Is.True);
+            Assert.That(offending.SelectedText, Is.EqualTo(focusMin ? minDraft : maxDraft));
+            Assert.That(Field<TextBlock>(child, "_message").Text, Does.Contain(diagnostic));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(envelope.Vmin, Is.EqualTo(originalMin));
+            Assert.That(envelope.Vmax, Is.EqualTo(originalMax));
+
+            // The actual navigation button must also refuse and restore focus.
+            Assert.That(back.Focus(), Is.True);
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.That(closes, Is.Zero);
+            Assert.That(offending.IsFocused, Is.True);
+            Assert.That(offending.SelectedText, Is.EqualTo(focusMin ? minDraft : maxDraft));
+            // Correct the unresolved pair, then leave normally.
+            min.Text = "-3";
+            if (!linked) max.Text = "4";
+            else if (!focusMin) max.Text = "3";
+            Assert.That(back.Focus(), Is.True);
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.That(closes, Is.EqualTo(1));
+            Assert.That(envelope.Vmin, Is.EqualTo(-3));
+            Assert.That(envelope.Vmax, Is.EqualTo(linked ? 3 : 4));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public void EmbeddedControlsDelegateBeforeMutatingAndNeverOwnLocalCursors()
     {
         DocumentWorkspace work = new();

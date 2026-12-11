@@ -1496,7 +1496,17 @@ Turning it off makes no document change. The Envelope's Vmin < Vmax
 invariant is preserved. Validated values commit on losing focus or when
 leaving/saving the editor; another view's accepted edit refreshes all fields. Invalid entries
 do not alter the song; the user can correct them before a guarded
-view/close transition. Vmin/Vmax edits are display-only and do not
+view/close transition. In unlinked mode the two bounds form one validation
+domain: a rejected bound stays in its textbox, and committing the opposite
+bound re-evaluates both dirty values together. A valid pair is published
+atomically in one history step; a nonfinite, equal or inverted pair
+publishes neither bound. Ordinary focus loss never traps focus in a
+rejected range field, so the companion can be edited. If Save or leaving
+is refused, focus and full text selection return to the malformed bound,
+or to the sole dirty bound for a relational error (Vmin when both are dirty).
+An ordinary single valid edit still commits on its own, and linked mode
+retains edited-bound/negation semantics.
+Vmin/Vmax edits are display-only and do not
 advance the audio revision; sustain, loop and node changes do. The
 editors retain the same graphical control and standalone
 **← Document** navigation.

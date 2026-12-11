@@ -125,6 +125,73 @@ public sealed class NodeEnvelopeEditorControlTests
 	}
 
 	[AvaloniaTest]
+	[TestCase(true)]
+	[TestCase(false)]
+	public void RejectedUnlinkedBoundIsAcceptedWithOppositeBoundInOneRevision(bool minFirst)
+	{
+		DocumentWorkspace work = new();
+		var env = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
+		var editor = new NodeEnvelopeEditorControl(work, env, _ => { });
+		TextBox min = Field<TextBox>(editor, "_vmin");
+		TextBox max = Field<TextBox>(editor, "_vmax");
+		TextBox first = minFirst ? min : max;
+		TextBox second = minFirst ? max : min;
+		uint revision = work.Document.DocumentRevision;
+		uint audio = work.Document.AudioRevision;
+		int changes = 0;
+		env.Changed += (_, _) => changes++;
+		first.Text = minFirst ? "1" : "0";
+		FocusLoss(first);
+		Assert.That(env.Vmin, Is.Zero);
+		Assert.That(env.Vmax, Is.EqualTo(1));
+		Assert.That(first.Text, Is.EqualTo(minFirst ? "1" : "0"));
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(changes, Is.Zero);
+		second.Text = minFirst ? "2" : "-1";
+		FocusLoss(second);
+		Assert.That(env.Vmin, Is.EqualTo(minFirst ? 1 : -1));
+		Assert.That(env.Vmax, Is.EqualTo(minFirst ? 2 : 0));
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
+		Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+		Assert.That(changes, Is.EqualTo(1));
+		FocusLoss(first);
+		FocusLoss(second);
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
+	}
+
+	[AvaloniaTest]
+	[TestCase("2", "1")] // inverted pair
+	[TestCase("2", "2")] // equal pair
+	[TestCase("bad", "3")] // nonnumeric companion
+	[TestCase("NaN", "3")] // nonfinite companion
+	public void InvalidUnlinkedPairPublishesNeitherBoundAndCanBeCorrected(string first, string second)
+	{
+		DocumentWorkspace work = new();
+		var env = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
+		var editor = new NodeEnvelopeEditorControl(work, env, _ => { });
+		TextBox min = Field<TextBox>(editor, "_vmin");
+		TextBox max = Field<TextBox>(editor, "_vmax");
+		uint revision = work.Document.DocumentRevision;
+		min.Text = first;
+		FocusLoss(min);
+		max.Text = second;
+		FocusLoss(max);
+		Assert.That(editor.TryCommitPendingFields(), Is.False);
+		Assert.That(env.Vmin, Is.Zero);
+		Assert.That(env.Vmax, Is.EqualTo(1));
+		Assert.That(min.Text, Is.EqualTo(first));
+		Assert.That(max.Text, Is.EqualTo(second));
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+		min.Text = "-1";
+		FocusLoss(min);
+		Assert.That(env.Vmin, Is.EqualTo(-1));
+		Assert.That(env.Vmax, Is.EqualTo(double.Parse(second, System.Globalization.CultureInfo.InvariantCulture)));
+		Assert.That(editor.TryCommitPendingFields(), Is.True);
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
+	}
+
+	[AvaloniaTest]
 	public void EnvelopeRangeLinkStartsFromCurrentBoundsAndRecentersAtomically()
 	{
 		DocumentWorkspace workspace = new();
