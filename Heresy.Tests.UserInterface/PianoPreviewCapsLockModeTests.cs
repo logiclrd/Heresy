@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -121,8 +120,8 @@ public sealed class PianoPreviewCapsLockModeTests
         try
         {
             window.Show();
-            Border testArea = Field<Border>(test, "_testArea");
-            TextBlock modeLabel = Field<TextBlock>(test, "_mode");
+            Border testArea = test._testArea;
+            TextBlock modeLabel = test._mode;
 
             modeLabel.Text.Should().Be("Mode: Hold (locally tracked)");
             otherField.Focus();
@@ -155,7 +154,7 @@ public sealed class PianoPreviewCapsLockModeTests
             // An event previously marked handled is still observed.
             // Clear only Caps Lock repeat state to simulate a newly
             // confirmed physical press, not a focus change.
-            Field<HeldPhysicalKeyRepeatFilter>(test, "_capsRepeats").Clear();
+            test.ClearCapsLockRepeatStateForTesting();
             KeyEventArgs handled = KeyEvent(InputElement.KeyDownEvent,
                 PhysicalKey.CapsLock, Key.CapsLock);
             handled.Handled = true;
@@ -190,8 +189,8 @@ public sealed class PianoPreviewCapsLockModeTests
         try
         {
             window.Show();
-            TextBlock modeLabel = Field<TextBlock>(test, "_mode");
-            Border testArea = Field<Border>(test, "_testArea");
+            TextBlock modeLabel = test._mode;
+            Border testArea = test._testArea;
             modeLabel.Text.Should().Be("Mode: Latch");
 
             // An X11 backend may deliver the keydown while the independent
@@ -230,8 +229,4 @@ public sealed class PianoPreviewCapsLockModeTests
             KeyModifiers = KeyModifiers.None,
         };
 
-    private static T Field<T>(object instance, string name)
-        => (T)instance.GetType().GetField(
-            name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(instance)!;
 }

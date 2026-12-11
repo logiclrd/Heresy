@@ -33,6 +33,16 @@ public sealed class ClassicCompilationProgressBar : Control
 		new SolidColorBrush(Color.FromRgb(0xC0, 0xC0, 0xC0)),
 		new SolidColorBrush(Color.FromRgb(0xC0, 0xC0, 0xC0)));
 
+	internal static (Color Background, Color Block, Color TopLeft, Color BottomRight)
+		PaletteColorsForTesting(bool dark)
+	{
+		Palette palette = dark ? DarkPalette : LightPalette;
+		return (((ISolidColorBrush)palette.Background).Color,
+			((ISolidColorBrush)palette.Block).Color,
+			((ISolidColorBrush)palette.TopLeft).Color,
+			((ISolidColorBrush)palette.BottomRight).Color);
+	}
+
 	public ClassicCompilationProgressBar()
 	{
 		Height = OuterHeight;
@@ -64,7 +74,7 @@ public sealed class ClassicCompilationProgressBar : Control
 		InvalidateVisual();
 	}
 
-	private static Rect TickBounds(int index)
+	internal static Rect TickBounds(int index)
 		=> new(InnerMargin + index * TickPitch, InnerMargin, TickWidth, TickHeight);
 
 	public override void Render(DrawingContext context)

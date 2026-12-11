@@ -67,7 +67,7 @@ public sealed class PlatformCapsLockQuery : ICapsLockQuery
     // inadvertently makes LockedMods alias native base_mods (the modifier
     // held down right now), so Caps Lock appears to turn off on key-up.
     [StructLayout(LayoutKind.Sequential)]
-    private struct XkbState
+    internal struct XkbState
     {
         public byte Group;
         public byte LockedGroup;

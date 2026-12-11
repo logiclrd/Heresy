@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -37,8 +36,8 @@ public sealed class PianoTestCapsLockRefreshTests
             () => false,
             () => Task.CompletedTask,
             query);
-        Border area = Field<Border>(control, "_testArea");
-        TextBlock label = Field<TextBlock>(control, "_mode");
+        Border area = control._testArea;
+        TextBlock label = control._mode;
         Window window = new() { Content = control };
         try
         {
@@ -72,8 +71,4 @@ public sealed class PianoTestCapsLockRefreshTests
         }
     }
 
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(
-            name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(owner)!;
 }
