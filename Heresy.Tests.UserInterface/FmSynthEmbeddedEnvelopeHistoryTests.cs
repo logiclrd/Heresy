@@ -110,6 +110,50 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
     }
 
     [AvaloniaTest]
+    public void RecoveredRangePairIsOneSynthHistoryStep()
+    {
+        DocumentWorkspace work = new();
+        var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Shared");
+        FmSynthDocumentEditor.UpdateNode(work, synth, new FmEnvelopeNode(0, envelope.Id));
+        var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
+        var window = new Window { Width = 1500, Height = 1000, Content = editor };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            NodeEnvelopeEditorControl Child() => Field<StackPanel>(editor, "_inspector")
+                .Children.OfType<NodeEnvelopeEditorControl>().Single();
+            TextBox Min() => Field<TextBox>(Child(), "_vmin");
+            TextBox Max() => Field<TextBox>(Child(), "_vmax");
+            uint audio = work.Document.AudioRevision;
+            uint revision = work.Document.DocumentRevision;
+            Assert.That(Min().Focus(), Is.True);
+            Min().Text = "1";
+            Assert.That(Max().Focus(), Is.True);
+            Assert.That(envelope.Vmin, Is.Zero);
+            Assert.That(envelope.Vmax, Is.EqualTo(1));
+            Assert.That(Min().Text, Is.EqualTo("1"));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+            Max().Text = "2";
+            Assert.That(Min().Focus(), Is.True);
+            Assert.That(envelope.Vmin, Is.EqualTo(1));
+            Assert.That(envelope.Vmax, Is.EqualTo(2));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision + 1));
+            editor.ReplayHistory(false);
+            Assert.That(envelope.Vmin, Is.Zero);
+            Assert.That(envelope.Vmax, Is.EqualTo(1));
+            Assert.That(editor.CanUndo, Is.False);
+            editor.ReplayHistory(true);
+            Assert.That(envelope.Vmin, Is.EqualTo(1));
+            Assert.That(envelope.Vmax, Is.EqualTo(2));
+            Assert.That(editor.CanRedo, Is.False);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public void EmbeddedKeyboardNudgesPublishLiveAndUndoAsOneGesture()
     {
         DocumentWorkspace work = new();

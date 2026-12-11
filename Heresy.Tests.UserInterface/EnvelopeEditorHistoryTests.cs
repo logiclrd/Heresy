@@ -301,6 +301,40 @@ public sealed class EnvelopeEditorHistoryTests
     }
 
     [AvaloniaTest]
+    [TestCase(true)]
+    [TestCase(false)]
+    public void RecoveredRangePairIsOneStandaloneHistoryStep(bool minFirst)
+    {
+        DocumentWorkspace work = new();
+        var envelope = EnvelopeDocumentEditor.CreateNodeEnvelope(work, "Range");
+        var editor = new EnvelopeEditorControl(work, envelope, () => { }, _ => { });
+        var child = Field<NodeEnvelopeEditorControl>(editor, "_editor");
+        var min = Field<TextBox>(child, "_vmin");
+        var max = Field<TextBox>(child, "_vmax");
+        TextBox first = minFirst ? min : max;
+        TextBox second = minFirst ? max : min;
+        uint audio = work.Document.AudioRevision;
+        first.Text = minFirst ? "1" : "0";
+        first.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(envelope.Vmin, Is.Zero);
+        Assert.That(envelope.Vmax, Is.EqualTo(1));
+        second.Text = minFirst ? "2" : "-1";
+        second.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));
+        Assert.That(envelope.Vmin, Is.EqualTo(minFirst ? 1 : -1));
+        Assert.That(envelope.Vmax, Is.EqualTo(minFirst ? 2 : 0));
+        editor.ReplayHistory(false);
+        Assert.That(envelope.Vmin, Is.Zero);
+        Assert.That(envelope.Vmax, Is.EqualTo(1));
+        Assert.That(editor.CanUndo, Is.False);
+        Assert.That(editor.CanRedo, Is.True);
+        editor.ReplayHistory(true);
+        Assert.That(envelope.Vmin, Is.EqualTo(minFirst ? 1 : -1));
+        Assert.That(envelope.Vmax, Is.EqualTo(minFirst ? 2 : 0));
+        Assert.That(editor.CanRedo, Is.False);
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(audio));
+    }
+
+    [AvaloniaTest]
     public void EmbeddedControlsDelegateBeforeMutatingAndNeverOwnLocalCursors()
     {
         DocumentWorkspace work = new();

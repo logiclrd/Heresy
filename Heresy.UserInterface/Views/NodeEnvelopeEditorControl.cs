@@ -517,9 +517,10 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 		return index;
 	}
 
-	/// <summary>Each field commits against the currently accepted shared
-	/// Envelope, without reparsing raw node text or applying unrelated
-	/// pending inputs from this editor.</summary>
+	/// <summary>Commit against the currently accepted shared Envelope,
+	/// without applying unrelated drafts. The two display bounds are
+	/// one validation domain: when unlinked, a pending companion bound
+	/// participates in the same atomic edit.</summary>
 	private bool TryCommitField(Control field)
 	{
 		if (_loadingFields || _publishing)
@@ -562,16 +563,20 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 					? selected
 					: throw new ArgumentException("Select a sustain loop mode.")
 				: _envelope.SustainLoopMode;
-			double vmin = ReferenceEquals(field, _vmin)
-				? ParseDisplayBound(_vmin, "Vmin")
-				: _envelope.Vmin;
-			double vmax = ReferenceEquals(field, _vmax)
-				? ParseDisplayBound(_vmax, "Vmax")
-				: _envelope.Vmax;
+			bool editingMin = ReferenceEquals(field, _vmin);
+			bool editingMax = ReferenceEquals(field, _vmax);
+			bool editingRange = editingMin || editingMax;
 			bool linked = _rangeLink.IsChecked == true;
-			if (linked && ReferenceEquals(field, _vmin))
+			// The text/accepted-baseline difference already retains any
+			// rejected draft. Read both dirty bounds when either is committed
+			// in independent mode; never publish a partial invalid pair.
+			bool acceptMin = editingMin || (editingMax && !linked && _vmin.Text != _loadedVminText);
+			bool acceptMax = editingMax || (editingMin && !linked && _vmax.Text != _loadedVmaxText);
+			double vmin = acceptMin ? ParseDisplayBound(_vmin, "Vmin") : _envelope.Vmin;
+			double vmax = acceptMax ? ParseDisplayBound(_vmax, "Vmax") : _envelope.Vmax;
+			if (linked && editingMin)
 				vmax = -vmin;
-			else if (linked && ReferenceEquals(field, _vmax))
+			else if (linked && editingMax)
 				vmin = -vmax;
 
 			uint before = _workspace.Document.DocumentRevision;
@@ -587,12 +592,14 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 			SyncFieldFromEnvelope(field);
 			if (pushedStart) SyncFieldFromEnvelope(_sustainStart);
 			if (pushedEnd) SyncFieldFromEnvelope(_sustainEnd);
-			if (linked && ReferenceEquals(field, _vmin))
-				SyncFieldFromEnvelope(_vmax);
-			else if (linked && ReferenceEquals(field, _vmax))
-				SyncFieldFromEnvelope(_vmin);
-			if (ReferenceEquals(field, _vmin) || ReferenceEquals(field, _vmax))
+			if (editingRange)
+			{
+				// Rebase both fields only after successful validation and
+				// publication; no second edit on later focus loss.
+				if (editingMax && (linked || acceptMin)) SyncFieldFromEnvelope(_vmin);
+				if (editingMin && (linked || acceptMax)) SyncFieldFromEnvelope(_vmax);
 				_graph.RefreshFromEnvelope();
+			}
 			_message.Text = "Envelope parameter updated.";
 			if (_workspace.Document.DocumentRevision != before)
 				_changed($"Updated envelope {_envelope.Name}");
