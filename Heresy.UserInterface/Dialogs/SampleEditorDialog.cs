@@ -43,28 +43,28 @@ public sealed class SampleEditorDialog : Window
 
 	private readonly DocumentWorkspace _workspace;
 	private readonly SampleDefinition _sample;
-	private readonly TextBox _name;
-	private readonly ComboBox _loopMode;
-	private readonly TextBox _loopStart;
-	private readonly TextBox _loopEnd;
+	internal readonly TextBox _name;
+	internal readonly ComboBox _loopMode;
+	internal readonly TextBox _loopStart;
+	internal readonly TextBox _loopEnd;
 	private readonly TextBox _loopAssistantRadiusMs;
 	private readonly TextBox _relativePath;
 	private readonly TextBox _resolvedPath;
-	private readonly Button _relinkButton = new() { Content = "Relink..." };
-	private readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
+	internal readonly Button _relinkButton = new() { Content = "Relink..." };
+	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
 	private readonly TextBox _actualHash;
 	private readonly SampleWaveformControl _waveform;
 	private readonly TextBlock _waveformSummary;
 	private readonly TextBlock _message;
-	private readonly PianoPreviewPlaybackController _previewPlayback;
+	internal readonly PianoPreviewPlaybackController _previewPlayback;
 	private readonly PianoTestControl _pianoTest;
 	private readonly SongDocument _sessionDocument;
 	private readonly EditorHistorySession<SampleHistoryState> _history;
-	private readonly MenuItem _undo = new() { Header = "_Undo", IsEnabled = false };
-	private readonly MenuItem _redo = new() { Header = "_Redo", IsEnabled = false };
-	private readonly MenuItem _closeMenuItem = new() { Header = "_Close" };
+	internal readonly MenuItem _undo = new() { Header = "_Undo", IsEnabled = false };
+	internal readonly MenuItem _redo = new() { Header = "_Redo", IsEnabled = false };
+	internal readonly MenuItem _closeMenuItem = new() { Header = "_Close" };
 	private bool _refreshingHistory;
 	private bool _projectingLoop;
 	private bool _closed;
@@ -302,7 +302,7 @@ public sealed class SampleEditorDialog : Window
 		ReplayHistory(redo);
 	}
 
-	private void ReplayHistory(bool redo)
+	internal void ReplayHistory(bool redo)
 	{
 		if (_closed || _refreshingHistory) return;
 		try
@@ -493,7 +493,7 @@ public sealed class SampleEditorDialog : Window
 	private Task RestartOngoingNotesAsync()
 		=> _previewPlayback.RestartSoundingAsync();
 
-	private bool CommitNameField()
+	internal bool CommitNameField()
 	{
 		if (_closed || _refreshingHistory) return true;
 		try
@@ -518,7 +518,7 @@ public sealed class SampleEditorDialog : Window
 	}
 
 	// Keep this entry point for the ordinary focus-loss boundary.
-	private void CommitLoopFields() => TryCommitLoopFields();
+	internal void CommitLoopFields() => TryCommitLoopFields();
 
 	private bool TryCommitLoopFields(bool restartPreview = true, SampleLoopBoundary? editedBoundary = null)
 	{
@@ -594,7 +594,7 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
-	private void CommitRelink(string path)
+	internal void CommitRelink(string path)
 	{
 		if (_closed || !CommitPendingFields()) return;
 		if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Relink(_workspace, _sample, path))) return;
@@ -842,7 +842,7 @@ public sealed class SampleEditorDialog : Window
 				CultureInfo.CurrentCulture);
 	}
 
-	private async void CommitWaveformLoop(SampleLoop loop)
+	internal async void CommitWaveformLoop(SampleLoop loop)
 	{
 		if (_closed || _refreshingHistory) return;
 		try
@@ -865,7 +865,7 @@ public sealed class SampleEditorDialog : Window
 	private bool IsFilesystemAsset => _sample.Asset is ExternalAssetReference asset
 		&& !HeresyModulePath.TrySplit(asset.FullPath, out _, out _);
 
-	private void RefreshDiagnostics()
+	internal void RefreshDiagnostics()
 	{
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
