@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -179,7 +178,7 @@ public sealed class FilterAssignmentAssistantTests
         StackPanel Fields, Button Update) Assistant(
             NativePatternEffectEditorDialog dialog)
     {
-        StackPanel assistant = Field<StackPanel>(dialog, "_assistant");
+        StackPanel assistant = dialog._assistant;
         StackPanel selectors = (StackPanel)assistant.Children[0];
         return ((ComboBox)selectors.Children[1],
             (ComboBox)selectors.Children[3],
@@ -196,18 +195,13 @@ public sealed class FilterAssignmentAssistantTests
     }
 
     private static TextBox Raw(NativePatternEffectEditorDialog dialog) =>
-        Field<Dictionary<string, Control>>(dialog, "_inputs")
+        dialog.InputsForTesting
             .GetValueOrDefault("assignments") as TextBox
                 ?? throw new InvalidOperationException("Missing assignment text");
 
     private static TextBox FilterHint(NativePatternEffectEditorDialog dialog) =>
-        (TextBox)Field<Dictionary<string, Control>>(dialog, "_inputs")["filterId"];
+        (TextBox)dialog.InputsForTesting["filterId"];
 
     private static TextBlock Message(NativePatternEffectEditorDialog dialog) =>
-        Field<TextBlock>(dialog, "_message");
-
-    private static T Field<T>(NativePatternEffectEditorDialog dialog, string name) =>
-        (T)typeof(NativePatternEffectEditorDialog)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(dialog)!;
+        dialog._message;
 }

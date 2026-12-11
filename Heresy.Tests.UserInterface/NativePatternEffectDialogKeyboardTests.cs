@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -469,10 +468,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 
 	private static void InvokeShortcutHandler(
 		NativePatternEffectEditorDialog dialog, KeyEventArgs e) =>
-		typeof(NativePatternEffectEditorDialog)
-			.GetMethod("OnDialogKeyDown",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(dialog, [dialog, e]);
+		dialog.OnDialogKeyDown(dialog, e);
 
 	private static KeyEventArgs Press(Control target, Key key,
 		KeyModifiers modifiers = KeyModifiers.None, bool alreadyHandled = false)
@@ -505,24 +501,19 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		}
 
 		public Control FieldInput(string key) =>
-			Field<Dictionary<string, Control>>("_inputs")[key];
+			Dialog.InputsForTesting[key];
 
 		public TextBox Input(string key) => (TextBox)FieldInput(key);
-		public Grid Form => Field<Grid>("_form");
+		public Grid Form => Dialog._form;
 
-		public TextBlock Message => Field<TextBlock>("_message");
-		public StackPanel Assistant => Field<StackPanel>("_assistant");
-		public ComboBox TypeSelector => Field<ComboBox>("_typeSelector");
+		public TextBlock Message => Dialog._message;
+		public StackPanel Assistant => Dialog._assistant;
+		public ComboBox TypeSelector => Dialog._typeSelector!;
 
 		public Button Button(string label) =>
 			((Grid)Dialog.Content!).Children.OfType<StackPanel>()
 				.Last().Children.OfType<Button>()
 				.Single(button => Equals(button.Content, label));
-
-		private T Field<T>(string name) =>
-			(T)typeof(NativePatternEffectEditorDialog)
-				.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-				.GetValue(Dialog)!;
 
 		public void Dispose()
 		{

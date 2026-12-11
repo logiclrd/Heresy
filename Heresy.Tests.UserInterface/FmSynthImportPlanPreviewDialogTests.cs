@@ -74,11 +74,7 @@ public sealed class FmSynthImportPlanPreviewDialogTests
         // Real template renderer: the name must be the final child of a
         // stretching DockPanel (not a fixed-width StackPanel child).
         FmSynthImportGridRow model = dialog.GridAdapter.Source.Items.Single();
-        var cell = typeof(FmSynthImportPlanPreviewDialog)
-            .GetMethod("CreateActionCell", System.Reflection.BindingFlags.Instance
-                | System.Reflection.BindingFlags.NonPublic)!
-            .Invoke(dialog, [model]);
-        DockPanel panel = (DockPanel)cell!;
+        DockPanel panel = (DockPanel)dialog.CreateActionCell(model);
         Assert.That(panel.LastChildFill, Is.True);
         Assert.That(panel.HorizontalAlignment,
             Is.EqualTo(Avalonia.Layout.HorizontalAlignment.Stretch));

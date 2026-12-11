@@ -369,7 +369,7 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
         return text;
     }
 
-    private Control CreateActionCell(FmSynthImportGridRow model)
+    internal Control CreateActionCell(FmSynthImportGridRow model)
     {
         FmImportTreeRow row = model.Snapshot;
         FmImportTreeEdit editable = row.AvailableEdits;

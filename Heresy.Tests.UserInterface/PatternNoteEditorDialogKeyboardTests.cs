@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -168,9 +167,9 @@ public sealed class PatternNoteEditorDialogKeyboardTests
 			Result = Dialog.ShowDialog<PatternNoteEditResult?>(_owner);
 		}
 
-		public CheckBox Mixdown => Field<CheckBox>("_mixdown");
-		public TextBox Pitch => Field<TextBox>("_pitch");
-		public TextBlock Message => Field<TextBlock>("_message");
+		public CheckBox Mixdown => Dialog._mixdown;
+		public TextBox Pitch => Dialog._pitch;
+		public TextBlock Message => Dialog._message;
 
 		public Button ApplyButton => Button("Apply");
 		public Button CancelButton => Button("Cancel");
@@ -180,12 +179,6 @@ public sealed class PatternNoteEditorDialogKeyboardTests
 				.OfType<StackPanel>().Last()
 				.Children.OfType<Button>()
 				.Single(x => Equals(x.Content, text));
-
-		private T Field<T>(string name) =>
-			(T)typeof(PatternNoteEditorDialog)
-				.GetField(name,
-					BindingFlags.Instance | BindingFlags.NonPublic)!
-				.GetValue(Dialog)!;
 
 		public void Dispose()
 		{

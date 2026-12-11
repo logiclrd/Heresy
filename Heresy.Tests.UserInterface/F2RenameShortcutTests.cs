@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -24,13 +23,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class F2RenameShortcutTests
 {
-	private const BindingFlags PrivateInstance =
-		BindingFlags.NonPublic | BindingFlags.Instance;
-
-	private static T Field<T>(object owner, string name)
-		=> (T)owner.GetType().GetField(name, PrivateInstance)!
-			.GetValue(owner)!;
-
 	private static KeyEventArgs KeyEvent(
 		Key key, KeyModifiers modifiers = KeyModifiers.None,
 		bool handled = false)
@@ -139,7 +131,7 @@ public sealed class F2RenameShortcutTests
 			TextPromptDialog prompt =
 				window.ActiveRenamePromptForTesting!;
 			Assert.That(prompt.Title, Is.EqualTo("Rename folder"));
-			Assert.That(Field<TextBox>(prompt, "_textBox").Text,
+			Assert.That(prompt._textBox.Text,
 				Is.EqualTo("Drums"));
 			Assert.That(work.Document.DocumentRevision,
 				Is.EqualTo(revision), "opening Rename must not edit the song");
