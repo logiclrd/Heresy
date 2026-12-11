@@ -54,7 +54,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -153,7 +153,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -199,7 +199,7 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -208,11 +208,8 @@ public sealed class DataSequencePlaybackShortcutsTests
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
             SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, pattern.Id);
             var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
             MethodInfo keydown = typeof(PatternEditorControl).GetMethod("OnCellKeyDownAsync", PrivateInstance)!;
             for (int display = 0; display < 4; display++)
             {
@@ -248,17 +245,14 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
             var cursor = Field<PatternEffectCursor>(editor, "_cursor");
             var scroll = Field<ScrollViewer>(editor, "_scroll");
             var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
@@ -344,19 +338,16 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
-            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
-            var indicator = Field<PreparationStatusIndicator>(window, "_preparationIndicator");
+            window._preparationTimer.Stop();
+            var indicator = window._preparationIndicator;
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
             var cursor = Field<PatternEffectCursor>(editor, "_cursor");
             var scroll = Field<ScrollViewer>(editor, "_scroll");
             var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
@@ -431,18 +422,15 @@ public sealed class DataSequencePlaybackShortcutsTests
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
-            Field<DispatcherTimer>(window, "_preparationTimer").Stop();
+            window._preparationTimer.Stop();
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 6);
             var context = PatternEditorContext.ForPattern(workspace.Document, pattern);
-            MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-                .Single(m => m.Name == "ShowPatternEditor"
-                    && m.GetParameters()[0].ParameterType == typeof(PatternEditorContext));
-            show.Invoke(window, [context, (Action)(() => { }), "Back", "Testing", null, null]);
-            var editor = (PatternEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
             var cursor = Field<PatternEffectCursor>(editor, "_cursor");
             var scroll = Field<ScrollViewer>(editor, "_scroll");
             var headers = Field<Dictionary<int, Border>>(editor, "_rowHeaders");
@@ -509,14 +497,9 @@ public sealed class DataSequencePlaybackShortcutsTests
     private static SequenceEditorControl Open(
         MainWindow window, DataSequenceDefinition sequence)
     {
-        MethodInfo show = typeof(MainWindow).GetMethods(PrivateInstance)
-            .Single(m => m.Name == "ShowSequenceEditor"
-                && m.GetParameters().Length == 2
-                && m.GetParameters()[0].ParameterType == typeof(DataSequenceDefinition));
-        show.Invoke(window, [sequence, null]);
+        window.ShowSequenceEditor(sequence, null);
         window.UpdateLayout();
-        return (SequenceEditorControl)Field<ContentControl>(
-            window, "_mainContent").Content!;
+        return (SequenceEditorControl)window._mainContent.Content!;
     }
 
     private sealed class RecordingTransport :

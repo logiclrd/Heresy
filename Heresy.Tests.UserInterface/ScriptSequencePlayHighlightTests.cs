@@ -557,7 +557,7 @@ public sealed class ScriptSequencePlayHighlightTests
         RecordingTransport transport = new();
         using LazySongPlaybackTransport lazy = new(() => transport);
         MainWindow window = new(lazy);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Test");
         sequence.Source = "return Play(_O(17));";
         ScriptEditorControl editor = new(workspace, sequence,
@@ -565,7 +565,7 @@ public sealed class ScriptSequencePlayHighlightTests
         window.Show();
         try
         {
-            Field<ContentControl>(window, "_mainContent").Content = editor;
+            window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
             TextEditor source = Field<TextEditor>(editor, "_source");
 
@@ -615,7 +615,7 @@ public sealed class ScriptSequencePlayHighlightTests
         RecordingTransport transport = new();
         using LazySongPlaybackTransport lazy = new(() => transport);
         MainWindow window = new(lazy);
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Test");
         pattern.Source = "ChannelFilter(0, 0);";
         ScriptEditorControl editor = new(workspace, pattern,
@@ -623,7 +623,7 @@ public sealed class ScriptSequencePlayHighlightTests
         window.Show();
         try
         {
-            Field<ContentControl>(window, "_mainContent").Content = editor;
+            window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
             TextEditor source = Field<TextEditor>(editor, "_source");
             Assert.That(Press(source, Key.F6).Handled, Is.True);

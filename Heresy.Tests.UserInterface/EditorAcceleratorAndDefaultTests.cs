@@ -49,12 +49,10 @@ public sealed class EditorAcceleratorAndDefaultTests
     public void DocumentPaneAcceleratorsFocusTheCorrectTreeWithoutClaimingMenuKeys()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
-        var work = Field<DocumentWorkspace>(window, "_workspace");
-        var trees = Field<Dictionary<SongTreeSection, TreeView>>(window, "_trees");
-        foreach (var section in trees.Keys)
+        var work = window._workspace;
+        foreach (var section in window.TreeSectionsForTesting)
             SongTreeEditor.CreateFolder(work.Document, work.Document.GetSectionRoot(section), "Folder");
-        typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-            .Invoke(window, new object?[] { "Ready", null });
+        window.RefreshDocumentView("Ready", null);
         window.Show();
         try
         {
@@ -73,7 +71,7 @@ public sealed class EditorAcceleratorAndDefaultTests
                 Control origin = window.FocusManager?.GetFocusedElement() as Control ?? window;
                 Press(origin, Key.LeftAlt, KeyModifiers.Alt);
                 Assert.That(Press(origin, key, KeyModifiers.Alt).Handled, Is.True);
-                var tree = trees[section];
+                var tree = window.GetTreeForTesting(section);
                 var focused = window.FocusManager?.GetFocusedElement() as Control ?? window;
                 focused.RaiseEvent(new KeyEventArgs
                 {
@@ -92,8 +90,7 @@ public sealed class EditorAcceleratorAndDefaultTests
                 // Invoke the application preview gate alone: the native
                 // menu is allowed to consume its own accelerator later.
                 KeyEventArgs args = new() { Key = menuKey, KeyModifiers = KeyModifiers.Alt, Source = window };
-                typeof(MainWindow).GetMethod("OnNavigationAndScriptShortcutPreviewKeyDown", Flags)!
-                    .Invoke(window, new object[] { window, args });
+                window.OnNavigationAndScriptShortcutPreviewKeyDown(window, args);
                 Assert.That(args.Handled, Is.False);
             }
             // Alt alone must still open the native menu.

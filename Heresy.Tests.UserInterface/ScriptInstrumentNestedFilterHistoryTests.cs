@@ -159,7 +159,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
     public async Task NewlySelectedFilterAcceptanceIsOneParentCheckpointAndStaleRowCannotPublish()
     {
         MainWindow owner = new() { Width = 1500, Height = 1400 };
-        var work = Field<DocumentWorkspace>(owner, "_workspace");
+        var work = owner._workspace;
         var source = FmSynthDocumentEditor.CreateFmSynth(work, "Source");
         var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script");
         var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
@@ -171,8 +171,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         async Task Drain() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         try
         {
-            Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!
-                .Invoke(owner, new object?[] { editor, null }), Is.EqualTo(true));
+            Assert.That(owner.TrySetEditorContent(editor), Is.True);
             owner.UpdateLayout();
             await Drain();
             var rows = Field<ListBox>(editor, "_tones");
@@ -199,15 +198,15 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(rows.SelectedIndex, Is.Zero);
             Assert.That(rows.SelectedItem!.ToString(), Does.Contain($"Filter:{filter.Id.Value}"));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
-            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.True);
+            Assert.That(owner.UndoSongMenuItemForTesting!.IsEnabled, Is.True);
             Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Update selected")));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1), "No extra Update is necessary.");
             owner.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             owner.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
             Assert.That(instrument.ToneSpecifications[0].FilterConfiguration, Is.Null);
             Assert.That(rows.SelectedIndex, Is.Zero);
-            Assert.That(Field<MenuItem>(owner, "_undoSongMenuItem").IsEnabled, Is.False);
-            Assert.That(Field<MenuItem>(owner, "_redoSongMenuItem").IsEnabled, Is.True);
+            Assert.That(owner.UndoSongMenuItemForTesting!.IsEnabled, Is.False);
+            Assert.That(owner.RedoSongMenuItemForTesting!.IsEnabled, Is.True);
             owner.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             owner.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));

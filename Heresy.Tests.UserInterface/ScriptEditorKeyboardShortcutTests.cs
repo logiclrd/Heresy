@@ -47,7 +47,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
 
     private static void ShowEditor(MainWindow window, Control editor)
     {
-        Field<ContentControl>(window, "_mainContent").Content = editor;
+        window.SetEditorContentForTesting(editor);
         window.UpdateLayout();
     }
 
@@ -58,7 +58,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
         {
             RecordingTransport transport = new();
             MainWindow window = new(transport);
-            DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+            DocumentWorkspace workspace = window._workspace;
             window.Show();
             try
             {
@@ -130,7 +130,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
         foreach (bool patternKind in new[] { true, false })
         {
             MainWindow window = new();
-            DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+            DocumentWorkspace workspace = window._workspace;
             window.Show();
             try
             {
@@ -208,7 +208,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     public void ControlSInScriptInstrumentCommitsOnlyItsAssociatedSourceGroup()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {
@@ -266,7 +266,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     public void EnvelopeControlSAppliesBothFieldsFromEitherFieldOrSave()
     {
         MainWindow window = new();
-        DocumentWorkspace workspace = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace workspace = window._workspace;
         window.Show();
         try
         {

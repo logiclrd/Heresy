@@ -163,20 +163,19 @@ public sealed class ScriptInstrumentLocalHistoryTests
     public async Task ThreeExpressionFieldsAndPromotionGroupsShareWindowCursor()
     {
         MainWindow window = new();
-        var work = Field<DocumentWorkspace>(window, "_workspace");
+        var work = window._workspace;
         var instrument = ScriptInstrumentDocumentEditor.Create(work, "Script", "-1");
         var editor = new ScriptInstrumentEditorControl(work, instrument, () => { }, _ => { });
         window.Show();
         try
         {
-            Assert.That(typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!
-                .Invoke(window, new object?[] { editor, null }), Is.EqualTo(true));
+            Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var selector = Field<TextBox>(editor, "_expression");
             var pitch = Field<TextBox>(editor, "_pitchExpression");
             var nna = Field<TextBox>(editor, "_nnaExpression");
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
+            var undo = window.UndoSongMenuItemForTesting!;
             Assert.That(selector.Focus(), Is.True);
             selector.CaretIndex = 2;
             selector.SelectionStart = 2;

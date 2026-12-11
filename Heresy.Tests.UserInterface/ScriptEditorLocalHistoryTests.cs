@@ -37,7 +37,7 @@ public sealed class ScriptEditorLocalHistoryTests
     public async Task NativeGroupedEditsAndSaveReplayThroughWindowKeyboard()
     {
         MainWindow window = new();
-        var workspace = Field<DocumentWorkspace>(window, "_workspace");
+        var workspace = window._workspace;
         var pattern = ScriptDocumentEditor.CreateScriptPattern(workspace, "Script");
         string initial = pattern.Source;
         var editor = new ScriptEditorControl(workspace, pattern, () => { }, _ => { });
@@ -45,13 +45,12 @@ public sealed class ScriptEditorLocalHistoryTests
         try
         {
             // Use the real active-editor subscription and routing path.
-            var switchEditor = typeof(MainWindow).GetMethod("TrySetEditorContent", Flags)!;
-            Assert.That(switchEditor.Invoke(window, new object?[] { editor, null }), Is.EqualTo(true));
+            Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var source = Field<TextEditor>(editor, "_source");
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             Assert.That(source.TextArea.Focus(), Is.True);
             source.Select(0, 2);
             uint revision = workspace.Document.AudioRevision;

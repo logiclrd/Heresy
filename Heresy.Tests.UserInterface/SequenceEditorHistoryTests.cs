@@ -168,23 +168,19 @@ public sealed class SequenceEditorHistoryTests
     public void MainWindowMenuAndRealKeyboardRouteToActiveSequenceAfterRowRebuild()
     {
         MainWindow window = new();
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         window.Show();
         try
         {
             var pattern = PatternDocumentEditor.CreateDataPattern(work, "A");
             var sequence = SequenceDocumentEditor.CreateDataSequence(work, "Sequence");
             SequenceDocumentEditor.InsertEntry(work, sequence, 0, pattern.Id);
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Created", null]);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowSequenceEditor" && method.GetParameters().Length == 2
-                && method.GetParameters()[0].ParameterType == typeof(DataSequenceDefinition))
-                .Invoke(window, [sequence, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowSequenceEditor(sequence, null);
             window.UpdateLayout();
-            var editor = (SequenceEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
-            var redo = Field<MenuItem>(window, "_redoSongMenuItem");
+            var editor = (SequenceEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
+            var redo = window.RedoSongMenuItemForTesting!;
             var rows = Field<Dictionary<int, Border>>(editor, "_entryRows");
             TextBox Start(int index) => ((Grid)rows[index].Child!).Children.OfType<TextBox>().Single();
             Button Add() => editor.GetVisualDescendants().OfType<Button>()
@@ -226,8 +222,7 @@ public sealed class SequenceEditorHistoryTests
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(12));
             AssertCaretAtEnd(Start(0));
             Assert.That(work.Document.Objects[sequence.Id], Is.SameAs(sequence));
-            typeof(MainWindow).GetMethod("RefreshDocumentView", Flags)!
-                .Invoke(window, ["Returned", null]);
+            window.RefreshDocumentView("Returned", null);
             Assert.That(undo.IsEnabled, Is.True);
             undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(((DataSequenceDefinition)work.Document.Objects[sequence.Id]).Entries,

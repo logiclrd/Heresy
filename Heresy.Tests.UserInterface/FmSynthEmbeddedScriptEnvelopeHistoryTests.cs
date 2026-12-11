@@ -36,21 +36,19 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
     public async Task GraphAndScriptDraftPromotionShareOneChronologyAcrossRebuilds()
     {
         MainWindow window = new() { Width = 1500, Height = 1000 };
-        DocumentWorkspace work = Field<DocumentWorkspace>(window, "_workspace");
+        DocumentWorkspace work = window._workspace;
         var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Synth");
         var envelope = EnvelopeDocumentEditor.CreateScriptEnvelope(work, "Script", "1.0");
         int node = FmSynthDocumentEditor.AddEnvelopeNode(work, synth, envelope.Id, 300, 80);
         window.Show();
         try
         {
-            Call(window, "RefreshDocumentView", "Created", null!);
-            typeof(MainWindow).GetMethods(Flags).Single(method =>
-                method.Name == "ShowFmSynthEditor" && method.GetParameters().Length == 2)
-                .Invoke(window, [synth, null]);
+            window.RefreshDocumentView("Created", null);
+            window.ShowFmSynthEditor(synth, null);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var editor = (FmSynthEditorControl)Field<ContentControl>(window, "_mainContent").Content!;
-            var undo = Field<MenuItem>(window, "_undoSongMenuItem");
+            var editor = (FmSynthEditorControl)window._mainContent.Content!;
+            var undo = window.UndoSongMenuItemForTesting!;
             StackPanel Inspector() => Field<StackPanel>(editor, "_inspector");
             TextBox Constant() => Inspector().Children.OfType<TextBox>().Single();
             ScriptEnvelopeEditorControl Child() => Inspector().Children.OfType<ScriptEnvelopeEditorControl>().Single();
