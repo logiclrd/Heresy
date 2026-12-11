@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Avalonia;
@@ -41,16 +40,12 @@ public sealed class InstrumentToneGridBatchEditorTests
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Popup");
 		ObjectId sound = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
 		var window = new Window { Width = 1700, Height = 850, Content = editor };
 		window.Show();
 		try
 		{
-			var list = Field<ListBox>(editor, "_rows");
-			var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(
-				editor, "_visibleCells");
+			var list = editor._rows;
+			var visible = editor.VisibleCellsForTesting;
 
 			async Task Drain()
 			{
@@ -89,7 +84,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 			{
 				var choices = box.ItemsSource!.Cast<object>().ToArray();
 				int destination = Array.FindIndex(choices, choice =>
-					(ObjectId?)choice.GetType().GetProperty("Id")!.GetValue(choice) == sound);
+					((InstrumentEditorControl.SourceChoice)choice).Id == sound);
 				Assert.That(destination, Is.GreaterThanOrEqualTo(0));
 				int start = box.SelectedIndex;
 				int delta = Math.Sign(destination - start);
@@ -104,19 +99,19 @@ public sealed class InstrumentToneGridBatchEditorTests
 			list.ScrollIntoView(1);
 			await Drain();
 			Assert.That(Box(84).Focus(), Is.True);
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
-			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
 			await KeyChord(Key.Right, RawInputModifiers.Control, PhysicalKey.ArrowRight);
 			await KeyChord(Key.Left, RawInputModifiers.Control, PhysicalKey.ArrowLeft);
-			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)));
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)));
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
 			uint revision = workspace.Document.AudioRevision;
 			var inside = Box(82);
 			await Open(inside);
 			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
-			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)),
+			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)),
 				"popup arrows must not move the grid cursor");
 			await KeyChord(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape);
 			Assert.That(inside.IsDropDownOpen, Is.False);
@@ -127,37 +122,37 @@ public sealed class InstrumentToneGridBatchEditorTests
 			await ChooseSource(inside);
 			Assert.That(inside.IsDropDownOpen, Is.False);
 			foreach (int tone in new[] { 84, 83, 82 })
-				Assert.That(model.Rows.Single(r => r.Index == tone).Cells.SourceId, Is.EqualTo(sound));
+				Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == tone).Cells.SourceId, Is.EqualTo(sound));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
 			await KeyChord(Key.Down, RawInputModifiers.Control, PhysicalKey.ArrowDown);
-			Assert.That(selection.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(81, 2)));
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
-			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
-			Assert.That(selection.Contains(new(81, 2), model.Rows.ToArray()), Is.False);
+			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(81, 2)));
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(editor.SelectionContainsForTesting(new(81, 2), editor.ModelRowsForTesting.ToArray()), Is.False);
 			var outside = Box(81);
 			await Open(outside);
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(81)));
-			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(81)));
+			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(editor.SelectionForTesting.Anchor));
 			await ChooseSource(outside);
-			Assert.That(model.Rows.Single(r => r.Index == 81).Cells.SourceId, Is.EqualTo(sound));
-			Assert.That(model.Rows.Single(r => r.Index == 80).Cells.SourceId, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 81).Cells.SourceId, Is.EqualTo(sound));
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 80).Cells.SourceId, Is.Null);
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
 
 			// Leaving and returning by ordinary row focus preserves the
 			// range until the next unmodified navigation gesture.
-			rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-			selection.BeginAt(new(84, 2), rows);
-			selection.Extend(new(82, 2), rows);
-			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			var projected = editor.ProjectedRowsForTesting;
+			editor.BeginSelectionForTesting(new(84, 2));
+			editor.ExtendSelectionForTesting(new(82, 2));
+			Assert.That(editor._divisions.Focus(), Is.True);
 			await Drain();
 			Assert.That(list.Focus(NavigationMethod.Tab), Is.True);
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
-			Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
-			list.SelectedIndex = Array.FindIndex(rows, r => r.Index == 83);
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
+			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			list.SelectedIndex = Array.FindIndex(projected.ToArray(), r => r.Index == 83);
 			await KeyChord(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown);
-			Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
-			Assert.That(selection.Extent, Is.EqualTo(selection.Anchor));
+			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
+			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(editor.SelectionForTesting.Anchor));
 		}
 		finally { window.Close(); }
 	}
@@ -172,8 +167,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 		window.Show();
 		try
 		{
-			var list = Field<ListBox>(editor, "_rows");
-			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			var list = editor._rows;
+			var visible = editor.VisibleCellsForTesting;
 			async Task Drain()
 			{
 				window.UpdateLayout();
@@ -231,31 +226,28 @@ public sealed class InstrumentToneGridBatchEditorTests
 		ObjectId sourceId = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
-		InstrumentToneGridModel model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(1, new(PitchMultiplier: 1.25));
-		model.SetRow(2, new(PitchMultiplier: 1.5));
-		model.SetRow(3, new(PitchMultiplier: 1.75));
+		editor.SetModelRowForTesting(1, new(PitchMultiplier: 1.25));
+		editor.SetModelRowForTesting(2, new(PitchMultiplier: 1.5));
+		editor.SetModelRowForTesting(3, new(PitchMultiplier: 1.75));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(3, 2), rows);
-		selection.Extend(new(1, 5), rows);
+		editor.BeginSelectionForTesting(new(3, 2));
+		editor.ExtendSelectionForTesting(new(1, 5));
 		ComboBox source = RowCell<ComboBox>(editor, 2, 2);
 		object choice = source.ItemsSource!.Cast<object>().Single(x =>
-			(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == sourceId);
+			((InstrumentEditorControl.SourceChoice)x).Id == sourceId);
 		uint before = workspace.Document.AudioRevision;
 		source.SelectedItem = choice;
 
 		workspace.Document.AudioRevision.Should().Be(before + 1);
 		instrument.ToneSpecifications.Should().HaveCount(3);
-		model.Rows.Single(row => row.Index == 1).Cells.PitchMultiplier.Should().Be(1.25);
-		model.Rows.Single(row => row.Index == 2).Cells.PitchMultiplier.Should().Be(1.5);
-		model.Rows.Single(row => row.Index == 3).Cells.PitchMultiplier.Should().Be(1.75);
+		editor.ModelRowsForTesting.Single(row => row.Index == 1).Cells.PitchMultiplier.Should().Be(1.25);
+		editor.ModelRowsForTesting.Single(row => row.Index == 2).Cells.PitchMultiplier.Should().Be(1.5);
+		editor.ModelRowsForTesting.Single(row => row.Index == 3).Cells.PitchMultiplier.Should().Be(1.75);
 		foreach (int i in new[] { 1, 2, 3 })
-			model.Rows.Single(r => r.Index == i).Cells.SourceId.Should().Be(sourceId);
-		model.Rows.Single(r => r.Index == 0).Cells.SourceId.Should().BeNull();
-		selection.Anchor.Should().Be(new InstrumentToneGridSelection.Row(3));
-		selection.Extent.Should().Be(new InstrumentToneGridSelection.Row(1));
+			editor.ModelRowsForTesting.Single(r => r.Index == i).Cells.SourceId.Should().Be(sourceId);
+		editor.ModelRowsForTesting.Single(r => r.Index == 0).Cells.SourceId.Should().BeNull();
+		editor.SelectionForTesting.Anchor.Should().Be(new InstrumentToneGridSelection.Row(3));
+		editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(1));
 	}
 
 	[AvaloniaTest]
@@ -269,23 +261,20 @@ public sealed class InstrumentToneGridBatchEditorTests
 		workspace.Document.Add(new NodeEnvelopeDefinition(envelope, "Volume"));
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(1, new(SourceId: source));
-		model.SetRow(2, new(SourceId: source));
+		editor.SetModelRowForTesting(1, new(SourceId: source));
+		editor.SetModelRowForTesting(2, new(SourceId: source));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(2, 2), rows);
-		selection.Extend(new(1, 5), rows);
+		editor.BeginSelectionForTesting(new(2, 2));
+		editor.ExtendSelectionForTesting(new(1, 5));
 		uint before = workspace.Document.AudioRevision;
 
 		ComboBox nna = RowCell<StackPanel>(editor, 2, 5)
 			.Children.OfType<ComboBox>().Single();
 		nna.SelectedItem = InstrumentNnaAction.Off;
 		workspace.Document.AudioRevision.Should().Be(before + 1);
-		model.Rows.Single(r => r.Index == 1).Cells.Nna.Action
+		editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.Nna.Action
 			.Should().Be(InstrumentNnaAction.Off);
-		model.Rows.Single(r => r.Index == 2).Cells.Nna.Action
+		editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.Nna.Action
 			.Should().Be(InstrumentNnaAction.Off);
 
 		// Volume column 6 lies outside the old rectangular horizontal
@@ -293,11 +282,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 		// across both selected tones using ONE atomic edit transaction.
 		ComboBox volume = RowCell<ComboBox>(editor, 2, 6);
 		object option = volume.ItemsSource!.Cast<object>().Single(x =>
-			(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == envelope);
+			((InstrumentEditorControl.EnvelopeChoice)x).Id == envelope);
 		volume.SelectedItem = option;
 		workspace.Document.AudioRevision.Should().Be(before + 2);
-		model.Rows.Single(r => r.Index == 2).Cells.VolumeEnvelopeId.Should().Be(envelope);
-		model.Rows.Single(r => r.Index == 1).Cells.VolumeEnvelopeId.Should().Be(envelope);
+		editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.VolumeEnvelopeId.Should().Be(envelope);
+		editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.VolumeEnvelopeId.Should().Be(envelope);
 	}
 
 	[AvaloniaTest]
@@ -309,14 +298,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 		ObjectId source = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
-		InstrumentToneGridModel model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(10, new(SourceId: source, PitchMultiplier: 1.3));
-		model.SetRow(11, new(SourceId: source, PitchMultiplier: 0.8));
+		editor.SetModelRowForTesting(10, new(SourceId: source, PitchMultiplier: 1.3));
+		editor.SetModelRowForTesting(11, new(SourceId: source, PitchMultiplier: 0.8));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(11, 3), rows);
-		selection.Extend(new(10, 5), rows);
+		editor.BeginSelectionForTesting(new(11, 3));
+		editor.ExtendSelectionForTesting(new(10, 5));
 		TextBox pitch = RowCell<TextBox>(editor, 11, 3);
 		uint before = workspace.Document.AudioRevision;
 
@@ -324,9 +310,9 @@ public sealed class InstrumentToneGridBatchEditorTests
 		pitch.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
 		workspace.Document.AudioRevision.Should().Be(before + 1);
 		double expected = Math.Pow(2, 5.0 / 48);
-		model.Rows.Single(r => r.Index == 10).Cells.PitchMultiplier
+		editor.ModelRowsForTesting.Single(r => r.Index == 10).Cells.PitchMultiplier
 			.Should().BeApproximately(expected, 1e-14);
-		model.Rows.Single(r => r.Index == 11).Cells.PitchMultiplier
+		editor.ModelRowsForTesting.Single(r => r.Index == 11).Cells.PitchMultiplier
 			.Should().BeApproximately(expected, 1e-14);
 		InstrumentToneNoteNotation.FormatDisplayPitch(expected, 48,
 			CultureInfo.InvariantCulture).Should().Be("5");
@@ -341,23 +327,20 @@ public sealed class InstrumentToneGridBatchEditorTests
 		ObjectId source = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
-		InstrumentToneGridModel model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(1, new(SourceId: source, PitchMultiplier: 1.3));
-		model.SetRow(2, new(SourceId: source, PitchMultiplier: 1.7));
+		editor.SetModelRowForTesting(1, new(SourceId: source, PitchMultiplier: 1.3));
+		editor.SetModelRowForTesting(2, new(SourceId: source, PitchMultiplier: 1.7));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(2, 3), rows);
-		selection.Extend(new(1, 3), rows);
+		editor.BeginSelectionForTesting(new(2, 3));
+		editor.ExtendSelectionForTesting(new(1, 3));
 		uint before = workspace.Document.AudioRevision;
 		TextBox pitch = RowCell<TextBox>(editor, 2, 3);
 		pitch.Text = "999999";
 		pitch.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
 
 		workspace.Document.AudioRevision.Should().Be(before);
-		model.Rows.Single(r => r.Index == 1).Cells.PitchMultiplier.Should().Be(1.3);
-		model.Rows.Single(r => r.Index == 2).Cells.PitchMultiplier.Should().Be(1.7);
-		Field<TextBlock>(editor, "_message").Text.Should().NotBeNullOrEmpty();
+		editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.PitchMultiplier.Should().Be(1.3);
+		editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.PitchMultiplier.Should().Be(1.7);
+		editor._message.Text.Should().NotBeNullOrEmpty();
 	}
 
 	[AvaloniaTest]
@@ -393,23 +376,20 @@ public sealed class InstrumentToneGridBatchEditorTests
 		workspace.Document.Add(filter);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
-		InstrumentToneGridModel model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(1, new(SourceId: source));
-		model.SetRow(2, new(SourceId: source));
+		editor.SetModelRowForTesting(1, new(SourceId: source));
+		editor.SetModelRowForTesting(2, new(SourceId: source));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(2, 10), rows);
-		selection.Extend(new(1, 10), rows);
+		editor.BeginSelectionForTesting(new(2, 10));
+		editor.ExtendSelectionForTesting(new(1, 10));
 		ComboBox chooser = RowCell<StackPanel>(editor, 2, 10)
 			.Children.OfType<ComboBox>().Single();
 		object choice = chooser.ItemsSource!.Cast<object>().Single(o =>
-			(ObjectId?)o.GetType().GetProperty("Id")!.GetValue(o) == filterId);
+			((InstrumentEditorControl.FilterChoice)o).Id == filterId);
 		uint previousRevision = workspace.Document.AudioRevision;
 		chooser.SelectedItem = choice;
 		workspace.Document.AudioRevision.Should().Be(previousRevision + 1);
-		var a = model.Rows.Single(r => r.Index == 1).Cells.FilterConfiguration;
-		var b = model.Rows.Single(r => r.Index == 2).Cells.FilterConfiguration;
+		var a = editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.FilterConfiguration;
+		var b = editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.FilterConfiguration;
 		a.Should().NotBeNull();
 		b.Should().NotBeNull();
 		a!.DefinitionId.Should().Be(filterId);
@@ -426,48 +406,44 @@ public sealed class InstrumentToneGridBatchEditorTests
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "History");
 		ObjectId sourceId = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(1, new(PitchMultiplier: 1.25));
-		model.SetRow(2, new(PitchMultiplier: 1.5));
+		editor.SetModelRowForTesting(1, new(PitchMultiplier: 1.25));
+		editor.SetModelRowForTesting(2, new(PitchMultiplier: 1.5));
 		Refresh(editor);
-		var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-		var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(2, 2), rows);
-		selection.Extend(new(1, 2), rows);
+		editor.BeginSelectionForTesting(new(2, 2));
+		editor.ExtendSelectionForTesting(new(1, 2));
 		var box = RowCell<ComboBox>(editor, 2, 2);
 		uint revision = workspace.Document.AudioRevision;
 		box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
-			(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == sourceId);
+			((InstrumentEditorControl.SourceChoice)x).Id == sourceId);
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 		Assert.That(editor.CanUndo, Is.True);
 		editor.ReplayHistory(false);
 		Assert.That(instrument.ToneSpecifications, Is.Empty);
-		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.PitchMultiplier, Is.EqualTo(1.25));
-		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.PitchMultiplier, Is.EqualTo(1.5));
-		Assert.That(model.Rows.Single(r => r.Index == 1).Cells.SourceId, Is.Null);
-		Assert.That(selection.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(2)));
-		Assert.That(selection.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(1)));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.PitchMultiplier, Is.EqualTo(1.25));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.PitchMultiplier, Is.EqualTo(1.5));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 1).Cells.SourceId, Is.Null);
+		Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(2)));
+		Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(1)));
 		Assert.That(editor.CanUndo, Is.False);
 		Assert.That(editor.CanRedo, Is.True);
 		editor.ReplayHistory(true);
 		Assert.That(instrument.ToneSpecifications, Has.Count.EqualTo(2));
-		Assert.That(model.Rows.Single(r => r.Index == 2).Cells.SourceId, Is.EqualTo(sourceId));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 2).Cells.SourceId, Is.EqualTo(sourceId));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
 
 		// A source-less field edit is locally undoable without publishing
 		// a saved Instrument or advancing the audio revision.
-		rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-		selection.BeginAt(new(3, 3), rows);
+		editor.BeginSelectionForTesting(new(3, 3));
 		var pitch = RowCell<TextBox>(editor, 3, 3);
 		pitch.Text = "12";
 		pitch.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
-		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
 		editor.ReplayHistory(false);
-		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(1));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(1));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
 		editor.ReplayHistory(true);
-		Assert.That(model.Rows.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 3).Cells.PitchMultiplier, Is.EqualTo(2));
 		Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
 	}
 
@@ -482,22 +458,20 @@ public sealed class InstrumentToneGridBatchEditorTests
 		use.SetStageParameter(1, "CutoffHz", Heresy.Core.Filters.FilterParameterValue.FromNumber(1234));
 		filter.ChangeStageKind(1, Heresy.Core.Filters.FilterKind.BiquadHighShelf);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(5, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
-		model.SetRow(6, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
-		model.SetRow(90, new(PitchMultiplier: 1.75));
-		model.SetEntryDraft(120, new(PitchMultiplier: 1.5));
+		editor.SetModelRowForTesting(5, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		editor.SetModelRowForTesting(6, new(SourceId: sourceId, PitchMultiplier: 1.25, FilterConfiguration: use));
+		editor.SetModelRowForTesting(90, new(PitchMultiplier: 1.75));
+		editor.SetEntryDraftForTesting(120, new(PitchMultiplier: 1.5));
 		Refresh(editor);
 		var table = instrument.ToneTable.ToArray();
 		uint audio = workspace.Document.AudioRevision;
-		Field<TextBox>(editor, "_divisions").Text = "48";
-		Field<TextBox>(editor, "_offset").Text = "2";
-		typeof(InstrumentEditorControl).GetMethod("ApplyLookup", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(editor, []);
+		editor._divisions.Text = "48";
+		editor._offset.Text = "2";
+		editor.ApplyLookup();
 		Assert.That(instrument.Divisions, Is.EqualTo(48));
 		Assert.That(instrument.Offset, Is.EqualTo(2));
-		Assert.That(model.EntryIndex, Is.Null);
-		Field<ComboBox>(editor, "_nnaOverride").SelectedItem = InstrumentNnaOverride.Continue;
+		Assert.That(editor.EntryIndexForTesting, Is.Null);
+		editor._nnaOverride.SelectedItem = InstrumentNnaOverride.Continue;
 		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.Continue));
 		editor.ReplayHistory(false);
 		Assert.That(instrument.NnaOverride, Is.EqualTo(InstrumentNnaOverride.UseToneNna));
@@ -505,9 +479,9 @@ public sealed class InstrumentToneGridBatchEditorTests
 		Assert.That(instrument.Divisions, Is.EqualTo(12));
 		Assert.That(instrument.Offset, Is.Zero);
 		Assert.That(instrument.ToneTable, Is.EqualTo(table));
-		Assert.That(model.EntryIndex, Is.Null);
-		Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
-		Assert.That(model.Rows.Single(r => r.Index == 90).Cells.PitchMultiplier, Is.EqualTo(1.75));
+		Assert.That(editor.EntryIndexForTesting, Is.Null);
+		Assert.That(editor.EntryCellsForTesting, Is.EqualTo(InstrumentToneGridCells.Empty));
+		Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 90).Cells.PitchMultiplier, Is.EqualTo(1.75));
 		var restored = instrument.ToneSpecifications[instrument.ToneTable[5]].FilterConfiguration!;
 		Assert.That(restored.Definition, Is.SameAs(filter));
 		Assert.That(restored.HasSameHistoryOverrides(use), Is.True);
@@ -523,7 +497,6 @@ public sealed class InstrumentToneGridBatchEditorTests
 	[AvaloniaTest]
 	public void MainWindowLookupHistoryAndFocusedDraftUseActiveLocalCommands()
 	{
-		const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
 		MainWindow window = new();
 		var work = window._workspace;
 		window.Show();
@@ -536,11 +509,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 			var editor = (InstrumentEditorControl)(window._mainContent).Content!;
 			var undo = window.UndoSongMenuItemForTesting!;
 			var redo = window.RedoSongMenuItemForTesting!;
-			var divisions = Field<TextBox>(editor, "_divisions");
+			var divisions = editor._divisions;
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(divisions.Focus(), Is.True);
 			divisions.Text = "48";
-			typeof(InstrumentEditorControl).GetMethod("ApplyLookup", flags)!.Invoke(editor, []);
+			editor.ApplyLookup();
 			Assert.That(instrument.Divisions, Is.EqualTo(48));
 			Assert.That(undo.IsEnabled, Is.True);
 			divisions.Text = "12345";
@@ -577,12 +550,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion");
 		ObjectId source = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
 		Window window = new() { Width = 1700, Height = 850, Content = editor };
 		window.Show();
 		try
 		{
-			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			var visible = editor.VisibleCellsForTesting;
 			async Task Drain()
 			{
 				window.UpdateLayout();
@@ -598,30 +570,30 @@ public sealed class InstrumentToneGridBatchEditorTests
 			index.Text = "5";
 			var box = Entry<ComboBox>(2);
 			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
-				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
-			var header = Field<TextBox>(editor, "_divisions");
+				((InstrumentEditorControl.SourceChoice)x).Id == source);
+			var header = editor._divisions;
 			Assert.That(header.Focus(), Is.True);
 			await Drain();
-			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
-			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
 			editor.ReplayHistory(false);
 			await Drain();
-			Assert.That(model.EntryIndex, Is.Null);
-			Assert.That(model.EntryCells, Is.EqualTo(InstrumentToneGridCells.Empty));
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
+			Assert.That(editor.EntryCellsForTesting, Is.EqualTo(InstrumentToneGridCells.Empty));
 			Assert.That(Entry<TextBox>(0).Text, Is.Null.Or.Empty);
-			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
 			uint revision = workspace.Document.AudioRevision;
 			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
 			Assert.That(header.Focus(), Is.True);
 			await Drain();
-			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
-			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(editor.CanRedo, Is.True);
 			editor.ReplayHistory(true);
 			await Drain();
-			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
-			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 5).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
 			editor.ReplayHistory(false);
 			await Drain();
 			index = Entry<TextBox>(0);
@@ -630,11 +602,11 @@ public sealed class InstrumentToneGridBatchEditorTests
 			index.Text = "6";
 			box = Entry<ComboBox>(2);
 			box.SelectedItem = box.ItemsSource!.Cast<object>().Single(x =>
-				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+				((InstrumentEditorControl.SourceChoice)x).Id == source);
 			Assert.That(header.Focus(), Is.True);
 			await Drain();
-			Assert.That(model.Rows.Single(r => r.Index == 6).Cells.SourceId, Is.EqualTo(source));
-			Assert.That(model.Rows.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 6).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == 5).Cells.SourceId, Is.Null);
 			Assert.That(editor.CanRedo, Is.False);
 		}
 		finally { window.Close(); }
@@ -653,9 +625,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 		var useB = new FilterInstance(filter);
 		useB.SetStageParameter(1, "CutoffHz", FilterParameterValue.FromNumber(1500));
 		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
-		model.SetRow(84, new(SourceId: source, FilterConfiguration: useA));
-		model.SetRow(83, new(SourceId: source, FilterConfiguration: useB));
+		editor.SetModelRowForTesting(84, new(SourceId: source, FilterConfiguration: useA));
+		editor.SetModelRowForTesting(83, new(SourceId: source, FilterConfiguration: useB));
 		Refresh(editor);
 		Window owner = new() { Width = 1800, Height = 850, Content = editor };
 		owner.Show();
@@ -670,22 +641,20 @@ public sealed class InstrumentToneGridBatchEditorTests
 				owner.UpdateLayout();
 				dialog?.UpdateLayout();
 			}
-			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
-			var list = Field<ListBox>(editor, "_rows");
-			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
-			FilterInstance Use(int tone) => model.Rows.Single(r => r.Index == tone).Cells.FilterConfiguration!;
+			var list = editor._rows;
+			var visible = editor.VisibleCellsForTesting;
+			FilterInstance Use(int tone) => editor.ModelRowsForTesting.Single(r => r.Index == tone).Cells.FilterConfiguration!;
 			double Cutoff(int tone) => Use(tone).GetStageParameters(1).GetParameter("CutoffHz").NumericValue;
 			async Task<FilterInstanceEditorControl> Open()
 			{
 				list.ScrollIntoView(1);
 				await Drain();
-				var rows = Field<InstrumentToneGridRow[]>(editor, "_projectedRows");
-				selection.BeginAt(new(84, 10), rows);
-				selection.Extend(new(83, 10), rows);
+				editor.BeginSelectionForTesting(new(84, 10));
+				editor.ExtendSelectionForTesting(new(83, 10));
 				Assert.That(visible[new(84, 10)].TryGetTarget(out Border? cell), Is.True);
 				var button = ((StackPanel)cell!.Child!).Children.OfType<Button>().Single();
 				button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-				dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
+				dialog = editor.ActiveFilterDialogForTesting;
 				Assert.That(dialog, Is.Not.Null);
 				await Drain();
 				return dialog!._editor;
@@ -752,7 +721,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 			dialog = null;
 			await Drain();
 			owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-			Assert.That(Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog"), Is.Null);
+			Assert.That(editor.ActiveFilterDialogForTesting, Is.Null);
 			ParentUnchanged(revision);
 
 			child = await Open();
@@ -809,7 +778,6 @@ public sealed class InstrumentToneGridBatchEditorTests
 		ObjectId source = AddSource(work);
 		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
 		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });
-		var model = Field<InstrumentToneGridModel>(editor, "_model");
 		Window owner = new() { Width = 1800, Height = 850, Content = editor };
 		owner.Show();
 
@@ -822,7 +790,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 				owner.UpdateLayout();
 			}
-			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
+			var visible = editor.VisibleCellsForTesting;
 			T Entry<T>(int column) where T : Control
 				=> (T)(visible[new(null, column)].TryGetTarget(out Border? cell)
 					? cell!.Child! : throw new InvalidOperationException("Entry row not realized."));
@@ -832,16 +800,16 @@ public sealed class InstrumentToneGridBatchEditorTests
 			index.Text = "7";
 			var sourceBox = Entry<ComboBox>(2);
 			sourceBox.SelectedItem = sourceBox.ItemsSource!.Cast<object>().Single(x =>
-				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
+				((InstrumentEditorControl.SourceChoice)x).Id == source);
 			var filterCell = Entry<StackPanel>(10);
 			var choice = filterCell.Children.OfType<ComboBox>().Single();
 			choice.SelectedItem = choice.ItemsSource!.Cast<object>().Single(x =>
-				(ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == filter.Id);
+				((InstrumentEditorControl.FilterChoice)x).Id == filter.Id);
 			var button = filterCell.Children.OfType<Button>().Single();
 			Assert.That(button.Focus(), Is.True);
 			uint revision = work.Document.AudioRevision;
 			button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
+			dialog = editor.ActiveFilterDialogForTesting;
 			Assert.That(dialog, Is.Not.Null);
 			await Drain();
 			var child = dialog!._editor;
@@ -849,31 +817,31 @@ public sealed class InstrumentToneGridBatchEditorTests
 			var fields = child.EditorsForTesting;
 			toggles["CutoffHz"].IsChecked = true;
 			((TextBox)fields["CutoffHz"]).Text = "4567";
-			Assert.That(model.EntryIndex, Is.EqualTo(7));
+			Assert.That(editor.EntryIndexForTesting, Is.EqualTo(7));
 			Assert.That(instrument.ToneSpecifications, Is.Empty);
 			dialog!.Close();
 			await Drain();
-			Assert.That(model.EntryIndex, Is.EqualTo(7));
-			Assert.That(model.EntryCells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(4567));
+			Assert.That(editor.EntryIndexForTesting, Is.EqualTo(7));
+			Assert.That(editor.EntryCellsForTesting.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue, Is.EqualTo(4567));
 			Assert.That(instrument.ToneSpecifications, Is.Empty);
 			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
 			Assert.That(editor.CanUndo, Is.False);
 			Assert.That(Entry<TextBox>(0).Focus(), Is.True);
-			Assert.That(Field<TextBox>(editor, "_divisions").Focus(), Is.True);
+			Assert.That(editor._divisions.Focus(), Is.True);
 			await Drain();
-			Assert.That(model.EntryIndex, Is.Null);
-			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.SourceId, Is.EqualTo(source));
-			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
+			Assert.That(editor.ModelRowsForTesting.Single(row => row.Index == 7).Cells.SourceId, Is.EqualTo(source));
+			Assert.That(editor.ModelRowsForTesting.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
 				Is.EqualTo(4567));
 			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
 			editor.ReplayHistory(false);
 			await Drain();
-			Assert.That(model.EntryIndex, Is.Null);
+			Assert.That(editor.EntryIndexForTesting, Is.Null);
 			Assert.That(instrument.ToneSpecifications, Is.Empty);
 			Assert.That(editor.CanRedo, Is.True);
 			editor.ReplayHistory(true);
 			await Drain();
-			Assert.That(model.Rows.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
+			Assert.That(editor.ModelRowsForTesting.Single(row => row.Index == 7).Cells.FilterConfiguration!.GetOverrides(1)["CutoffHz"].NumericValue,
 				Is.EqualTo(4567));
 		}
 		finally
@@ -887,7 +855,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	private static T RowCell<T>(InstrumentEditorControl editor,
 		int toneIndex, int column) where T : Control
 	{
-		ListBox list = Field<ListBox>(editor, "_rows");
+		ListBox list = editor._rows;
 		var row = list.ItemsSource!.Cast<InstrumentToneGridRow>().Single(r =>
 			r.Index == toneIndex);
 		Grid grid = (Grid)((Border)list.ItemTemplate!.Build(row)!).Child!;
@@ -896,14 +864,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 	}
 
 	private static void Refresh(InstrumentEditorControl editor)
-		=> typeof(InstrumentEditorControl).GetMethod(
-			"RefreshRows", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, new object?[] { null });
+		=> editor.RefreshRows();
 
-	private static T Field<T>(InstrumentEditorControl editor, string name)
-		=> (T)typeof(InstrumentEditorControl).GetField(
-			name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
 
 	private static ObjectId AddSource(DocumentWorkspace workspace)
 	{

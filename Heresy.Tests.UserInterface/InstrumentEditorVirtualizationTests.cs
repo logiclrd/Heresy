@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Linq;
 
 using Avalonia.Controls;
@@ -26,15 +25,11 @@ public sealed class InstrumentEditorVirtualizationTests
 			InstrumentDocumentEditor.CreateInstrument(workspace, "Eleven");
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
-		int[] widths = (int[])typeof(InstrumentEditorControl).GetField(
-			"ColumnWidths", BindingFlags.Static | BindingFlags.NonPublic)!
-			.GetValue(null)!;
+		var widths = InstrumentEditorControl.ColumnWidthsForTesting;
 		widths.Should().HaveCount(11);
 		// Exercise the actual projected-row data template: the added cell
 		// contains a Filter selector and adjacent per-instance editor button.
-		ListBox rows = (ListBox)typeof(InstrumentEditorControl).GetField(
-			"_rows", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
+		ListBox rows = editor._rows;
 		Border border = (Border)rows.ItemTemplate!.Build(
 			new InstrumentToneGridModel(workspace, instrument).Rows[^1])!;
 		Grid row = (Grid)border.Child!;
@@ -67,9 +62,7 @@ public sealed class InstrumentEditorVirtualizationTests
 		// Exercise the actual FuncDataTemplate installed on the ListBox.
 		// Avalonia can call it with null when a recycled item container's
 		// ContentPresenter clears its content during scrolling.
-		FieldInfo field = typeof(InstrumentEditorControl).GetField(
-			"_rows", BindingFlags.Instance | BindingFlags.NonPublic)!;
-		ListBox rows = (ListBox)field.GetValue(editor)!;
+		ListBox rows = editor._rows;
 		Action recycle = () => { _ = rows.ItemTemplate!.Build(null); };
 		recycle.Should().NotThrow();
 		rows.ItemTemplate!.Build(null).Should().BeNull();
