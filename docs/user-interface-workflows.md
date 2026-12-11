@@ -1485,6 +1485,26 @@ select nodes.
 Selection is inactive gray while text is unfocused and uses the
 theme's normal brush while focused.
 
+The **Scale** tool below the node text transforms the entire accepted
+curve, not its display limits. Time and Value initially equal 1. **Multiply**
+multiplies coordinates; **Multiply (%)** divides both inputs by 100 before
+multiplying. Switching into/out of percentage mode converts the input
+numbers without editing the curve. **Translate** adds both offsets (time
+in seconds); a positive time shift inserts (0, 0), while a negative shift
+clips at zero, interpolating the crossing segment at zero when needed.
+Surviving nodes retain identity and clipped sustain/selection indices map
+to zero. **Normalize (start/end)** sets total duration and value span to
+Time and Value and offsets the first/last value to zero respectively.
+Time and span targets must be nonnegative; a flat curve cannot acquire
+nonzero span and a zero-duration curve cannot acquire duration through
+normalization. Negative time multipliers, removing all nodes, nonfinite
+results and tick-colliding timestamps are rejected; zero/negative value
+multipliers are supported. Time is quantized to TimeSpan ticks. Scale
+preserves loop mode, display range, and unrelated parameter drafts.
+Invalid node text must be corrected before scaling; each actual transform
+is one authored audio edit/Undo step, with no edit for an identity
+transform. Scale inputs/mode are editor-local controls, not song data.
+
 Loop mode is above both Sustain indices in the existing four-column
 label/control Grid (maximum width 800); Vmin/Vmax now sit horizontally
 beneath labels with a centered chain toggle. The toggle initially reflects
