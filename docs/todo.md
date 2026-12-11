@@ -166,14 +166,6 @@ Do not reintroduce completed-task checklists here.
   same behavior in standalone and Synth-hosted editors. Mode conversion
   itself must not transform the Envelope.
 
-- [ ] **Re-evaluate a rejected Vmin/Vmax edit when the other bound changes.**
-  When editing both bounds sequentially, the first edit can temporarily
-  make Vmin equal Vmax and be rejected. Retain that pending input and
-  re-evaluate it after the opposite bound is edited; accept the now-valid
-  pair without requiring re-entry of the first field. Preserve strict
-  Vmin < Vmax validation, linked-range behavior and coherent Undo/Redo;
-  verify both edit orders and genuinely invalid final pairs.
-
 - [ ] **Allow compatible live Envelope value edits during Release.**
   Owner proposes admitting edits that preserve the release duration
   while retaining older frozen curves for incompatible edits. Start
