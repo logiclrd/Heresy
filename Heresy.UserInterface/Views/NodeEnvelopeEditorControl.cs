@@ -468,12 +468,56 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				try { ParseSustainIndex(field, label); }
 				catch (ArgumentException error)
 				{
-					FocusRejectedSustain(field, error.Message);
-					break;
+					FocusRejectedText(field, error.Message);
+					return false;
 				}
 			}
+			FocusRejectedDisplayRange();
 		}
 		return valid && !_lineState.HasErrors;
+	}
+
+	/// <summary>Only explicit Save/leave validation restores range focus.
+	/// Ordinary focus loss must let the user reach the companion bound.
+	/// Prefer a malformed dirty value; for a relational failure select the
+	/// sole dirty bound, or the first (Vmin) when both remain dirty.</summary>
+	private void FocusRejectedDisplayRange()
+	{
+		bool dirtyMin = _vmin.Text != _loadedVminText;
+		bool dirtyMax = _vmax.Text != _loadedVmaxText;
+		if (!dirtyMin && !dirtyMax) return;
+
+		double min = _envelope.Vmin;
+		double max = _envelope.Vmax;
+		if (dirtyMin)
+		{
+			try { min = ParseDisplayBound(_vmin, "Vmin"); }
+			catch (ArgumentException error)
+			{
+				FocusRejectedText(_vmin, error.Message);
+				return;
+			}
+		}
+		if (dirtyMax)
+		{
+			try { max = ParseDisplayBound(_vmax, "Vmax"); }
+			catch (ArgumentException error)
+			{
+				FocusRejectedText(_vmax, error.Message);
+				return;
+			}
+		}
+
+		TextBox target = dirtyMin ? _vmin : _vmax;
+		if (_rangeLink.IsChecked == true)
+		{
+			if (dirtyMin) max = -min;
+			else min = -max;
+		}
+		string? diagnostic = _message.Text;
+		try { NodeEnvelopeDefinition.ValidateDisplayRange(min, max); }
+		catch (ArgumentException error) { diagnostic = error.Message; }
+		FocusRejectedText(target, diagnostic);
 	}
 
 	private void CommitSustainOnFocusLoss(TextBox field)
@@ -495,11 +539,11 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 				|| field.Text == (ReferenceEquals(field, _sustainStart)
 					? _loadedStartText : _loadedEndText))
 				return;
-			FocusRejectedSustain(field, diagnostic);
+			FocusRejectedText(field, diagnostic);
 		}, DispatcherPriority.Input);
 	}
 
-	private void FocusRejectedSustain(TextBox field, string? diagnostic)
+	private void FocusRejectedText(TextBox field, string? diagnostic)
 	{
 		field.Focus();
 		field.CaretIndex = field.Text?.Length ?? 0;
