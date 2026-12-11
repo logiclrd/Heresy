@@ -169,10 +169,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
         Assert.That(first[0], Is.EqualTo(reference[0]).Within(1e-6f));
         PlaybackVoice originalVoice = nested.Session.GetChannelState(0).CurrentVoice!;
         ISourceFrameSeekableSound seekable = (ISourceFrameSeekableSound)originalVoice.Sound;
-        PropertyInfo sessionProperty = originalVoice.Sound.GetType().GetProperty(
-            "Session", BindingFlags.Public | BindingFlags.Instance)!;
-        PlaybackSession before = (PlaybackSession)sessionProperty.GetValue(
-            originalVoice.Sound)!;
+        PlaybackSession before = ((PreparedRecursiveMixdownSound)originalVoice.Sound).Session;
 
         seekable.SetSourceFrameOffset(originalVoice.SoundState, 49);
         float[] beyondCompletion = new float[1];
@@ -185,8 +182,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
         nested.Source.Render(1, backBeforeCompletion);
         Assert.That(backBeforeCompletion[0], Is.EqualTo(reference[2]).Within(1e-6f),
             "backward seek must reconstruct the still-active note and action");
-        PlaybackSession rebuilt = (PlaybackSession)sessionProperty.GetValue(
-            originalVoice.Sound)!;
+        PlaybackSession rebuilt = ((PreparedRecursiveMixdownSound)originalVoice.Sound).Session;
         Assert.That(rebuilt, Is.Not.SameAs(before),
             "private rewind must create a fresh controller and completion clock");
 
@@ -1636,10 +1632,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 			new PreparedIncrementalPlaybackFactory(Mono(1000)).Create(document, root);
 		plan.Source.Render(1, new float[1]);
 		PlaybackVoice privateVoice = plan.Session.GetChannelState(0).CurrentVoice!;
-		PropertyInfo childSessionProperty = privateVoice.Sound.GetType().GetProperty(
-			"Session", BindingFlags.Public | BindingFlags.Instance)!;
 		PlaybackSession childSession =
-			(PlaybackSession)childSessionProperty.GetValue(privateVoice.Sound)!;
+			((PreparedRecursiveMixdownSound)privateVoice.Sound).Session;
 		Assert.That(childSession.BaselineTempo, Is.EqualTo(250.0));
 		float[] pcm = new float[140];
 		plan.Source.Render(pcm.Length, pcm);
@@ -1754,10 +1748,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(1, new float[1]);
 		PlaybackVoice voice = plan.Session.GetChannelState(0).CurrentVoice!;
 		ISourceFrameSeekableSound seekable = (ISourceFrameSeekableSound)voice.Sound;
-		PropertyInfo sessionProperty = voice.Sound.GetType().GetProperty(
-			"Session", BindingFlags.Public | BindingFlags.Instance)!;
 		PlaybackSession firstSession =
-			(PlaybackSession)sessionProperty.GetValue(voice.Sound)!;
+			((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		seekable.SetSourceFrameOffset(voice.SoundState, 40);
 		float[] forward = new float[1];
 		plan.Source.Render(1, forward);
@@ -1767,7 +1759,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] backward = new float[1];
 		plan.Source.Render(1, backward);
 		PlaybackSession rebuilt =
-			(PlaybackSession)sessionProperty.GetValue(voice.Sound)!;
+			((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		Assert.That(backward[0], Is.Zero);
 		Assert.That(rebuilt, Is.Not.SameAs(firstSession));
 		Assert.That(rebuilt.BaselineTempo, Is.EqualTo(375.0),
@@ -1937,10 +1929,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(1, prefix);
 		Assert.That(prefix[0], Is.GreaterThan(0));
 		object mixdown = plan.Session.GetChannelState(0).CurrentSound!;
-		PropertyInfo sessionField = mixdown.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
 		PlaybackSession childSession =
-			(PlaybackSession)sessionField.GetValue(mixdown)!;
+			((PreparedRecursiveMixdownSound)mixdown).Session;
 		Assert.That(childSession.InputEnded, Is.False,
 			"The live private input must not be released before the parent Off frame.");
 		Assert.That(childSession.NextFrame, Is.EqualTo(1L),
@@ -2067,7 +2057,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		// The displaced direct mixdown continues naturally; Off has
 		// no source-internal meaning.
 		Assert.That(plan.Session.VirtualVoices
-			.Where(voice => voice.Sound.GetType().Name == "PreparedRecursiveMixdownSound")
+			.Where(voice => voice.Sound is PreparedRecursiveMixdownSound)
 			.All(voice => voice.SoundState.NoteOffTime.HasValue), Is.True);
 	}
 
@@ -2103,12 +2093,10 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 				.Create(document, parentId);
 		plan.Source.Render(121, new float[121]);
 		object privateSound = plan.Session.VirtualVoices
-			.Single(voice => voice.Sound.GetType().Name == "PreparedRecursiveMixdownSound")
+			.Single(voice => voice.Sound is PreparedRecursiveMixdownSound)
 			.Sound;
-		PropertyInfo privateSession = privateSound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
 		PlaybackSession childSession =
-			(PlaybackSession)privateSession.GetValue(privateSound)!;
+			((PreparedRecursiveMixdownSound)privateSound).Session;
 		Assert.That(childSession.GetChannelState(0).CurrentVoice?
 			.IsNoteFadeRequested, Is.False);
 		Assert.That(childSession.InputEnded, Is.False);
@@ -2178,9 +2166,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] first = new float[1];
 		plan.Source.Render(1, first);
 		object sound = plan.Session.GetChannelState(0).CurrentSound!;
-		PropertyInfo sessionField = sound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
-		PlaybackSession childSession = (PlaybackSession)sessionField.GetValue(sound)!;
+		PlaybackSession childSession = ((PreparedRecursiveMixdownSound)sound).Session;
 		Assert.That(childSession.NextFrame, Is.EqualTo(1L),
 			"Child PlaybackSession must render only the frame requested by its parent.");
 		Assert.That(sound.GetType().GetField("_blocks",
@@ -2226,9 +2212,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] sought = new float[1];
 		nested.Source.Render(1, sought);
 		Assert.That(sought[0], Is.EqualTo(reference[11]).Within(1e-6f));
-		PropertyInfo sessionField = voice.Sound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
-		PlaybackSession child = (PlaybackSession)sessionField.GetValue(voice.Sound)!;
+		PlaybackSession child = ((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		Assert.That(child.NextFrame, Is.EqualTo(12L),
 			"Forward seek must advance the actual child renderer, discarding samples.");
 
@@ -2238,7 +2222,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		nested.Source.Render(1, rewound);
 		Assert.That(rewound[0], Is.EqualTo(reference[2]).Within(1e-6f),
 			"Backward source-frame offset must replay the child state rather than PCM history.");
-		PlaybackSession reconstructed = (PlaybackSession)sessionField.GetValue(voice.Sound)!;
+		PlaybackSession reconstructed = ((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		Assert.That(reconstructed, Is.Not.SameAs(child),
 			"A backward seek must replace the live child playback session.");
 		Assert.That(reconstructed.NextFrame, Is.EqualTo(3L));
@@ -2272,15 +2256,13 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(3, before);
 		Assert.That(before[0], Is.EqualTo(0.5f).Within(1e-6f));
 		PlaybackVoice voice = plan.Session.GetChannelState(0).CurrentVoice!;
-		PropertyInfo sessionField = voice.Sound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
-		PlaybackSession original = (PlaybackSession)sessionField.GetValue(voice.Sound)!;
+		PlaybackSession original = ((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		Assert.That(original.NextFrame, Is.EqualTo(3L));
 		plan.Session.ApplyLiveEvent(ChannelTarget.Physical(0),
 			[new RetriggerCurrentVoiceCommand(0)]);
 		float[] after = new float[3];
 		plan.Source.Render(3, after);
-		PlaybackSession replayed = (PlaybackSession)sessionField.GetValue(voice.Sound)!;
+		PlaybackSession replayed = ((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		Assert.That(replayed, Is.Not.SameAs(original));
 		Assert.That(replayed.NextFrame, Is.EqualTo(3L),
 			"Retrigger must restart the private renderer at frame zero.");
@@ -2325,11 +2307,9 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(1, new float[1]);
 		PlaybackVoice outer = plan.Session.GetChannelState(0).CurrentVoice!;
 		ISourceFrameSeekableSound seekable = (ISourceFrameSeekableSound)outer.Sound;
-		PropertyInfo sessionField = outer.Sound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
-		PlaybackSession oldMiddle = (PlaybackSession)sessionField.GetValue(outer.Sound)!;
+		PlaybackSession oldMiddle = ((PreparedRecursiveMixdownSound)outer.Sound).Session;
 		PlaybackVoice inner = oldMiddle.GetChannelState(0).CurrentVoice!;
-		PlaybackSession oldLeaf = (PlaybackSession)sessionField.GetValue(inner.Sound)!;
+		PlaybackSession oldLeaf = ((PreparedRecursiveMixdownSound)inner.Sound).Session;
 		seekable.SetSourceFrameOffset(outer.SoundState, 15);
 		plan.Source.Render(1, new float[1]);
 		Assert.That(oldMiddle.NextFrame, Is.EqualTo(17L));
@@ -2338,9 +2318,9 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] again = new float[1];
 		plan.Source.Render(1, again);
 		Assert.That(again[0], Is.EqualTo(0.5f).Within(1e-6f));
-		PlaybackSession newMiddle = (PlaybackSession)sessionField.GetValue(outer.Sound)!;
+		PlaybackSession newMiddle = ((PreparedRecursiveMixdownSound)outer.Sound).Session;
 		PlaybackVoice newInner = newMiddle.GetChannelState(0).CurrentVoice!;
-		PlaybackSession newLeaf = (PlaybackSession)sessionField.GetValue(newInner.Sound)!;
+		PlaybackSession newLeaf = ((PreparedRecursiveMixdownSound)newInner.Sound).Session;
 		Assert.That(newMiddle, Is.Not.SameAs(oldMiddle));
 		Assert.That(newLeaf, Is.Not.SameAs(oldLeaf));
 		Assert.That(newMiddle.NextFrame, Is.EqualTo(3L));
@@ -2385,8 +2365,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		float[] output = new float[3];
 		plan.Source.Render(output.Length, output);
 		Assert.That(output, Is.All.EqualTo(0.125f).Within(1e-6f));
-		Assert.That(plan.Session.GetChannelState(0).CurrentVoice!.Sound
-			.GetType().Name, Is.EqualTo("PreparedRecursiveMixdownSound"));
+		Assert.That(plan.Session.GetChannelState(0).CurrentVoice!.Sound,
+			Is.TypeOf<PreparedRecursiveMixdownSound>());
 	}
 
 	[Test]
@@ -2565,12 +2545,9 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		Assert.That(intro[0], Is.EqualTo(1f).Within(1e-6f));
 		PlaybackVoice privateVoice =
 			plan.Session.GetChannelState(1, 1).CurrentVoice!;
-		Assert.That(privateVoice.Sound.GetType().Name,
-			Is.EqualTo("PreparedRecursiveMixdownSound"));
-		PropertyInfo childSessionProperty = privateVoice.Sound.GetType()
-			.GetProperty("Session", BindingFlags.Instance | BindingFlags.Public)!;
+		Assert.That(privateVoice.Sound, Is.TypeOf<PreparedRecursiveMixdownSound>());
 		PlaybackSession childSession =
-			(PlaybackSession)childSessionProperty.GetValue(privateVoice.Sound)!;
+			((PreparedRecursiveMixdownSound)privateVoice.Sound).Session;
 		Assert.That(childSession.InputEnded, Is.False);
 
 		float[] beforeOff = new float[119];
@@ -2634,12 +2611,9 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		Assert.That(intro[110], Is.EqualTo(0.5f).Within(1e-5f));
 		Assert.That(intro[120], Is.EqualTo(1f).Within(1e-5f));
 		PlaybackVoice previous = plan.Session.VirtualVoices.Single();
-		Assert.That(previous.Sound.GetType().Name,
-			Is.EqualTo("PreparedRecursiveMixdownSound"));
-		PropertyInfo sessionProperty = previous.Sound.GetType()
-			.GetProperty("Session", BindingFlags.Instance | BindingFlags.Public)!;
+		Assert.That(previous.Sound, Is.TypeOf<PreparedRecursiveMixdownSound>());
 		PlaybackSession privateSession =
-			(PlaybackSession)sessionProperty.GetValue(previous.Sound)!;
+			((PreparedRecursiveMixdownSound)previous.Sound).Session;
 		Assert.That(privateSession.InputEnded, Is.False);
 
 		float[] after = new float[140];
@@ -2710,10 +2684,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(1, new float[1]);
 		PlaybackVoice privateVoice =
 			plan.Session.GetChannelState(1, 1).CurrentVoice!;
-		PropertyInfo sessionProperty = privateVoice.Sound.GetType()
-			.GetProperty("Session", BindingFlags.Instance | BindingFlags.Public)!;
 		PlaybackSession childSession =
-			(PlaybackSession)sessionProperty.GetValue(privateVoice.Sound)!;
+			((PreparedRecursiveMixdownSound)privateVoice.Sound).Session;
 		plan.Source.Render(120, new float[120]);
 		if (fade)
 		{
@@ -2780,8 +2752,7 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 				.Create(document, root);
 		plan.Source.Render(1, new float[1]);
 		PlaybackVoice voice = plan.Session.GetChannelState(0).CurrentVoice!;
-		Assert.That(voice.Sound.GetType().Name,
-			Is.EqualTo("PreparedRecursiveMixdownSound"));
+		Assert.That(voice.Sound, Is.TypeOf<PreparedRecursiveMixdownSound>());
 		plan.Source.Render(120, new float[120]);
 		long? exclusiveEnd = voice.Sound.GetEndFrameExclusive(
 			new RenderContext(Mono(1000)), voice.SoundState);
@@ -3646,10 +3617,8 @@ public sealed class PreparedIncrementalPlaybackFactoryTests
 		plan.Source.Render(1, initial);
 		PlaybackVoice outer = plan.Session.GetChannelState(0).CurrentVoice!;
 		PlaybackVoice sibling = plan.Session.GetChannelState(1).CurrentVoice!;
-		PropertyInfo sessionProperty = outer.Sound.GetType().GetProperty("Session",
-			BindingFlags.Public | BindingFlags.Instance)!;
 		PlaybackSession PrivateSession(PlaybackVoice voice)
-			=> (PlaybackSession)sessionProperty.GetValue(voice.Sound)!;
+			=> ((PreparedRecursiveMixdownSound)voice.Sound).Session;
 		PlaybackSession abandoned = PrivateSession(outer);
 		PlaybackSession independent = PrivateSession(sibling);
 		int initialRegistrations = PreparedRegistrationCount(plan);

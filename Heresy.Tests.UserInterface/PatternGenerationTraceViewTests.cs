@@ -23,8 +23,6 @@ public sealed class PatternGenerationTraceViewTests
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     private static T Field<T>(object target, string name)
         => (T)target.GetType().GetField(name, Flags)!.GetValue(target)!;
-    private static T Property<T>(object target, string name)
-        => (T)target.GetType().GetProperty(name, Flags)!.GetValue(target)!;
     private static object? Invoke(object target, string name, params object[] args)
         => target.GetType().GetMethod(name, Flags)!.Invoke(target, args);
 
@@ -45,15 +43,15 @@ public sealed class PatternGenerationTraceViewTests
             source.Text = "#order relaxed\r\nNote(4, 0, _O(17));\r\nOff(1, 0);";
             // Make the initial source and the appended draft distinct
             // batches so the trace round trip can verify the latter Undo.
-            Assert.That(Invoke(editor, "FlushScriptHistory"), Is.EqualTo(true));
+            Assert.That(editor.FlushScriptHistory(), Is.True);
             source.Document.Insert(source.Document.TextLength, "\r\n// draft");
             var draft = source.Text;
             var document = source.Document;
             bool modifiedBefore = workspace.IsModified;
-            await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-            var view = Field<object>(editor, "_generationTrace");
+            await editor.StartGenerationTraceAsync();
+            var view = Field<PatternGenerationTraceView>(editor, "_generationTrace");
             var snapshot = Field<TextEditor>(view, "_snapshot");
-            var model = Property<PatternGenerationTracePresentation>(view, "Model");
+            var model = view.Model!;
             Assert.That(model.Trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed), model.Trace.Detail);
             Assert.That(snapshot.IsReadOnly, Is.True);
             Assert.That(Field<TextBlock>(view, "_status").Text, Is.EqualTo("2 events"));
@@ -76,7 +74,7 @@ public sealed class PatternGenerationTraceViewTests
 
             int offset = draft.IndexOf("Note(", StringComparison.Ordinal);
             Invoke(editor, "NavigateFromGenerationTrace", offset + 1);
-            Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
+            Assert.That(editor.IsGenerationTraceVisible, Is.False);
             Assert.That(source.SelectionStart, Is.EqualTo(offset));
             Assert.That(source.SelectionLength, Is.EqualTo("Note(4, 0, _O(17))".Length));
             Assert.That(source.Document, Is.SameAs(document));
@@ -96,10 +94,10 @@ public sealed class PatternGenerationTraceViewTests
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
         var source = Field<TextEditor>(editor, "_source");
         source.Text = "var pitch = Semitone(7); Note(0, 0, _O(17), pitch);";
-        await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+        await editor.StartGenerationTraceAsync();
         int offset = source.Text.IndexOf("Semitone", StringComparison.Ordinal);
         Invoke(editor, "NavigateFromGenerationTrace", offset + 2);
-        Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
+        Assert.That(editor.IsGenerationTraceVisible, Is.False);
         Assert.That(source.SelectionStart, Is.EqualTo(offset));
         Assert.That(source.SelectionLength, Is.EqualTo("Semitone(7)".Length));
     }
@@ -123,8 +121,8 @@ public sealed class PatternGenerationTraceViewTests
             Assert.That(source.TextArea.IsKeyboardFocusWithin, Is.True);
             foreach (string clicked in new[] { "Note", "Semitone", "var pitch" })
             {
-                await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-                var view = Field<object>(editor, "_generationTrace");
+                await editor.StartGenerationTraceAsync();
+                var view = Field<PatternGenerationTraceView>(editor, "_generationTrace");
                 var selector = Field<ComboBox>(view, "_order");
                 window.UpdateLayout();
                 selector.Focus();
@@ -149,8 +147,8 @@ public sealed class PatternGenerationTraceViewTests
             }
 
             // Returning with the Source button uses the same focus handoff.
-            await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-            var backView = Field<object>(editor, "_generationTrace");
+            await editor.StartGenerationTraceAsync();
+            var backView = Field<PatternGenerationTraceView>(editor, "_generationTrace");
             var backSelector = Field<ComboBox>(backView, "_order");
             window.UpdateLayout();
             backSelector.Focus();
@@ -172,11 +170,11 @@ public sealed class PatternGenerationTraceViewTests
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
         var source = Field<TextEditor>(editor, "_source");
         source.Text = "Note(0, 0, _O(17));";
-        await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+        await editor.StartGenerationTraceAsync();
         source.Text = "// changed\n" + source.Text;
         source.Select(0, 0);
         Invoke(editor, "NavigateFromGenerationTrace", 1);
-        Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
+        Assert.That(editor.IsGenerationTraceVisible, Is.False);
         Assert.That(source.SelectionStart, Is.Zero);
         Assert.That(source.SelectionLength, Is.Zero);
         Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("stale"));
@@ -190,9 +188,9 @@ public sealed class PatternGenerationTraceViewTests
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
         string original = pattern.Source;
         Field<TextEditor>(editor, "_source").Text = "MissingUnknownFunction();";
-        await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-        var view = Field<object>(editor, "_generationTrace");
-        Assert.That(Property<PatternGenerationTracePresentation?>(view, "Model"), Is.Null);
+        await editor.StartGenerationTraceAsync();
+        var view = Field<PatternGenerationTraceView>(editor, "_generationTrace");
+        Assert.That(view.Model, Is.Null);
         Assert.That(Field<TextBlock>(view, "_status").Text, Does.Contain("Compilation failed"));
         Assert.That(pattern.Source, Is.EqualTo(original));
         Invoke(editor, "NavigateFromGenerationTrace", 2);
@@ -201,8 +199,8 @@ public sealed class PatternGenerationTraceViewTests
 
         var sequence = ScriptDocumentEditor.CreateScriptSequence(workspace, "Sequence");
         ScriptEditorControl seq = new(workspace, sequence, () => { }, _ => { });
-        await (Task)Invoke(seq, "StartGenerationTraceAsync")!;
-        Assert.That(Field<object?>(seq, "_generationTrace"), Is.Null);
+        await seq.StartGenerationTraceAsync();
+        Assert.That(Field<PatternGenerationTraceView?>(seq, "_generationTrace"), Is.Null);
     }
 
     [AvaloniaTest]
@@ -217,17 +215,17 @@ public sealed class PatternGenerationTraceViewTests
         {
             var source = Field<TextEditor>(editor, "_source");
             source.Text = "while (true) { }";
-            Task abandoned = (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-            var view = Field<object>(editor, "_generationTrace");
-            Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.True);
+            Task abandoned = editor.StartGenerationTraceAsync();
+            var view = Field<PatternGenerationTraceView>(editor, "_generationTrace");
+            Assert.That(editor.IsGenerationTraceVisible, Is.True);
 
             // No UI await between starting and removing the editor: the
             // worker cannot publish a completion on the UI dispatcher here.
             window.Content = null;
             window.UpdateLayout();
             Assert.That(TopLevel.GetTopLevel(editor), Is.Null);
-            Assert.That(Property<bool>(editor, "IsGenerationTraceVisible"), Is.False);
-            Assert.That(Property<PatternGenerationTracePresentation?>(view, "Model"), Is.Null);
+            Assert.That(editor.IsGenerationTraceVisible, Is.False);
+            Assert.That(view.Model, Is.Null);
             Assert.That(Field<TextEditor>(view, "_snapshot").Text, Is.Empty);
             Assert.That(Field<ListBox>(view, "_events").ItemsSource, Is.Null);
             Assert.That(Field<Button>(view, "_cancel").IsEnabled, Is.False);
@@ -236,10 +234,10 @@ public sealed class PatternGenerationTraceViewTests
             window.UpdateLayout();
             Assert.That(TopLevel.GetTopLevel(editor), Is.SameAs(window));
             source.Text = "Note(0, 0, _O(17)); Off(4, 0);";
-            await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-            var replacement = Property<PatternGenerationTracePresentation>(view, "Model");
+            await editor.StartGenerationTraceAsync();
+            var replacement = view.Model!;
             await abandoned;
-            Assert.That(Property<PatternGenerationTracePresentation>(view, "Model"), Is.SameAs(replacement));
+            Assert.That(view.Model!, Is.SameAs(replacement));
             Assert.That(replacement.Trace.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed));
             Assert.That(replacement.Trace.Source, Is.EqualTo(source.Text));
             Assert.That(replacement.Trace.Events.Count, Is.EqualTo(2));
@@ -256,19 +254,19 @@ public sealed class PatternGenerationTraceViewTests
         ScriptEditorControl editor = new(workspace, pattern, () => { }, _ => { });
         var source = Field<TextEditor>(editor, "_source");
         source.Text = "while (true) { }";
-        Task canceled = (Task)Invoke(editor, "StartGenerationTraceAsync")!;
-        var view = Field<object>(editor, "_generationTrace");
+        Task canceled = editor.StartGenerationTraceAsync();
+        var view = Field<PatternGenerationTraceView>(editor, "_generationTrace");
         Field<Button>(view, "_cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await canceled;
-        Assert.That(Property<PatternGenerationTracePresentation>(view, "Model").Trace.Status,
+        Assert.That(view.Model!.Trace.Status,
             Is.EqualTo(PatternGenerationTraceStatus.Canceled));
 
-        Task abandoned = (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+        Task abandoned = editor.StartGenerationTraceAsync();
         Invoke(editor, "ReturnFromGenerationTrace", false);
         source.Text = "Note(0, 0, _O(17));";
-        await (Task)Invoke(editor, "StartGenerationTraceAsync")!;
+        await editor.StartGenerationTraceAsync();
         await abandoned;
-        var result = Property<PatternGenerationTracePresentation>(view, "Model").Trace;
+        var result = view.Model!.Trace;
         Assert.That(result.Source, Is.EqualTo(source.Text));
         Assert.That(result.Status, Is.EqualTo(PatternGenerationTraceStatus.Completed));
         Assert.That(result.Events.Count, Is.EqualTo(1));

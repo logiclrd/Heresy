@@ -439,12 +439,10 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
             var editor = (ScriptEditorControl)main.Content!;
             window.UpdateLayout();
-            await (Task)typeof(ScriptEditorControl).GetMethod("StartGenerationTraceAsync", Flags)!
-                .Invoke(editor, null)!;
-            var traceVisible = typeof(ScriptEditorControl).GetProperty("IsGenerationTraceVisible", Flags)!;
-            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(true));
+            await editor.StartGenerationTraceAsync();
+            Assert.That(editor.IsGenerationTraceVisible, Is.True);
             Assert.That(Press(editor, Key.Escape).Handled, Is.True);
-            Assert.That(traceVisible.GetValue(editor), Is.EqualTo(false));
+            Assert.That(editor.IsGenerationTraceVisible, Is.False);
             Assert.That(main.Content, Is.SameAs(editor));
             Assert.That(Press(editor, Key.Escape).Handled, Is.True);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);

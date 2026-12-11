@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Text;
 
 using Heresy.Core.Envelopes;
@@ -406,9 +405,7 @@ public sealed class RecursiveNativeSeekBoundaryTests
 	}
 
 	private static PlaybackSession ChildSession(PlaybackVoice parent)
-		=> (PlaybackSession)parent.Sound.GetType()
-			.GetProperty("Session", BindingFlags.Instance | BindingFlags.Public)!
-			.GetValue(parent.Sound)!;
+		=> ((PreparedRecursiveMixdownSound)parent.Sound).Session;
 
 	[TestCase(false, 0)]
 	[TestCase(true, 0)]
