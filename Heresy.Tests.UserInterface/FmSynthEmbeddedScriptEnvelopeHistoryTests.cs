@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 using Avalonia;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -26,9 +25,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     [AvaloniaTest]
     public async Task GraphAndScriptDraftPromotionShareOneChronologyAcrossRebuilds()
@@ -178,17 +174,17 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var child = editor._inspector.Children.OfType<ScriptEnvelopeEditorControl>().Single();
             child._source.Text = "0.5";
-            var border = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[0];
+            var border = canvas.NodeControlsForTesting[0];
             Point point = border.TranslatePoint(new Point(40, 32), window)!.Value;
             uint revision = work.Document.DocumentRevision;
             window.MouseMove(point);
             window.MouseDown(point, MouseButton.Left);
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
+            Assert.That(canvas.DragNodeIdForTesting, Is.Null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             var dialog = window.OwnedWindows.OfType<UnsavedScriptSourceDialog>().Single();
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
+            Assert.That(canvas.DragNodeIdForTesting, Is.Null);
             // Release the original initiating press, then click Cancel
             // with real pointer input on the modal. No extra click needed.
             dialog.MouseUp(new Point(5, 5), MouseButton.Left);

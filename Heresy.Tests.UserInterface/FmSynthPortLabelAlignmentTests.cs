@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -58,12 +57,8 @@ public sealed class FmSynthPortLabelAlignmentTests
         window.Show();
         try
         {
-            var visualNodes = (Dictionary<int, Border>)typeof(FmSynthGraphCanvas)
-                .GetField("_nodeControls", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(surface)!;
-            Canvas graph = (Canvas)typeof(FmSynthGraphCanvas)
-                .GetField("_canvas", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(surface)!;
+            var visualNodes = surface.NodeControlsForTesting;
+            Canvas graph = surface._canvas;
             Border outer = visualNodes[filterId];
             Grid body = (Grid)outer.Child!;
             StackPanel content = (StackPanel)body.Children[0];

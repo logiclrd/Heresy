@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -20,11 +19,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthEditorHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
-    private static void Call(object owner, string name, params object[] args)
-        => owner.GetType().GetMethod(name, Flags)!.Invoke(owner, args);
 
     [AvaloniaTest]
     public void MainWindowRoutesParameterHistoryAndPendingDraftWithoutFallingThrough()
@@ -41,7 +35,7 @@ public sealed class FmSynthEditorHistoryTests
             var editor = (FmSynthEditorControl)window._mainContent.Content!;
             var undo = window.UndoSongMenuItemForTesting!;
             var redo = window.RedoSongMenuItemForTesting!;
-            TextBox Value() => Field<StackPanel>(editor, "_inspector").Children.OfType<TextBox>().Single();
+            TextBox Value() => editor._inspector.Children.OfType<TextBox>().Single();
             double Current() => ((FmConstantNode)synth.Graph.Nodes.Single()).Value;
             void Press(Key key, RawInputModifiers modifiers, PhysicalKey physical, string text)
             {
@@ -93,12 +87,12 @@ public sealed class FmSynthEditorHistoryTests
         DocumentWorkspace work = new();
         var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Graph");
         var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-        Call(editor, "AddConstant");
+        editor.AddConstant();
         int constant = synth.Graph.Nodes.Last().Id;
-        Call(editor, "AddOperator");
+        editor.AddOperator();
         int op = synth.Graph.Nodes.Last().Id;
-        Call(editor, "ConnectNodes", 0, op, 0);
-        Call(editor, "MoveNode", constant, -80.0, 150.0);
+        editor.ConnectNodes(0, op, 0);
+        editor.MoveNode(constant, -80.0, 150.0);
         var moved = synth.NodePositions.Single(p => p.NodeId == constant);
         uint audio = work.Document.AudioRevision;
         editor.ReplayHistory(false);
@@ -116,8 +110,8 @@ public sealed class FmSynthEditorHistoryTests
         Assert.That(synth.NodePositions.Single(p => p.NodeId == constant), Is.EqualTo(moved));
         Assert.That(((FmOperatorNode)synth.Graph.Nodes.Last()).InputNodeIds, Is.EqualTo(new[] {0}));
         Assert.That(editor.CanRedo, Is.False);
-        Call(editor, "SelectNode", constant);
-        Call(editor, "RemoveNode", constant);
+        editor.SelectNode(constant);
+        editor.RemoveNode(constant);
         Assert.That(synth.Graph.Nodes.Any(n => n.Id == constant), Is.False);
         editor.ReplayHistory(false);
         Assert.That(synth.Graph.Nodes.Any(n => n.Id == constant), Is.True);
@@ -130,15 +124,15 @@ public sealed class FmSynthEditorHistoryTests
         DocumentWorkspace work = new();
         var synth = FmSynthDocumentEditor.CreateFmSynth(work, "Graph");
         var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-        Call(editor, "AddConstant");
+        editor.AddConstant();
         var other = FmSynthDocumentEditor.CreateFmSynth(work, "Other");
         uint revision = work.Document.DocumentRevision;
         editor.ReplayHistory(false);
         Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(2));
         Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("outside this Synth history"));
-        Call(editor, "AddNoise");
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("invalidated"));
+        Assert.That(editor._message.Text, Does.Contain("outside this Synth history"));
+        editor.AddNoise();
+        Assert.That(editor._message.Text, Does.Contain("invalidated"));
         editor.ReplayHistory(false);
         Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(2));
         Assert.That(work.Document.Objects[other.Id], Is.SameAs(other));

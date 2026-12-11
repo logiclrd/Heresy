@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -55,13 +54,13 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 		host.Show();
 		try
 		{
-			StackPanel inspector = Field<StackPanel>(editor, "_inspector");
+			StackPanel inspector = editor._inspector;
 			Button edit = inspector.Children.OfType<Button>().Single(button =>
 				Equals(button.Content, "Edit shared Volume envelope…"));
 			edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			Dictionary<ObjectId, Window> windows =
-				Field<Dictionary<ObjectId, Window>>(editor, "_sharedVolumeEditors");
-			windows.Should().ContainKey(envelope.Id);
+			IReadOnlyDictionary<ObjectId, Window> windows =
+				editor.SharedVolumeEditorsForTesting;
+			Assert.That(windows.ContainsKey(envelope.Id), Is.True);
 			Window popup = windows[envelope.Id];
 			ScrollViewer scroll = ((DockPanel)popup.Content!).Children.OfType<ScrollViewer>().Single();
 			NodeEnvelopeEditorControl volume =
@@ -74,7 +73,7 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			Assert.That(volume.Bounds.Width, Is.EqualTo(scroll.Viewport.Width).Within(1));
 			Assert.That(scroll.Extent.Width, Is.LessThanOrEqualTo(scroll.Viewport.Width + 1),
 				"the initial window should not require horizontal scrolling");
-			var graph = Field<NodeEnvelopeGraphControl>(volume, "_graph");
+			var graph = volume._graph;
 			double initialGraphWidth = graph.Bounds.Width;
 			double initialViewportWidth = scroll.Viewport.Width;
 			// Explicitly drive the layout constraint: changing Width on a
@@ -97,9 +96,9 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			Assert.That(double.IsNaN(volume.Width), Is.True);
 			popup.UpdateLayout();
 			uint audioRevision = workspace.Document.AudioRevision;
-			Field<TextBox>(volume, "_nodesInput").Text =
+			volume._nodesInput.Text =
 				"0, 0.4\n0.01, 0.8\n0.02, 0.2\n0.09, 0";
-			Field<TextBox>(volume, "_nodesInput").RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(Avalonia.Input.InputElement.LostFocusEvent));
+			volume._nodesInput.RaiseEvent(new Avalonia.Input.FocusChangedEventArgs(Avalonia.Input.InputElement.LostFocusEvent));
 			workspace.Document.AudioRevision.Should().Be(audioRevision + 1);
 			changed.Should().Be(1);
 			host.Content.Should().BeSameAs(editor,
@@ -126,11 +125,10 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 		owner.Show();
 		try
 		{
-			var windows = Field<Dictionary<ObjectId, Window>>(editor, "_sharedVolumeEditors");
+			var windows = editor.SharedVolumeEditorsForTesting;
 			Window Open(NodeEnvelopeDefinition envelope)
 			{
-				typeof(FmSynthEditorControl).GetMethod("OpenSharedInstrumentVolumeEditor",
-					BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [envelope]);
+				editor.OpenSharedInstrumentVolumeEditor(envelope);
 				var window = windows[envelope.Id];
 				window.UpdateLayout();
 				return window;
@@ -142,7 +140,7 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 				.ItemsSource!.Cast<MenuItem>().ElementAt(index);
 			void EditMin(Window window, string value)
 			{
-				var min = Field<TextBox>(Child(window), "_vmin");
+				var min = Child(window)._vmin;
 				min.Text = value;
 				min.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent));
 			}
@@ -163,8 +161,7 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			Assert.That(editor.CanUndo, Is.True);
 			Assert.That(Action(one, 0).IsEnabled, Is.True);
 			Assert.That(Action(two, 0).IsEnabled, Is.True);
-			typeof(FmSynthEditorControl).GetMethod("AddConstant",
-				BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, []);
+			editor.AddConstant();
 			Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(2));
 			Action(one, 0).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 			Assert.That(synth.Graph.Nodes, Has.Count.EqualTo(1));
@@ -175,7 +172,7 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 			two.Close();
 			Assert.That(windows.ContainsKey(second.Id), Is.False);
 			one.Activate();
-			Assert.That(Field<TextBox>(Child(one), "_vmin").Focus(), Is.True);
+			Assert.That(Child(one)._vmin.Focus(), Is.True);
 			KeyUndo(one);
 			Assert.That(first.Vmin, Is.EqualTo(initial.Item1));
 			Assert.That(editor.CanUndo, Is.False);
@@ -197,8 +194,4 @@ public sealed class FmSynthInstrumentVolumeAccessTests
 		finally { owner.Close(); }
 	}
 
-	private static T Field<T>(object instance, string name)
-		=> (T)instance.GetType().GetField(name,
-			BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(instance)!;
 }

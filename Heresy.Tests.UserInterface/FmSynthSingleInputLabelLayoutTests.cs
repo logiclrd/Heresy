@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -56,13 +55,8 @@ public sealed class FmSynthSingleInputLabelLayoutTests
         try
         {
             var nodeControls =
-                (Dictionary<int, Border>)typeof(FmSynthGraphCanvas)
-                    .GetField("_nodeControls", BindingFlags.Instance
-                        | BindingFlags.NonPublic)!
-                    .GetValue(surface)!;
-            Canvas graph = (Canvas)typeof(FmSynthGraphCanvas)
-                .GetField("_canvas", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(surface)!;
+                surface.NodeControlsForTesting;
+            Canvas graph = surface._canvas;
             Border outer = nodeControls[id];
             Grid body = (Grid)outer.Child!;
             StackPanel rows = (StackPanel)body.Children[0];
@@ -153,9 +147,7 @@ public sealed class FmSynthSingleInputLabelLayoutTests
         window.Show();
         try
         {
-            var controls = (Dictionary<int, Border>)typeof(FmSynthGraphCanvas)
-                .GetField("_nodeControls", BindingFlags.Instance
-                    | BindingFlags.NonPublic)!.GetValue(surface)!;
+            var controls = surface.NodeControlsForTesting;
             Grid body = (Grid)controls[node.Id].Child!;
             StackPanel content = (StackPanel)body.Children[0];
             Assert.That(content.Children.Count, Is.EqualTo(2));

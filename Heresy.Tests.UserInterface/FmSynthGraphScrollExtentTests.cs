@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -23,10 +22,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthGraphScrollExtentTests
 {
-    private static T Field<T>(FmSynthGraphCanvas canvas, string field)
-        => (T)typeof(FmSynthGraphCanvas)
-            .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(canvas)!;
 
     private static FmSynthGraphCanvas Canvas(FmSynthDefinition synth)
         => new(synth, _ => { }, (_, _, _) => { }, (_, _, _) => { },
@@ -92,7 +87,7 @@ public sealed class FmSynthGraphScrollExtentTests
         window.Show();
         try
         {
-            FmSynthGraphBounds b = Field<FmSynthGraphBounds>(canvas, "_contentBounds");
+            FmSynthGraphBounds b = canvas.ContentBoundsForTesting;
             Assert.That(b.Right, Is.EqualTo(1390));
             Assert.That(b.Bottom, Is.EqualTo(1092));
             Assert.That(b.Left, Is.EqualTo(60));
@@ -105,7 +100,7 @@ public sealed class FmSynthGraphScrollExtentTests
             FmSynthDocumentEditor.MoveNode(work, synth, far, 230, 125);
             canvas.Refresh();
             window.UpdateLayout();
-            b = Field<FmSynthGraphBounds>(canvas, "_contentBounds");
+            b = canvas.ContentBoundsForTesting;
             Assert.That(b.Left, Is.EqualTo(60));
             Assert.That(b.Top, Is.EqualTo(60));
             Assert.That(b.Right, Is.EqualTo(420));
@@ -123,7 +118,7 @@ public sealed class FmSynthGraphScrollExtentTests
                  new FmSynthRoutePoint(1300, 600)]);
             canvas.Refresh();
             window.UpdateLayout();
-            b = Field<FmSynthGraphBounds>(canvas, "_contentBounds");
+            b = canvas.ContentBoundsForTesting;
             Assert.That(b.Right, Is.GreaterThanOrEqualTo(1320),
                 "a routed wire beyond all node bodies still expands the extent");
             Assert.That(b.Bottom, Is.GreaterThanOrEqualTo(620),
@@ -132,7 +127,7 @@ public sealed class FmSynthGraphScrollExtentTests
             FmSynthDocumentEditor.RemoveNode(work, synth, osc);
             canvas.Refresh();
             window.UpdateLayout();
-            b = Field<FmSynthGraphBounds>(canvas, "_contentBounds");
+            b = canvas.ContentBoundsForTesting;
             Assert.That(b.Right, Is.EqualTo(420),
                 "removing the routed edge must shrink extents on refresh");
             Assert.That(b.Bottom, Is.EqualTo(217));
@@ -254,9 +249,9 @@ public sealed class FmSynthGraphScrollExtentTests
         {
             window.UpdateLayout();
             FmSynthGraphScrollRange range =
-                Field<FmSynthGraphScrollRange>(canvas, "_scrollRange");
+                canvas.ScrollRangeForTesting;
             FmSynthRoutePoint initial =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             Assert.That(range.MaximumOffsetX, Is.GreaterThan(500));
             uint revision = work.Document.DocumentRevision;
 
@@ -274,8 +269,8 @@ public sealed class FmSynthGraphScrollExtentTests
             }
 
             FmSynthRoutePoint camera =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
-            range = Field<FmSynthGraphScrollRange>(canvas, "_scrollRange");
+                canvas.CameraForTesting;
+            range = canvas.ScrollRangeForTesting;
             Assert.That(camera.X, Is.GreaterThan(initial.X + 1700),
                 "background dragging continues beyond the thumb's maximum");
             Assert.That(camera.X, Is.GreaterThan(
@@ -290,7 +285,7 @@ public sealed class FmSynthGraphScrollExtentTests
             double editedThumb = range.MaximumOffsetX - 50;
             scroll.Offset = new Vector(editedThumb, scroll.Offset.Y);
             FmSynthRoutePoint snapped =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             Assert.That(snapped.X, Is.EqualTo(range.Left + editedThumb).Within(1),
                 "manual scrollbar editing discards unrepresentable overscroll");
         }
@@ -322,20 +317,20 @@ public sealed class FmSynthGraphScrollExtentTests
         {
             window.UpdateLayout();
             FmSynthRoutePoint cameraBefore =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             FmSynthGraphScrollRange oldRange =
-                Field<FmSynthGraphScrollRange>(canvas, "_scrollRange");
+                canvas.ScrollRangeForTesting;
 
             FmSynthDocumentEditor.MoveNode(work, synth, nodeId, -260, -340);
             canvas.Refresh();
             window.UpdateLayout();
 
             FmSynthGraphBounds bounds =
-                Field<FmSynthGraphBounds>(canvas, "_contentBounds");
+                canvas.ContentBoundsForTesting;
             FmSynthGraphScrollRange current =
-                Field<FmSynthGraphScrollRange>(canvas, "_scrollRange");
+                canvas.ScrollRangeForTesting;
             FmSynthRoutePoint cameraAfter =
-                Field<FmSynthRoutePoint>(canvas, "_camera");
+                canvas.CameraForTesting;
             Assert.That(bounds.Left, Is.EqualTo(-280));
             Assert.That(bounds.Top, Is.EqualTo(-360));
             Assert.That(bounds.Right, Is.EqualTo(270));

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -22,10 +21,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthOperatorRowLayoutTests
 {
-    private static T Field<T>(FmSynthGraphCanvas surface, string name)
-        => (T)typeof(FmSynthGraphCanvas)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(surface)!;
 
     private static FmSynthGraphCanvas CreateCanvas(FmSynthDefinition synth)
         => new(synth, _ => { }, (_, _, _) => { }, (_, _, _) => { },
@@ -50,14 +45,13 @@ public sealed class FmSynthOperatorRowLayoutTests
         window.Show();
         try
         {
-            Border border = Field<Dictionary<int, Border>>(
-                surface, "_nodeControls")[id];
+            Border border = surface.NodeControlsForTesting[id];
             Grid body = (Grid)border.Child!;
             StackPanel rows = (StackPanel)body.Children[0];
             TextBlock outputLabel = (TextBlock)body.Children[1];
             Grid title = (Grid)rows.Children[0];
             Border mode = (Border)rows.Children[1];
-            Canvas graph = Field<Canvas>(surface, "_canvas");
+            Canvas graph = surface._canvas;
             FmSynthLayoutRect rect = new(left, top,
                 FmSynthGraphCanvas.NodeWidth,
                 FmSynthConnectionPorts.GetNodeHeight(op));
@@ -156,8 +150,8 @@ public sealed class FmSynthOperatorRowLayoutTests
         window.Show();
         try
         {
-            Dictionary<int, Border> controls =
-                Field<Dictionary<int, Border>>(surface, "_nodeControls");
+            IReadOnlyDictionary<int, Border> controls =
+                surface.NodeControlsForTesting;
             Grid body = (Grid)controls[id].Child!;
             StackPanel rows = (StackPanel)body.Children[0];
             Assert.That(((TextBlock)((Border)rows.Children[1]).Child!).Text,
@@ -184,12 +178,12 @@ public sealed class FmSynthOperatorRowLayoutTests
                 TextBlock output = (TextBlock)nodeBody.Children[1];
                 Assert.That(output.Name, Is.EqualTo("NodeOutputPortLabel"));
                 Assert.That(output.Text, Is.EqualTo("Out"));
-                Canvas graph = Field<Canvas>(surface, "_canvas");
+                Canvas graph = surface._canvas;
                 Point actual = output.TranslatePoint(
                     new Point(0, output.Bounds.Height / 2), graph)!.Value;
                 FmSynthNode model = synth.Graph.Nodes.Single(n => n.Id == nodeId);
                 FmSynthNodePosition position =
-                    Field<Dictionary<int, FmSynthNodePosition>>(surface, "_positions")[nodeId];
+                    surface.PositionsForTesting[nodeId];
                 FmSynthLayoutRect rect = new(position.X, position.Y, 170,
                     FmSynthConnectionPorts.GetNodeHeight(model));
                 Assert.That(actual.Y, Is.EqualTo(
@@ -224,9 +218,9 @@ public sealed class FmSynthOperatorRowLayoutTests
         window.Show();
         try
         {
-            Canvas graph = Field<Canvas>(surface, "_canvas");
-            Dictionary<int, FmSynthNodePosition> positions =
-                Field<Dictionary<int, FmSynthNodePosition>>(surface, "_positions");
+            Canvas graph = surface._canvas;
+            IReadOnlyDictionary<int, FmSynthNodePosition> positions =
+                surface.PositionsForTesting;
             FmOperatorNode op = synth.Graph.Nodes.OfType<FmOperatorNode>().Single();
             double bottom = y + FmSynthConnectionPorts.GetNodeHeight(op);
 

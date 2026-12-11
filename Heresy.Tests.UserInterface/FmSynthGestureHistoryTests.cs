@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -19,9 +18,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class FmSynthGestureHistoryTests
 {
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name,
-            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 
     [AvaloniaTest]
     public void NodeDragUndoCancelsPreviewBeforeMovingHistoryEvenWithMouseHeld()
@@ -36,7 +32,7 @@ public sealed class FmSynthGestureHistoryTests
                 ++publications;
                 return System.Threading.Tasks.Task.CompletedTask;
             });
-        var canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
+        var canvas = editor._canvas;
         Window window = new() { Width = 1500, Height = 900, Content = editor };
         window.Show();
         try
@@ -44,7 +40,7 @@ public sealed class FmSynthGestureHistoryTests
             window.UpdateLayout();
             Point Body()
             {
-                Border border = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[extra];
+                Border border = canvas.NodeControlsForTesting[extra];
                 return border.TranslatePoint(new Point(40, 32), window)!.Value;
             }
             FmSynthNodePosition Position() => synth.NodePositions.Single(p => p.NodeId == extra);
@@ -99,14 +95,14 @@ public sealed class FmSynthGestureHistoryTests
             Start(start);
             Move(start + new Vector(30, 25));
             Assert.That(Position(), Is.EqualTo(first));
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.EqualTo(extra));
+            Assert.That(canvas.DragNodeIdForTesting, Is.EqualTo(extra));
             uint beforeUndo = work.Document.DocumentRevision;
             Undo();
             Assert.That(Position(), Is.EqualTo(first), "first Undo cancels only the preview");
-            Assert.That(Field<Dictionary<int, FmSynthNodePosition>>(canvas, "_positions")[extra],
+            Assert.That(canvas.PositionsForTesting[extra],
                 Is.EqualTo(first));
-            Assert.That(Field<int?>(canvas, "_dragNodeId"), Is.Null);
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            Assert.That(canvas.DragNodeIdForTesting, Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeUndo));
             Assert.That(editor.CanUndo, Is.True);
             Assert.That(editor.CanRedo, Is.True, "cancellation preserves the existing future");
@@ -127,7 +123,7 @@ public sealed class FmSynthGestureHistoryTests
             Assert.That(editor.CanUndo, Is.True);
             Undo();
             Assert.That(editor.CanUndo, Is.False);
-            Assert.That(Field<Dictionary<int, FmSynthNodePosition>>(canvas, "_positions")[extra],
+            Assert.That(canvas.PositionsForTesting[extra],
                 Is.EqualTo(initial));
             Undo();
             window.MouseUp(start + new Vector(35, 30), MouseButton.Left);
@@ -153,7 +149,7 @@ public sealed class FmSynthGestureHistoryTests
         FmSynthDocumentEditor.SetRoutingHint(work, synth, 0, op, 0,
             [new FmSynthRoutePoint(350, 200)]);
         var editor = new FmSynthEditorControl(work, synth, () => { }, _ => { });
-        var canvas = Field<FmSynthGraphCanvas>(editor, "_canvas");
+        var canvas = editor._canvas;
         Window window = new() { Width = 1500, Height = 900, Content = editor };
         window.Show();
         try
@@ -163,7 +159,7 @@ public sealed class FmSynthGestureHistoryTests
             Point Hit()
             {
                 FmSynthRoutePoint point = Waypoint();
-                return Field<Canvas>(canvas, "_canvas")
+                return canvas._canvas
                     .TranslatePoint(new Point(point.X, point.Y), window)!.Value;
             }
             Point start = Hit();
@@ -188,8 +184,7 @@ public sealed class FmSynthGestureHistoryTests
             window.MouseMove(start);
             window.MouseDown(start, MouseButton.Left);
             window.MouseMove(start + new Vector(30, 20));
-            IPointer pointer = Field<IPointer>(canvas, "_gesturePointer");
-            pointer.Capture(null);
+            canvas.ReleaseGestureCaptureForTesting();
             window.MouseUp(start + new Vector(30, 20), MouseButton.Left);
             window.UpdateLayout();
             Assert.That(Waypoint(), Is.EqualTo(moved));
@@ -205,7 +200,7 @@ public sealed class FmSynthGestureHistoryTests
             // arrive within the double-click interval; another immediate
             // press there would delete the waypoint, not initiate a drag.
             // A separate presentation-only node selection breaks the pair.
-            Border body = Field<Dictionary<int, Border>>(canvas, "_nodeControls")[0];
+            Border body = canvas.NodeControlsForTesting[0];
             Point bodyPoint = body.TranslatePoint(new Point(40, 32), window)!.Value;
             uint beforeCancel = work.Document.DocumentRevision;
             window.MouseMove(bodyPoint);
@@ -217,7 +212,7 @@ public sealed class FmSynthGestureHistoryTests
             start = Hit();
             window.MouseMove(start);
             window.MouseDown(start, MouseButton.Left);
-            Assert.That(Field<object?>(canvas, "_waypointDrag"), Is.Not.Null,
+            Assert.That(canvas.HasWaypointDragForTesting, Is.True,
                 "a drag must have started, not waypoint deletion");
             window.MouseMove(start + new Vector(45, 35));
             Assert.That(Waypoint(), Is.EqualTo(moved));
@@ -226,7 +221,7 @@ public sealed class FmSynthGestureHistoryTests
             editor.ReplayHistory(false);
             Assert.That(Waypoint(), Is.EqualTo(moved));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeCancel));
-            Assert.That(Field<IPointer?>(canvas, "_gesturePointer"), Is.Null);
+            Assert.That(canvas.HasGesturePointerForTesting, Is.False);
             editor.ReplayHistory(false);
             Assert.That(Waypoint(), Is.EqualTo(original));
             window.MouseUp(start + new Vector(45, 35), MouseButton.Left);
