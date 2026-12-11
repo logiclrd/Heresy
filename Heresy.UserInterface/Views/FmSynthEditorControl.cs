@@ -411,7 +411,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void AddMulti()
+	internal void AddMulti()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -2500,7 +2500,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		_canvas.RevealNewNode(nodeId);
 	}
 
-	private void AfterGraphChange(
+	internal void AfterGraphChange(
 		int? selectedNodeId,
 		string message)
 	{
@@ -2657,7 +2657,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		public override string ToString() => DisplayName;
 	}
 
-	private sealed record EnvelopeChoice(
+	internal sealed record EnvelopeChoice(
 		ObjectId Id,
 		string DisplayName)
 	{

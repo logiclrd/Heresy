@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -417,9 +416,7 @@ public sealed class FmSynthSourceOscillatorLivePcmTests
     }
 
     private static StackPanel Inspector(FmSynthEditorControl editor)
-        => (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        => editor._inspector;
 
     private static T Field<T>(StackPanel panel, string label) where T : Control
     {

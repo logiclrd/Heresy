@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -98,10 +97,7 @@ public sealed class FmSynthCurvatureInspectorTests
 	}
 
 	private static StackPanel Inspector(FmSynthEditorControl editor)
-		=> (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", BindingFlags.Instance
-				| BindingFlags.NonPublic)!
-			.GetValue(editor)!;
+		=> editor._inspector;
 
 	private static StackPanel WaveformControls(StackPanel inspector)
 		=> inspector.Children.OfType<Grid>().Single()
@@ -126,10 +122,7 @@ public sealed class FmSynthCurvatureInspectorTests
 			.Single(node => node.Id == id);
 
 	private static void Select(FmSynthEditorControl editor, int id)
-		=> typeof(FmSynthEditorControl)
-			.GetMethod("SelectNode",
-				BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(editor, [id]);
+		=> editor.SelectNode(id);
 
 	private static void Press(Control target, Key key)
 		=> target.RaiseEvent(new KeyEventArgs

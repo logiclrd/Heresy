@@ -76,7 +76,7 @@ public sealed class NodeEnvelopeEditorControl : UserControl
 	internal readonly Button _scaleButton = new() { Content = "Scale" };
 	private NodeEnvelopeScaleMode _acceptedScaleMode;
 	private bool _changingScaleMode;
-	private readonly ComboBox _loopMode = new()
+	internal readonly ComboBox _loopMode = new()
 	{
 		ItemsSource = Enum.GetValues<EnvelopeSustainLoopMode>(),
 		MinWidth = 140,

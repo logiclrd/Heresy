@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -75,16 +74,10 @@ public sealed class FmSynthMultiRemainingInspectorLivePcmTests
 
         // Real UI handlers—not just direct graph setters—create the Multi
         // inspector, connect its input and choose it as graph output.
-        typeof(FmSynthEditorControl).GetMethod(
-            "AddMulti", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, null);
+        editor.AddMulti();
         int multi = synth.Graph.Nodes.OfType<FmMultiNode>().Single().Id;
-        typeof(FmSynthEditorControl).GetMethod(
-            "ConnectNodes", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(editor, [oscillator, multi, 0]);
-        StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic
-                | BindingFlags.Instance)!.GetValue(editor)!;
+        editor.ConnectNodes(oscillator, multi, 0);
+        StackPanel inspector = editor._inspector;
         Button setOutput = inspector.Children.OfType<Button>()
             .Single(x => Equals(x.Content, "Make output"));
         setOutput.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -110,9 +103,7 @@ public sealed class FmSynthMultiRemainingInspectorLivePcmTests
 
         // Reproduce the observed order: the third note responds to an
         // upstream Oscillator inspector edit before a Multi edit is tried.
-        var select = typeof(FmSynthEditorControl).GetMethod(
-            "SelectNode", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        select.Invoke(editor, [oscillator]);
+        editor.SelectNode(oscillator);
         TextBox frequency = (TextBox)inspector.Children[
             inspector.Children.Select((x, index) => (x, index))
                 .Single(pair => pair.x is TextBlock t
@@ -131,7 +122,7 @@ public sealed class FmSynthMultiRemainingInspectorLivePcmTests
                 "a newly started Multi note must accept Oscillator revisions");
             Assert.That(playback.CountOlderAudioVoices(), Is.EqualTo(2));
         });
-        select.Invoke(editor, [multi]);
+        editor.SelectNode(multi);
         TextBox voices = (TextBox)inspector.Children[
             inspector.Children.Select((x, index) => (x, index))
                 .Single(pair => pair.x is TextBlock t
@@ -221,9 +212,7 @@ public sealed class FmSynthMultiRemainingInspectorLivePcmTests
                 publications++;
                 return Task.CompletedTask;
             });
-        StackPanel panel = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel panel = editor._inspector;
         Control Field(string label)
         {
             int index = panel.Children.Select((control, i) => (control, i))

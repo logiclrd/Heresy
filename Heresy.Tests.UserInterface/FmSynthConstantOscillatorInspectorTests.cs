@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -31,9 +30,7 @@ public sealed class FmSynthConstantOscillatorInspectorTests
 
 		FmSynthEditorControl editor = new(
 			workspace, synth, () => { }, _ => { });
-		StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
+		StackPanel inspector = editor._inspector;
 
 		int frequencyLabelIndex = inspector.Children
 			.Select((child, index) => (child, index))
