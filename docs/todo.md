@@ -174,19 +174,6 @@ Do not reintroduce completed-task checklists here.
   Vmin < Vmax validation, linked-range behavior and coherent Undo/Redo;
   verify both edit orders and genuinely invalid final pairs.
 
-- [ ] **Add an Untangle button to the Operator graph node inspector.**
-  Place **Untangle** immediately below the Input node IDs textbox.
-  Reorder Operator inputs on a best-effort basis to match their physical
-  incoming positions in the graph, reducing crossed/overlapping connectors.
-  For example, when nodes 1 (above) and 2 (below) form a column to the left
-  of Operator node 3, and its input IDs read `2, 1`, Untangle should
-  reorder them to `1, 2`. Handle common arrangements well; a globally
-  optimal solution or untangling every intractable arrangement is not
-  required. Retain all input occurrences (including duplicates), use
-  deterministic ordering for ties, reconcile routing metadata as needed,
-  and make any actual reorder one normal graph edit/Undo step. An
-  already-ordered input list should be a no-op.
-
 - [ ] **Allow compatible live Envelope value edits during Release.**
   Owner proposes admitting edits that preserve the release duration
   while retaining older frozen curves for incompatible edits. Start
