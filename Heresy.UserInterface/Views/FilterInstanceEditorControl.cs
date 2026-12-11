@@ -25,26 +25,30 @@ public sealed class FilterInstanceEditorControl : UserControl
 {
 	private readonly FilterInstanceEditSession _session;
 	private readonly Action<string> _changed;
-	private readonly ListBox _stages = new() { MinHeight = 170 };
+	internal readonly ListBox _stages = new() { MinHeight = 170 };
 	// One shared grid: Auto-width Override column, remaining width for values.
 	// Headers, descriptions, stage list and help rows span both columns.
-	private readonly Grid _parameters = new()
+	internal readonly Grid _parameters = new()
 	{
 		ColumnDefinitions = new ColumnDefinitions("Auto,*"),
 		ColumnSpacing = 8,
 		RowSpacing = 5,
 		Margin = new Thickness(12),
 	};
-	private readonly Button _apply = new() { Content = "Apply overrides" };
-	private readonly CheckBox _batchChanges = new() { Content = "Batch changes" };
+	internal readonly Button _apply = new() { Content = "Apply overrides" };
+	internal readonly CheckBox _batchChanges = new() { Content = "Batch changes" };
 	private readonly bool _synthBatchMode;
-	private readonly Button _reload = new() { Content = "Reload configuration" };
-	private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
-	private readonly TextBlock _stageLabel = new() { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+	internal readonly Button _reload = new() { Content = "Reload configuration" };
+	internal readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+	internal readonly TextBlock _stageLabel = new() { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
 	private readonly Dictionary<string, CheckBox> _overrideToggles =
 		new(StringComparer.OrdinalIgnoreCase);
+	internal IReadOnlyDictionary<string, CheckBox> OverrideTogglesForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<string, CheckBox>(_overrideToggles);
 	private readonly Dictionary<string, Control> _editors =
 		new(StringComparer.OrdinalIgnoreCase);
+	internal IReadOnlyDictionary<string, Control> EditorsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<string, Control>(_editors);
 	private readonly Dictionary<string, string> _loadedValues =
 		new(StringComparer.OrdinalIgnoreCase);
 	private readonly Dictionary<string, bool> _loadedOverrideFlags =
@@ -174,7 +178,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 	public bool TryCommitPendingChanges()
 		=> !HasUnsavedDraft() || TryApplyDraft();
 
-	private void ApplyOnFocusLoss()
+	internal void ApplyOnFocusLoss()
 	{
 		if (!_loading && _synthBatchMode && !BatchChanges && HasUnsavedDraft())
 			TryApplyDraft(keepControls: true);
@@ -475,7 +479,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 		return false;
 	}
 
-	private void ApplyDraft()
+	internal void ApplyDraft()
 		=> TryApplyDraft(keepControls: _editors.Values.Any(c => c.IsKeyboardFocusWithin)
 			|| _overrideToggles.Values.Any(c => c.IsKeyboardFocusWithin));
 
@@ -580,7 +584,7 @@ public sealed class FilterInstanceEditorControl : UserControl
 		finally { _loading = false; NotifyHistory(); }
 	}
 
-	private void Reload()
+	internal void Reload()
 	{
 		try
 		{

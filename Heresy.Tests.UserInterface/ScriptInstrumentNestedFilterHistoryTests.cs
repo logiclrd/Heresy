@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,24 +24,21 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptInstrumentNestedFilterHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void Cancel(InstrumentFilterDialog dialog)
-        => typeof(InstrumentFilterDialog).GetMethod("Cancel", Flags)!.Invoke(dialog, null);
+        => dialog.Cancel();
     private static double Cutoff(FilterInstance use)
         => use.GetStageParameters(1).GetParameter("CutoffHz").NumericValue;
     private static FilterInstanceEditorControl Child(InstrumentFilterDialog dialog)
-        => Field<FilterInstanceEditorControl>(dialog, "_editor");
+        => dialog._editor;
     private static TextBox Value(InstrumentFilterDialog dialog)
-        => (TextBox)Field<Dictionary<string, Control>>(Child(dialog), "_editors")["CutoffHz"];
+        => (TextBox)Child(dialog).EditorsForTesting["CutoffHz"];
     private static void Set(InstrumentFilterDialog dialog, string value)
     {
         var child = Child(dialog);
-        Field<Dictionary<string, CheckBox>>(child, "_overrideToggles")["CutoffHz"].IsChecked = true;
+        child.OverrideTogglesForTesting["CutoffHz"].IsChecked = true;
         Value(dialog).Text = value;
-        Click(Field<Button>(child, "_apply"));
+        Click(child._apply);
     }
     private static void Undo(InstrumentFilterDialog dialog)
     {
@@ -108,7 +104,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Undo(active);
             Assert.That(Value(active).Text, Is.EqualTo("2400"));
-            Field<MenuItem>(active, "_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            active._redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Value(active).Text = "bad";
             active.Close();

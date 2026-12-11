@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -27,10 +26,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class EditorAcceleratorAndDefaultTests
 {
-    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
 
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
 
     private static KeyEventArgs Press(Control source, Key key, KeyModifiers modifiers = KeyModifiers.None)
     {
@@ -172,9 +168,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var fields = Field<Dictionary<string, Control>>(editor, "_editors");
-            var name = Field<TextBox>(editor, "_name");
-            var kind = Field<ComboBox>(editor, "_kind");
+            var fields = editor.EditorsForTesting;
+            var name = editor._name;
+            var kind = editor._kind;
             var apply = editor.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "Apply stage"));
             var old = (TextBox)fields["CutoffHz"];
@@ -252,10 +248,10 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var toggles = Field<Dictionary<string, CheckBox>>(editor, "_overrideToggles");
-            var values = Field<Dictionary<string, Control>>(editor, "_editors");
-            var apply = Field<Button>(editor, "_apply");
-            var stages = Field<ListBox>(editor, "_stages");
+            var toggles = editor.OverrideTogglesForTesting;
+            var values = editor.EditorsForTesting;
+            var apply = editor._apply;
+            var stages = editor._stages;
             var toggle = toggles["CutoffHz"];
             var cutoff = (TextBox)values["CutoffHz"];
             Assert.That(toggle.Focus(), Is.True);
@@ -270,7 +266,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(publishes, Is.EqualTo(2));
             Assert.That(current.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(2400));
             Assert.That(cutoff.IsFocused, Is.True);
-            Assert.That(Field<Button>(editor, "_reload").Focus(), Is.True);
+            Assert.That(editor._reload.Focus(), Is.True);
             Assert.That(apply.IsDefault, Is.False);
             stages.SelectedIndex = 1;
             window.UpdateLayout();

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -102,9 +101,7 @@ public sealed class FmSynthFilterInstanceInspectorLivePcmTests
                 published++;
                 return Task.CompletedTask;
             });
-        StackPanel panel = (StackPanel)typeof(FmSynthEditorControl)
-            .GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(editor)!;
+        StackPanel panel = editor._inspector;
         Control Field(string label)
         {
             int index = panel.Children.Select((c, i) => (c, i))
@@ -122,19 +119,13 @@ public sealed class FmSynthFilterInstanceInspectorLivePcmTests
         }
         FilterInstanceEditorControl instanceEditor =
             panel.Children.OfType<FilterInstanceEditorControl>().Single();
-        Dictionary<string, CheckBox> toggles =
-            (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl)
-                .GetField("_overrideToggles", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(instanceEditor)!;
-        Dictionary<string, Control> fields =
-            (Dictionary<string, Control>)typeof(FilterInstanceEditorControl)
-                .GetField("_editors", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(instanceEditor)!;
+        IReadOnlyDictionary<string, CheckBox> toggles =
+            instanceEditor.OverrideTogglesForTesting;
+        IReadOnlyDictionary<string, Control> fields =
+            instanceEditor.EditorsForTesting;
         TextBox cutoff = (TextBox)fields["CutoffHz"];
         CheckBox overrideCutoff = toggles["CutoffHz"];
-        void Apply() => typeof(FilterInstanceEditorControl)
-            .GetMethod("ApplyDraft", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(instanceEditor, null);
+        void Apply() => instanceEditor.ApplyDraft();
         uint startRevision = workspace.Document.AudioRevision;
         uint startDocument = workspace.Document.DocumentRevision;
 

@@ -310,7 +310,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 	private Control BuildAuditionArea() => _pianoTest;
 
-	private void AddConstant()
+	internal void AddConstant()
 	{
 		if (!TryCommitPendingFilterChanges())
 			return;
@@ -2161,7 +2161,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void OnSharedFilterDefinitionCommitted(int filterNodeId)
+	internal void OnSharedFilterDefinitionCommitted(int filterNodeId)
 	{
 		_canvas.Refresh();
 		ApplyGraphSelection();

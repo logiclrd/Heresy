@@ -30,14 +30,16 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 	private readonly FilterDefinition _filter;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
-	private readonly ListBox _stages = new() { MinWidth = 245, MinHeight = 220 };
-	private readonly TextBox _name = new() { MinWidth = 185 };
-	private readonly ComboBox _kind = new() { MinWidth = 275 };
+	internal readonly ListBox _stages = new() { MinWidth = 245, MinHeight = 220 };
+	internal readonly TextBox _name = new() { MinWidth = 185 };
+	internal readonly ComboBox _kind = new() { MinWidth = 275 };
 	private readonly StackPanel _parameters = new() { Spacing = 6 };
-	private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+	internal readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 	private readonly TextBlock _title;
 	private readonly Dictionary<string, Control> _editors =
 		new(StringComparer.OrdinalIgnoreCase);
+	internal IReadOnlyDictionary<string, Control> EditorsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<string, Control>(_editors);
 	private readonly Dictionary<string, string> _loadedTexts =
 		new(StringComparer.OrdinalIgnoreCase);
 	private FilterStageDefinition? _baseline;
@@ -621,7 +623,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		return false;
 	}
 
-	private void ReloadStage()
+	internal void ReloadStage()
 	{
 		try
 		{
@@ -640,7 +642,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		catch (Exception error) { _message.Text = error.Message; }
 	}
 
-	private void ApplyDraft()
+	internal void ApplyDraft()
 	{
 		try
 		{
@@ -700,7 +702,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		catch (Exception error) { _message.Text = error.Message; }
 	}
 
-	private void AddStage()
+	internal void AddStage()
 	{
 		try
 		{
@@ -719,7 +721,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		catch (Exception error) { _message.Text = error.Message; }
 	}
 
-	private void RemoveStage()
+	internal void RemoveStage()
 	{
 		try
 		{
@@ -740,7 +742,7 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 		catch (Exception error) { _message.Text = error.Message; }
 	}
 
-	private void MoveStage(int direction)
+	internal void MoveStage(int direction)
 	{
 		try
 		{

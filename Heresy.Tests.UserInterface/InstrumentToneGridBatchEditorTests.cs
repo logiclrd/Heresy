@@ -659,7 +659,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 		Refresh(editor);
 		Window owner = new() { Width = 1800, Height = 850, Content = editor };
 		owner.Show();
-		const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+
 		InstrumentFilterDialog? dialog = null;
 		try
 		{
@@ -673,9 +673,6 @@ public sealed class InstrumentToneGridBatchEditorTests
 			var selection = Field<InstrumentToneGridSelection>(editor, "_selection");
 			var list = Field<ListBox>(editor, "_rows");
 			var visible = Field<Dictionary<InstrumentToneGridSelection.Cell, WeakReference<Border>>>(editor, "_visibleCells");
-			T DialogField<T>(string name) => (T)typeof(InstrumentFilterDialog).GetField(name, flags)!.GetValue(dialog)!;
-			T ControlField<T>(FilterInstanceEditorControl child, string name)
-				=> (T)typeof(FilterInstanceEditorControl).GetField(name, flags)!.GetValue(child)!;
 			FilterInstance Use(int tone) => model.Rows.Single(r => r.Index == tone).Cells.FilterConfiguration!;
 			double Cutoff(int tone) => Use(tone).GetStageParameters(1).GetParameter("CutoffHz").NumericValue;
 			async Task<FilterInstanceEditorControl> Open()
@@ -691,15 +688,15 @@ public sealed class InstrumentToneGridBatchEditorTests
 				dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
 				Assert.That(dialog, Is.Not.Null);
 				await Drain();
-				return DialogField<FilterInstanceEditorControl>("_editor");
+				return dialog!._editor;
 			}
 			TextBox Value(FilterInstanceEditorControl child)
-				=> (TextBox)ControlField<Dictionary<string, Control>>(child, "_editors")["CutoffHz"];
+				=> (TextBox)child.EditorsForTesting["CutoffHz"];
 			void Set(FilterInstanceEditorControl child, string value)
 			{
-				ControlField<Dictionary<string, CheckBox>>(child, "_overrideToggles")["CutoffHz"].IsChecked = true;
+				child.OverrideTogglesForTesting["CutoffHz"].IsChecked = true;
 				Value(child).Text = value;
-				ControlField<Button>(child, "_apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				child._apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 			}
 			void Undo()
 			{
@@ -717,10 +714,10 @@ public sealed class InstrumentToneGridBatchEditorTests
 			}
 			uint revision = work.Document.AudioRevision;
 			var child = await Open();
-			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.False);
+			Assert.That(dialog!._undo.IsEnabled, Is.False);
 			Set(child, "2400");
 			Set(child, "3600");
-			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.True);
+			Assert.That(dialog!._undo.IsEnabled, Is.True);
 			ParentUnchanged(revision);
 			Assert.That(Value(child).Focus(), Is.True);
 			Value(child).Text = "bad";
@@ -730,12 +727,12 @@ public sealed class InstrumentToneGridBatchEditorTests
 			Assert.That(Value(child).CaretIndex, Is.EqualTo(4));
 			Undo();
 			Assert.That(Value(child).Text, Is.EqualTo("2400"));
-			DialogField<MenuItem>("_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			dialog!._redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 			Assert.That(Value(child).Text, Is.EqualTo("3600"));
 			Undo();
 			Undo();
 			Assert.That(Value(child).Text, Is.EqualTo("1200"));
-			Assert.That(DialogField<MenuItem>("_undo").IsEnabled, Is.False);
+			Assert.That(dialog!._undo.IsEnabled, Is.False);
 			Undo(); // no fallthrough to the parent
 			ParentUnchanged(revision);
 			dialog!.Close(); // net no-op: don't homogenize the other selected row
@@ -760,14 +757,14 @@ public sealed class InstrumentToneGridBatchEditorTests
 
 			child = await Open();
 			Set(child, "2500");
-			var stages = ControlField<ListBox>(child, "_stages");
+			var stages = child._stages;
 			stages.SelectedIndex = 1;
 			Set(child, "3200");
 			Assert.That(Value(child).Focus(), Is.True);
 			Undo();
-			Assert.That(ControlField<ListBox>(child, "_stages").SelectedIndex, Is.EqualTo(1));
+			Assert.That(child._stages.SelectedIndex, Is.EqualTo(1));
 			Assert.That(Value(child).Text, Is.EqualTo("1000"));
-			DialogField<MenuItem>("_redo").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			dialog!._redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 			Assert.That(Value(child).Text, Is.EqualTo("3200"));
 			Value(child).Text = "bad";
 			dialog!.Close();
@@ -799,7 +796,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 		finally
 		{
 			if (dialog?.IsVisible == true)
-				typeof(InstrumentFilterDialog).GetMethod("Cancel", flags)!.Invoke(dialog, []);
+				dialog.Cancel();
 			owner.Close();
 		}
 	}
@@ -815,7 +812,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 		var model = Field<InstrumentToneGridModel>(editor, "_model");
 		Window owner = new() { Width = 1800, Height = 850, Content = editor };
 		owner.Show();
-		const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+
 		InstrumentFilterDialog? dialog = null;
 		try
 		{
@@ -847,9 +844,9 @@ public sealed class InstrumentToneGridBatchEditorTests
 			dialog = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog");
 			Assert.That(dialog, Is.Not.Null);
 			await Drain();
-			var child = (FilterInstanceEditorControl)typeof(InstrumentFilterDialog).GetField("_editor", flags)!.GetValue(dialog)!;
-			var toggles = (Dictionary<string, CheckBox>)typeof(FilterInstanceEditorControl).GetField("_overrideToggles", flags)!.GetValue(child)!;
-			var fields = (Dictionary<string, Control>)typeof(FilterInstanceEditorControl).GetField("_editors", flags)!.GetValue(child)!;
+			var child = dialog!._editor;
+			var toggles = child.OverrideTogglesForTesting;
+			var fields = child.EditorsForTesting;
 			toggles["CutoffHz"].IsChecked = true;
 			((TextBox)fields["CutoffHz"]).Text = "4567";
 			Assert.That(model.EntryIndex, Is.EqualTo(7));
@@ -882,7 +879,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 		finally
 		{
 			if (dialog?.IsVisible == true)
-				typeof(InstrumentFilterDialog).GetMethod("Cancel", flags)!.Invoke(dialog, []);
+				dialog.Cancel();
 			owner.Close();
 		}
 	}

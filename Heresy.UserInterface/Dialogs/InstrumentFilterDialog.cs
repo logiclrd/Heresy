@@ -22,10 +22,10 @@ public sealed class InstrumentFilterDialog : Window
     private FilterInstance _working;
     private readonly Action _verify;
     private readonly Action<FilterInstance> _accept;
-    private readonly FilterInstanceEditorControl _editor;
+    internal readonly FilterInstanceEditorControl _editor;
     private readonly EditorHistorySession<Entry> _history;
-    private readonly MenuItem _undo = new() { Header = "_Undo", IsEnabled = false };
-    private readonly MenuItem _redo = new() { Header = "_Redo", IsEnabled = false };
+    internal readonly MenuItem _undo = new() { Header = "_Undo", IsEnabled = false };
+    internal readonly MenuItem _redo = new() { Header = "_Redo", IsEnabled = false };
     private bool _cancelled, _accepted, _closed;
     private int? _stage;
     private string? _field;

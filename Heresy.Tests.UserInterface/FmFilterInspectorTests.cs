@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -31,12 +30,8 @@ public sealed class FmFilterInspectorTests
 			work, fm, 210, 80);
 		FmSynthEditorControl editor = new(
 			work, fm, () => { }, _ => { });
-		typeof(FmSynthEditorControl)
-			.GetMethod("SelectNode", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(editor, new object[] { filterNode });
-		StackPanel inspector = (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", BindingFlags.Instance | BindingFlags.NonPublic)!
-			.GetValue(editor)!;
+		editor.SelectNode(filterNode);
+		StackPanel inspector = editor._inspector;
 
 		int selectorLabel = inspector.Children
 			.Select((child, index) => (child, index))
@@ -101,7 +96,7 @@ public sealed class FmFilterInspectorTests
 		StackPanel inspector = Inspector(editor);
 		FilterInstanceEditorControl existing =
 			inspector.Children.OfType<FilterInstanceEditorControl>().Single();
-		ListBox list = InstanceField<ListBox>(existing, "_stages");
+		ListBox list = existing._stages;
 		Assert.That(((ListBoxItem)list.SelectedItem!).Content!.ToString(),
 			Does.Contain("BiquadPeaking"));
 		uint beforeRefresh = work.Document.AudioRevision;
@@ -120,9 +115,9 @@ public sealed class FmFilterInspectorTests
 			"refresh must not replace the per-use editor and discard drafts");
 		Assert.That(((ListBoxItem)list.SelectedItem!).Content!.ToString(),
 			Does.Contain("notch — SvfNotch"));
-		Assert.That(InstanceField<TextBlock>(existing, "_stageLabel").Text,
+		Assert.That(existing._stageLabel.Text,
 			Does.Contain("notch — SvfNotch"));
-		Assert.That(InstanceField<Dictionary<string, Control>>(existing, "_editors")
+		Assert.That(existing.EditorsForTesting
 			.Keys, Is.EquivalentTo(FilterCatalogue.GetParameters(FilterKind.SvfNotch)
 				.Select(x => x.Name)),
 			"the selected stage's parameter controls must reflect its new kind");
@@ -146,7 +141,7 @@ public sealed class FmFilterInspectorTests
 		FmSynthEditorControl editor = SynthEditor(work, synth, id);
 		FilterInstanceEditorControl instance = Inspector(editor)
 			.Children.OfType<FilterInstanceEditorControl>().Single();
-		ListBox list = InstanceField<ListBox>(instance, "_stages");
+		ListBox list = instance._stages;
 		list.SelectedIndex = 1;
 		Assert.That(((ListBoxItem)list.SelectedItem!).Tag,
 			Is.EqualTo(second.StageId));
@@ -159,10 +154,9 @@ public sealed class FmFilterInspectorTests
 		NotifySharedFilterChanged(editor, id);
 		Assert.That(((ListBoxItem)list.SelectedItem!).Tag,
 			Is.EqualTo(second.StageId));
-		Assert.That(InstanceField<Dictionary<string, Control>>(instance, "_editors")
+		Assert.That(instance.EditorsForTesting
 			["GainDb"], Is.TypeOf<TextBox>());
-		Assert.That(((TextBox)InstanceField<Dictionary<string, Control>>(
-			instance, "_editors")["GainDb"]).Text, Is.EqualTo("6"),
+		Assert.That(((TextBox)instance.EditorsForTesting["GainDb"]).Text, Is.EqualTo("6"),
 			"same-kind shared default edits must refresh displayed values");
 
 		current = definition.GetStage(second.StageId);
@@ -203,9 +197,8 @@ public sealed class FmFilterInspectorTests
 		FmSynthEditorControl editor = SynthEditor(work, synth, id);
 		FilterInstanceEditorControl instance = Inspector(editor).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		var toggles = InstanceField<Dictionary<string, CheckBox>>(
-			instance, "_overrideToggles");
-		var inputs = InstanceField<Dictionary<string, Control>>(instance, "_editors");
+		var toggles = instance.OverrideTogglesForTesting;
+		var inputs = instance.EditorsForTesting;
 		toggles["CutoffHz"].IsChecked = true;
 		((TextBox)inputs["CutoffHz"]).Text = "3900";
 
@@ -216,20 +209,16 @@ public sealed class FmFilterInspectorTests
 				.DefaultParameters);
 		NotifySharedFilterChanged(editor, id);
 		Assert.That(((TextBox)inputs["CutoffHz"]).Text, Is.EqualTo("3900"));
-		Assert.That(InstanceField<Dictionary<string, Control>>(
-			instance, "_editors")["CutoffHz"], Is.SameAs(inputs["CutoffHz"]));
-		Assert.That(InstanceField<TextBlock>(instance, "_message").Text,
+		Assert.That(instance.EditorsForTesting["CutoffHz"], Is.SameAs(inputs["CutoffHz"]));
+		Assert.That(instance._message.Text,
 			Does.Contain("preserved"));
-		Assert.That(((ListBoxItem)InstanceField<ListBox>(
-			instance, "_stages").SelectedItem!).Content!.ToString(),
+		Assert.That(((ListBoxItem)instance._stages.SelectedItem!).Content!.ToString(),
 			Does.Contain("newkind — SvfNotch"),
 			"stage list shows the actual shared definition while the draft remains");
-		var reload = typeof(FilterInstanceEditorControl).GetMethod("Reload",
-			BindingFlags.NonPublic | BindingFlags.Instance)!;
-		reload.Invoke(instance, null);
-		Assert.That(InstanceField<TextBlock>(instance, "_stageLabel").Text,
+		instance.Reload();
+		Assert.That(instance._stageLabel.Text,
 			Does.Contain("newkind — SvfNotch"));
-		Assert.That(InstanceField<Dictionary<string, Control>>(instance, "_editors")
+		Assert.That(instance.EditorsForTesting
 			.Keys, Is.EquivalentTo(FilterCatalogue.GetParameters(FilterKind.SvfNotch)
 				.Select(x => x.Name)));
 	}
@@ -238,22 +227,13 @@ public sealed class FmFilterInspectorTests
 		DocumentWorkspace work, FmSynthDefinition synth, int nodeId)
 	{
 		FmSynthEditorControl editor = new(work, synth, () => { }, _ => { });
-		typeof(FmSynthEditorControl).GetMethod("SelectNode",
-			BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, new object[] { nodeId });
+		editor.SelectNode(nodeId);
 		return editor;
 	}
 
 	private static StackPanel Inspector(FmSynthEditorControl editor)
-		=> (StackPanel)typeof(FmSynthEditorControl)
-			.GetField("_inspector", BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
+		=> editor._inspector;
 
-	private static T InstanceField<T>(
-		FilterInstanceEditorControl editor, string name)
-		=> (T)typeof(FilterInstanceEditorControl)
-			.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(editor)!;
 
 	private static StackPanel StageSummary(StackPanel inspector)
 		=> inspector.Children.OfType<StackPanel>()
@@ -261,10 +241,7 @@ public sealed class FmFilterInspectorTests
 
 	private static void NotifySharedFilterChanged(
 		FmSynthEditorControl editor, int nodeId)
-		=> typeof(FmSynthEditorControl)
-			.GetMethod("OnSharedFilterDefinitionCommitted",
-				BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(editor, new object[] { nodeId });
+		=> editor.OnSharedFilterDefinitionCommitted(nodeId);
 
 	[AvaloniaTest]
 	public void BatchPreferenceIsPerFilterNodeAndSurvivesReopeningSynthView()
@@ -281,7 +258,7 @@ public sealed class FmFilterInspectorTests
 		FmSynthEditorControl view = SynthEditor(workspace, synth, one);
 		FilterInstanceEditorControl current = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		CheckBox toggle = InstanceField<CheckBox>(current, "_batchChanges");
+		CheckBox toggle = current._batchChanges;
 		Assert.That(toggle.IsChecked, Is.False);
 		uint audioRevision = workspace.Document.AudioRevision;
 		uint documentRevision = workspace.Document.DocumentRevision;
@@ -296,17 +273,13 @@ public sealed class FmFilterInspectorTests
 		SelectFilterNode(view, two);
 		current = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		Assert.That(InstanceField<CheckBox>(
-			current, "_batchChanges").IsChecked, Is.False);
+		Assert.That(current._batchChanges.IsChecked, Is.False);
 		SelectFilterNode(view, one);
 		current = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		Assert.That(InstanceField<CheckBox>(
-			current, "_batchChanges").IsChecked, Is.True);
+		Assert.That(current._batchChanges.IsChecked, Is.True);
 		view = SynthEditor(workspace, synth, one);
-		Assert.That(InstanceField<CheckBox>(
-			Inspector(view).Children.OfType<FilterInstanceEditorControl>().Single(),
-			"_batchChanges").IsChecked, Is.True,
+		Assert.That(Inspector(view).Children.OfType<FilterInstanceEditorControl>().Single()._batchChanges.IsChecked, Is.True,
 			"reopening the Synth within this document workspace retains node mode");
 		// A saved+reopened song retains the setting because it belongs
 		// to its Synth authoring metadata, not a transient workspace dictionary.
@@ -331,14 +304,12 @@ public sealed class FmFilterInspectorTests
 			FmSynthEditorControl reopenedView = SynthEditor(reloaded, restored, one);
 			FilterInstanceEditorControl reopenedFilter = Inspector(reopenedView)
 				.Children.OfType<FilterInstanceEditorControl>().Single();
-			Assert.That(InstanceField<CheckBox>(
-				reopenedFilter, "_batchChanges").IsChecked, Is.True,
+			Assert.That(reopenedFilter._batchChanges.IsChecked, Is.True,
 				"SaveAs/Open must reconstruct the enabled checkbox");
 			SelectFilterNode(reopenedView, two);
 			reopenedFilter = Inspector(reopenedView)
 				.Children.OfType<FilterInstanceEditorControl>().Single();
-			Assert.That(InstanceField<CheckBox>(
-				reopenedFilter, "_batchChanges").IsChecked, Is.False,
+			Assert.That(reopenedFilter._batchChanges.IsChecked, Is.False,
 				"other Filter nodes must still default to immediate mode");
 		}
 		finally
@@ -365,11 +336,9 @@ public sealed class FmFilterInspectorTests
 		FmSynthEditorControl view = SynthEditor(workspace, synth, one);
 		FilterInstanceEditorControl current = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		InstanceField<CheckBox>(current, "_batchChanges").IsChecked = true;
-		var flags = InstanceField<Dictionary<string, CheckBox>>(
-			current, "_overrideToggles");
-		var inputs = InstanceField<Dictionary<string, Control>>(
-			current, "_editors");
+		current._batchChanges.IsChecked = true;
+		var flags = current.OverrideTogglesForTesting;
+		var inputs = current.EditorsForTesting;
 		flags["CutoffHz"].IsChecked = true;
 		((TextBox)inputs["CutoffHz"]).Text = "3700";
 		uint before = workspace.Document.AudioRevision;
@@ -379,24 +348,23 @@ public sealed class FmFilterInspectorTests
 			.Configuration!.GetStageParameters(1)
 			.GetParameter("CutoffHz").NumericValue, Is.EqualTo(3700),
 			"outgoing edits belong to the original Filter node");
-		Assert.That(InstanceField<int?>(view, "_selectedNodeId"),
+		Assert.That(view.SelectedNodeIdForTesting,
 			Is.EqualTo(two));
 		SelectFilterNode(view, one);
 		current = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		Assert.That(InstanceField<CheckBox>(
-			current, "_batchChanges").IsChecked, Is.True);
-		inputs = InstanceField<Dictionary<string, Control>>(current, "_editors");
+		Assert.That(current._batchChanges.IsChecked, Is.True);
+		inputs = current.EditorsForTesting;
 		((TextBox)inputs["CutoffHz"]).Text = "not a cutoff";
 		SelectFilterNode(view, two);
-		Assert.That(InstanceField<int?>(view, "_selectedNodeId"),
+		Assert.That(view.SelectedNodeIdForTesting,
 			Is.EqualTo(one), "invalid pending edit must block teardown");
 		Assert.That(((TextBox)inputs["CutoffHz"]).Text, Is.EqualTo("not a cutoff"));
 		Assert.That(view.TryCommitPendingFilterChanges(), Is.False);
 		((TextBox)inputs["CutoffHz"]).Text = "1800";
 		Assert.That(view.TryCommitPendingFilterChanges(), Is.True);
 		SelectFilterNode(view, two);
-		Assert.That(InstanceField<int?>(view, "_selectedNodeId"),
+		Assert.That(view.SelectedNodeIdForTesting,
 			Is.EqualTo(two));
 	}
 
@@ -412,24 +380,18 @@ public sealed class FmFilterInspectorTests
 		FmSynthEditorControl view = SynthEditor(workspace, synth, id);
 		FilterInstanceEditorControl instance = Inspector(view).Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		InstanceField<CheckBox>(instance, "_batchChanges").IsChecked = true;
-		var flags = InstanceField<Dictionary<string, CheckBox>>(
-			instance, "_overrideToggles");
-		var inputs = InstanceField<Dictionary<string, Control>>(
-			instance, "_editors");
+		instance._batchChanges.IsChecked = true;
+		var flags = instance.OverrideTogglesForTesting;
+		var inputs = instance.EditorsForTesting;
 		flags["CutoffHz"].IsChecked = true;
 		((TextBox)inputs["CutoffHz"]).Text = "invalid";
 		int count = synth.Graph.Nodes.Count;
-		typeof(FmSynthEditorControl).GetMethod("AddConstant",
-			BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(view, null);
+		view.AddConstant();
 		Assert.That(synth.Graph.Nodes.Count, Is.EqualTo(count));
-		Assert.That(InstanceField<int?>(view, "_selectedNodeId"), Is.EqualTo(id));
+		Assert.That(view.SelectedNodeIdForTesting, Is.EqualTo(id));
 		Assert.That(((TextBox)inputs["CutoffHz"]).Text, Is.EqualTo("invalid"));
 		((TextBox)inputs["CutoffHz"]).Text = "2500";
-		typeof(FmSynthEditorControl).GetMethod("AddConstant",
-			BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(view, null);
+		view.AddConstant();
 		Assert.That(synth.Graph.Nodes.Count, Is.EqualTo(count + 1));
 		Assert.That(((FmFilterNode)synth.Graph.Nodes.Single(n => n.Id == id))
 			.Configuration!.GetStageParameters(1)
@@ -449,11 +411,9 @@ public sealed class FmFilterInspectorTests
 		StackPanel panel = Inspector(view);
 		FilterInstanceEditorControl instance = panel.Children
 			.OfType<FilterInstanceEditorControl>().Single();
-		InstanceField<CheckBox>(instance, "_batchChanges").IsChecked = true;
-		var flags = InstanceField<Dictionary<string, CheckBox>>(
-			instance, "_overrideToggles");
-		var inputs = InstanceField<Dictionary<string, Control>>(
-			instance, "_editors");
+		instance._batchChanges.IsChecked = true;
+		var flags = instance.OverrideTogglesForTesting;
+		var inputs = instance.EditorsForTesting;
 		flags["CutoffHz"].IsChecked = true;
 		((TextBox)inputs["CutoffHz"]).Text = "invalid";
 		int selectorLabel = panel.Children
@@ -473,14 +433,8 @@ public sealed class FmFilterInspectorTests
 	}
 
 	private static void SelectFilterNode(FmSynthEditorControl view, int nodeId)
-		=> typeof(FmSynthEditorControl).GetMethod("SelectNode",
-			BindingFlags.NonPublic | BindingFlags.Instance)!
-			.Invoke(view, new object[] { nodeId });
+		=> view.SelectNode(nodeId);
 
-	private static T InstanceField<T>(FmSynthEditorControl view, string name)
-		=> (T)typeof(FmSynthEditorControl)
-			.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
-			.GetValue(view)!;
 
 	[Test]
 	public void FilterPortsExpandOnlyForModulatableParameters()
