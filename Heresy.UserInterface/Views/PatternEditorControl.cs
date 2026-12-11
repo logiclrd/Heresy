@@ -102,7 +102,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly TextBox _minorHighlight;
 	private readonly TextBox _majorHighlight;
 	private readonly PatternSourceOption[] _noteSources;
-	private readonly ComboBox _noteSource;
+	internal readonly ComboBox _noteSource;
 	internal readonly ComboBox _noteOctave;
 	internal readonly NumericUpDown _skipEditor = new()
 	{
@@ -259,6 +259,25 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_volumeFields);
 	internal IReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl> EffectStripsForTesting
 		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), PatternEffectStripControl>(_effectStrips);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> SourceFieldsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_sourceFields);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> SourceTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_sourceTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), Border> SourceNameBadgesForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Border>(_sourceNameBadges);
+	internal IReadOnlyDictionary<(int Row, int Channel), Grid> CellTintLayersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Grid>(_cellTintLayers);
+	internal IReadOnlyDictionary<(int Row, int Channel), Grid> RangeOverlayLayersForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), Grid>(_rangeOverlayLayers);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> NoteTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_noteTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> OctaveTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_octaveTexts);
+	internal IReadOnlyDictionary<(int Row, int Channel), TextBlock> NoteSuffixTextsForTesting
+		=> new System.Collections.ObjectModel.ReadOnlyDictionary<(int Row, int Channel), TextBlock>(_noteSuffixTexts);
+	internal IReadOnlyList<PatternSourceOption> NoteSourcesForTesting => Array.AsReadOnly(_noteSources);
+	internal Flyout? SourceFlyoutForTesting => _sourceFlyout;
+	internal ListBox BuildSourcePopupListForTesting() => BuildSourcePopupList(_noteSources);
 
 	// Deliberately change only the model state, not the toolbar projection.
 	internal void SetInputSkipRowsForTesting(int rows) => _noteInputState.SkipRows = rows;
@@ -4511,7 +4530,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		badge.Background = Brushes.Transparent;
 	}
 
-	private void OpenSourcePopup(
+	internal void OpenSourcePopup(
 		int row,
 		int channel,
 		Border placementTarget)
@@ -4569,7 +4588,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		list.Focus();
 	}
 
-	private void RefreshCell(int row, int channel)
+	internal void RefreshCell(int row, int channel)
 	{
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -4643,7 +4662,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// Mixdown and musical suffixes directly after the pitch or CUT/OFF.
 	/// The Auto-sized indicator yields all unused space to Source. Long
 	/// combinations can ellipsize, with complete text in the tooltip.</summary>
-	private static void SetNoteParts(
+	internal static void SetNoteParts(
 		TextBlock note, TextBlock octave, TextBlock suffix,
 		string noteText, string prefix)
 	{
@@ -4772,7 +4791,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void RefreshUnderlyingCell(
+	internal void RefreshUnderlyingCell(
 		DataPatternDefinition pattern,
 		int patternRow,
 		int channel)

@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -22,20 +20,11 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternSourcePopupFlyoutTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
-
-    private static T Field<T>(PatternEditorControl editor, string name)
-        => (T)typeof(PatternEditorControl).GetField(name, PrivateInstance)!
-            .GetValue(editor)!;
-
     private static Flyout OpenSource(
         PatternEditorControl editor, Border placementTarget)
     {
-        typeof(PatternEditorControl)
-            .GetMethod("OpenSourcePopup", PrivateInstance)!
-            .Invoke(editor, [0, 0, placementTarget]);
-        return Field<Flyout>(editor, "_sourceFlyout");
+        editor.OpenSourcePopup(0, 0, placementTarget);
+        return editor.SourceFlyoutForTesting!;
     }
 
     private static (
@@ -64,8 +53,7 @@ public sealed class PatternSourcePopupFlyoutTests
         owner.Show();
         owner.UpdateLayout();
         Border target =
-            Field<Dictionary<(int Row, int Channel), Border>>(
-                editor, "_sourceFields")[(0, 0)];
+            editor.SourceFieldsForTesting[(0, 0)];
         return (owner, workspace, pattern, editor, target, first, second);
     }
 
@@ -99,7 +87,7 @@ public sealed class PatternSourcePopupFlyoutTests
             });
             flyout.Hide();
             Assert.That(flyout.IsOpen, Is.False);
-            Assert.That(Field<Flyout?>(test.Editor, "_sourceFlyout"), Is.Null);
+            Assert.That(test.Editor.SourceFlyoutForTesting, Is.Null);
         }
         finally
         {
@@ -128,8 +116,7 @@ public sealed class PatternSourcePopupFlyoutTests
             // A new popup preselects the committed Source, and cancelling
             // with light-dismiss/Hide must not edit the document again.
             Border target =
-                Field<Dictionary<(int Row, int Channel), Border>>(
-                    test.Editor, "_sourceFields")[(0, 0)];
+                test.Editor.SourceFieldsForTesting[(0, 0)];
             Flyout second = OpenSource(test.Editor, target);
             ListBox secondList = (ListBox)((Border)second.Content!).Child!;
             Assert.That(((PatternSourceOption)secondList.SelectedItem!).Id,
@@ -139,7 +126,7 @@ public sealed class PatternSourcePopupFlyoutTests
             Assert.Multiple(() =>
             {
                 Assert.That(second.IsOpen, Is.False);
-                Assert.That(Field<Flyout?>(test.Editor, "_sourceFlyout"),
+                Assert.That(test.Editor.SourceFlyoutForTesting,
                     Is.Null);
                 Assert.That(test.Workspace.Document.AudioRevision,
                     Is.EqualTo(revision));

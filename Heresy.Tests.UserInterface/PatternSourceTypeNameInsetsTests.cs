@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -26,17 +24,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternSourceTypeNameInsetsTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
-
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, PrivateInstance)!
-            .GetValue(owner)!;
-
-    private static void RefreshCell(PatternEditorControl editor, int row, int channel)
-        => typeof(PatternEditorControl).GetMethod(
-            "RefreshCell", PrivateInstance)!.Invoke(editor, [row, channel]);
-
     private static (Border Row, Border Name, TextBlock Text) Render(
         Avalonia.Controls.Templates.IDataTemplate template,
         PatternSourceOption option)
@@ -76,15 +63,12 @@ public sealed class PatternSourceTypeNameInsetsTests
             PatternDocumentEditor.CreateDataPattern(workspace, "Tracker", 2, 1);
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { });
-        ComboBox toolbar = Field<ComboBox>(editor, "_noteSource");
-        PatternSourceOption[] options =
-            Field<PatternSourceOption[]>(editor, "_noteSources");
+        ComboBox toolbar = editor._noteSource;
+        var options = editor.NoteSourcesForTesting;
         PatternSourceOption kick = options.Single(x => x.Id == sampleId);
         PatternSourceOption scripted = options.Single(x => x.Id == scriptId);
         Assert.That(toolbar.ItemTemplate, Is.Not.Null);
-        ListBox list = (ListBox)typeof(PatternEditorControl)
-            .GetMethod("BuildSourcePopupList", PrivateInstance)!
-            .Invoke(editor, [options])!;
+        ListBox list = editor.BuildSourcePopupListForTesting();
         Assert.That(list.ItemTemplate, Is.Not.Null);
 
         foreach (var template in new[] { toolbar.ItemTemplate!, list.ItemTemplate! })
@@ -154,16 +138,11 @@ public sealed class PatternSourceTypeNameInsetsTests
         PatternDocumentEditor.SetSource(workspace, pattern, 2, 0, sourceId);
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { });
-        var sourceFields = Field<Dictionary<(int Row, int Channel), Border>>(
-            editor, "_sourceFields");
-        var sourceTexts = Field<Dictionary<(int Row, int Channel), TextBlock>>(
-            editor, "_sourceTexts");
-        var badges = Field<Dictionary<(int Row, int Channel), Border>>(
-            editor, "_sourceNameBadges");
-        var cells = Field<Dictionary<(int Row, int Channel), Border>>(
-            editor, "_cellBorders");
-        var tints = Field<Dictionary<(int Row, int Channel), Grid>>(
-            editor, "_cellTintLayers");
+        var sourceFields = editor.SourceFieldsForTesting;
+        var sourceTexts = editor.SourceTextsForTesting;
+        var badges = editor.SourceNameBadgesForTesting;
+        var cells = editor.CellBordersForTesting;
+        var tints = editor.CellTintLayersForTesting;
         uint originalAudioRevision = workspace.Document.AudioRevision;
 
         foreach (int row in new[] { 0, 2 })
@@ -205,7 +184,7 @@ public sealed class PatternSourceTypeNameInsetsTests
         // not the row's height, Source ID, or any audio state.
         source.Name = "Long Live Bass Patch";
         Border retained = badges[(0, 0)];
-        RefreshCell(editor, 0, 0);
+        editor.RefreshCell(0, 0);
         Assert.That(badges[(0, 0)], Is.SameAs(retained));
         Assert.That(sourceTexts[(0, 0)].Text, Is.EqualTo("Long Live Bass Patch"));
         Assert.That(sourceTexts[(0, 0)].TextTrimming,
@@ -217,7 +196,7 @@ public sealed class PatternSourceTypeNameInsetsTests
         // Removing the referenced object clears just its type inset;
         // missing-reference warning text remains available.
         workspace.Document.Remove(sourceId);
-        RefreshCell(editor, 0, 0);
+        editor.RefreshCell(0, 0);
         Assert.That(badges[(0, 0)].Background,
             Is.SameAs(Brushes.Transparent));
         Assert.That(sourceTexts[(0, 0)].Text, Does.StartWith("⚠"));

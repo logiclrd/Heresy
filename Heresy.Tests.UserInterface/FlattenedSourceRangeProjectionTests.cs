@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -220,10 +218,10 @@ public sealed class FlattenedSourceRangeProjectionTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var rangeLayers = Layers(editor);
-        var cells = Borders(editor);
-        var tints = TintLayers(editor);
-        var effects = Effects(editor);
+        var rangeLayers = editor.RangeOverlayLayersForTesting;
+        var cells = editor.CellBordersForTesting;
+        var tints = editor.CellTintLayersForTesting;
+        var effects = editor.EffectStripsForTesting;
 
         Assert.That(rangeLayers[(1, 0)].Children, Has.Count.EqualTo(1));
         Border origin = (Border)rangeLayers[(1, 0)].Children.Single();
@@ -254,7 +252,7 @@ public sealed class FlattenedSourceRangeProjectionTests
         uint rev = workspace.Document.AudioRevision;
         Border previously = (Border)rangeLayers[(3, 1)].Children.Single();
         source.Grid.GetOrCreateCell(3, 1).Note = new PatternNoteOff();
-        Invoke(editor, "RefreshUnderlyingCell", host, 1, 0);
+        editor.RefreshUnderlyingCell(host, 1, 0);
         Assert.That(rangeLayers[(3, 1)].Children.Single(),
             Is.Not.SameAs(previously), "stale edge fragments must be recomputed");
         Assert.That(effects[(2, 1)].Content, Is.SameAs(effectCanvas));
@@ -271,28 +269,4 @@ public sealed class FlattenedSourceRangeProjectionTests
         return pattern;
     }
 
-    private static Dictionary<(int Row, int Channel), Grid> Layers(PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), Grid>)
-            typeof(PatternEditorControl).GetField("_rangeOverlayLayers",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), Grid> TintLayers(PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), Grid>)
-            typeof(PatternEditorControl).GetField("_cellTintLayers",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), Border> Borders(PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), Border>)
-            typeof(PatternEditorControl).GetField("_cellBorders",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static Dictionary<(int Row, int Channel), PatternEffectStripControl> Effects(
-        PatternEditorControl editor)
-        => (Dictionary<(int Row, int Channel), PatternEffectStripControl>)
-            typeof(PatternEditorControl).GetField("_effectStrips",
-                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(editor)!;
-
-    private static void Invoke(PatternEditorControl editor, string method, params object[] args)
-        => typeof(PatternEditorControl).GetMethod(method,
-            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, args);
 }

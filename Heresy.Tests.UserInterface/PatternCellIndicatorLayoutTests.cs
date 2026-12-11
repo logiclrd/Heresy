@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -19,25 +17,11 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternCellIndicatorLayoutTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
     private const double CellWidth = 308;
-
-    private static Dictionary<(int Row, int Channel), T> Fields<T>(
-        PatternEditorControl editor, string fieldName)
-        => (Dictionary<(int Row, int Channel), T>)
-            typeof(PatternEditorControl).GetField(
-                fieldName, PrivateInstance)!.GetValue(editor)!;
-
-    private static void Refresh(PatternEditorControl editor,
-        DataPatternDefinition pattern, int row, int channel)
-        => typeof(PatternEditorControl).GetMethod(
-            "RefreshUnderlyingCell", PrivateInstance)!
-            .Invoke(editor, [pattern, row, channel]);
 
     private static void ArrangeCell(PatternEditorControl editor, int row)
     {
-        Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
+        Border cell = editor.CellBordersForTesting[(row, 0)];
         // The headless cell is not attached to a LayoutManager. Explicitly
         // request a pass, as the live window would after a layout invalidation.
         if (cell.Child is Grid content)
@@ -52,13 +36,12 @@ public sealed class PatternCellIndicatorLayoutTests
     }
 
     private static Border IndicatorArea(PatternEditorControl editor, int row)
-        => (Border)Fields<TextBlock>(
-            editor, "_noteSuffixTexts")[(row, 0)].Parent!;
+        => (Border)editor.NoteSuffixTextsForTesting[(row, 0)].Parent!;
 
     private static double SourceLeft(PatternEditorControl editor, int row)
     {
-        Border source = Fields<Border>(editor, "_sourceFields")[(row, 0)];
-        Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
+        Border source = editor.SourceFieldsForTesting[(row, 0)];
+        Border cell = editor.CellBordersForTesting[(row, 0)];
         return source.Bounds.Left + cell.BorderThickness.Left;
     }
 
@@ -67,7 +50,7 @@ public sealed class PatternCellIndicatorLayoutTests
     {
         double sourceWidthForHitTest =
             CellWidth - 34 - 54 - SourceLeft(editor, row);
-        Border cell = Fields<Border>(editor, "_cellBorders")[(row, 0)];
+        Border cell = editor.CellBordersForTesting[(row, 0)];
         Grid grid = (Grid)cell.Child!;
         return PatternCellFieldGeometry.HitTest(
             x, CellWidth, sourceWidthForHitTest, 34, 54, 0, true,
@@ -97,19 +80,18 @@ public sealed class PatternCellIndicatorLayoutTests
         ArrangeCell(editor, 0);
         ArrangeCell(editor, 24);
 
-        var notes = Fields<TextBlock>(editor, "_noteTexts");
-        var octaves = Fields<TextBlock>(editor, "_octaveTexts");
-        var suffixes = Fields<TextBlock>(editor, "_noteSuffixTexts");
-        var noteFields = Fields<Border>(editor, "_noteFields");
-        var sourceFields = Fields<Border>(editor, "_sourceFields");
+        var notes = editor.NoteTextsForTesting;
+        var octaves = editor.OctaveTextsForTesting;
+        var suffixes = editor.NoteSuffixTextsForTesting;
+        var noteFields = editor.NoteFieldsForTesting;
+        var sourceFields = editor.SourceFieldsForTesting;
 
         TextBlock cut = notes[(24, 0)];
         TextBlock hint = suffixes[(24, 0)];
         Border indicator = IndicatorArea(editor, 24);
         Border cutSource = sourceFields[(24, 0)];
         Border ordinarySource = sourceFields[(0, 0)];
-        Grid content = (Grid)Fields<Border>(
-            editor, "_cellBorders")[(24, 0)].Child!;
+        Grid content = (Grid)editor.CellBordersForTesting[(24, 0)].Child!;
 
         Assert.Multiple(() =>
         {
@@ -154,10 +136,8 @@ public sealed class PatternCellIndicatorLayoutTests
 
         // More than one hint increases the measured area, yet CUT stays
         // unmodified and the Source field remains the rest of the row.
-        typeof(PatternEditorControl).GetMethod(
-            "SetNoteParts", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, [cut, octaves[(24, 0)], hint,
-                "CUT", "⚠ ⏱ "]);
+        PatternEditorControl.SetNoteParts(cut, octaves[(24, 0)], hint,
+                "CUT", "⚠ ⏱ ");
         ArrangeCell(editor, 24);
         Assert.Multiple(() =>
         {
@@ -188,13 +168,13 @@ public sealed class PatternCellIndicatorLayoutTests
             new Window(), workspace, middle, () => { }, _ => { });
         ArrangeCell(editor, 0);
         ArrangeCell(editor, 1);
-        var badges = Fields<Border>(editor, "_sourceNameBadges");
-        var sourceLabels = Fields<TextBlock>(editor, "_sourceTexts");
-        var suffixes = Fields<TextBlock>(editor, "_noteSuffixTexts");
-        var notes = Fields<TextBlock>(editor, "_noteTexts");
-        var octaves = Fields<TextBlock>(editor, "_octaveTexts");
-        var sourceFields = Fields<Border>(editor, "_sourceFields");
-        var cells = Fields<Border>(editor, "_cellBorders");
+        var badges = editor.SourceNameBadgesForTesting;
+        var sourceLabels = editor.SourceTextsForTesting;
+        var suffixes = editor.NoteSuffixTextsForTesting;
+        var notes = editor.NoteTextsForTesting;
+        var octaves = editor.OctaveTextsForTesting;
+        var sourceFields = editor.SourceFieldsForTesting;
+        var cells = editor.CellBordersForTesting;
 
         Border badge = badges[(0, 0)];
         TextBlock source = sourceLabels[(0, 0)];
@@ -245,7 +225,7 @@ public sealed class PatternCellIndicatorLayoutTests
         // Toggling Mixdown off collapses both content and its 3-DIP
         // wrapper padding without rebuilding the Source badge.
         middle.Grid[0, 0]!.Note = new StartPatternNote(leaf.Id);
-        Refresh(editor, middle, 0, 0);
+        editor.RefreshUnderlyingCell(middle, 0, 0);
         ArrangeCell(editor, 0);
         Assert.Multiple(() =>
         {
@@ -275,15 +255,13 @@ public sealed class PatternCellIndicatorLayoutTests
                 workspace, "Long suffix", rowCount: 1, channelCount: 1);
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { });
-        TextBlock note = Fields<TextBlock>(editor, "_noteTexts")[(0, 0)];
-        TextBlock octave = Fields<TextBlock>(editor, "_octaveTexts")[(0, 0)];
-        TextBlock suffix = Fields<TextBlock>(editor, "_noteSuffixTexts")[(0, 0)];
-        Border source = Fields<Border>(editor, "_sourceFields")[(0, 0)];
+        TextBlock note = editor.NoteTextsForTesting[(0, 0)];
+        TextBlock octave = editor.OctaveTextsForTesting[(0, 0)];
+        TextBlock suffix = editor.NoteSuffixTextsForTesting[(0, 0)];
+        Border source = editor.SourceFieldsForTesting[(0, 0)];
 
         string noteText = "C-4 s×12345678901234567890123456789 [mix]";
-        typeof(PatternEditorControl).GetMethod(
-            "SetNoteParts", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, [note, octave, suffix, noteText, "↳ ⏱ "]);
+        PatternEditorControl.SetNoteParts(note, octave, suffix, noteText, "↳ ⏱ ");
         ArrangeCell(editor, 0);
         Assert.Multiple(() =>
         {
@@ -305,17 +283,15 @@ public sealed class PatternCellIndicatorLayoutTests
         DataPatternDefinition pattern = PatternDocumentEditor.CreateDataPattern(
             workspace, "Pitch spacing", rowCount: 2, channelCount: 1);
         PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
-        TextBlock note = Fields<TextBlock>(editor, "_noteTexts")[(0, 0)];
-        TextBlock octave = Fields<TextBlock>(editor, "_octaveTexts")[(0, 0)];
-        TextBlock suffix = Fields<TextBlock>(editor, "_noteSuffixTexts")[(0, 0)];
-        Border nameField = Fields<Border>(editor, "_noteFields")[(0, 0)];
-        Border octaveField = Fields<Border>(editor, "_octaveFields")[(0, 0)];
-        Border cell = Fields<Border>(editor, "_cellBorders")[(0, 0)];
-        MethodInfo setParts = typeof(PatternEditorControl).GetMethod(
-            "SetNoteParts", BindingFlags.NonPublic | BindingFlags.Static)!;
+        TextBlock note = editor.NoteTextsForTesting[(0, 0)];
+        TextBlock octave = editor.OctaveTextsForTesting[(0, 0)];
+        TextBlock suffix = editor.NoteSuffixTextsForTesting[(0, 0)];
+        Border nameField = editor.NoteFieldsForTesting[(0, 0)];
+        Border octaveField = editor.OctaveFieldsForTesting[(0, 0)];
+        Border cell = editor.CellBordersForTesting[(0, 0)];
         void Set(string text, string prefix = "")
         {
-            setParts.Invoke(null, [note, octave, suffix, text, prefix]);
+            PatternEditorControl.SetNoteParts(note, octave, suffix, text, prefix);
             ArrangeCell(editor, 0);
         }
 
@@ -354,26 +330,23 @@ public sealed class PatternCellIndicatorLayoutTests
                 Is.EqualTo(PatternCellField.Octave));
             Assert.That(FieldAt(editor, 0, 65 + inset),
                 Is.EqualTo(PatternCellField.Octave), "empty space retains the input stop");
-            var cursor = (PatternEffectCursor)typeof(PatternEditorControl)
-                .GetField("_cursor", PrivateInstance)!.GetValue(editor)!;
-            MethodInfo refresh = typeof(PatternEditorControl).GetMethod("RefreshCursorVisuals", PrivateInstance)!;
-            cursor.SetPosition(0, 0, PatternCellField.Note);
-            refresh.Invoke(editor, null);
+            editor.SetCursorPositionForTesting(0, 0, PatternCellField.Note);
+            editor.RefreshCursorVisuals();
             ArrangeCell(editor, 0);
             Rect beforeNote = note.Bounds, beforeOctave = octave.Bounds;
             Rect beforeContent = cell.Child!.Bounds;
             Assert.That(nameField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.BorderBrush, Is.EqualTo(Brushes.Transparent));
-            cursor.SetPosition(0, 0, PatternCellField.Octave);
-            refresh.Invoke(editor, null);
+            editor.SetCursorPositionForTesting(0, 0, PatternCellField.Octave);
+            editor.RefreshCursorVisuals();
             ArrangeCell(editor, 0);
             Assert.That(nameField.BorderBrush, Is.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.BorderBrush, Is.Not.EqualTo(Brushes.Transparent));
             Assert.That(octaveField.Bounds.Width, Is.LessThan(nameField.Bounds.Width));
             Assert.That(note.Bounds, Is.EqualTo(beforeNote));
             Assert.That(octave.Bounds, Is.EqualTo(beforeOctave));
-            cursor.SetPosition(1, 0, PatternCellField.Note);
-            refresh.Invoke(editor, null);
+            editor.SetCursorPositionForTesting(1, 0, PatternCellField.Note);
+            editor.RefreshCursorVisuals();
             ArrangeCell(editor, 0);
             Assert.That(cell.Child!.Bounds, Is.EqualTo(beforeContent),
                 "the outer selection stroke must not move content");
@@ -386,7 +359,7 @@ public sealed class PatternCellIndicatorLayoutTests
         Assert.That(octave.Text, Is.EqualTo("12"));
         Assert.That(suffix.Text, Is.EqualTo("↳⏱ [mix] s×0.75"));
         Assert.That(IndicatorArea(editor, 0).Bounds.Right,
-            Is.LessThanOrEqualTo(Fields<Border>(editor, "_sourceFields")[(0, 0)].Bounds.Left + 0.01));
+            Is.LessThanOrEqualTo(editor.SourceFieldsForTesting[(0, 0)].Bounds.Left + 0.01));
         Set("OFF", "⚠ ");
         Assert.That(note.Text, Is.EqualTo("OFF"));
         Assert.That(octave.Text, Is.Empty);
