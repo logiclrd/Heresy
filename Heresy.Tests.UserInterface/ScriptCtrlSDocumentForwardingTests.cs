@@ -19,11 +19,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptCtrlSDocumentForwardingTests
 {
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType()
-            .GetField(name, System.Reflection.BindingFlags.Instance
-                | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(target)!;
 
     private static KeyEventArgs CtrlS(Control origin)
     {
@@ -162,7 +157,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
             window.SetEditorContentForTesting(editor);
             window.UpdateLayout();
             workspace.SaveAs(path);
-            TextBox source = Field<TextBox>(editor, "_source");
+            TextBox source = editor._source;
             source.Text = "0.75";
             Assert.That(CtrlS(source).Handled, Is.True);
             Assert.That(workspace.IsModified, Is.True);

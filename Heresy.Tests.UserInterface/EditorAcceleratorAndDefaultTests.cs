@@ -122,9 +122,9 @@ public sealed class EditorAcceleratorAndDefaultTests
         try
         {
             window.UpdateLayout();
-            var rows = Field<TextBox>(editor, "_rowCount");
-            var reference = Field<ComboBox>(editor, "_reference");
-            var source = Field<TextEditor>(editor, "_source");
+            var rows = editor._rowCount!;
+            var reference = editor._reference;
+            var source = editor._source;
             var buttons = editor.GetVisualDescendants().OfType<Button>().ToArray();
             var apply = buttons.Single(b => Equals(b.Content, "Apply layout"));
             var insert = buttons.Single(b => Equals(b.Content, "Insert object"));

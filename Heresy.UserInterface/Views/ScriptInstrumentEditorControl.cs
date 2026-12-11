@@ -29,7 +29,7 @@ namespace Heresy.UserInterface.Views;
 /// </summary>
 public sealed partial class ScriptInstrumentEditorControl : UserControl, IScriptSourceEditor, IScriptSourceShortcutTarget, IEditorHistoryCommands
 {
-    private sealed record Choice(ObjectId? Id, string Text)
+    internal sealed record Choice(ObjectId? Id, string Text)
     {
         public override string ToString() => Text;
     }
@@ -42,31 +42,34 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     private readonly ScriptInstrumentDefinition _definition;
     private readonly Action _close;
     private readonly Action<string> _changed;
-    private readonly TextBox _expression;
-    private readonly TextBox _pitchExpression;
-    private readonly TextBox _nnaExpression;
-    private readonly TextBox _nnaFadeMilliseconds;
+    internal readonly TextBox _expression;
+    internal readonly TextBox _pitchExpression;
+    internal readonly TextBox _nnaExpression;
+    internal readonly TextBox _nnaFadeMilliseconds;
     private string _appliedExpression = string.Empty;
     private string _appliedPitchExpression = string.Empty;
-    private readonly Button _saveExpressions = new() { Content = "Save", IsEnabled = false };
-    private readonly Button _saveNnaExpression = new() { Content = "Save NNA expression", IsEnabled = false };
+    internal readonly Button _saveExpressions = new() { Content = "Save", IsEnabled = false };
+    internal readonly Button _saveNnaExpression = new() { Content = "Save NNA expression", IsEnabled = false };
     private string _loadedNnaExpression;
     private TimeSpan _loadedNnaFade;
-    private readonly ComboBox _toneNna;
-    private readonly TextBox _toneNnaFade;
+    internal readonly ComboBox _toneNna;
+    internal readonly TextBox _toneNnaFade;
     private InstrumentNnaSetting _loadedToneNna;
-    private readonly TextBox _ratio;
-    private readonly ComboBox _sound;
+    internal readonly TextBox _ratio;
+    internal readonly ComboBox _sound;
     private readonly ComboBox[] _envelopes;
-    private readonly ComboBox _filter;
-    private readonly Button _editFilter;
+    internal readonly ComboBox _filter;
+    internal readonly Button _editFilter;
     private FilterInstance? _toneFilter;
+    internal double GetToneFilterNumericParameterForTesting(int stageId, string parameter)
+        => _toneFilter!.GetStageParameters(stageId).GetParameter(parameter).NumericValue;
     private bool _loadingFilter;
     private bool _refreshingFilterRows;
     private bool _closingEditor;
     private UnsavedToneChangesDialog? _toneCloseDialog;
-    private readonly ListBox _tones;
-    private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+    internal UnsavedToneChangesDialog? ToneCloseDialogForTesting => _toneCloseDialog;
+    internal readonly ListBox _tones;
+    internal readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
     public ScriptInstrumentEditorControl(
         DocumentWorkspace workspace, ScriptInstrumentDefinition definition,
@@ -453,7 +456,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         finally { _loadingFilter = false; }
     }
 
-    private void RefreshRows()
+    internal void RefreshRows()
     {
         ToneRow[] rows = _definition.ToneSpecifications
             .Select((tone, index) => new ToneRow(index,
@@ -518,12 +521,12 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         => InstrumentNnaEditorValues.ToneSetting(
             (InstrumentNnaAction)_toneNna.SelectedItem!, _toneNnaFade.Text);
 
-    private void AddTone() =>
+    internal void AddTone() =>
         ScriptInstrumentDocumentEditor.AddTone(_workspace, _definition,
             SelectedSource(), Pitch(), Envelope(0), Envelope(1), Envelope(2), Envelope(3),
             _toneFilter, SelectedToneNna());
 
-    private void UpdateTone()
+    internal void UpdateTone()
     {
         int index = SelectedIndex();
         if (_definition.ToneSpecifications[index].Nna != _loadedToneNna)
@@ -536,6 +539,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
     }
 
     private InstrumentFilterDialog? _activeFilterDialog;
+    internal InstrumentFilterDialog? ActiveFilterDialogForTesting => _activeFilterDialog;
 
     private async void EditToneFilter()
     {
@@ -626,7 +630,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
         catch (Exception error) { _message.Text = error.Message; }
     }
 
-    private bool TrySaveNnaExpression()
+    internal bool TrySaveNnaExpression()
     {
         if (!PrepareInstrumentHistoryEdit()) return false;
         return !NnaExpressionDirty

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,9 +24,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptInstrumentLocalHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, Flags)!.GetValue(owner)!;
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void Undo(Window window)
     {
@@ -55,25 +51,22 @@ public sealed class ScriptInstrumentLocalHistoryTests
                 window.UpdateLayout();
             }
             await Drain();
-            var rows = Field<ListBox>(editor, "_tones");
+            var rows = editor._tones;
             rows.SelectedIndex = 0;
-            var ratio = Field<TextBox>(editor, "_ratio");
-            var fade = Field<TextBox>(editor, "_toneNnaFade");
-            var selector = Field<TextBox>(editor, "_expression");
-            var message = Field<TextBlock>(editor, "_message");
+            var ratio = editor._ratio;
+            var fade = editor._toneNnaFade;
+            var selector = editor._expression;
+            var message = editor._message;
             var back = editor.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, "← Document"));
-            var registry = typeof(ScriptInstrumentEditorControl).Assembly
-                .GetType("Heresy.UserInterface.Views.EditorBackNavigation")!;
-            var escape = (Action)registry.GetMethod("GetAction",
-                BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [editor])!;
+            var escape = EditorBackNavigation.GetAction(editor)!;
             uint revision = work.Document.AudioRevision;
 
             async Task<UnsavedToneChangesDialog> Open(bool keyboard)
             {
                 if (keyboard) escape(); else Click(back);
                 await Drain();
-                var dialog = Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog");
+                var dialog = editor.ToneCloseDialogForTesting;
                 Assert.That(dialog, Is.Not.Null);
                 Assert.That(closed, Is.Zero);
                 return dialog!;
@@ -83,7 +76,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
             {
                 Click(dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, caption)));
                 await Drain();
-                Assert.That(Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog"), Is.Null);
+                Assert.That(editor.ToneCloseDialogForTesting, Is.Null);
             }
 
             // Invalid text is irrelevant to Cancel (including the title
@@ -135,7 +128,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
             closed = 0;
             escape();
             Assert.That(closed, Is.EqualTo(1));
-            Assert.That(Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog"), Is.Null);
+            Assert.That(editor.ToneCloseDialogForTesting, Is.Null);
             closed = 0;
             ratio.Text = "1.5";
             fade.Text = "0";
@@ -154,7 +147,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
         }
         finally
         {
-            Field<UnsavedToneChangesDialog?>(editor, "_toneCloseDialog")?.Close();
+            editor.ToneCloseDialogForTesting?.Close();
             window.Close();
         }
     }
@@ -172,9 +165,9 @@ public sealed class ScriptInstrumentLocalHistoryTests
             Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var selector = Field<TextBox>(editor, "_expression");
-            var pitch = Field<TextBox>(editor, "_pitchExpression");
-            var nna = Field<TextBox>(editor, "_nnaExpression");
+            var selector = editor._expression;
+            var pitch = editor._pitchExpression;
+            var nna = editor._nnaExpression;
             var undo = window.UndoSongMenuItemForTesting!;
             Assert.That(selector.Focus(), Is.True);
             selector.CaretIndex = 2;
@@ -188,11 +181,11 @@ public sealed class ScriptInstrumentLocalHistoryTests
             nna.Text = "InstrumentNnaAction.Continue";
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
-            Click(Field<Button>(editor, "_saveExpressions"));
+            Click(editor._saveExpressions);
             Assert.That(instrument.Source, Is.EqualTo("0"));
             Assert.That(instrument.PitchExpression, Is.EqualTo("2.0"));
             Assert.That(instrument.NnaExpression, Is.EqualTo("InstrumentNnaAction.Inherit"));
-            Click(Field<Button>(editor, "_saveNnaExpression"));
+            Click(editor._saveNnaExpression);
             Assert.That(instrument.NnaExpression, Is.EqualTo("InstrumentNnaAction.Continue"));
             Undo(window);
             Assert.That(instrument.NnaExpression, Is.EqualTo("InstrumentNnaAction.Inherit"));
@@ -238,11 +231,11 @@ public sealed class ScriptInstrumentLocalHistoryTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Button Button(string caption) => editor.GetVisualDescendants().OfType<Button>()
                 .Single(b => Equals(b.Content, caption));
-            var selector = Field<TextBox>(editor, "_expression");
-            var fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
-            var ratio = Field<TextBox>(editor, "_ratio");
-            var rows = Field<ListBox>(editor, "_tones");
-            var sound = Field<ComboBox>(editor, "_sound");
+            var selector = editor._expression;
+            var fade = editor._nnaFadeMilliseconds;
+            var ratio = editor._ratio;
+            var rows = editor._tones;
+            var sound = editor._sound;
             sound.SelectedItem = sound.Items!.Cast<object>().First(x => x.ToString()!.StartsWith("A [", StringComparison.Ordinal));
             uint revision = work.Document.AudioRevision;
             Click(Button("Add tone"));
@@ -303,7 +296,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var pitch = Field<TextBox>(editor, "_pitchExpression");
+            var pitch = editor._pitchExpression;
             pitch.Focus();
             pitch.Text = "1.0 + 2.0";
             pitch.SelectionStart = 3;
@@ -319,7 +312,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
             editor.ReplayHistory(false);
             Assert.That(pitch.Text, Is.EqualTo("1.0"));
             Assert.That(editor.CanUndo, Is.False);
-            var selector = Field<TextBox>(editor, "_expression");
+            var selector = editor._expression;
             selector.Focus();
             selector.CaretIndex = 2;
             await window.Clipboard!.SetTextAsync(" + 1");

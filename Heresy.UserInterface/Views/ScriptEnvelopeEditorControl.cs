@@ -23,16 +23,16 @@ public sealed partial class ScriptEnvelopeEditorControl : UserControl, IScriptSo
 	private readonly ScriptEnvelopeDefinition _envelope;
 	private readonly Action _close;
 	private readonly Action<string> _changed;
-	private readonly TextBox _source;
-	private readonly TextBlock _expressionLabel = new()
+	internal readonly TextBox _source;
+	internal readonly TextBlock _expressionLabel = new()
 	{
 		Text = "Expression",
 		FontWeight = FontWeight.SemiBold,
 	};
 	private string _appliedSource = string.Empty;
-	private readonly Button _save = new() { Content = "Save", IsEnabled = false };
-	private readonly TextBox _release;
-	private readonly TextBlock _message = new()
+	internal readonly Button _save = new() { Content = "Save", IsEnabled = false };
+	internal readonly TextBox _release;
+	internal readonly TextBlock _message = new()
 	{
 		TextWrapping = TextWrapping.Wrap,
 	};

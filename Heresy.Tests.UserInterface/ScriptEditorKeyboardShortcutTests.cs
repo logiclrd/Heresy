@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -25,12 +24,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptEditorKeyboardShortcutTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
 
-    private static T Field<T>(object target, string name) =>
-        (T)target.GetType().GetField(name, PrivateInstance)!
-            .GetValue(target)!;
 
     private static KeyEventArgs Press(
         Control origin, Key key, KeyModifiers modifiers = KeyModifiers.None)
@@ -217,11 +211,11 @@ public sealed class ScriptEditorKeyboardShortcutTests
             ScriptInstrumentEditorControl editor =
                 new(workspace, definition, () => { }, _ => { });
             ShowEditor(window, editor);
-            TextBox selector = Field<TextBox>(editor, "_expression");
-            TextBox pitch = Field<TextBox>(editor, "_pitchExpression");
-            TextBox nna = Field<TextBox>(editor, "_nnaExpression");
-            Button saveExpressions = Field<Button>(editor, "_saveExpressions");
-            Button saveNna = Field<Button>(editor, "_saveNnaExpression");
+            TextBox selector = editor._expression;
+            TextBox pitch = editor._pitchExpression;
+            TextBox nna = editor._nnaExpression;
+            Button saveExpressions = editor._saveExpressions;
+            Button saveNna = editor._saveNnaExpression;
 
             selector.Text = "0";
             pitch.Text = "Semitone(-2)";
@@ -252,7 +246,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 "invalid source must remain in the editable buffer");
             Assert.That(Press(saveNna, Key.S, KeyModifiers.Control).Handled, Is.True);
             Assert.That(editor.TryHandleSourceSaveShortcut(
-                Field<TextBox>(editor, "_nnaFadeMilliseconds")),
+                editor._nnaFadeMilliseconds),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
         }
         finally
@@ -275,9 +269,9 @@ public sealed class ScriptEditorKeyboardShortcutTests
             ScriptEnvelopeEditorControl editor =
                 new(workspace, definition, () => { }, _ => { });
             ShowEditor(window, editor);
-            TextBox source = Field<TextBox>(editor, "_source");
-            TextBox release = Field<TextBox>(editor, "_release");
-            Button save = Field<Button>(editor, "_save");
+            TextBox source = editor._source;
+            TextBox release = editor._release;
+            Button save = editor._save;
 
             release.Text = "3.25";
             source.Text = "0.75";

@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -20,11 +19,6 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptEnvelopeHistoryTests
 {
-    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-    private static T Field<T>(object target, string name)
-        => (T)target.GetType().GetField(name, Flags)!.GetValue(target)!;
-    private static void Apply(ScriptEnvelopeEditorControl editor)
-        => typeof(ScriptEnvelopeEditorControl).GetMethod("Apply", Flags)!.Invoke(editor, null);
     private static void Undo(Window window)
     {
         window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
@@ -44,7 +38,7 @@ public sealed class ScriptEnvelopeHistoryTests
             Assert.That(window.TrySetEditorContent(editor), Is.True);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextBox>(editor, "_source");
+            var source = editor._source;
             var undo = window.UndoSongMenuItemForTesting!;
             var redo = window.RedoSongMenuItemForTesting!;
             Assert.That(source.Focus(), Is.True);
@@ -66,7 +60,7 @@ public sealed class ScriptEnvelopeHistoryTests
             editor.ReplayHistory(true);
             Assert.That(source.Text, Is.EqualTo("0.5"));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-            var expressionLabel = Field<TextBlock>(editor, "_expressionLabel");
+            var expressionLabel = editor._expressionLabel;
             Assert.That(expressionLabel.Text, Is.EqualTo("Expression*"));
             Assert.That(editor.TrySaveScriptSource(), Is.True);
             Assert.That(envelope.Source, Is.EqualTo("0.5"));
@@ -104,12 +98,12 @@ public sealed class ScriptEnvelopeHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextBox>(editor, "_source");
-            var release = Field<TextBox>(editor, "_release");
+            var source = editor._source;
+            var release = editor._release;
             uint revision = workspace.Document.AudioRevision;
             source.Text = "0.25";
             release.Text = "0.5";
-            Apply(editor);
+            editor.TrySaveScriptSource();
             Assert.That(envelope.Source, Is.EqualTo("0.25"));
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.5)));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
@@ -123,7 +117,7 @@ public sealed class ScriptEnvelopeHistoryTests
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.5)));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
             release.Text = "-1";
-            Apply(editor);
+            editor.TrySaveScriptSource();
             Assert.That(envelope.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(0.5)));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
             editor.ReplayHistory(false);
@@ -157,7 +151,7 @@ public sealed class ScriptEnvelopeHistoryTests
         {
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var source = Field<TextBox>(editor, "_source");
+            var source = editor._source;
             source.Focus();
             source.Text = "1.0 + 2.0";
             source.SelectionStart = 3;
@@ -189,7 +183,7 @@ public sealed class ScriptEnvelopeHistoryTests
         finally { window.Close(); }
         var hosted = new ScriptEnvelopeEditorControl(workspace, envelope, () => { }, _ => { },
             enableLocalHistory: false);
-        var hostedSource = Field<TextBox>(hosted, "_source");
+        var hostedSource = hosted._source;
         hostedSource.Text = "0.5";
         Assert.That(hosted.CanUndo, Is.False);
         Assert.That(hostedSource.IsUndoEnabled, Is.True);

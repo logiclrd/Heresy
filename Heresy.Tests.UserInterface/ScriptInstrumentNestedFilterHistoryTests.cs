@@ -71,15 +71,15 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         {
             owner.UpdateLayout();
             await Drain();
-            Field<ListBox>(editor, "_tones").SelectedIndex = 0;
-            var sourceText = Field<TextBox>(editor, "_expression");
-            var ratio = Field<TextBox>(editor, "_ratio");
+            editor._tones.SelectedIndex = 0;
+            var sourceText = editor._expression;
+            var ratio = editor._ratio;
             sourceText.Text = "0";
             double Current() => Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!);
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -92,7 +92,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
                 Assert.That(active.IsVisible, Is.False);
                 dialog = null;
                 await Drain();
-                Assert.That(Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog"), Is.Null);
+                Assert.That(editor.ActiveFilterDialogForTesting, Is.Null);
             }
             uint revision = work.Document.AudioRevision;
             ratio.Text = "1.5"; // unrelated staged row field
@@ -174,14 +174,14 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(owner.TrySetEditorContent(editor), Is.True);
             owner.UpdateLayout();
             await Drain();
-            var rows = Field<ListBox>(editor, "_tones");
+            var rows = editor._tones;
             rows.SelectedIndex = 0;
-            Field<ComboBox>(editor, "_filter").SelectedIndex = 1;
+            editor._filter.SelectedIndex = 1;
             uint revision = work.Document.AudioRevision;
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -194,7 +194,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             dialog = null;
             await Drain();
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
-            Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
+            Assert.That(editor.GetToneFilterNumericParameterForTesting(1, "CutoffHz"), Is.EqualTo(2400));
             Assert.That(rows.SelectedIndex, Is.Zero);
             Assert.That(rows.SelectedItem!.ToString(), Does.Contain($"Filter:{filter.Id.Value}"));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
@@ -251,14 +251,14 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
         {
             owner.UpdateLayout();
             await Drain();
-            var sound = Field<ComboBox>(editor, "_sound");
+            var sound = editor._sound;
             sound.SelectedItem = sound.Items.Cast<object>().Single(x => x.ToString()!.StartsWith("Source [", StringComparison.Ordinal));
-            Field<ComboBox>(editor, "_filter").SelectedIndex = 1;
+            editor._filter.SelectedIndex = 1;
             uint revision = work.Document.AudioRevision;
             async Task<InstrumentFilterDialog> Open()
             {
-                Click(Field<Button>(editor, "_editFilter"));
-                var active = Field<InstrumentFilterDialog?>(editor, "_activeFilterDialog")
+                Click(editor._editFilter);
+                var active = editor.ActiveFilterDialogForTesting
                     ?? throw new InvalidOperationException("Expected nested dialog.");
                 dialog = active;
                 await Drain();
@@ -273,7 +273,7 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(instrument.ToneSpecifications, Is.Empty);
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
-            Assert.That(Cutoff(Field<FilterInstance>(editor, "_toneFilter")), Is.EqualTo(2400));
+            Assert.That(editor.GetToneFilterNumericParameterForTesting(1, "CutoffHz"), Is.EqualTo(2400));
             Click(editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Add tone")));
             Assert.That(Cutoff(instrument.ToneSpecifications[0].FilterConfiguration!), Is.EqualTo(2400));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));

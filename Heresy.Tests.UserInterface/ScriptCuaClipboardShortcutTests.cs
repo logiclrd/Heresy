@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -21,11 +20,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class ScriptCuaClipboardShortcutTests
 {
-    private const BindingFlags PrivateInstance =
-        BindingFlags.Instance | BindingFlags.NonPublic;
 
-    private static T Field<T>(object owner, string name)
-        => (T)owner.GetType().GetField(name, PrivateInstance)!.GetValue(owner)!;
 
     private static KeyEventArgs Press(InputElement control, Key key, KeyModifiers modifiers)
     {
@@ -122,12 +117,12 @@ public sealed class ScriptCuaClipboardShortcutTests
         {
             foreach ((TextBox box, Window window) in new[]
             {
-                (Field<TextBox>(envelope, "_source"), envelopeWindow),
-                (Field<TextBox>(envelope, "_release"), envelopeWindow),
-                (Field<TextBox>(instrument, "_expression"), instrumentWindow),
-                (Field<TextBox>(instrument, "_pitchExpression"), instrumentWindow),
-                (Field<TextBox>(instrument, "_nnaExpression"), instrumentWindow),
-                (Field<TextBox>(instrument, "_ratio"), instrumentWindow),
+                (envelope._source, envelopeWindow),
+                (envelope._release, envelopeWindow),
+                (instrument._expression, instrumentWindow),
+                (instrument._pitchExpression, instrumentWindow),
+                (instrument._nnaExpression, instrumentWindow),
+                (instrument._ratio, instrumentWindow),
             })
             {
                 box.Text = "xyz";

@@ -67,10 +67,7 @@ public sealed class InstrumentNnaEditorControlTests
 
                 // Invoke the registered unhandled-Escape back action, as
                 // the MainWindow does after child controls handle input.
-                var registry = typeof(InstrumentEditorControl).Assembly
-                    .GetType("Heresy.UserInterface.Views.EditorBackNavigation")!;
-                Action escape = (Action)registry.GetMethod("GetAction",
-                    BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [editor])!;
+                Action escape = EditorBackNavigation.GetAction(editor)!;
                 escape();
                 Assert.That(closed, Is.Zero);
                 Assert.That(fade.IsFocused, Is.True);
@@ -318,46 +315,46 @@ public sealed class InstrumentNnaEditorControlTests
             ScriptInstrumentDocumentEditor.Create(workspace, "Script", "0");
         ScriptInstrumentEditorControl editor =
             new(workspace, instrument, () => { }, _ => { });
-        TextBox expression = Field<TextBox>(editor, "_nnaExpression");
-        TextBox fade = Field<TextBox>(editor, "_nnaFadeMilliseconds");
+        TextBox expression = editor._nnaExpression;
+        TextBox fade = editor._nnaFadeMilliseconds;
         Assert.That(expression.Text, Is.EqualTo("InstrumentNnaAction.Inherit"));
         uint revision = workspace.Document.AudioRevision;
         expression.Text = "System.Environment.TickCount";
-        Invoke(editor, "TrySaveNnaExpression");
+        editor.TrySaveNnaExpression();
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Is.Not.Empty);
+        Assert.That(editor._message.Text, Is.Not.Empty);
 
         expression.Text =
             "pitchMultiplier < 1.5 ? InstrumentNnaAction.Continue : InstrumentNnaAction.Inherit";
         fade.Text = "47";
-        Invoke(editor, "TrySaveNnaExpression");
+        editor.TrySaveNnaExpression();
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
         Assert.That(instrument.NnaFadeDuration, Is.EqualTo(TimeSpan.FromMilliseconds(47)));
         Assert.That(instrument.NnaExpression, Is.EqualTo(expression.Text));
-        Invoke(editor, "TrySaveNnaExpression");
+        editor.TrySaveNnaExpression();
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
-        ComboBox sound = Field<ComboBox>(editor, "_sound");
+        ComboBox sound = editor._sound;
         sound.SelectedItem = sound.ItemsSource!.Cast<object>().Single(x =>
-            (ObjectId?)x.GetType().GetProperty("Id")!.GetValue(x) == source);
-        ComboBox toneAction = Field<ComboBox>(editor, "_toneNna");
-        TextBox toneFade = Field<TextBox>(editor, "_toneNnaFade");
+            ((ScriptInstrumentEditorControl.Choice)x).Id == source);
+        ComboBox toneAction = editor._toneNna;
+        TextBox toneFade = editor._toneNnaFade;
         Assert.That(toneFade.IsVisible, Is.True);
         Assert.That(toneFade.Text, Is.Empty);
         toneAction.SelectedItem = InstrumentNnaAction.Fade;
         toneFade.Text = "35";
-        Invoke(editor, "AddTone");
+        editor.AddTone();
         Assert.That(instrument.ToneSpecifications, Has.Count.EqualTo(1));
         Assert.That(instrument.ToneSpecifications[0].SourceId, Is.EqualTo(source));
         Assert.That(instrument.ToneSpecifications[0].Nna,
             Is.EqualTo(InstrumentNnaSetting.Fade(TimeSpan.FromMilliseconds(35))));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
 
-        Invoke(editor, "RefreshRows");
-        ListBox rows = Field<ListBox>(editor, "_tones");
+        editor.RefreshRows();
+        ListBox rows = editor._tones;
         rows.SelectedItem = rows.ItemsSource!.Cast<object>().Single();
         toneAction.SelectedItem = InstrumentNnaAction.Off;
-        Invoke(editor, "UpdateTone");
+        editor.UpdateTone();
         Assert.That(instrument.ToneSpecifications[0].Nna,
             Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.FromMilliseconds(35))));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
@@ -370,11 +367,11 @@ public sealed class InstrumentNnaEditorControlTests
         Assert.That(restored.ToneSpecifications[0].Nna,
             Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Off, TimeSpan.FromMilliseconds(35))));
 
-        Invoke(editor, "RefreshRows");
+        editor.RefreshRows();
         rows.SelectedItem = rows.ItemsSource!.Cast<object>().Single();
         toneFade.Text = "";
         toneAction.SelectedItem = InstrumentNnaAction.Fade;
-        Invoke(editor, "UpdateTone");
+        editor.UpdateTone();
         Assert.That(instrument.ToneSpecifications[0].Nna,
             Is.EqualTo(new InstrumentNnaSetting(InstrumentNnaAction.Fade)));
         Assert.That(instrument.ResolveNna(1, instrument.ToneSpecifications[0]),
@@ -389,15 +386,15 @@ public sealed class InstrumentNnaEditorControlTests
             ScriptInstrumentDocumentEditor.Create(workspace, "Script");
         ScriptInstrumentEditorControl editor =
             new(workspace, instrument, () => { }, _ => { });
-        Field<TextBox>(editor, "_nnaExpression").Text = "InstrumentNnaAction.Fade";
+        editor._nnaExpression.Text = "InstrumentNnaAction.Fade";
         ScriptInstrumentDocumentEditor.SetNnaExpression(
             workspace, instrument, "InstrumentNnaAction.Continue",
             TimeSpan.FromMilliseconds(60));
         uint revision = workspace.Document.AudioRevision;
-        Invoke(editor, "TrySaveNnaExpression");
+        editor.TrySaveNnaExpression();
         Assert.That(instrument.NnaExpression, Is.EqualTo("InstrumentNnaAction.Continue"));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-        Assert.That(Field<TextBlock>(editor, "_message").Text, Does.Contain("Reopen"));
+        Assert.That(editor._message.Text, Does.Contain("Reopen"));
     }
 
     [Test]
