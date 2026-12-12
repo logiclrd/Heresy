@@ -714,7 +714,7 @@ public sealed class SampleEditorDialog : Window
 			var asset = _sample.Asset;
 			var pending = _sample.PendingAsset;
 			var pcm = _sample.PcmData;
-			var encoding = _sample.RetainedEncoding;
+			var encoding = SampleHistoryPayload.Capture(_sample).Encoding;
 			void VerifySelectionContext()
 			{
 				if (_closed)
@@ -723,12 +723,12 @@ public sealed class SampleEditorDialog : Window
 				if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
 					|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
 					|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm)
-					|| !ReferenceEquals(_sample.RetainedEncoding, encoding))
+					|| !ReferenceEquals(SampleHistoryPayload.Capture(_sample).Encoding, encoding))
 					throw new InvalidOperationException("The Sample or workspace changed while choosing or confirming a Move destination.");
 			}
 
 			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
-			string name = Path.GetFileName(asset?.FullPath ?? SampleHistoryPayload.Capture(_sample).Encoding.FileName);
+			string name = Path.GetFileName(asset?.FullPath ?? encoding.FileName);
 			PreparedSampleMove? latestPrepared = null;
 			var accepted = await pick(directory, name, (destination, allowOverwrite) =>
 			{
