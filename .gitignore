@@ -1,3 +1,6 @@
+# run.ps1 helper
+run_helper.dll
+
 # Build output
 bin/
 obj/
