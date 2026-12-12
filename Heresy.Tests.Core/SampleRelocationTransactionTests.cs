@@ -439,6 +439,196 @@ public sealed class SampleRelocationTransactionTests
 		song.AssertCommitted();
 	}
 
+	[Test]
+	public void BatchPublishesBothDestinationsBeforeOneManifestCommit()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var second = song.AddPending();
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		string secondSource = second.Asset!.FullPath;
+		string secondDestination = Path.Combine(song.Layout.OwnedDirectory, "second.wav");
+		var oldManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		var first = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		var other = SampleRelocationIntent.Create(song.Layout, song.Document, second,
+			JsonAssetPathMode.Relative, secondDestination);
+		int visits = 0;
+		var result = UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [first, other],
+			beforeManifestCommitForTesting: () =>
+			{
+				visits++;
+				Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(oldManifest));
+				Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+				Assert.That(second.Asset!.FullPath, Is.EqualTo(secondSource));
+				Assert.That(ReadShared(song.Destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+				Assert.That(ReadShared(secondDestination), Is.EqualTo(new byte[] { 4 }));
+			});
+		Assert.That(visits, Is.EqualTo(1));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Relocations!.Select(x => x.SampleId), Is.EqualTo(new[] { song.Sample.Id, second.Id }));
+		Assert.That(result.Relocations!.All(x => x.Retirement.Kind == SampleRetirementOutcomeKind.Removed), Is.True);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(File.Exists(secondSource), Is.False);
+		Assert.That(second.Asset!.FullPath, Is.EqualTo(secondDestination));
+		Assert.That(SongDocumentJson.ReadAssetReferences(song.Layout.ManifestPath)
+			.Single(x => x.Id == second.Id).Path, Is.EqualTo(secondDestination));
+		song.AssertCommitted();
+	}
+
+	[Test]
+	public void SecondBatchPublicationFailureDoesNotCommitFirst()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var second = song.AddPending();
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		var oldManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		var original = song.Sample.Asset;
+		var secondOriginal = second.Asset;
+		string secondDestination = Path.Combine(song.Layout.OwnedDirectory, "second.wav");
+		var first = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		var other = SampleRelocationIntent.Create(song.Layout, song.Document, second,
+			JsonAssetPathMode.Relative, secondDestination);
+		Assert.Throws<IOException>(() => UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [first, other],
+			createHardLinkForTesting: (source, destination, identity) =>
+			{
+				if (destination == secondDestination)
+				{
+					File.WriteAllBytes(destination, [9]);
+					return new(NativeStorageStatus.Collision);
+				}
+				return NativeStorageFile.TryCreateHardLink(source, destination, identity);
+			}));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(oldManifest));
+		Assert.That(song.Sample.Asset, Is.SameAs(original));
+		Assert.That(second.Asset, Is.SameAs(secondOriginal));
+		Assert.That(File.Exists(song.Source), Is.True);
+		Assert.That(File.Exists(secondOriginal!.FullPath), Is.True);
+		Assert.That(File.ReadAllBytes(secondDestination), Is.EqualTo(new byte[] { 9 }));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		using var firstRead = File.OpenRead(song.Source);
+		using var secondRead = File.OpenRead(secondOriginal.FullPath);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DuplicateOrAncestorExplicitTargetsAreRejectedBeforeWrites(bool ancestor)
+	{
+		using var song = new TemporarySong();
+		var second = song.AddPending();
+		string otherTarget = ancestor ? Path.Combine(song.Destination, "child.wav") : song.Destination;
+		var first = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		var other = SampleRelocationIntent.Create(song.Layout, song.Document, second,
+			JsonAssetPathMode.Relative, otherTarget);
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<IOException>(() => UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [first, other]));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(Directory.Exists(Path.GetDirectoryName(song.Destination)), Is.False);
+		Assert.That(second.PendingAsset, Is.Not.Null);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ReversePublicationCanUseDifferentMechanism(bool forwardLink)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var originalIdentity = Identity(song.Source);
+		var forward = song.Move(link: forwardLink ? null : (_, _, _) => new(NativeStorageStatus.CrossDevice));
+		Assert.That(forward.Committed, Is.True);
+		var movedIdentity = Identity(song.Destination);
+		Assert.That(movedIdentity == originalIdentity, Is.EqualTo(forwardLink));
+		var reverse = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Source);
+		var undone = UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [reverse],
+			createHardLinkForTesting: forwardLink ? (_, _, _) => new(NativeStorageStatus.CrossDevice) : null);
+		Assert.That(undone.Committed, Is.True);
+		Assert.That(undone.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed));
+		Assert.That(Identity(song.Source) == movedIdentity, Is.EqualTo(!forwardLink));
+		Assert.That(File.Exists(song.Destination), Is.False);
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		var redo = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		Assert.That(UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [redo]).Committed, Is.True);
+		song.AssertCommitted();
+	}
+
+	[Test]
+	public void HistoricalReuseKeepsExactExistingFileIdentity()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.Copy(song.Source, song.Destination);
+		var identity = Identity(song.Destination);
+		Assert.Throws<IOException>(() => SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination));
+		var intent = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		Assert.That(intent.ReusesExisting, Is.True);
+		var result = UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [intent],
+			createHardLinkForTesting: (_, _, _) => throw new InvalidOperationException("Must not link over existing."));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
+	[Test]
+	public void HistoricalReuseRejectsChangedBytes()
+	{
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [9]);
+		Assert.Throws<IOException>(() => SampleRelocationIntent.CreateHistorical(song.Layout, song.Document,
+			song.Sample, JsonAssetPathMode.Relative, song.Destination));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9 }));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+	}
+
+	[Test]
+	public void HistoricalSameLocationStillCommitsFullSongWithoutDeletingTarget()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var pending = song.AddPending();
+		var intent = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Source);
+		Assert.That(intent.IsNoOp, Is.False);
+		Assert.That(intent.ReusesExisting, Is.True);
+		var result = UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [intent]);
+		Assert.That(result.Committed, Is.True);
+		Assert.That(File.Exists(song.Source), Is.True);
+		Assert.That(pending.PendingAsset, Is.Null);
+	}
+
+	[Test]
+	public void WindowsHistoricalReservationConflictCanCommitIndependentCopy()
+	{
+		if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows DELETE-access sharing semantics.");
+		using var song = new TemporarySong();
+		var intent = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination);
+		using var reader = File.OpenRead(song.Source);
+		var result = UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [intent]);
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+		Assert.That(result.Retirement.Diagnostic, Does.Contain("SharingViolation"));
+		Assert.That(File.Exists(song.Source), Is.True);
+		song.AssertCommitted();
+	}
+
 	private static byte[] ReadShared(string path)
 	{
 		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);

@@ -29,6 +29,21 @@ internal static class UnpackedSongSave
 		Action? beforeRetirementForTesting = null,
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
 	{
+		return ExecuteBatch(path, document, mode, analyzer, sourceManifestPath,
+			relocation is null ? Array.Empty<SampleRelocationIntent>() : new[] { relocation },
+			beforeManifestCommitForTesting, additionalKnownManifests, createHardLinkForTesting,
+			beforeRetirementForTesting, deleteForTesting);
+	}
+
+	internal static UnpackedSaveResult ExecuteBatch(string path, SongDocument document, JsonAssetPathMode mode,
+		IScriptObjectReferenceAnalyzer? analyzer, string? sourceManifestPath,
+		IReadOnlyList<SampleRelocationIntent> relocations,
+		Action? beforeManifestCommitForTesting = null,
+		IEnumerable<string>? additionalKnownManifests = null,
+		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
+		Action? beforeRetirementForTesting = null,
+		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
+	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
 		string physicalDirectory = StorageDirectoryAnchor.ResolveProspective(layout.ManifestDirectory);
@@ -47,16 +62,19 @@ internal static class UnpackedSongSave
 		UnpackedSampleStorageLayout? source =
 			sourceManifestPath is not null && SongDocumentStorage.IsJsonPath(sourceManifestPath)
 				? new(sourceManifestPath) : null;
-		if (relocation is not null)
+		if (relocations.Count != 0)
 		{
 			if (oldHash is null || source is null
 				|| !string.Equals(source.ManifestPath, layout.ManifestPath, StringComparison.Ordinal))
 				throw new InvalidOperationException("Relocation requires an existing current unpacked manifest.");
-			relocation.ValidateCurrent(layout, document, mode);
-			if (relocation.IsNoOp)
-				return new(Committed: false);
 		}
-		var plan = UnpackedSamplePlacementPlan.Create(layout, document, mode, source, physicalDirectory, relocation);
+		if (relocations.Count == 1 && relocations[0].IsNoOp)
+		{
+			relocations[0].ValidateCurrent(layout, document, mode);
+			return new(Committed: false);
+		}
+		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations);
+		var explicitById = relocations.ToDictionary(intent => intent.Sample.Id);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
 		HashSet<ObjectId> retained = SongDocumentJson.GetRetainedTombstoneIds(document, analyzer);
 		string json = SongDocumentJson.Serialize(document,
@@ -67,8 +85,7 @@ internal static class UnpackedSongSave
 
 		// All planning, source verification and serialization precede writes.
 		// An eligible original is reserved before any output is created.
-		using var publication = relocation is null ? null :
-			SampleRelocationPublication.Prepare(layout, document, relocation, additionalKnownManifests);
+		using var publications = new PublicationGroup(layout, document, relocations, additionalKnownManifests);
 		EnsureDirectory(physicalDirectory);
 		var staged = new List<StagedStorageFile>();
 		var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -80,10 +97,12 @@ internal static class UnpackedSongSave
 				if (placement.Kind == SamplePlacementKind.Preserve
 					|| !seen.Add(placement.TargetAsset.FullPath))
 					continue;
-				bool relocating = placement.Kind == SamplePlacementKind.WriteRelocated;
-				string destination = relocating ? relocation!.PhysicalDestination : Physical(placement.TargetAsset.FullPath);
+				explicitById.TryGetValue(placement.SampleId, out SampleRelocationIntent? intent);
+				string destination = intent is not null ? intent.PhysicalDestination : Physical(placement.TargetAsset.FullPath);
+				if (intent?.ReusesExisting == true)
+					continue;
 				EnsureDirectory(Path.GetDirectoryName(destination)!);
-				if (relocating && publication!.TryPublishHardLink(createHardLinkForTesting))
+				if (intent is not null && publications[intent.Sample.Id].TryPublishHardLink(createHardLinkForTesting))
 					continue;
 				staged.Add(StagedStorageFile.Create(destination, stream =>
 				{
@@ -114,12 +133,13 @@ internal static class UnpackedSongSave
 				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset.FullPath),
 					asset.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
-			if (relocation is not null)
+			foreach (SampleRelocationIntent intent in relocations)
 			{
-				relocation.ValidateModel(layout, document, mode);
-				publication!.VerifyPublished();
-				publication.RevalidateBeforeCommit(layout, document);
+				intent.ValidateModel(layout, document, mode);
+				publications[intent.Sample.Id].VerifyPublished();
 			}
+			foreach (SampleRelocationIntent intent in relocations)
+				publications[intent.Sample.Id].RevalidateBeforeCommit(layout, document);
 
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
@@ -131,7 +151,8 @@ internal static class UnpackedSongSave
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
 			string entries = string.Join(", ", staged.SelectMany(f => new[] { f.StagingPath, f.DestinationPath })
-				.Concat(publication?.CreatedLink == true ? new[] { relocation!.PhysicalDestination } : Array.Empty<string>()));
+				.Concat(relocations.Where(intent => publications[intent.Sample.Id].CreatedLink)
+					.Select(intent => intent.PhysicalDestination)));
 			throw new IOException($"Unpacked save failed before manifest commitment. New/staged entries may remain: {entries}. {ex.Message}", ex);
 		}
 
@@ -142,8 +163,41 @@ internal static class UnpackedSongSave
 			((SampleDefinition)document.Objects[placement.SampleId]).MarkAssetPersisted(placement.TargetAsset);
 		document.PruneTombstones(retained);
 		document.RequiresManifestRepair = false;
-		return new(Committed: true, Retirement: publication?.RetireAfterCommit(layout, document,
-			manifest, committedHash, beforeRetirementForTesting, deleteForTesting));
+		var outcomes = relocations.Select(intent => new SampleRelocationOutcome(intent.Sample.Id,
+			publications[intent.Sample.Id].RetireAfterCommit(layout, document, manifest, committedHash,
+				beforeRetirementForTesting, deleteForTesting))).ToArray();
+		return new(Committed: true, Retirement: outcomes.Length == 1 ? outcomes[0].Retirement : null,
+			Relocations: Array.AsReadOnly(outcomes));
+	}
+
+	// Own all capabilities together, including partial acquisition failure.
+	private sealed class PublicationGroup : IDisposable
+	{
+		private readonly Dictionary<ObjectId, SampleRelocationPublication> _items = new();
+
+		public PublicationGroup(UnpackedSampleStorageLayout layout, SongDocument document,
+			IReadOnlyList<SampleRelocationIntent> intents, IEnumerable<string>? additionalKnownManifests)
+		{
+			string[]? known = additionalKnownManifests?.ToArray();
+			try
+			{
+				foreach (SampleRelocationIntent intent in intents)
+					_items.Add(intent.Sample.Id, SampleRelocationPublication.Prepare(layout, document, intent, known));
+			}
+			catch
+			{
+				Dispose();
+				throw;
+			}
+		}
+
+		public SampleRelocationPublication this[ObjectId id] => _items[id];
+
+		public void Dispose()
+		{
+			foreach (SampleRelocationPublication publication in _items.Values)
+				publication.Dispose();
+		}
 	}
 
 	private static void EnsureDirectory(string directory)

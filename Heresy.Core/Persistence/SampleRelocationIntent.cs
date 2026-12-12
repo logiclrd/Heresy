@@ -24,7 +24,7 @@ internal sealed class SampleRelocationIntent
 	private SampleRelocationIntent(UnpackedSampleStorageLayout layout, SongDocument document,
 		SampleDefinition sample, JsonAssetPathMode mode, string physicalDirectory,
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
-		PendingSampleAsset encoding, bool noOp)
+		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity)
 	{
 		_document = document;
 		_manifestPath = layout.ManifestPath;
@@ -40,6 +40,8 @@ internal sealed class SampleRelocationIntent
 		StoredPath = storedPath;
 		PhysicalDestination = physicalDestination;
 		IsNoOp = noOp;
+		IsHistorical = historical;
+		ExistingIdentity = existingIdentity;
 	}
 
 	public SampleDefinition Sample { get; }
@@ -50,9 +52,23 @@ internal sealed class SampleRelocationIntent
 	public string StoredPath { get; }
 	public string PhysicalDestination { get; }
 	public bool IsNoOp { get; }
+	public bool IsHistorical { get; }
+	public NativeFileIdentity? ExistingIdentity { get; }
+	public bool ReusesExisting => ExistingIdentity.HasValue;
+
+	// Only historical replay may use this entry point: the checkpoint is
+	// the authority for the intended name and exact encoded bytes. No
+	// user-facing Move implicitly accepts an occupied distinct destination.
+	internal static SampleRelocationIntent CreateHistorical(UnpackedSampleStorageLayout layout,
+		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination)
+		=> CreateCore(layout, document, sample, mode, destination, historical: true);
 
 	public static SampleRelocationIntent Create(UnpackedSampleStorageLayout layout,
 		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination)
+		=> CreateCore(layout, document, sample, mode, destination, historical: false);
+
+	private static SampleRelocationIntent CreateCore(UnpackedSampleStorageLayout layout,
+		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination, bool historical)
 	{
 		ArgumentNullException.ThrowIfNull(layout);
 		ArgumentNullException.ThrowIfNull(document);
@@ -102,7 +118,8 @@ internal sealed class SampleRelocationIntent
 		bool samePath = sample.PendingAsset is null && sample.Asset is not null
 			&& string.Equals(sample.Asset.FullPath, destination, StringComparison.Ordinal);
 		bool noOp = false;
-		if (samePath)
+		NativeFileIdentity? existingIdentity = null;
+		if (samePath && !historical)
 		{
 			// An absent or changed original at the same name is not a
 			// no-op and must not be repaired by overwriting it.
@@ -114,6 +131,13 @@ internal sealed class SampleRelocationIntent
 				throw new IOException($"The current Sample location '{destination}' cannot be verified. Choose a distinct destination.");
 			noOp = true;
 		}
+		else if (historical && inspection.Status == StoragePathStatus.ExistingFileEntry)
+		{
+			var probe = NativeStorageFile.Inspect(physical);
+			if (probe.Status != NativeStorageStatus.Success || !MatchesEncoding(physical, encoding))
+				throw new IOException($"Historical destination '{destination}' cannot be reused: expected exact encoded bytes in an ordinary file.");
+			existingIdentity = probe.Information!.Value.Identity;
+		}
 		else if (inspection.Status != StoragePathStatus.Missing)
 		{
 			// Exact-byte reuse, case aliases and other existing names are
@@ -122,15 +146,15 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp);
+			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp, historical, existingIdentity);
 	}
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
 	{
 		ValidateModel(layout, document, mode);
 
-		var refreshed = Create(layout, document, Sample, mode, TargetAsset.FullPath);
-		if (refreshed.IsNoOp != IsNoOp
+		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical);
+		if (refreshed.IsNoOp != IsNoOp || refreshed.ExistingIdentity != ExistingIdentity
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
 			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal))
 			throw new IOException("The Sample relocation destination changed during planning.");

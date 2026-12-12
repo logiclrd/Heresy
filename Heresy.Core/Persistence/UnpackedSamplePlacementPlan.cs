@@ -52,6 +52,13 @@ internal sealed class UnpackedSamplePlacementPlan
 		UnpackedSampleStorageLayout target, SongDocument document,
 		JsonAssetPathMode pathMode, UnpackedSampleStorageLayout? source = null,
 		string? physicalManifestDirectory = null, SampleRelocationIntent? relocation = null)
+		=> CreateBatch(target, document, pathMode, source, physicalManifestDirectory,
+			relocation is null ? Array.Empty<SampleRelocationIntent>() : new[] { relocation });
+
+	internal static UnpackedSamplePlacementPlan CreateBatch(
+		UnpackedSampleStorageLayout target, SongDocument document, JsonAssetPathMode pathMode,
+		UnpackedSampleStorageLayout? source, string? physicalManifestDirectory,
+		IReadOnlyList<SampleRelocationIntent> relocations)
 	{
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(document);
@@ -72,14 +79,25 @@ internal sealed class UnpackedSamplePlacementPlan
 		var deferred = new List<(SampleDefinition Sample, ExternalAssetReference? Asset,
 			PendingSampleAsset? Pending, string Hash, string Relative)>();
 
-		if (relocation is not null)
+		var explicitById = new Dictionary<ObjectId, SampleRelocationIntent>();
+		foreach (SampleRelocationIntent relocation in relocations)
 		{
 			relocation.ValidateCurrent(target, document, pathMode);
 			if (relocation.IsNoOp)
 				throw new InvalidOperationException("A no-op relocation must not initiate a save.");
 			if (source is null || !string.Equals(source.ManifestPath, target.ManifestPath, StringComparison.Ordinal))
 				throw new InvalidOperationException("Explicit relocation requires the current unpacked manifest.");
-			reserved.Add(relocation.TargetAsset.FullPath);
+			string destination = relocation.TargetAsset.FullPath;
+			if (!explicitById.TryAdd(relocation.Sample.Id, relocation)
+				|| reserved.Any(path => names.Equals(path, destination)
+					|| IsChild(path, destination, names) || IsChild(destination, path, names)))
+				throw new IOException($"Conflicting explicit Sample destination '{destination}'.");
+			// Do not use another moving Sample's current name as a target.
+			// A permutation of occupied names is not a no-overwrite batch.
+			if (relocations.Any(other => other.Sample.Id != relocation.Sample.Id
+				&& other.SourceAsset is not null && names.Equals(other.SourceAsset.FullPath, destination)))
+				throw new IOException($"Explicit destination '{destination}' is another moving Sample's original name.");
+			reserved.Add(destination);
 			decisions.Add(new(relocation.Sample.Id, SamplePlacementKind.WriteRelocated,
 				relocation.SourceAsset, relocation.PendingEncoding, relocation.TargetAsset,
 				relocation.StoredPath, relocation.Encoding));
@@ -89,7 +107,7 @@ internal sealed class UnpackedSamplePlacementPlan
 		// paths before assigning any new destination, regardless of ID order.
 		foreach (SampleDefinition sample in samples)
 		{
-			if (relocation is not null && ReferenceEquals(sample, relocation.Sample))
+			if (explicitById.ContainsKey(sample.Id))
 				continue;
 			if (sample.PendingAsset is PendingSampleAsset pending)
 			{
@@ -119,10 +137,11 @@ internal sealed class UnpackedSamplePlacementPlan
 			string fullPath = Path.GetFullPath(asset.FullPath);
 			if (names.Equals(fullPath, target.ManifestPath))
 				throw new InvalidOperationException($"Sample '{sample.Name}' references the destination manifest.");
-			if (relocation is not null && (names.Equals(fullPath, relocation.TargetAsset.FullPath)
-				|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
-				|| IsChild(relocation.TargetAsset.FullPath, fullPath, names)))
-				throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
+			foreach (SampleRelocationIntent relocation in relocations)
+				if (names.Equals(fullPath, relocation.TargetAsset.FullPath)
+					|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
+					|| IsChild(relocation.TargetAsset.FullPath, fullPath, names))
+					throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
 				new ExternalAssetReference(fullPath, hash), StoredPath(target, sample, fullPath, pathMode)));

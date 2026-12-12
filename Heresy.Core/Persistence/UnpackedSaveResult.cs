@@ -1,3 +1,7 @@
+using System.Collections.Generic;
+
+using Heresy.Core.Objects;
+
 namespace Heresy.Core.Persistence;
 
 /// <summary>Separate manifest commitment from the disposition of the old
@@ -15,4 +19,7 @@ internal sealed record SampleRetirementOutcome(
 	SampleRetirementOutcomeKind Kind, string? OriginalPath, SampleRetirementStatus Eligibility,
 	string? Diagnostic = null);
 
-internal readonly record struct UnpackedSaveResult(bool Committed, SampleRetirementOutcome? Retirement = null);
+internal sealed record SampleRelocationOutcome(ObjectId SampleId, SampleRetirementOutcome Retirement);
+
+internal readonly record struct UnpackedSaveResult(bool Committed, SampleRetirementOutcome? Retirement = null,
+	IReadOnlyList<SampleRelocationOutcome>? Relocations = null);

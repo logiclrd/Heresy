@@ -40,14 +40,28 @@ internal sealed class SampleRelocationPublication : IDisposable
 		SongDocument document, SampleRelocationIntent intent, IEnumerable<string>? additionalKnownManifests)
 	{
 		string[]? known = additionalKnownManifests?.Select(Path.GetFullPath).ToArray();
+		// Historical reuse of the current exact name is a successful save
+		// boundary, not authority to delete that name.
+		if (intent.ReusesExisting && intent.SourceAsset is not null
+			&& string.Equals(intent.SourceAsset.FullPath, intent.TargetAsset.FullPath, StringComparison.Ordinal))
+			return new(intent, null, new(SampleRetirementStatus.NotOwned,
+				Diagnostic: "Historical destination is already the current name."), known);
 		var assessment = SampleRetirementEligibility.Assess(layout, document, intent.Sample, known);
 		if (assessment.Status != SampleRetirementStatus.Eligible)
 			return new(intent, null, assessment, known);
 
 		var result = NativeStorageFile.TryReserveDeletion(assessment.PhysicalPath!, assessment.Identity!.Value);
 		if (result.Status != NativeStorageStatus.Success || result.Reservation is null)
+		{
+			if (intent.IsHistorical)
+				return new(intent, null, assessment, known)
+				{
+					_blocked = new(SampleRetirementStatus.Uncertain, Diagnostic:
+						$"Cannot reserve original for retirement: {result.Status}. {result.Diagnostic}")
+				};
 			throw new IOException($"Cannot reserve original Sample '{assessment.PhysicalPath}' for relocation: "
 				+ $"{result.Status}. {result.Diagnostic}");
+		}
 		return new(intent, result.Reservation, assessment, known);
 	}
 
@@ -104,13 +118,15 @@ internal sealed class SampleRelocationPublication : IDisposable
 		if (probe.Status == NativeStorageStatus.Success)
 		{
 			NativeFileIdentity identity = probe.Information!.Value.Identity;
+			if (_intent.ExistingIdentity is NativeFileIdentity existing && identity != existing)
+				throw new IOException("Historical destination identity changed since planning.");
 			if (_publishedIdentity is NativeFileIdentity previous && identity != previous)
 				throw new IOException("Relocation destination identity changed after verification.");
 			if (!CreatedLink && _reservation is not null && identity == _reservation.Identity)
 				throw new IOException("Independent relocation destination unexpectedly aliases the original.");
 			_publishedIdentity = identity;
 		}
-		else if (_publishedIdentity is not null)
+		else if (_publishedIdentity is not null || _intent.ExistingIdentity is not null)
 			throw new IOException("Cannot reverify relocation destination identity.");
 
 		if (CreatedLink)
@@ -153,11 +169,11 @@ internal sealed class SampleRelocationPublication : IDisposable
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting)
 	{
 		string? original = _intent.SourceAsset?.FullPath;
+		if (_blocked is SampleRetirementAssessment blocked)
+			return new(SampleRetirementOutcomeKind.RetainedWarning, original, blocked.Status, blocked.Diagnostic);
 		if (_reservation is null)
 			return new(SampleRetirementOutcomeKind.CopyOnly, original,
 				_initialAssessment.Status, _initialAssessment.Diagnostic);
-		if (_blocked is SampleRetirementAssessment blocked)
-			return new(SampleRetirementOutcomeKind.RetainedWarning, original, blocked.Status, blocked.Diagnostic);
 
 		try
 		{
