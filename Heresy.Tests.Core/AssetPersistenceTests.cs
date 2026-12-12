@@ -725,6 +725,66 @@ public sealed class AssetPersistenceTests
 	}
 
 	[Test]
+	public void PackingCaseDistinctArchiveSourcesDoesNotMergeDifferentEncodings()
+	{
+		using TempProject project = new();
+		string wave1 = WritePcm16MonoWave(project.Path("first.wav"), 8000, [8192]);
+		string wave2 = WritePcm16MonoWave(project.Path("second.wav"), 8000, [-8192]);
+		string source = project.Path("source.hm");
+		using (ZipArchive zip = ZipFile.Open(source, ZipArchiveMode.Create))
+		{
+			using (Stream stream = zip.CreateEntry("pcm/Tone.wav").Open())
+				stream.Write(File.ReadAllBytes(wave1));
+			using (Stream stream = zip.CreateEntry("pcm/tone.wav").Open())
+				stream.Write(File.ReadAllBytes(wave2));
+		}
+		var document = DocumentWithSample(HeresyModulePath.MakeSyntheticPath(source, "pcm/Tone.wav"),
+			out ObjectId first);
+		ObjectId second = document.AllocateObjectId();
+		document.Add(new SampleDefinition(second, "Second", ExternalAssetIntegrity.CreateReference(
+			HeresyModulePath.MakeSyntheticPath(source, "pcm/tone.wav"))));
+		string target = project.Path("target.hm");
+		SongDocumentStorage.Save(target, document);
+		var loaded = SongDocumentStorage.Load(target);
+		Assert.That(((SampleDefinition)loaded.Objects[first]).PcmData!.GetSample(0, 0), Is.EqualTo(0.25f));
+		Assert.That(((SampleDefinition)loaded.Objects[second]).PcmData!.GetSample(0, 0), Is.EqualTo(-0.25f));
+	}
+
+	[Test]
+	public void UnpackedSaveThroughExplicitDirectoryAliasKeepsLogicalAssetPaths()
+	{
+		using TempProject project = new();
+		string real = project.Path("real");
+		Directory.CreateDirectory(real);
+		string alias = project.Path("alias");
+		try { Directory.CreateSymbolicLink(alias, real); }
+		catch (Exception ex) when (OperatingSystem.IsWindows()
+			&& (ex is UnauthorizedAccessException || (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+		{
+			Assert.Ignore("This Windows test process is not permitted to create symbolic links.");
+		}
+		try
+		{
+			string wave = WritePcm16MonoWave(project.Path("source.wav"), 8000, [8192]);
+			var document = new SongDocument();
+			var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav",
+				File.ReadAllBytes(wave));
+			document.Add(sample);
+			string path = Path.Combine(alias, "new", "song.hm.json");
+			string physicalPath = Path.Combine(real, "new", "song.hm.json");
+			SongDocumentStorage.Save(path, document);
+			Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.Combine(path + ".pcm", "tone.wav")));
+			Assert.That(File.ReadAllBytes(Path.Combine(physicalPath + ".pcm", "tone.wav")),
+				Is.EqualTo(File.ReadAllBytes(wave)));
+			SongDocumentStorage.Save(path, document, sourceManifestPath: path);
+			Assert.That(Directory.GetFiles(physicalPath + ".pcm"), Has.Length.EqualTo(1));
+			Assert.That(((SampleDefinition)SongDocumentStorage.Load(path).Objects[sample.Id]).Asset!.FullPath,
+				Is.EqualTo(sample.Asset.FullPath));
+		}
+		finally { Directory.Delete(alias); }
+	}
+
+	[Test]
 	public void PackageSavePreservesFilesystemSubdirectoryBelowPackageContainer()
 	{
 		using TempProject project = new();

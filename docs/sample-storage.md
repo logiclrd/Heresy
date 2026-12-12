@@ -330,3 +330,7 @@ change, not a redesign of the packed-save transaction. Unpacked desktop
 qualification S2c-A through F was reported passing by the owner on S2c1;
 CI #48915802159 passed. Additional tests cover packed roundtrips, shared and
 colliding entries, unpacked tombstone commitment and workspace failure/history.
+
+Additional cases exercise two case-distinct source ZIP entries and saving
+through an explicitly selected directory alias with missing descendants,
+retaining logical manifest/asset paths across repeated saves.
