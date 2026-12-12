@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
@@ -70,6 +71,18 @@ public static class SongDocumentStorage
 		if (!IsJsonPath(path))
 			throw new ArgumentException("The path must identify a .hm.json file.", nameof(path));
 		return SongDocumentJson.DetectPathMode(path);
+	}
+
+	/// <summary>Logical song basename, without either complete Heresy suffix.
+	/// Also supplies the default name for an untitled song.</summary>
+	public static string GetSongBaseName(string? path)
+	{
+		if (string.IsNullOrWhiteSpace(path))
+			return "song";
+		string name = Path.GetFileName(path);
+		string stem = IsJsonPath(name) ? name[..^".hm.json".Length]
+			: Path.GetFileNameWithoutExtension(name);
+		return string.IsNullOrWhiteSpace(stem) ? "song" : stem;
 	}
 
 	public static bool IsPackagePath(string path)

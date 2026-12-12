@@ -1036,10 +1036,9 @@ public sealed class MainWindow : Window
 				new FilePickerSaveOptions
 				{
 					Title = "Save Heresy song",
-					SuggestedFileName =
-						_workspace.FilePath is null
-							? "song.hm"
-							: Path.GetFileName(_workspace.FilePath),
+					// The picker strips one extension when changing its filter.
+					// Supply a single-extension suggestion for the default type.
+					SuggestedFileName = SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".hm",
 					DefaultExtension = "hm",
 					FileTypeChoices =
 						new[]
@@ -1219,21 +1218,7 @@ public sealed class MainWindow : Window
 	}
 
 	private string GetSuggestedRenderFileName()
-	{
-		string sourceName =
-			_workspace.FilePath is null
-				? "song"
-				: Path.GetFileName(_workspace.FilePath);
-		string baseName =
-			sourceName.EndsWith(
-					".hm.json",
-					StringComparison.OrdinalIgnoreCase)
-				? sourceName[..^8]
-				: Path.GetFileNameWithoutExtension(sourceName);
-		if (string.IsNullOrWhiteSpace(baseName))
-			baseName = "song";
-		return baseName + ".flac";
-	}
+		=> SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".flac";
 
 	private static OfflineAudioFileFormat ResolveRenderFormat(
 		string? selectedFileTypeName,

@@ -173,12 +173,9 @@ internal sealed class UnpackedSamplePlacementPlan
 			throw new InvalidDataException($"Asset placement '{relative}' is not an ordinary owned path.");
 
 		string directory = Path.GetDirectoryName(preferred)!;
-		string extension = Path.GetExtension(preferred);
-		string stem = Path.GetFileNameWithoutExtension(preferred);
-		for (int suffix = 1; suffix <= 10000; suffix++)
+		foreach (string name in AssetCollisionNames.Candidates(Path.GetFileName(preferred)))
 		{
-			string candidate = suffix == 1 ? preferred
-				: Path.Combine(directory, $"{stem}-{suffix}{extension}");
+			string candidate = Path.Combine(directory, name);
 
 			// A planned file cannot also be an ancestor directory. A file
 			// at the preferred name (or directory there) is a leaf collision.

@@ -69,6 +69,23 @@ public sealed class UnpackedSamplePlacementPlanTests
 	}
 
 	[Test]
+	public void CollisionWithNumberedLeafAdvancesSuffixWithoutChangingAvailableName()
+	{
+		using var tree = new TemporaryTree();
+		var layout = tree.Layout("song.hm.json");
+		tree.Write(Path.Combine(layout.OwnedDirectory, "tone-2.wav"), 1);
+		tree.Write(Path.Combine(layout.OwnedDirectory, "tone-3.wav"), 2);
+		var document = new SongDocument();
+		Pending(document, "tone-2.wav", 3);
+		Pending(document, "other-7.wav", 4);
+		var plan = UnpackedSamplePlacementPlan.Create(layout, document, JsonAssetPathMode.Relative);
+		Assert.That(plan.Placements.Select(p => p.StoredPath), Is.EqualTo(new[]
+		{
+			"song.hm.json.pcm/tone-4.wav", "song.hm.json.pcm/other-7.wav",
+		}));
+	}
+
+	[Test]
 	public void KnownLegacySourcesCopyWithHierarchyAndSharedReferenceButNeverMutateSource()
 	{
 		using var tree = new TemporaryTree();

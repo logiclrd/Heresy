@@ -1006,11 +1006,16 @@ public sealed class AssetPersistenceTests
 		using TempProject project = new();
 		string original = project.Path("original.hm");
 		string asset = WritePcm16MonoWave(project.Path("imports", "tone.wav"), 8000, [8192]);
-		var document = DocumentWithSample(asset, out ObjectId id);
+		var document = new SongDocument();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(SampleDefinition.CreateImported(id, "Tone", "tone.wav", File.ReadAllBytes(asset)));
 		SongDocumentStorage.Save(original, document);
 		string manifest;
 		using (ZipArchive zip = ZipFile.OpenRead(original))
+		{
+			Assert.That(zip.GetEntry("original.hm.json.pcm/tone.wav"), Is.Not.Null);
 			manifest = ReadEntry(zip, "original.hm.json");
+		}
 		string renamed = project.Path("outer.hm");
 		using (ZipArchive zip = ZipFile.Open(renamed, ZipArchiveMode.Create))
 		{
@@ -1039,6 +1044,69 @@ public sealed class AssetPersistenceTests
 		Assert.That(sample.Asset.FullPath, Is.EqualTo(
 			HeresyModulePath.MakeSyntheticPath(renamed, "outer.hm.json.pcm/tone.wav")));
 		Assert.That(SongDocumentStorage.Load(renamed).RequiresManifestRepair, Is.False);
+	}
+
+	[Test]
+	public async Task RecoveringDuplicateSampleAdvancesExistingNumericSuffix()
+	{
+		using TempProject project = new();
+		string wave = WritePcm16MonoWave(project.Path("imports", "1to8.wav"), 8000, [8192]);
+		byte[] bytes = File.ReadAllBytes(wave);
+		var document = new SongDocument();
+		ObjectId first = document.AllocateObjectId();
+		ObjectId second = document.AllocateObjectId();
+		document.Add(SampleDefinition.CreateImported(first, "First", "1to8.wav", bytes));
+		document.Add(SampleDefinition.CreateImported(second, "Second", "1to8.wav", bytes));
+		string path = project.Path("original.hm.json");
+		SongDocumentStorage.Save(path, document);
+
+		string renamed = project.Path("renamed.hm.json");
+		File.Move(path, renamed);
+		Directory.Move(path + ".pcm", renamed + ".pcm");
+		string damaged = Path.Combine(renamed + ".pcm", "1to8.wav");
+		string replacement = Path.Combine(renamed + ".pcm", "1to8-2.wav");
+		WritePcm16MonoWave(damaged, 8000, [-8192]);
+		byte[] damagedBytes = File.ReadAllBytes(damaged);
+
+		int prompts = 0;
+		var loaded = await SongDocumentStorage.LoadWithRecoveryAsync(renamed, request =>
+		{
+			prompts++;
+			Assert.That(request.SampleId, Is.EqualTo(first));
+			return Task.FromResult<string?>(replacement);
+		});
+		Assert.That(prompts, Is.EqualTo(1));
+		Assert.That(((SampleDefinition)loaded.Objects[first]).PendingAsset, Is.Not.Null);
+		Assert.That(((SampleDefinition)loaded.Objects[second]).Asset!.FullPath, Is.EqualTo(replacement));
+		SongDocumentStorage.Save(renamed, loaded, sourceManifestPath: renamed);
+
+		string expected = Path.Combine(renamed + ".pcm", "1to8-3.wav");
+		Assert.That(((SampleDefinition)loaded.Objects[first]).Asset!.FullPath, Is.EqualTo(expected));
+		Assert.That(((SampleDefinition)loaded.Objects[second]).Asset!.FullPath, Is.EqualTo(replacement));
+		Assert.That(File.ReadAllBytes(expected), Is.EqualTo(bytes));
+		Assert.That(File.ReadAllBytes(replacement), Is.EqualTo(bytes));
+		Assert.That(File.ReadAllBytes(damaged), Is.EqualTo(damagedBytes));
+		Assert.That(File.Exists(Path.Combine(renamed + ".pcm", "1to8-2-2.wav")), Is.False);
+		Assert.That(SongDocumentStorage.Load(renamed).RequiresManifestRepair, Is.False);
+	}
+
+	[Test]
+	public void PackedDuplicateAdvancesExistingNumericSuffix()
+	{
+		using TempProject project = new();
+		string wave = WritePcm16MonoWave(project.Path("imports", "tone.wav"), 8000, [8192]);
+		byte[] bytes = File.ReadAllBytes(wave);
+		var document = new SongDocument();
+		foreach (string name in new[] { "tone-2.wav", "tone-2.wav", "tone-3.wav" })
+			document.Add(SampleDefinition.CreateImported(document.AllocateObjectId(), name, name, bytes));
+		string path = project.Path("song.hm");
+		SongDocumentStorage.Save(path, document);
+		using ZipArchive zip = ZipFile.OpenRead(path);
+		Assert.That(zip.Entries.Select(e => e.FullName), Is.EquivalentTo(new[]
+		{
+			"song.hm.json", "song.hm.json.pcm/tone-2.wav",
+			"song.hm.json.pcm/tone-3.wav", "song.hm.json.pcm/tone-4.wav",
+		}));
 	}
 
 	[Test]

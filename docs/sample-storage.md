@@ -375,3 +375,19 @@ payloads; preserving exact placement across history remains S4 work.
 If only the unpacked manifest was renamed and the original reference still
 resolves, preserve the link (no speculative ownership or deletion). Actual
 filesystem identity and hostile substitution protection remain PAL work.
+
+## S2c2c naming refinements
+
+Owner reported all combined G1–G3 and R1–R5 desktop cases passing, with two
+naming observations. Save As now derives the logical song basename using the
+complete `.hm.json` or `.hm` suffix and supplies a `.hm` suggestion for the
+default picker type; render suggestions reuse the basename helper. Asset
+collision candidates are shared by packed and unpacked placement. Preserve
+the preferred name if available; on collision advance an existing canonical
+`-N` (N >= 2, no leading zero) suffix instead of appending another suffix.
+Probe forward from N+1, not backwards; leave semantic-looking `-1`, `-01`
+and nonnumeric endings intact. No existing entry is overwritten. The
+reported duplicate recovery is covered end-to-end. CI #48927943832 had two
+archive-rename fixture failures: the fixture bundled a normal imports/
+external path instead of an owned root. Construct an imported Sample and
+assert the intended original archive entry before testing rename recovery.

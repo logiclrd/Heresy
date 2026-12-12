@@ -296,20 +296,16 @@ public static class SongDocumentPackage
 	private static string MakeUnique(string preferred, HashSet<string> used)
 	{
 		HeresyModulePath.ValidateEntryPath(preferred);
-		if (!used.Contains(preferred))
-			return preferred;
-
 		int slash = preferred.LastIndexOf('/');
 		string directory = slash >= 0 ? preferred[..(slash + 1)] : string.Empty;
 		string file = slash >= 0 ? preferred[(slash + 1)..] : preferred;
-		string extension = Path.GetExtension(file);
-		string stem = file[..^extension.Length];
-		for (int suffix = 2; ; suffix++)
+		foreach (string name in AssetCollisionNames.Candidates(file))
 		{
-			string candidate = $"{directory}{stem}-{suffix}{extension}";
+			string candidate = directory + name;
 			if (!used.Contains(candidate))
 				return candidate;
 		}
+		throw new IOException($"Could not allocate a unique archive entry for '{preferred}'.");
 	}
 
 	private static IEnumerable<SampleDefinition> Samples(SongDocument document)
