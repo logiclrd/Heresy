@@ -24,6 +24,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 	private readonly string[]? _knownManifests;
 	private SampleRetirementAssessment? _blocked;
 	private NativeFileIdentity? _publishedIdentity;
+	private AcquiredSampleDestination? _destination;
 
 	private SampleRelocationPublication(SampleRelocationIntent intent, NativeDeletionReservation? reservation,
 		SampleRetirementAssessment initialAssessment, string[]? knownManifests)
@@ -105,6 +106,36 @@ internal sealed class SampleRelocationPublication : IDisposable
 			+ $"{result.Status}. {result.Diagnostic}");
 	}
 
+	/// <summary>Independent publication acquires the final name, not a
+	/// temporary path. An existing target is never truncated until its
+	/// acquired identity and the protected reference graph are checked.</summary>
+	public void WriteAcquired(UnpackedSampleStorageLayout layout, SongDocument document,
+		Action? afterTruncateForTesting)
+	{
+		_destination = AcquiredSampleDestination.Acquire(_intent.PhysicalDestination,
+			create: !_intent.OverwritesExisting, expectedExisting: _intent.OverwritesExisting ? _intent.ExistingIdentity : null);
+		if (_intent.OverwritesExisting)
+			SampleOverwriteProtection.RequireUnreferenced(layout, document, _destination.Path,
+				_destination.Identity, _knownManifests);
+		_destination.WriteEncoding(_intent.Encoding.Bytes.Span, afterTruncateForTesting);
+		_publishedIdentity = _destination.Identity;
+	}
+
+	public string? AbortDestination()
+	{
+		if (_destination is null)
+			return null;
+		var destination = _destination;
+		_destination = null;
+		var state = destination.State;
+		var result = destination.Abort();
+		if (state == SampleDestinationState.Verified)
+			return $"Verified destination retained at '{destination.Path}'.";
+		if (state == SampleDestinationState.Incomplete && result.Disposition != NativeDeletionDisposition.Removed)
+			return $"Incomplete destination cleanup '{destination.Path}': {result.Status}. {result.Diagnostic}";
+		return null;
+	}
+
 	public void VerifyPublished()
 	{
 		string destination = _intent.PhysicalDestination;
@@ -141,7 +172,10 @@ internal sealed class SampleRelocationPublication : IDisposable
 		// The Windows DELETE reservation is on the same file object when
 		// linked; the reader must share DELETE. Exact bytes, not merely
 		// equal length or successful hard-link creation, are required.
-		if (!SampleRelocationIntent.MatchesEncoding(destination, _intent.Encoding))
+		if (_destination is not null)
+			_destination.VerifyName();
+		if (!(_destination?.MatchesEncoding(_intent.Encoding.Bytes.Span)
+			?? SampleRelocationIntent.MatchesEncoding(destination, _intent.Encoding)))
 			throw new IOException($"Relocated Sample '{destination}' changed before manifest commitment.");
 	}
 
@@ -210,5 +244,9 @@ internal sealed class SampleRelocationPublication : IDisposable
 		}
 	}
 
-	public void Dispose() => _reservation?.Dispose();
+	public void Dispose()
+	{
+		_destination?.Dispose();
+		_reservation?.Dispose();
+	}
 }

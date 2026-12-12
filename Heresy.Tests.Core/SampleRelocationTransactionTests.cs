@@ -197,7 +197,10 @@ public sealed class SampleRelocationTransactionTests
 			File.WriteAllBytes(song.Destination, [5])));
 		Assert.That(song.Sample.Asset, Is.SameAs(original));
 		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
-		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 5 }));
+		// Windows denies the competing write while the destination
+		// capability is held; Linux permits it and detects changed bytes.
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(
+			OperatingSystem.IsWindows() ? new byte[] { 1, 2, 3 } : new byte[] { 5 }));
 	}
 
 	[Test]
@@ -689,9 +692,184 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(song.Sample.AuthoredPlacement, Is.Null);
 	}
 
+	[Test]
+	public void AuthorizedOverwriteUsesExistingIdentityAndCommitsFullSong()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [9, 8, 7, 6]);
+		var identity = Identity(song.Destination);
+		var pcm = song.Sample.PcmData;
+		var pending = song.AddPending();
+		var before = File.ReadAllBytes(song.Layout.ManifestPath);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: true);
+		Assert.That(prepared.RequiresOverwriteConfirmation, Is.True);
+		Assert.That(prepared.RequiresReuseConfirmation, Is.False);
+		Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.CommitMove(
+			song.Layout.ManifestPath, song.Document, prepared, JsonAssetPathMode.Relative, false, out _));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9, 8, 7, 6 }));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document,
+			prepared, JsonAssetPathMode.Relative, true, out _), Is.True);
+		song.AssertCommitted();
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+		Assert.That(song.Sample.PcmData, Is.SameAs(pcm));
+		Assert.That(pending.PendingAsset, Is.Null);
+		Assert.That(song.Sample.AuthoredPlacement, Is.Not.Null);
+		Assert.That(File.Exists(song.Source), Is.False);
+	}
+
+	[Test]
+	public void OverwriteOptInDoesNotPermitRepairOfSameChangedSource()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		File.WriteAllBytes(song.Source, [8]);
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath,
+			song.Document, song.Sample, song.Source, JsonAssetPathMode.Relative, allowOverwrite: true));
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 8 }));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void OverwriteProtectsOtherLiveAndDeletedButSavedSamples(bool deleted)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var other = song.AddPending();
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		string destination = other.Asset!.FullPath;
+		if (deleted) song.Document.Remove(other.Id);
+		byte[] manifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath,
+			song.Document, song.Sample, destination, JsonAssetPathMode.Relative, allowOverwrite: true));
+		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(new byte[] { 4 }));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(manifest));
+	}
+
+	[Test]
+	public void OverwriteProtectsReferencesInSiblingManifest()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var other = song.AddPending();
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		string destination = other.Asset!.FullPath;
+		string sibling = Path.Combine(song.Root, "sibling.hm.json");
+		File.Copy(song.Layout.ManifestPath, sibling);
+		song.Document.Remove(other.Id);
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath,
+			song.Document, song.Sample, destination, JsonAssetPathMode.Relative, allowOverwrite: true));
+		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(new byte[] { 4 }));
+	}
+
+	[Test]
+	public void OverwriteRefusesMultiplyLinkedTarget()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [8]);
+		string alias = song.Destination + ".alias";
+		Assert.That(NativeStorageFile.TryCreateHardLink(song.Destination, alias, Identity(song.Destination)).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath,
+			song.Document, song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: true));
+		Assert.That(File.ReadAllBytes(alias), Is.EqualTo(new byte[] { 8 }));
+	}
+
+	[Test]
+	public void OverwriteAuthorizationCannotTransferToSubstitutedTarget()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [8]);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: true);
+		File.Move(song.Destination, song.Destination + ".old");
+		File.WriteAllBytes(song.Destination, [8]);
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 8 }));
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
+	[Test]
+	public void OverwriteRechecksExplicitlyKnownManifestBeforeTruncation()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [8]);
+		var intent = SampleRelocationIntent.PrepareInteractive(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination, allowOverwrite: true);
+		string knownDirectory = Path.Combine(song.Root, "elsewhere");
+		Directory.CreateDirectory(knownDirectory);
+		string known = Path.Combine(knownDirectory, "known.hm.json");
+		var otherSong = new SongDocument();
+		otherSong.Add(new SampleDefinition(otherSong.AllocateObjectId(), "Other",
+			ExternalAssetIntegrity.CreateReference(song.Destination)));
+		SongDocumentStorage.Save(known, otherSong, JsonAssetPathMode.Absolute);
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: intent,
+			additionalKnownManifests: [known]));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 8 }));
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void AcquiredWriteFailureRemovesIncompleteDestinationAndPreservesCommittedSong(bool overwrite)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		if (overwrite)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+			File.WriteAllBytes(song.Destination, [9]);
+		}
+		var intent = SampleRelocationIntent.PrepareInteractive(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination, allowOverwrite: true);
+		var original = song.Sample.Asset;
+		byte[] manifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: intent,
+			createHardLinkForTesting: (_, _, _) => new(NativeStorageStatus.CrossDevice),
+			afterDestinationTruncateForTesting: () => throw new IOException("Injected write failure.")));
+		Assert.That(File.Exists(song.Destination), Is.False);
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(manifest));
+		Assert.That(song.Sample.Asset, Is.SameAs(original));
+	}
+
+	[Test]
+	public void VerifiedOverwriteSurvivesManifestFailureWithoutChangingLiveState()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.WriteAllBytes(song.Destination, [9]);
+		var intent = SampleRelocationIntent.PrepareInteractive(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Destination, allowOverwrite: true);
+		var original = song.Sample.Asset;
+		byte[] manifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		var ex = Assert.Throws<IOException>(() => UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: intent,
+			beforeManifestCommitForTesting: () => throw new IOException("Injected manifest failure.")));
+		Assert.That(ex!.Message, Does.Contain("Verified destination retained"));
+		Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(manifest));
+		Assert.That(song.Sample.Asset, Is.SameAs(original));
+	}
+
 	private static byte[] ReadShared(string path)
 	{
-		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 		using var bytes = new MemoryStream();
 		stream.CopyTo(bytes);
 		return bytes.ToArray();

@@ -27,12 +27,13 @@ internal static class UnpackedSongSave
 		IEnumerable<string>? additionalKnownManifests = null,
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
 		Action? beforeRetirementForTesting = null,
-		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
+		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
+		Action? afterDestinationTruncateForTesting = null)
 	{
 		return ExecuteBatch(path, document, mode, analyzer, sourceManifestPath,
 			relocation is null ? Array.Empty<SampleRelocationIntent>() : new[] { relocation },
 			beforeManifestCommitForTesting, additionalKnownManifests, createHardLinkForTesting,
-			beforeRetirementForTesting, deleteForTesting);
+			beforeRetirementForTesting, deleteForTesting, afterDestinationTruncateForTesting);
 	}
 
 	internal static UnpackedSaveResult ExecuteBatch(string path, SongDocument document, JsonAssetPathMode mode,
@@ -42,7 +43,8 @@ internal static class UnpackedSongSave
 		IEnumerable<string>? additionalKnownManifests = null,
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
 		Action? beforeRetirementForTesting = null,
-		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
+		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
+		Action? afterDestinationTruncateForTesting = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -102,8 +104,19 @@ internal static class UnpackedSongSave
 				if (intent?.ReusesExisting == true)
 					continue;
 				EnsureDirectory(Path.GetDirectoryName(destination)!);
-				if (intent is not null && publications[intent.Sample.Id].TryPublishHardLink(createHardLinkForTesting))
-					continue;
+				if (intent is not null)
+				{
+					var publication = publications[intent.Sample.Id];
+					if (!intent.OverwritesExisting && publication.TryPublishHardLink(createHardLinkForTesting))
+						continue;
+					if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
+					{
+						publication.WriteAcquired(layout, document, afterDestinationTruncateForTesting);
+						continue;
+					}
+					if (intent.OverwritesExisting)
+						throw new PlatformNotSupportedException("Authorized replacement requires native destination acquisition.");
+				}
 				staged.Add(StagedStorageFile.Create(destination, stream =>
 				{
 					if (placement.RelocationEncoding is PendingSampleAsset encoding)
@@ -150,10 +163,12 @@ internal static class UnpackedSongSave
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
+			string cleanup = string.Join(" ", relocations.Select(intent => publications[intent.Sample.Id].AbortDestination())
+				.Where(message => message is not null));
 			string entries = string.Join(", ", staged.SelectMany(f => new[] { f.StagingPath, f.DestinationPath })
 				.Concat(relocations.Where(intent => publications[intent.Sample.Id].CreatedLink)
 					.Select(intent => intent.PhysicalDestination)));
-			throw new IOException($"Unpacked save failed before manifest commitment. New/staged entries may remain: {entries}. {ex.Message}", ex);
+			throw new IOException($"Unpacked save failed before manifest commitment. New/staged entries may remain: {entries}. {cleanup} {ex.Message}", ex);
 		}
 
 		// Publish the committed model before any best-effort retirement.

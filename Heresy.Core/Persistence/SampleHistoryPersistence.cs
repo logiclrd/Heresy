@@ -23,23 +23,25 @@ public sealed class PreparedSampleMove
 	public string Destination => Intent.TargetAsset.FullPath;
 	public bool IsNoOp => Intent.IsNoOp;
 	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp;
+	public bool RequiresOverwriteConfirmation => Intent.OverwritesExisting;
+	public bool RequiresDestinationConfirmation => RequiresReuseConfirmation || RequiresOverwriteConfirmation;
 }
 
 public static class SampleHistoryPersistence
 {
 	/// <summary>Nonmutating preview of a chosen destination. The capability
-	/// captures exact target identity; confirmation never authorizes overwrite.</summary>
+	/// captures exact target identity; destructive replacement is opt-in.</summary>
 	public static PreparedSampleMove PrepareMove(string manifestPath, SongDocument document,
-		SampleDefinition sample, string destination, JsonAssetPathMode mode)
-		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath), document, sample, mode, destination));
+		SampleDefinition sample, string destination, JsonAssetPathMode mode, bool allowOverwrite = false)
+		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath), document, sample, mode, destination, allowOverwrite));
 
 	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
 		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
 		IScriptObjectReferenceAnalyzer? analyzer = null)
 	{
 		ArgumentNullException.ThrowIfNull(prepared);
-		if (prepared.RequiresReuseConfirmation && !reuseConfirmed)
-			throw new InvalidOperationException("Existing destination reuse has not been confirmed.");
+		if (prepared.RequiresDestinationConfirmation && !reuseConfirmed)
+			throw new InvalidOperationException("Existing destination reuse or replacement has not been confirmed.");
 		return CommitMoveCore(new(manifestPath), document, prepared.Intent, mode, out warnings, analyzer);
 	}
 
