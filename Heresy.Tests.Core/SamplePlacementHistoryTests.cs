@@ -338,6 +338,36 @@ public sealed class SamplePlacementHistoryTests
             Is.EqualTo(before.GetSamplePayload(tree.Sample.Id).ObservedAsset!.FullPath));
     }
 
+    [Test]
+    public void CoalescedCreationMoveIsDirectedEdgeButOrdinaryDeletionIsNot()
+    {
+        using var tree = new TemporarySong();
+        var empty = SongHistorySnapshot.Capture(new SongDocument());
+        var pending = tree.Snapshot();
+        Assert.That(empty.PlacementEditsTo(pending), Is.Empty);
+        tree.Sample.RecordAuthoredPlacement(tree.Location("new.wav"));
+        var moved = tree.Snapshot();
+        Assert.That(empty.PlacementEditsTo(moved), Is.EqualTo(new[] { tree.Sample.Id }));
+        Assert.That(moved.PlacementEditsTo(empty), Is.Empty);
+        Assert.That(pending.PlacementEditsTo(moved), Is.EqualTo(new[] { tree.Sample.Id }));
+        Assert.That(moved.PlacementEditsTo(pending), Is.EqualTo(new[] { tree.Sample.Id }));
+    }
+
+    [Test]
+    public void PackedMetadataRefreshDoesNotDiscardPreviousUnpackedHint()
+    {
+        using var tree = new TemporarySong();
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var before = tree.Snapshot();
+        string package = Path.Combine(tree.Root, "song.hm");
+        SongDocumentStorage.Save(package, tree.Document, sourceManifestPath: tree.Layout.ManifestPath);
+        var packed = before.WithObservedLocationsFrom(tree.Document, package);
+        Assert.That(packed.GetSamplePayload(tree.Sample.Id).ObservedPlacement,
+            Is.EqualTo(before.GetSamplePayload(tree.Sample.Id).ObservedPlacement));
+        Assert.That(packed.GetSamplePayload(tree.Sample.Id).ObservedAsset, Is.SameAs(tree.Sample.Asset));
+        Assert.That(SongHistorySnapshot.HistoryComparer.Equals(before, packed), Is.True);
+    }
+
     private sealed class TemporarySong : IDisposable
     {
         public TemporarySong()

@@ -91,7 +91,11 @@ public sealed class SampleHistoryPayload
     {
         if (!HasCompatibleCurrentAsset(current))
             return this;
-        var location = ObserveLocation(current.Asset, manifestPath);
+        // A packed representation has no unpacked pathname to observe.
+        // Preserve the prior logical hint while refreshing the actual
+        // archive reference; never treat an archive entry as a local path.
+        var location = manifestPath is not null && SongDocumentStorage.IsPackagePath(manifestPath)
+            ? ObservedPlacement : ObserveLocation(current.Asset, manifestPath);
         if (ObservedAsset == current.Asset && ObservedPlacement == location)
             return this;
         return new(Id, Pcm, Encoding, AuthoredPlacement, current.Asset, location);

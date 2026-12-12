@@ -134,6 +134,20 @@ public sealed class SongHistorySnapshot
             .Select(pair => pair.Key).OrderBy(id => id.Value).ToArray());
     }
 
+    /// <summary>Forward checkpoint edge: common-Sample placement edits
+    /// plus newly introduced Samples that already contain a Move marker.
+    /// Deleting a previously moved Sample as a separate edit is ordinary
+    /// membership history. The history owner stores this directed edge
+    /// and uses the same inventory in both directions.</summary>
+    public IReadOnlyList<ObjectId> PlacementEditsTo(SongHistorySnapshot target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Array.AsReadOnly(PlacementTransitionsTo(target)
+            .Concat(target._samples.Where(pair => !_samples.ContainsKey(pair.Key)
+                && pair.Value.AuthoredPlacement is not null).Select(pair => pair.Key))
+            .OrderBy(id => id.Value).ToArray());
+    }
+
     public SampleHistoryPayload GetSamplePayload(ObjectId id) => _samples[id];
 
     /// <summary>Refresh only incidental location hints for compatible

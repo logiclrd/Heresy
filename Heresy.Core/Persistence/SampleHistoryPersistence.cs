@@ -133,37 +133,73 @@ public static class SampleHistoryPersistence
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(transitions);
 		if (ReferenceEquals(current, restored) || transitions.Count == 0
-			|| !SongDocumentStorage.IsJsonPath(manifestPath))
-			throw new InvalidOperationException("Placement replay requires a detached target and current unpacked manifest.");
+			|| !File.Exists(manifestPath))
+			throw new InvalidOperationException("Placement replay requires a detached target and existing current song.");
 
-		var layout = new UnpackedSampleStorageLayout(manifestPath);
+		bool packed = SongDocumentStorage.IsPackagePath(manifestPath);
+		if (!packed && !SongDocumentStorage.IsJsonPath(manifestPath))
+			throw new InvalidOperationException("Unsupported placement replay storage form.");
 		var expected = current.Objects.Values.OfType<SampleDefinition>()
 			.Where(sample => restored.Objects.TryGetValue(sample.Id, out SongObject? obj)
 				&& obj is SampleDefinition next && sample.AuthoredPlacement != next.AuthoredPlacement)
 			.Select(sample => sample.Id).ToHashSet();
-		if (expected.Count != transitions.Count || !expected.SetEquals(transitions))
+		// Common-ID changes are mandatory. Membership edges are supplied
+		// by the history owner, which distinguishes coalesced creation+Move
+		// from ordinary deletion of an already moved Sample.
+		if (!expected.IsSubsetOf(transitions))
 			throw new InvalidOperationException("Placement replay must include every changed Sample in the target document.");
+		var inventory = new HashSet<ObjectId>();
+		foreach (ObjectId id in transitions)
+		{
+			current.Objects.TryGetValue(id, out SongObject? oldObject);
+			restored.Objects.TryGetValue(id, out SongObject? newObject);
+			var oldSample = oldObject as SampleDefinition;
+			var newSample = newObject as SampleDefinition;
+			if (!inventory.Add(id) || (oldSample is null && newSample is null)
+				|| oldSample?.AuthoredPlacement == newSample?.AuthoredPlacement)
+				throw new InvalidOperationException("Invalid historical placement edge.");
+			if (newSample is not null)
+			{
+				var payload = localPayload is not null && localPayload.Id == id ? localPayload : target.GetSamplePayload(id);
+				if (newSample.AuthoredPlacement != payload.AuthoredPlacement
+					|| !ReferenceEquals(newSample.RetainedEncoding, payload.Encoding)
+					|| !ReferenceEquals(newSample.PcmData, payload.Pcm))
+					throw new InvalidOperationException("Historical target payload or placement does not match the transition.");
+			}
+		}
+
+		// Packed storage cannot materialize a filesystem placement. Restore
+		// the authored result and commit the ordinary package representation.
+		// No historical unpacked pathname is read, written or retired.
+		if (packed)
+		{
+			beforeManifestCommitForTesting?.Invoke();
+			SongDocumentStorage.Save(manifestPath, restored, mode, analyzer, manifestPath);
+			return new(Committed: true);
+		}
+
+		var layout = new UnpackedSampleStorageLayout(manifestPath);
 		var intents = new List<SampleRelocationIntent>();
 		var automatic = new List<ObjectId>();
-		var seen = new HashSet<ObjectId>();
 		foreach (ObjectId id in transitions.OrderBy(id => id.Value))
 		{
-			if (!seen.Add(id) || current.Objects[id] is not SampleDefinition source
-				|| restored.Objects[id] is not SampleDefinition destination)
-				throw new InvalidOperationException("Invalid historical Sample placement transition.");
+			// Removal is an ordinary deletion in the target graph, but
+			// this edge still owes a Save. There is no Move destination,
+			// hence no explicit retirement authority for the removed asset.
+			if (!restored.Objects.TryGetValue(id, out SongObject? obj) || obj is not SampleDefinition destination)
+				continue;
 			var payload = localPayload is not null && localPayload.Id == id ? localPayload : target.GetSamplePayload(id);
-			if (source.AuthoredPlacement == payload.AuthoredPlacement
-				|| destination.AuthoredPlacement != payload.AuthoredPlacement
-				|| !ReferenceEquals(destination.RetainedEncoding, payload.Encoding)
-				|| !ReferenceEquals(destination.PcmData, payload.Pcm))
-				throw new InvalidOperationException("Historical target payload or placement does not match the transition.");
+			// Redo of coalesced creation+Move has no live original.
+			// The detached pending Sample supplies copy-only provenance.
+			SongDocument sourceDocument = current.Objects.ContainsKey(id) ? current : restored;
+			var source = (SampleDefinition)sourceDocument.Objects[id];
 
 			// The observed location is the actual historical result. The
 			// marker identifies the boundary, not a permanent constraint on
 			// subsequent incidental allocations or encoding replacements.
 			if (payload.ObservedPlacement is SampleStoragePlacement location)
 				intents.Add(SampleRelocationIntent.CreateHistorical(layout, restored, destination,
-					mode, location.Resolve(layout.ManifestPath), current, source));
+					mode, location.Resolve(layout.ManifestPath), sourceDocument, source));
 			else
 			{
 				if (destination.PendingAsset is null)
@@ -182,9 +218,12 @@ public static class SampleHistoryPersistence
 				StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), intents);
 			var byId = provisional.Placements.ToDictionary(p => p.SampleId);
 			foreach (ObjectId id in automatic)
+			{
+				SongDocument sourceDocument = current.Objects.ContainsKey(id) ? current : restored;
 				intents.Add(SampleRelocationIntent.CreateHistorical(layout, restored,
 					(SampleDefinition)restored.Objects[id], mode, byId[id].TargetAsset.FullPath,
-					current, (SampleDefinition)current.Objects[id]));
+					sourceDocument, (SampleDefinition)sourceDocument.Objects[id]));
+			}
 		}
 
 		return UnpackedSongSave.ExecuteBatch(layout.ManifestPath, restored, mode, analyzer,

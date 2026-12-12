@@ -102,8 +102,8 @@ public sealed class DocumentWorkspace
 	internal void RestoreSamplePlacement(SampleDefinition sample, SampleHistoryPayload payload,
 		string name, SampleLoop loop, IReadOnlyList<string> placementNames)
 	{
-		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
-			throw new InvalidOperationException("Placement history replay requires a current unpacked workspace.");
+		if (FilePath is null)
+			throw new InvalidOperationException("Placement history replay requires a saved workspace.");
 		LastPlacementWarnings = SampleHistoryPersistence.RestoreLocal(FilePath, Document, sample, payload,
 			name, loop, placementNames, JsonPathMode ?? JsonAssetPathMode.Relative,
 			RoslynScriptObjectReferenceAnalyzer.Instance);
@@ -116,7 +116,8 @@ public sealed class DocumentWorkspace
 	{
 		SongHistorySnapshot snapshot = CaptureCheckpoint(Document, FilePath);
 		bool recorded = _songHistory.Record(new SongHistoryEntry(snapshot,
-			SongTreeHistorySelection.Capture(Document, selection)));
+			SongTreeHistorySelection.Capture(Document, selection),
+			_songHistory.Current.Snapshot.PlacementEditsTo(snapshot)));
 		if (!recorded)
 			RefreshCurrentHistoryLocations();
 		CacheContent(snapshot.SavedContent, snapshot.SavedPlacement);
@@ -131,7 +132,9 @@ public sealed class DocumentWorkspace
 
 	private bool ReplaySong(bool redo)
 	{
-		bool restored = redo ? _songHistory.TryRedo(RestoreCheckpoint) : _songHistory.TryUndo(RestoreCheckpoint);
+		bool restored = redo
+			? _songHistory.TryRedo(entry => RestoreCheckpoint(entry, entry.PlacementEdits))
+			: _songHistory.TryUndo(entry => RestoreCheckpoint(entry, _songHistory.Current.PlacementEdits));
 		if (restored)
 			RefreshCurrentHistoryLocations();
 		return restored;
@@ -167,7 +170,8 @@ public sealed class DocumentWorkspace
 		=> _songHistory.Current.Selection?.Resolve(Document);
 
 	private sealed record SongHistoryEntry(
-		SongHistorySnapshot Snapshot, SongTreeHistorySelection? Selection);
+		SongHistorySnapshot Snapshot, SongTreeHistorySelection? Selection,
+		IReadOnlyList<ObjectId>? PlacementEdits = null);
 
 	private sealed class SongHistoryEntryComparer : IEqualityComparer<SongHistoryEntry>
 	{
@@ -178,16 +182,16 @@ public sealed class DocumentWorkspace
 			=> SongHistorySnapshot.HistoryComparer.GetHashCode(entry.Snapshot);
 	}
 
-	private void RestoreCheckpoint(SongHistoryEntry entry)
+	private void RestoreCheckpoint(SongHistoryEntry entry, IReadOnlyList<ObjectId>? placementEdits)
 	{
 		// Stage the complete detached replacement before changing the live
 		// workspace. Do not publish events from inside the history callback.
 		SongDocument restored = entry.Snapshot.Materialize(Document);
-		var transitions = _songHistory.Current.Snapshot.PlacementTransitionsTo(entry.Snapshot);
+		var transitions = placementEdits ?? Array.Empty<ObjectId>();
 		if (transitions.Count != 0)
 		{
-			if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
-				throw new InvalidOperationException("Placement history replay requires a current unpacked workspace.");
+			if (FilePath is null)
+				throw new InvalidOperationException("Placement history replay requires a saved workspace.");
 			var warnings = SampleHistoryPersistence.Commit(FilePath, Document, restored,
 				entry.Snapshot, transitions, JsonPathMode ?? JsonAssetPathMode.Relative,
 				RoslynScriptObjectReferenceAnalyzer.Instance);

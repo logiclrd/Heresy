@@ -791,6 +791,44 @@ public sealed class SampleAuditionLoopUpdateTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [AvaloniaTest]
+    public void LocalPlacementReplayAfterPackingPreservesLiveAudioAndOldFiles()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-packed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, playback, events, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            byte[] original = File.ReadAllBytes(manifest);
+            byte[] bytes = File.ReadAllBytes(moved);
+            string packed = Path.Combine(directory, "packed.hm");
+            work.SaveAs(packed);
+            var doc = work.Document;
+            var pcm = sample.PcmData;
+            uint revision = doc.AudioRevision;
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            dialog.ReplayHistory(false);
+            Assert.That(dialog._redo.IsEnabled, Is.True);
+            Assert.That(work.IsModified, Is.False);
+            dialog.ReplayHistory(true);
+            Assert.That(dialog._redo.IsEnabled, Is.False);
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(work.Document, Is.SameAs(doc));
+            Assert.That(sample.PcmData, Is.SameAs(pcm));
+            Assert.That(doc.AudioRevision, Is.EqualTo(revision));
+            Assert.That(events, Is.Empty);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(moved), Is.EqualTo(bytes));
+            Assert.That(SongDocumentStorage.Load(packed).Objects.ContainsKey(sample.Id), Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
         PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events,
         DocumentWorkspace Workspace)

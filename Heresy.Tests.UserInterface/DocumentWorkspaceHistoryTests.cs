@@ -493,6 +493,125 @@ public sealed class DocumentWorkspaceHistoryTests
             Is.EqualTo(moved));
     }
 
+    [Test]
+    public void CoalescedCreationAndMoveUndoRemovesSavedMembershipAndRedoReusesDestination()
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        string manifest = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(manifest);
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+        Assert.That(workspace.MoveSample(sample, moved), Is.True);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+        byte[] encoding = File.ReadAllBytes(moved);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.Document.Objects, Is.Empty);
+        Assert.That(SongDocumentStorage.Load(manifest).Objects, Is.Empty);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(File.ReadAllBytes(moved), Is.EqualTo(encoding));
+        Assert.That(workspace.CanRedoSong, Is.True);
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(((Heresy.Core.Samples.SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset!.FullPath,
+            Is.EqualTo(moved));
+        Assert.That(File.ReadAllBytes(moved), Is.EqualTo(encoding));
+    }
+
+    [Test]
+    public void OrdinaryDeletionOfPreviouslyMovedSampleDoesNotCreateSaveBoundary()
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        string manifest = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(manifest);
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+        Assert.That(workspace.MoveSample(sample, moved), Is.True);
+        workspace.RecordSongCheckpoint();
+        byte[] saved = File.ReadAllBytes(manifest);
+        workspace.Document.Remove(sample.Id);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(saved));
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(saved));
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(SongDocumentStorage.Load(manifest).Objects, Is.Empty);
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(((Heresy.Core.Samples.SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset!.FullPath,
+            Is.EqualTo(moved));
+    }
+
+    [Test]
+    public void PackedSaveAsAllowsMoveHistoryTraversalWithoutTouchingUnpackedFiles()
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        workspace.RecordSongCheckpoint();
+        string manifest = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(manifest);
+        sample.Name = "Moved";
+        workspace.Document.MarkChanged(false);
+        string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+        Assert.That(workspace.MoveSample(sample, moved), Is.True);
+        workspace.RecordSongCheckpoint();
+        byte[] manifestBytes = File.ReadAllBytes(manifest);
+        byte[] audioBytes = File.ReadAllBytes(moved);
+        string packed = Path.Combine(temp.Path, "packed.hm");
+        workspace.SaveAs(packed);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(SongDocumentStorage.Load(packed).Objects[sample.Id].Name, Is.EqualTo("Tone"));
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(SongDocumentStorage.Load(packed).Objects[sample.Id].Name, Is.EqualTo("Moved"));
+        Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(manifestBytes));
+        Assert.That(File.ReadAllBytes(moved), Is.EqualTo(audioBytes));
+        Assert.That(workspace.LastPlacementWarnings, Is.Empty);
+    }
+
+    [Test]
+    public void MissingPackedSongRefusesMoveBoundaryReplayWithoutAdvancingCursor()
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        workspace.RecordSongCheckpoint();
+        string manifest = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(manifest);
+        Assert.That(workspace.MoveSample(sample, Path.Combine(manifest + ".pcm", "moved.wav")), Is.True);
+        workspace.RecordSongCheckpoint();
+        string packed = Path.Combine(temp.Path, "packed.hm");
+        workspace.SaveAs(packed);
+        var live = workspace.Document;
+        string backup = packed + ".bak";
+        File.Move(packed, backup);
+        Assert.Throws<InvalidOperationException>(() => workspace.TryUndoSong());
+        Assert.That(workspace.Document, Is.SameAs(live));
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.False);
+        Assert.That(File.Exists(packed), Is.False);
+        File.Move(backup, packed);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.CanRedoSong, Is.True);
+    }
+
     private static byte[] Wave()
     {
         using MemoryStream stream = new();
