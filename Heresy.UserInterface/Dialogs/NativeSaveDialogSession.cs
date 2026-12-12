@@ -1,0 +1,87 @@
+using System;
+
+namespace Heresy.UserInterface.Dialogs;
+
+/// <summary>Caller-owned validation result. The opaque token may retain
+/// the exact identity or plan that was inspected before confirmation.
+/// Native acceptance does not itself perform any filesystem operation.</summary>
+internal sealed record NativeSaveDestinationDecision(bool RequiresOverwritePrompt, object? Token = null);
+
+internal sealed record NativeSaveDialogSelection(string Path, NativeSaveDestinationDecision Decision);
+
+internal enum NativeSaveOverwriteResponse
+{
+	Default = 0,
+	Accept = 1,
+	Refuse = 2,
+}
+
+/// <summary>Platform-independent bookkeeping for the Common Item Dialog
+/// callbacks. The final result must belong to a validated acceptance;
+/// never manufacture a confirmation from an occupied path after Show.
+/// </summary>
+internal sealed class NativeSaveDialogSession
+{
+	private readonly Func<string, NativeSaveDestinationDecision> _inspect;
+	private NativeSaveDialogSelection? _candidate;
+	private string? _overwritePath;
+	private string? _acceptedPath;
+
+	public NativeSaveDialogSession(Func<string, NativeSaveDestinationDecision> inspect)
+		=> _inspect = inspect ?? throw new ArgumentNullException(nameof(inspect));
+
+	public void Reset()
+	{
+		_candidate = null;
+		_overwritePath = null;
+		_acceptedPath = null;
+	}
+
+	private NativeSaveDialogSelection Inspect(string path)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(path);
+		return new(path, _inspect(path)
+			?? throw new InvalidOperationException("Destination validation returned no decision."));
+	}
+
+	// Inspect every new overwrite attempt, even at the same name after
+	// the user declines a previous native confirmation.
+	public NativeSaveOverwriteResponse OnOverwrite(string path)
+	{
+		// Some shell implementations may call OnFileOk first. Keep the
+		// acceptance only if this is the very same selected pathname.
+		string? accepted = string.Equals(_acceptedPath, path, StringComparison.Ordinal)
+			? _acceptedPath : null;
+		Reset();
+		_candidate = Inspect(path);
+		_overwritePath = path;
+		_acceptedPath = accepted;
+		return _candidate.Decision.RequiresOverwritePrompt
+			? NativeSaveOverwriteResponse.Default : NativeSaveOverwriteResponse.Accept;
+	}
+
+	public void OnFileOk(string path)
+	{
+		_acceptedPath = null;
+		// An overwrite callback has already inspected the actual shell
+		// item. Retain that token rather than silently refreshing the
+		// authorization after the system's confirmation dialog.
+		if (_candidate is null || !string.Equals(_overwritePath, path, StringComparison.Ordinal))
+		{
+			Reset();
+			_candidate = Inspect(path);
+		}
+		_acceptedPath = path;
+	}
+
+	public NativeSaveDialogSelection Complete(string path)
+	{
+		if (_candidate is null
+			|| !string.Equals(_acceptedPath, path, StringComparison.Ordinal)
+			|| !string.Equals(_candidate.Path, path, StringComparison.Ordinal)
+			|| (_candidate.Decision.RequiresOverwritePrompt
+				&& !string.Equals(_overwritePath, path, StringComparison.Ordinal)))
+			throw new InvalidOperationException("The native save dialog did not return a validated and authorized destination.");
+		return _candidate;
+	}
+}
