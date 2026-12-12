@@ -8,6 +8,11 @@ namespace Heresy.Core.Persistence;
 internal static class WindowsStorageFile
 {
 	private const uint FileReadAttributes = 0x80;
+	private const uint DeleteAccess = 0x00010000;
+	private const int FileDispositionInfoClass = 4;
+	private const int FileDispositionInfoExClass = 21;
+	private const uint FileDispositionDelete = 1;
+	private const uint FileDispositionPosixSemantics = 2;
 	private const uint ShareAll = 0x7;
 	private const uint OpenExisting = 3;
 	private const uint OpenReparsePoint = 0x00200000;
@@ -74,6 +79,69 @@ internal static class WindowsStorageFile
 				identity.VolumeSerial, identity.IdLow, identity.IdHigh), standard.LinkCount));
 	}
 
+	public static NativeDeletionReservationResult ReserveDeletion(string path, NativeFileIdentity expected)
+	{
+		// Do not use DELETE_ON_CLOSE. Grant compatible readers/writers
+		// their ordinary share modes; the held DELETE access prevents a
+		// subsequently opened data handle from denying delete sharing.
+		SafeFileHandle handle = CreateFileNative(path, FileReadAttributes | DeleteAccess,
+			ShareAll, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero);
+		bool transferred = false;
+		try
+		{
+			if (handle.IsInvalid)
+			{
+				NativeFileProbe failure = ProbeError("CreateFileW (DELETE access)");
+				return new(failure.Status, NativeError: failure.NativeError, Diagnostic: failure.Diagnostic);
+			}
+			NativeFileProbe actual = InspectHandle(handle);
+			if (actual.Status != NativeStorageStatus.Success)
+				return new(actual.Status, NativeError: actual.NativeError, Diagnostic: actual.Diagnostic);
+			if (actual.Information!.Value.Identity != expected)
+				return new(NativeStorageStatus.VerificationFailed, Diagnostic: "Opened DELETE handle does not match expected identity.");
+
+			var reservation = new WindowsDeletionReservation(path, expected, handle);
+			transferred = true;
+			return new(NativeStorageStatus.Success, reservation);
+		}
+		finally
+		{
+			if (!transferred)
+				handle.Dispose();
+		}
+	}
+
+	private sealed class WindowsDeletionReservation(
+		string path, NativeFileIdentity identity, SafeFileHandle handle)
+		: NativeDeletionReservation(path, identity, NativeDeletionGuarantee.WindowsDeleteAccess)
+	{
+		protected override NativeFileProbe InspectHeld() => InspectHandle(handle);
+
+		protected override NativeDeletionResult DeleteCore()
+		{
+			uint flags = FileDispositionDelete | FileDispositionPosixSemantics;
+			if (SetDispositionEx(handle, FileDispositionInfoExClass, ref flags, sizeof(uint)))
+				return new(NativeStorageStatus.Success, NativeDeletionDisposition.Removed);
+
+			int error = Marshal.GetLastPInvokeError();
+			// Fall back only for an unsupported class/flag, never to
+			// bypass actual access, sharing, readonly or mapping errors.
+			if (error is not (1 or 50 or 87 or 120))
+				return new(MapError(error), NativeError: error, Diagnostic: $"FileDispositionInfoEx failed (Win32 {error}).");
+
+			// FILE_DISPOSITION_INFO contains a one-byte BOOLEAN.
+			byte delete = 1;
+			if (SetDisposition(handle, FileDispositionInfoClass, ref delete, sizeof(byte)))
+				return new(NativeStorageStatus.Success, NativeDeletionDisposition.AcceptedMayBeDeferred,
+					Diagnostic: "Legacy Windows disposition accepted; namespace removal may await other open handles.");
+
+			error = Marshal.GetLastPInvokeError();
+			return new(MapError(error), NativeError: error, Diagnostic: $"FileDispositionInfo failed (Win32 {error}).");
+		}
+
+		protected override void Release() => handle.Dispose();
+	}
+
 	public static NativeHardLinkResult CreateHardLink(string source, string destination)
 	{
 		// Win32 takes the destination first, unlike POSIX link().
@@ -122,6 +190,16 @@ internal static class WindowsStorageFile
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static extern bool GetIdInfo(SafeFileHandle handle, int informationClass,
 		out FileIdInfo info, uint size);
+
+	[DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", ExactSpelling = true, SetLastError = true)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static extern bool SetDispositionEx(SafeFileHandle handle, int informationClass,
+		ref uint flags, uint size);
+
+	[DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", ExactSpelling = true, SetLastError = true)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static extern bool SetDisposition(SafeFileHandle handle, int informationClass,
+		ref byte delete, uint size);
 
 	[DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode,
 		ExactSpelling = true, SetLastError = true)]

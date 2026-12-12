@@ -421,3 +421,37 @@ source replacement, occupied/missing destinations, links and Linux FIFO.
 Linux ARM64 runtime qualification and actual Windows execution remain
 outstanding; existing CI builds Linux x64 and publishes ARM64. No production
 Save/Move caller uses this PAL yet.
+
+## S3a2 — explicit scoped retirement capability
+
+S3a1 exact-head CI #48930752465 succeeded. NativeDeletionReservation is a
+single-use authoring-thread capability, acquired only for an expected
+physical identity. Dispose without Delete never changes the namespace.
+Explicit Delete rechecks held identity and current path, performs native
+retirement, and consumes/releases the capability even on failure. No
+production caller is wired yet; source ownership, sharing/reference checks,
+retained bytes and the manifest commit boundary are still caller policy.
+
+Windows opens a no-follow handle with DELETE plus read attributes and all
+share flags, never DELETE_ON_CLOSE. Existing incompatible sharing prevents
+acquisition; subsequent incompatible data opens are blocked while held.
+Compatible readers/writers are permitted, so this is not a content lock.
+After explicit Delete use FileDispositionInfoEx DELETE|POSIX_SEMANTICS,
+then close the same handle. Fallback to one-byte FILE_DISPOSITION_INFO only
+for unsupported class/flags (not readonly/access/sharing failures); return
+AcceptedMayBeDeferred rather than promise immediate namespace removal.
+See Microsoft FILE_INFO_BY_HANDLE_CLASS, FILE_DISPOSITION_INFORMATION_EX
+and SetFileInformationByHandle documentation. Other concurrent renames
+remain possible; path identity check is not a directory-entry lock.
+
+Linux x64/ARM64 opens O_PATH|O_NOFOLLOW|O_CLOEXEC (architecture-specific
+O_NOFOLLOW), verifies the held fd via statx AT_EMPTY_PATH, and uses a
+minus-one-invalid SafeHandle (fd zero is valid). This pins the inode against
+reuse but does not reserve permission or prevent rename, write or unlink.
+Best-effort path identity recheck then unlink retains the final race; no
+claim of atomic identity-conditioned unlink. Other architectures/OSes
+fail closed. See Linux open(2), statx(2), unlink(2), UAPI fcntl headers.
+Eight additional native tests cover unarmed disposal, link retirement,
+wrong identity, single-use, Linux substitution, Windows sharing before/after
+reservation and compatible reader across disposition. Windows runtime
+qualification still outstanding; Linux CI cannot qualify those branches.

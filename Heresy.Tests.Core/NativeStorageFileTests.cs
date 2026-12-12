@@ -148,6 +148,171 @@ public sealed class NativeStorageFileTests
 		finally { File.Delete(fifo); }
 	}
 
+	[Test]
+	public void DisposingUnarmedDeletionReservationLeavesSourceAndOtherNameIntact()
+	{
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string destination = Path.Combine(tree.Root, "destination.wav");
+		var before = RequireIdentity(source);
+		using (var reservation = RequireReservation(source, before.Identity))
+		{
+			Assert.That(reservation.Guarantee, Is.EqualTo(OperatingSystem.IsWindows()
+				? NativeDeletionGuarantee.WindowsDeleteAccess : NativeDeletionGuarantee.PosixIdentityOnly));
+			var result = NativeStorageFile.TryCreateHardLink(source, destination, before.Identity);
+			Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.Success), result.ToString());
+			Assert.That(File.Exists(source), Is.True);
+		}
+		Assert.That(RequireIdentity(source).Identity, Is.EqualTo(before.Identity));
+		Assert.That(RequireIdentity(destination).Identity, Is.EqualTo(before.Identity));
+		Assert.That(RequireIdentity(source).LinkCount, Is.EqualTo(2u));
+	}
+
+	[Test]
+	public void ExplicitRetirementRemovesOnlyReservedNameAndPreservesLinkedBytes()
+	{
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string destination = Path.Combine(tree.Root, "destination.wav");
+		var before = RequireIdentity(source);
+		using var reservation = RequireReservation(source, before.Identity);
+		var linked = NativeStorageFile.TryCreateHardLink(source, destination, before.Identity);
+		Assert.That(linked.Status, Is.EqualTo(NativeStorageStatus.Success), linked.ToString());
+		var result = reservation.Delete();
+		Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.Success), result.ToString());
+		Assert.That(result.Disposition, Is.Not.EqualTo(NativeDeletionDisposition.None));
+		Assert.That(File.Exists(source), Is.False);
+		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(RequireIdentity(destination), Is.EqualTo(before));
+		Assert.Throws<ObjectDisposedException>(() => reservation.Delete());
+	}
+
+	[Test]
+	public void DisposedReservationCannotBeArmedLater()
+	{
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		var before = RequireIdentity(source);
+		using var reservation = RequireReservation(source, before.Identity);
+		reservation.Dispose();
+		reservation.Dispose();
+		Assert.Throws<ObjectDisposedException>(() => reservation.Delete());
+		Assert.That(RequireIdentity(source), Is.EqualTo(before));
+	}
+
+	[Test]
+	public void ReservationRefusesWrongIdentityBeforeAcquisition()
+	{
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string other = tree.Write("other.wav");
+		var before = RequireIdentity(source);
+		var result = NativeStorageFile.TryReserveDeletion(source, RequireIdentity(other).Identity);
+		Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.VerificationFailed));
+		Assert.That(result.Reservation, Is.Null);
+		Assert.That(RequireIdentity(source), Is.EqualTo(before));
+	}
+
+	[Test]
+	public void LinuxReservationRejectsPathSubstitutionAtRetirement()
+	{
+		if (!OperatingSystem.IsLinux())
+			Assert.Ignore("Linux pathname retirement fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		var before = RequireIdentity(source);
+		using var reservation = RequireReservation(source, before.Identity);
+		string moved = Path.Combine(tree.Root, "original.wav");
+		File.Move(source, moved);
+		tree.Write("source.wav");
+		File.WriteAllBytes(source, [9]);
+		var replacement = RequireIdentity(source);
+		var result = reservation.Delete();
+		Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.VerificationFailed));
+		Assert.That(result.Disposition, Is.EqualTo(NativeDeletionDisposition.None));
+		Assert.That(RequireIdentity(source), Is.EqualTo(replacement));
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(new byte[] { 9 }));
+		Assert.That(RequireIdentity(moved), Is.EqualTo(before));
+	}
+
+	[Test]
+	public void WindowsExistingReaderWithoutDeleteSharingPreventsReservation()
+	{
+		if (!OperatingSystem.IsWindows())
+			Assert.Ignore("Windows sharing fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		var before = RequireIdentity(source);
+		using (var reader = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+		{
+			var result = NativeStorageFile.TryReserveDeletion(source, before.Identity);
+			Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.SharingViolation), result.ToString());
+			Assert.That(result.Reservation, Is.Null);
+			Assert.That(reader.ReadByte(), Is.EqualTo(1));
+		}
+		using (var reservation = RequireReservation(source, before.Identity))
+			Assert.That(File.Exists(source), Is.True);
+		Assert.That(RequireIdentity(source), Is.EqualTo(before));
+	}
+
+	[Test]
+	public void WindowsReservationBlocksNewIncompatibleReaderButAllowsCompatibleReader()
+	{
+		if (!OperatingSystem.IsWindows())
+			Assert.Ignore("Windows sharing fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		var before = RequireIdentity(source);
+		using (var reservation = RequireReservation(source, before.Identity))
+		{
+			Assert.Throws<IOException>(() =>
+			{
+				using var blocked = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+			});
+			using var compatible = new FileStream(source, FileMode.Open, FileAccess.Read,
+				FileShare.ReadWrite | FileShare.Delete);
+			Assert.That(compatible.ReadByte(), Is.EqualTo(1));
+		}
+		using var ordinary = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+		Assert.That(ordinary.ReadByte(), Is.EqualTo(1));
+	}
+
+	[Test]
+	public void WindowsRetirementWithCompatibleReaderPreservesOtherLinkAndOpenData()
+	{
+		if (!OperatingSystem.IsWindows())
+			Assert.Ignore("Windows disposition fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string destination = Path.Combine(tree.Root, "destination.wav");
+		var before = RequireIdentity(source);
+		using (var reader = new FileStream(source, FileMode.Open, FileAccess.Read,
+			FileShare.ReadWrite | FileShare.Delete))
+		{
+			using var reservation = RequireReservation(source, before.Identity);
+			var linked = NativeStorageFile.TryCreateHardLink(source, destination, before.Identity);
+			Assert.That(linked.Status, Is.EqualTo(NativeStorageStatus.Success), linked.ToString());
+			var result = reservation.Delete();
+			Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.Success), result.ToString());
+			if (result.Disposition == NativeDeletionDisposition.Removed)
+				Assert.That(File.Exists(source), Is.False);
+			else
+				Assert.That(result.Disposition, Is.EqualTo(NativeDeletionDisposition.AcceptedMayBeDeferred));
+			Assert.That(reader.ReadByte(), Is.EqualTo(1));
+		}
+		Assert.That(File.Exists(source), Is.False);
+		Assert.That(RequireIdentity(destination), Is.EqualTo(before));
+		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+	}
+
+	private static NativeDeletionReservation RequireReservation(string path, NativeFileIdentity identity)
+	{
+		var result = NativeStorageFile.TryReserveDeletion(path, identity);
+		Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.Success), result.ToString());
+		Assert.That(result.Reservation, Is.Not.Null);
+		return result.Reservation!;
+	}
+
 	private static NativeFileInformation RequireIdentity(string path)
 	{
 		if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())

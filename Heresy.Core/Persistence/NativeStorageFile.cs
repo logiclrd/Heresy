@@ -44,7 +44,7 @@ internal readonly record struct NativeHardLinkResult(
 /// <summary>
 /// Authoring-side PAL. Callers supply canonical ordinary filesystem paths.
 /// Path checks and identity observations do not reserve either directory
-/// entry. This slice never unlinks, truncates or overwrites a file.
+/// entry. Only an explicit deletion capability can retire a file name.
 /// </summary>
 internal static class NativeStorageFile
 {
@@ -65,6 +65,30 @@ internal static class NativeStorageFile
 			if (OperatingSystem.IsWindows()) return WindowsStorageFile.Inspect(path);
 			if (OperatingSystem.IsLinux()) return LinuxStorageFile.Inspect(path);
 			return new(NativeStorageStatus.Unsupported, Diagnostic: "Native file identity is unavailable on this platform.");
+		}
+		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+		{
+			return new(NativeStorageStatus.Unsupported, Diagnostic: ex.Message);
+		}
+	}
+
+	/// <summary>
+	/// Acquire an unarmed capability for the expected file. On Windows
+	/// this reserves DELETE access; on Linux it only pins the identity.
+	/// Neither acquisition nor Dispose requests deletion.
+	/// </summary>
+	public static NativeDeletionReservationResult TryReserveDeletion(string path, NativeFileIdentity expected)
+	{
+		NativeFileProbe current = Inspect(path);
+		if (current.Status != NativeStorageStatus.Success)
+			return new(current.Status, NativeError: current.NativeError, Diagnostic: current.Diagnostic);
+		if (current.Information!.Value.Identity != expected)
+			return new(NativeStorageStatus.VerificationFailed, Diagnostic: "Source identity changed before reservation.");
+		try
+		{
+			if (OperatingSystem.IsWindows()) return WindowsStorageFile.ReserveDeletion(path, expected);
+			if (OperatingSystem.IsLinux()) return LinuxStorageFile.ReserveDeletion(path, expected);
+			return new(NativeStorageStatus.Unsupported);
 		}
 		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
 		{
