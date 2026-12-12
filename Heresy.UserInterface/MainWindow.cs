@@ -275,6 +275,7 @@ public sealed class MainWindow : Window
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
 		_workspace.SharedAudioObjectCommitted += OnSharedAudioObjectCommitted;
+		_workspace.SavedBaselineEstablished += OnSavedBaselineEstablished;
 		_playbackTransport = playbackTransport;
 		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
@@ -364,6 +365,7 @@ public sealed class MainWindow : Window
 			if (_observedDocument is not null)
 				_observedDocument.Changed -= OnDocumentChanged;
 			_workspace.SharedAudioObjectCommitted -= OnSharedAudioObjectCommitted;
+			_workspace.SavedBaselineEstablished -= OnSavedBaselineEstablished;
 			_runtimeDiagnosticsWindow?.Close();
 			_scopeHost.Shutdown();
 			if (_playbackPositionTransport is not null)
@@ -3934,6 +3936,12 @@ public sealed class MainWindow : Window
 		{
 			SetStatus(status);
 		}
+	}
+
+	private void OnSavedBaselineEstablished(object? sender, EventArgs e)
+	{
+		if (!_windowClosed)
+			UpdateWindowTitle();
 	}
 
 	private void UpdateWindowTitle()

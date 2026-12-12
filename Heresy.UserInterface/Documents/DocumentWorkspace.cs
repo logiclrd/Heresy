@@ -51,6 +51,11 @@ public sealed class DocumentWorkspace
 	/// this notification never modifies the song or opens an audio session.</summary>
 	public event EventHandler<SharedAudioObjectCommittedEventArgs>? SharedAudioObjectCommitted;
 
+	/// <summary>Successful explicit or implicit Save has published its
+	/// persisted baseline and refreshed cached content. This is not an
+	/// authored history boundary or an audio notification.</summary>
+	public event EventHandler? SavedBaselineEstablished;
+
 	internal void NotifySharedAudioObjectCommitted(ObjectId objectId)
 	{
 		if (objectId.IsNone)
@@ -313,6 +318,7 @@ public sealed class DocumentWorkspace
 		_savedBaseline = new(content, Placement: placement);
 		CacheContent(content, placement);
 		RefreshCurrentHistoryLocations();
+		SavedBaselineEstablished?.Invoke(this, EventArgs.Empty);
 	}
 
 	public void SaveAs(

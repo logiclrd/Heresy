@@ -16,6 +16,7 @@ using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
+using Heresy.UserInterface;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
@@ -655,6 +656,54 @@ public sealed class SampleAuditionLoopUpdateTests
                 Is.EqualTo(moved));
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void MoveClearsMainWindowDirtyTitleBeforeModalEditorCloses()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-title-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var work = new DocumentWorkspace();
+        MainWindow? window = null;
+        SampleEditorDialog? dialog = null;
+        try
+        {
+            string manifest = Path.Combine(directory, "song.hm.json");
+            var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+            work.Document.Add(sample);
+            work.SaveAs(manifest);
+            var pending = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave(123));
+            work.Document.Add(pending);
+            window = new MainWindow(work);
+            window.Show();
+            Assert.That(window.Title, Does.Contain(" *"));
+            dialog = new SampleEditorDialog(work, sample);
+            _ = dialog.ShowDialog(window);
+            string original = sample.Asset!.FullPath;
+            string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            Assert.That(dialog.IsVisible, Is.True);
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(window.Title, Does.Not.Contain(" *"));
+            Assert.That(pending.PendingAsset, Is.Null);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(window.Title, Does.Not.Contain(" *"));
+            dialog.ReplayHistory(true);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            Assert.That(window.Title, Does.Not.Contain(" *"));
+            Assert.That(dialog.IsVisible, Is.True);
+        }
+        finally
+        {
+            dialog?.Close();
+            work.New();
+            window?.Close();
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [AvaloniaTest]
