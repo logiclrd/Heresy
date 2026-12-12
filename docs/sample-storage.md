@@ -122,7 +122,7 @@ identifies the sample and original location and offers:
 - **Cancel:** abandon this open. A failed candidate reopens the recovery
   options with its validation error, without accepting partial recovery.
 
-All substitutions become **pending encoded payloads** belonging to the staged
+Explicit user-selected recovery substitutions become **pending encoded payloads** belonging to the staged
 song, rather than persisted references to the recovery file. They retain
 decoded PCM and encoded bytes until successfully saved, even if the selected
 file disappears. The successfully opened song is marked *modified* so that
@@ -136,6 +136,10 @@ referenced ZIP entry may enter the opt-in recovery path, but an invalid entry
 path, malformed manifest, or unreadable root archive is **not** silently
 reinterpreted. Normal noninteractive loading keeps its strict missing-entry
 error. No recovery operation happens in the realtime PCM worker.
+
+Verified automatic rename repair instead adopts an existing persisted
+reference and marks the manifest as needing repair, without importing another
+copy. See the layout rules below.
 
 ## MP3 decoding and Layer III continuity — 12 October 2026
 
@@ -207,9 +211,8 @@ Playback never depends on this check; it is solely a persistence-integrity
 operation.
 
 For a pending imported payload, save writes the encoded bytes into the current
-song's storage. After the save commits successfully, the live sample replaces
-the pending bytes with the new persisted encoded identity/signature and clears
-the pending marker, retaining the immutable encoded buffer for history. Its state is then equivalent to a sample freshly loaded
+song's storage. After the save commits successfully, the live sample adopts
+the new persisted encoded identity/signature and clears the pending marker, retaining the immutable encoded buffer for history. Its state is then equivalent to a sample freshly loaded
 from that saved song.
 
 Decoded PCM remains resident throughout saving.
@@ -227,258 +230,200 @@ PCM, but it must not:
 Support for additional encoded formats therefore belongs to the load/import
 codec layer, not to a "realtime decoder" layer.
 
-## Per-song PCM storage — planned layout (#110)
+## Per-song PCM storage and exact-byte persistence (#110)
 
-The layout primitive derives the prospective owned root by appending `.pcm`
-to the complete normalized `.hm.json` path. It distinguishes strict lexical
-children of this root from the legacy sibling `pcm` directory, external
-paths, and synthetic/ambiguous archive paths. No directory creation, save
-routing, migration, or deletion is performed by this primitive. Case and
-component checks do not prove physical ownership: symlinks, reparse points,
-file identity, shared references and native deletion semantics must be
-handled separately before any destructive action. Linux/macOS path-based
-unlink retains a TOCTOU window even after an identity check; do not claim
-atomic identity-conditioned unlink there. The Windows PAL will hold a
-DELETE-access reservation across the transaction. FreeBSD's `funlinkat`
-is an example of identity-conditioned unlink, not an API assumed available
-on the supported platforms. See [#110](https://github.com/logiclrd/Heresy/issues/110)
-for the proposed transaction and history contract. Existing unpacked save
-behavior remains unchanged until the staged persistence implementation.
+The complete manifest filename plus `.pcm` is the logical owned root in both
+unpacked and packed songs. For example, `demo.hm.json` and
+`demo.hm.json.pcm/tone.wav` live beside each other on disk or inside the
+`demo.hm` ZIP. `ManifestSampleLayout` defines the shared naming rules.
+There is no schema bump. The directory is created only when needed.
+Legacy sibling `pcm/` assets remain readable; Save migrates known legacy
+assets by copying, not deleting. Save As copies known old owned/legacy assets
+into the destination layout and preserves their hierarchy. External references
+are preserved where the requested path mode permits; without known source
+context, do not infer ownership from a filename. Packed saving discovers the
+actual internal manifest per source archive per save and rebases recognized
+owned/legacy hierarchy. Other safe archive/external hierarchy rules remain.
+Renaming an outer archive alone does not invalidate its internal references.
 
-The S1b planning inspector checks each component of a normalized absolute
-filesystem path, including its ancestors, for observable links/reparse points,
-non-directory ancestors, missing entries and inspection failures. It refuses
-Win32 device/alias paths, including alternate data streams and reserved DOS
-names. A missing component is not permission to create or overwrite anything;
-exclusive publication and native file identity checks are separate. A regular
-filesystem entry reported by the inspector is not yet proven to be a regular
-file (Unix special files require native checks). Ancestor aliases, including
-system-provided aliases, are refused by this primitive; callers will need an
-explicit safe canonical-directory policy before using it for persistence.
-Neither this inspection nor a later identity comparison closes a POSIX race
-against concurrent path substitution. No Save or Move caller is changed yet.
+### Exact-first loading and repair
 
-S2a introduces explicit existing-directory anchoring and exclusive staging.
-A caller may resolve aliases in the explicitly selected base directory (for
-example a system-provided temporary directory alias); the complete resolved
-path is reinspected, with a bounded hop count. Do not apply this operation to
-untrusted asset descendants to bypass link checks. The result is a canonical
-path spelling, not a held directory identity. Missing parent creation and
-ownership decisions belong to the later placement planner.
+For missing relative references beneath an old manifest-named PCM root or
+legacy `pcm/`, derive one candidate beneath the actual manifest's owned
+root, preserving its descendant suffix. Require observable original absence
+and an ordinary candidate beneath the anchored manifest directory on disk;
+check exact entry presence in ZIP. Adopt only after recorded SHA-256 matches
+and decoding succeeds. Existing exact references take precedence even if
+changed; no arbitrary basename search, absolute-path substitution or
+automatic adoption without a hash. Mismatch/unhashed candidates enter
+ordinary error/recovery handling.
 
-A staging file is created with `FileMode.CreateNew` in the same directory as
-its proposed destination. A synchronous writer supplies bytes; the stream is
-flushed and its SHA-256 calculated, optionally compared to an authoritative
-expected hash. Publication rechecks the destination and staging hash, then
-uses no-overwrite `File.Move`. The manifest replacement operation is separate.
-An existing destination or missing parent is not silently replaced or created.
-Failed writes retain their staging path in the diagnostic; failed publication
-leaves the stage available for diagnosis/retry under ordinary filesystem
-conditions. Until native identity/reservation support is available, failed
-stages are deliberately retained rather than unlinked by an unverified path.
-This is not a defense against hostile concurrent directory substitution or a
-power-loss durability guarantee. Existing Save/Move code does not yet call
-these primitives.
+Automatic adoption is a persisted identity repair, not a pending import.
+It performs no writes and sets `RequiresManifestRepair`; successful Save
+or Save As clears the repair obligation, ordinary history does not. If a
+renamed unpacked manifest's original reference still resolves, preserve it.
 
-S2b adds a detached unpacked placement plan. It visits Samples by ObjectId,
-verifies all persisted bytes without publishing missing hashes, preserves
-existing target-owned and ordinary external references, and assigns pending
-payloads to the new PCM root. A caller-supplied current unpacked manifest
-identifies legacy or previous owned paths to copy; without source context,
-existing filesystem references are preserved, not guessed to be owned.
-Archive extraction maps the conventional pcm/ prefix into the new root and
-keeps other safe hierarchy. Shared persisted source spelling plus verified
-hash shares a destination; equal content alone is not shared ownership.
-New filenames use deterministic suffixes for existing file/directory or
-planned leaf collisions; unsafe ancestors and invalid paths are refused.
-Relative/absolute manifest path-mode validation uses the existing JSON rules.
-No files/directories are created, no asset identity/pending marker is changed,
-and no source retirement is planned. The target layout is supplied in the
-canonical directory spelling by the caller; actual exclusive publication and
-revalidation are the executor's responsibility. Ordinary save still uses the
-old route until S2c wires the coordinator and manifest commit boundary.
+### Ordinary Save and Save As
 
-S2c1 activates the unpacked save coordinator. Workspace supplies its current
-manifest path for known owned/legacy copy decisions; low-level callers may
-omit context and preserve external references. Logical manifest spelling is
-retained while new writes use the explicitly anchored physical directory.
-All plan and JSON serialization work occurs before writes, including planned
-hashes and a detached retained-tombstone filter. New assets are staged and
-published without overwrite, then reverified before same-directory manifest
-publication. An existing manifest is replaced only after rechecking its prior
-hash (not an atomic compare-and-swap). Live Sample references, pending markers
-and tombstone pruning occur only after manifest commitment. Failed saves can
-leave harmless new/staged files; no old assets are removed. Native identity,
-cleanup and hostile-concurrency limitations remain as above. Packed saving
-is unchanged in this slice; unpacking now uses the new owned PCM root.
+`UnpackedSamplePlacementPlan` plans in ObjectId order without mutation.
+Verify persisted hashes against both reference and retained encoding;
+reserve preserved and explicit names before allocating pending/copy
+destinations. Exact source spelling plus verified hash may share a copy;
+equal content alone does not imply shared ownership. Collision allocation
+preserves an available name or advances canonical `-N` suffixes (N >= 2,
+no leading zeros), skipping occupied file/directory entries. Never overwrite
+an ordinary Sample destination.
 
-Five end-to-end cases exercise exact-byte pending save/reload and same-song
-resave, legacy migration/Save As with original manifest preservation,
-preflight failure before directory creation, injected precommit failure
-with pending state and saved manifest unchanged, and external manifest
-replacement between staging and publication. The internal precommit test
-seam is synchronous, authoring-only; it is not exposed by public Save.
+Relative JSON paths must remain beneath the manifest directory. Absolute
+JSON uses full host paths. Open infers mode from any absolute Sample asset
+path; ordinary Save uses the workspace preference, Save As requests the mode
+from its picker filter. Core rejects unrepresentable relative references.
+A reported picker conversion defect and explicit preference question remain
+separate TODO work, not a silent fallback in the Core contract. The logical
+basename strips the complete `.hm.json` or `.hm` suffix.
 
-S2c2 supplies source manifest context to packed saving as well. Known owned
-and legacy relative subpaths map to `pcm/` within the archive, independent
-of the destination package directory. Unrelated filesystem subdirectories
-and existing archive entry names retain their previous mapping. Exact source
-path spellings, rather than a platform-wide case-insensitive comparer, are
-used for sharing: distinct case-sensitive entries must not be coalesced.
-Archive name collisions remain case-insensitively reserved. This is a mapping
-change, not a redesign of the packed-save transaction. Unpacked desktop
-qualification S2c-A through F was reported passing by the owner on S2c1;
-CI #48915802159 passed. Additional tests cover packed roundtrips, shared and
-colliding entries, unpacked tombstone commitment and workspace failure/history.
+`UnpackedSongSave` serializes the detached plan before writing. Ordinary
+new assets use exclusive same-directory staging, flush, hash verification
+and no-replace publication. Reverify the final asset graph before publishing
+the staged manifest; replacement checks its previous hash. Only after
+commit publish persisted references, clear pending markers, prune tombstones
+and clear repair. Ordinary Save, Save As and Sample deletion do not retire
+old files. Packed saving retains its package commit mechanism.
 
-Additional cases exercise two case-distinct source ZIP entries and saving
-through an explicitly selected directory alias with missing descendants,
-retaining logical manifest/asset paths across repeated saves.
+## Explicit Sample Move
 
-## Unified logical PCM layout (revised S2c2a)
+Available beside Relink only for an established saved/loaded unpacked
+workspace. Start in the current owned PCM root if present, otherwise the
+manifest parent. Cancellation creates no directory or history step.
+Preserve the encoding extension; require a normalized local destination
+representable in current mode. Use exact retained bytes, not fresh PCM
+encoding or unverified original contents. Missing/changed originals can
+be relocated to distinct destinations; unrelated assets retain strict
+verification.
 
-Supersedes the earlier conventional `pcm/` packed-output mapping. The
-manifest's complete filename plus `.pcm` is the owned root in both media.
-`ManifestSampleLayout` supplies the common naming and portable entry rules;
-`ArchiveSampleLayouts` discovers the actual internal root-level manifest
-once per source archive per save. A renamed outer archive is loaded using
-its stored references and rebases its manifest and owned root on next save.
-Legacy `pcm/` references continue to load and migrate on save; no schema bump.
-For archives with no manifest (asset-only fixtures), only the legacy root
-is recognized. Other existing external hierarchy policy is unchanged.
-Three new cases cover direct extraction parity, renamed archive resave and
-legacy package migration. Updated old output expectations without changing
-legacy input fixtures. Hash-verified missing-path fallback and repair state
-are the next slice, not part of this implementation.
+Verified current-file selection (including a verified physical alias) is
+a no-op: no implicit Save, marker or history step. A changed current file
+is not silently repaired by selecting its own name. Distinct exact bytes
+may be reused without rewriting, subject to identity and placement checks.
+Distinct different existing files require explicit interactive overwrite
+authorization and reference protection. Historical replay never authorizes
+destructive replacement of unrelated bytes.
 
-## Rename-aware missing-path resolution (revised S2c2b)
+Windows uses an HWND-owned native Common Item Save dialog: validate and
+retain the prepared destination across native confirmation, bypass the
+prompt for verified same-file no-op, reject invalid/protected selections
+without closing. Linux requests native confirmation and accepts the returned
+local path as authority for the initial observation, accepting the short
+ambiguity before inspection. No redundant Heresy confirmation. Other
+providers retain strict non-destructive selection/reuse. Stale workspace,
+Sample, encoding or destination identity refuses commitment. Editor-level
+failures use an owned MessageBox (native Windows, compact content-sized
+Avalonia fallback elsewhere).
 
-Exact stored paths have precedence. For a missing relative reference with
-an old `<name>.hm.json.pcm/` or `pcm/` root, derive one candidate under the
-actual manifest name, preserving the entire suffix. Filesystem discovery
-requires observable absence and an ordinary existing candidate entry under
-the explicitly anchored manifest directory; archive discovery checks entry
-presence using the actual internal manifest name. No arbitrary basename
-search, absolute external-path substitution or fallback for an existing
-changed original. Candidate association is by ObjectId, not just absolute
-path, and ordinary and recovery loads share the same hydration logic.
-A candidate is auto-adopted only if the expected hash exists, matches, and
-decoding succeeds. Mismatch/unhashed candidate errors retain original and
-candidate locations for interactive recovery; unhashed files require user
-confirmation. Automatic recovery uses the actual persisted identity, not
-pending imported bytes, and sets RequiresManifestRepair without audio or
-content revisions. No load-time writes. Both save routes clear the flag only
-after commitment; workspace saved baseline includes the independent repair
-obligation and retains it through ordinary history traversal until successful
-Save/Save As. Existing history materialization still uses retained pending
-payloads; preserving exact placement across history remains S4 work.
-If only the unpacked manifest was renamed and the original reference still
-resolves, preserve the link (no speculative ownership or deletion). Actual
-filesystem identity and hostile substitution protection remain PAL work.
+### Physical acquisition and protection
 
-## S2c2c naming refinements
+Lexical classification alone grants no destructive authority.
+`StoragePathInspector` checks normalized absolute components, rejecting
+observed links/reparse points, unsafe ancestors and Win32 device/ADS/DOS
+aliases. `StorageDirectoryAnchor` explicitly resolves aliases of the
+selected manifest directory with bounded traversal and reinspection;
+it does not canonicalize arbitrary descendants or pin the namespace.
 
-Owner reported all combined G1–G3 and R1–R5 desktop cases passing, with two
-naming observations. Save As now derives the logical song basename using the
-complete `.hm.json` or `.hm` suffix and supplies a `.hm` suggestion for the
-default picker type; render suggestions reuse the basename helper. Asset
-collision candidates are shared by packed and unpacked placement. Preserve
-the preferred name if available; on collision advance an existing canonical
-`-N` (N >= 2, no leading zero) suffix instead of appending another suffix.
-Probe forward from N+1, not backwards; leave semantic-looking `-1`, `-01`
-and nonnumeric endings intact. No existing entry is overwritten. The
-reported duplicate recovery is covered end-to-end. CI #48927943832 had two
-archive-rename fixture failures: the fixture bundled a normal imports/
-external path instead of an owned root. Construct an imported Sample and
-assert the intended original archive entry before testing rename recovery.
+`NativeStorageFile` distinguishes physical identity, link count and
+content hash. Linux x64/ARM64 uses fixed-layout statx (device/inode);
+Windows uses no-follow attribute handles, volume and full file ID.
+Special files and unsupported identities fail closed for destructive
+operations. macOS/FreeBSD native identity/deletion backends remain absent.
 
-## S3a1 — native identity and no-replace hard links
+An eligible original may be published with a no-replace hard link only if
+its bytes match the retained encoding. Verify both names and identity.
+Clean failure with no created entry and still-missing destination permits
+independent writing; collision or ambiguous created link is an error.
+Existing exact reuse does not write the destination.
 
-Owner reported S2c-N1–N3 passed; #48929825650 passed exact-head CI.
-The authoring-only PAL separates stable-in-context physical file identity
-from observed link count and content hash. Linux uses fixed Linux UAPI
-`statx` (type/inode/link count and device major/minor), not libc `stat`
-layouts; Windows opens with read-attributes, all share flags and
-OPEN_REPARSE_POINT, checks disk/ordinary-file attributes, then uses
-FileIdInfo (volume + 128-bit ID) and FileStandardInfo (link count).
-Unsupported platforms/APIs or unusable identities fail closed. The first
-slice implements Linux and Windows only; macOS/FreeBSD native backends
-remain later work, and no guessed stat ABI is used.
+Independent Move writes on Windows/Linux acquire the final name exclusively
+(new) or open the expected existing identity without truncating.
+`AcquiredSampleDestination` writes, flushes and verifies through the held
+handle, retaining it through commitment. Incomplete new files may be
+visible; no temporary Sample name needed. Other platforms use staged
+no-replace independent copies.
 
-Hard-link creation requires a pre-observed source identity, a currently
-matching ordinary file and absent destination in existing ordinary parent.
-Use link()/CreateHardLinkW (no replace); classify native failure including
-cross-device, collision, access, sharing and unsupported where known.
-After success, verify both names match original physical identity. If
-verification fails, report CreatedEntry=true rather than silently deleting
-an uncertain name or retrying as if nothing was created. Neither identity
-nor link count proves ownership; no destructive operation is implemented.
-Path observations can race, and remote filesystems may have weaker identity
-semantics. Later coordinator must verify retained bytes and own-source
-eligibility; Windows DELETE handle reservation and POSIX retirement follow.
-Eight tests cover actual identity, hard links and nonmutation, Unicode names,
-source replacement, occupied/missing destinations, links and Linux FIFO.
-Linux ARM64 runtime qualification and actual Windows execution remain
-outstanding; existing CI builds Linux x64 and publishes ARM64. No production
-Save/Move caller uses this PAL yet.
+Replacement checks every live Sample (including the moving one), saved
+current manifest (including deleted live Samples), sibling manifests of
+song/destination, explicitly known manifests, physical aliases and link
+count. Uncertain nonmissing references and multiple hard links prevent
+truncation. Recheck after acquisition before writing. No global discovery
+of arbitrary manifests.
 
-## S3a2 — explicit scoped retirement capability
+Arm incomplete cleanup before truncation. Untouched existing files are
+left alone; incomplete newly created or destructively modified files may
+be removed only if safely attributable. Retain verified output on manifest
+failure; no backup/restoration of expressly overwritten unrelated bytes.
+Report retained/uncertain artifacts. Linux retains externally renamed
+entries rather than chasing a new pathname.
 
-S3a1 exact-head CI #48930752465 succeeded. NativeDeletionReservation is a
-single-use authoring-thread capability, acquired only for an expected
-physical identity. Dispose without Delete never changes the namespace.
-Explicit Delete rechecks held identity and current path, performs native
-retirement, and consumes/releases the capability even on failure. No
-production caller is wired yet; source ownership, sharing/reference checks,
-retained bytes and the manifest commit boundary are still caller policy.
+### Manifest commitment and original retirement
 
-Windows opens a no-follow handle with DELETE plus read attributes and all
-share flags, never DELETE_ON_CLOSE. Existing incompatible sharing prevents
-acquisition; subsequent incompatible data opens are blocked while held.
-Compatible readers/writers are permitted, so this is not a content lock.
-After explicit Delete use FileDispositionInfoEx DELETE|POSIX_SEMANTICS,
-then close the same handle. Fallback to one-byte FILE_DISPOSITION_INFO only
-for unsupported class/flags (not readonly/access/sharing failures); return
-AcceptedMayBeDeferred rather than promise immediate namespace removal.
-See Microsoft FILE_INFO_BY_HANDLE_CLASS, FILE_DISPOSITION_INFORMATION_EX
-and SetFileInformationByHandle documentation. Other concurrent renames
-remain possible; path identity check is not a directory-entry lock.
+Move performs an ordinary full-song Save, including unrelated dirty edits
+and pending assets. The manifest remains staged. Only after commitment
+and live publication may the original retire. Successful Move establishes
+a fresh saved baseline; verified no-op does not.
 
-Linux x64/ARM64 opens O_PATH|O_NOFOLLOW|O_CLOEXEC (architecture-specific
-O_NOFOLLOW), verifies the held fd via statx AT_EMPTY_PATH, and uses a
-minus-one-invalid SafeHandle (fd zero is valid). This pins the inode against
-reuse but does not reserve permission or prevent rename, write or unlink.
-Best-effort path identity recheck then unlink retains the final race; no
-claim of atomic identity-conditioned unlink. Other architectures/OSes
-fail closed. See Linux open(2), statx(2), unlink(2), UAPI fcntl headers.
-Eight additional native tests cover unarmed disposal, link retirement,
-wrong identity, single-use, Linux substitution, Windows sharing before/after
-reservation and compatible reader across disposition. Windows runtime
-qualification still outstanding; Linux CI cannot qualify those branches.
+`SampleRetirementEligibility` considers only persisted ordinary files
+in the exact current owned root with verifiable identity and one link
+(or two after our own verified link). Other live/saved/known references
+and uncertainty block retirement. Legacy, external, shared, missing and
+unknown sources are copy-only. A changed but otherwise eligible owned
+original is not hard-linked; retained bytes are written independently
+and the original may still retire after commitment.
 
-## S3b1 — conservative retirement eligibility
+Acquire an unarmed deletion reservation before publication. Windows uses
+DELETE plus read attributes, all share flags, no DELETE_ON_CLOSE:
+incompatible sharing blocks acquisition; compatible writers may modify
+contents. Explicit deletion uses FileDispositionInfoEx DELETE with POSIX
+semantics, legacy disposition fallback only if unsupported (may defer).
+Linux holds an O_PATH descriptor, verifies statx identity, then checks
+name and unlinks: identity reservation, not deletion permission. Dispose
+without explicit Delete never retires an original.
 
-Owner requested Windows-specific automated qualification runnable by hand;
-`dotnet test Heresy.Tests.Core/Heresy.Tests.Core.csproj -c Release --filter
-"FullyQualifiedName~NativeStorageFileTests|FullyQualifiedName~SampleRetirementEligibilityTests|FullyQualifiedName~StoragePathInspectionTests"`
-selects the focused suite. Windows-only sharing, disposition, read-only and
-case-alias tests explicitly ignore on other OSes; Linux-only fixtures ignore
-on Windows. Run from a local NTFS checkout/temp volume. Symlink tests may
-skip without permission; do not count skipped cases as passed.
+Reassess sharing, identity and prospective references before commitment;
+new sharing aborts hard-link publication, independent copy may commit
+while retaining original. After commitment recheck manifest hash, target
+bytes/identity and source eligibility. Postcommit refusal/deferred removal
+produces warning, not rollback of save/history. Never retry by blindly
+unlinking a path. Historical replay can fall back to independent copy
+with warning on reservation failure; direct eligible Move refuses.
 
-Retirement eligibility is a non-mutating assessment, not an acquired
-reservation or deletion authority. Only persisted ordinary files under the
-current exact-spelling owned root with native identity and one link qualify
-for consideration. Anchor only the selected manifest directory, not asset
-descendants. Inspect every other live reference, saved current manifest
-references (including removed Samples), direct sibling unpacked manifests,
-and caller-supplied additional known manifests. Only the moving Sample's
-reference in the exact current manifest is excluded. Read saved reference
-paths without decoding or constructing a song. Compare native identities,
-not hashes, and fail closed on unresolved/unsafe references or unreadable
-manifests. This intentionally may preserve more files than necessary and
-cannot discover arbitrary external manifests. Old, external, shared,
-unknown or missing sources are copy-only. Recheck before commitment and
-retirement in the eventual coordinator; an Eligible assessment alone never
-permits deletion. No content verification or relocation integration yet.
-Twelve eligibility cases plus two Windows-only PAL cases added.
+These safeguards are best effort under concurrent external modification:
+Linux check/unlink and manifest hash-check/replacement are not atomic
+identity-conditioned operations or compare-and-swap. No hostile-concurrency
+or power-loss multi-file transaction guarantee, global orphan collection
+or automatic removal of uncertain staged/link artifacts.
+
+### History and qualification
+
+Move creates a placement marker independent of audio identity. Local
+and whole-song Undo/Redo crossing it save the whole resulting document,
+restore exact historical encoding and logical placement, and choose
+safe publication afresh. Ordinary history remains in memory.
+See [tiered Undo/Redo](tiered-undo-redo-design.md).
+
+[#110](https://github.com/logiclrd/Heresy/issues/110) and
+[PR #111](https://github.com/logiclrd/Heresy/pull/111) retain the slice
+history and owner refinements. The original proposed move/truncate
+algorithm was superseded by commitment before retirement.
+278 additional automated cases cover layout, loading, persistence, native
+identity, relocation, history and UI. Implementation
+[CI #49035136090](https://github.com/logiclrd/Heresy/actions/runs/49035136090)
+passed at `2f2bc0ec`; Linux ARM64 publish is not native runtime
+qualification. Owner passed all applicable M1–M20 cases on Windows and
+Linux, including message box, in-picker retry and immediate dirty title
+refresh, plus preceding layout/recovery/naming qualification.
+[Final desktop record](https://github.com/logiclrd/Heresy/pull/111#issuecomment-7661626939).
+
+Focused native tests on Windows (Release; Linux-specific cases skip):
+
+```cmd
+dotnet test Heresy.Tests.Core/Heresy.Tests.Core.csproj -c Release --filter "FullyQualifiedName~NativeStorageFileTests|FullyQualifiedName~SampleRetirementEligibilityTests|FullyQualifiedName~StoragePathInspectionTests|FullyQualifiedName~SampleRelocationTransactionTests|FullyQualifiedName~AcquiredSampleDestinationTests"
+dotnet test Heresy.Tests.UserInterface/Heresy.Tests.UserInterface.csproj -c Release --filter "FullyQualifiedName~NativeSaveDialogTests|FullyQualifiedName~SampleAuditionLoopUpdateTests|FullyQualifiedName~MessageBoxTests"
+```

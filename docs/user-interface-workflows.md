@@ -739,6 +739,26 @@ continue while the user edits, and closing it cuts all remaining voices. Sample 
 not a cached preview-only loop, remains the source of truth for every
 restart.
 
+## Sample storage relocation
+
+In a saved unpacked `.hm.json` song, Sample Editor **Move...** selects an
+explicit destination for retained encoded audio. Start in the owned PCM
+directory if present, otherwise manifest parent. Unsaved/packed workspaces
+do not expose Move. Verified same-file selection is a no-op. Distinct
+existing destinations require native authorization on Windows/Linux and
+reference protection before destructive replacement. Windows keeps its
+picker open on validation refusal; Linux may display an owned error after
+portal closure. No second confirmation after native acceptance. Other
+providers retain strict non-destructive policy.
+
+Move saves all authored changes like Ctrl+S, clearing the main-window dirty
+indicator immediately. The local history step does not restart audition for
+unchanged audio. Undo/Redo crossing a Move boundary saves the resulting song;
+ordinary local edits remain in memory until Save. The usual modal-return
+song checkpoint remains. Retirement warnings identify an original that
+could not safely be removed. See [Sample storage](sample-storage.md) and
+[tiered Undo/Redo](tiered-undo-redo-design.md).
+
 ## File menu and unsaved changes
 
 The desktop File menu offers New (`Ctrl+N`), Open (`Ctrl+O`), Save

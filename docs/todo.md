@@ -89,7 +89,11 @@ Do not reintroduce completed-task checklists here.
 - [ ] **Unpacked JSON path-mode conversion and optional linked Sample import.**
   Owner reported after #110 desktop acceptance that a song saved with absolute
   asset paths could not be converted back by Save As using the ordinary
-  Heresy JSON filter. Investigate the selected filter returned by each native
+  Heresy JSON filter. Reproduction clarification: at least one Sample was
+  outside the manifest subtree. Owner expected a deliberate copy/relocation
+  into the owned PCM root or a clear refusal; instead an absolute-path
+  manifest was silently written. Verify actual selected mode, resulting
+  on-disk paths and error visibility. Investigate the selected filter returned by each native
   provider/Avalonia: both JSON filters have the same `*.hm.json` pattern,
   and the UI chooses mode using the returned filter name. The Core writer
   already accepts an explicit mode and can emit relative paths for assets
@@ -109,7 +113,9 @@ Do not reintroduce completed-task checklists here.
   Both choices still decode PCM and retain immutable exact encoded bytes for
   playback/history. Preserve the normal single-step import workflow for
   relative-path/packed/unsaved songs unless a broader design is agreed.
-  Prefer native picker affordances:
+  Prefer direct platform interop for native picker affordances (owner
+  confirmed Visual Studio's split Add button with Add and Add As Link
+  menu entries in a screenshot):
   - Windows: Visual Studio-style split Open/Add button using
     [IFileDialogCustomize::EnableOpenDropDown](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialogcustomize-enableopendropdown),
     AddControlItem and GetSelectedControlItem. Reuse/generalize the native
@@ -119,10 +125,12 @@ Do not reintroduce completed-task checklists here.
     (combo box or checkbox, returned selected IDs; no split acceptance
     button). Avalonia's public picker options do not expose this facility;
     determine provider/backend support before extending the adapter.
-  - macOS: investigate NSOpenPanel accessory views. On platforms/providers
-    where an integrated choice is unavailable, ask in a small owned
-    post-selection dialog, Add As Copy / Add As Link / Cancel, only for
-    absolute-path unpacked songs.
+  - macOS: investigate NSOpenPanel accessory views.
+  If native integration is unavailable or fails (including future API/backend
+  changes), fall back to Avalonia's Open picker and a small owned
+  post-selection Add As Copy / Add As Link / Cancel dialog, only for
+  absolute-path unpacked songs. Native cancellation is cancellation, not
+  a reason to reopen a fallback picker. Keep interop behind a common adapter.
   Define explicit link ownership/provenance and semantics for duplicate,
   shared references, Save As to relative JSON or packed storage, Move,
   Relink, missing/changed linked file recovery, waveform edits, Undo/Redo
@@ -142,49 +150,6 @@ Do not reintroduce completed-task checklists here.
   and multichannel selection behavior, loop-boundary remapping, empty
   selections, Undo/Redo and embedded/filesystem PCM storage semantics
   before implementation; avoid silently overwriting external source files.
-
-- [ ] **Use a per-song PCM directory beside the .hm.json file.** Instead of
-  a single generic `pcm` directory, derive the directory name from the
-  complete song filename by appending `.pcm` (do not strip `.hm.json`).
-  E.g. saving `synthtests.hm.json` places its PCM data in
-  `synthtests.hm.json.pcm`. Allow multiple songs in the same parent directory
-  without shared PCM storage collisions. Review load compatibility with
-  existing saved songs, relative paths, Save As, export/cleanup and
-  migration of existing generic PCM directories; never overwrite or
-  delete another song's data.
-
-  **Sample Editor Move... (implement together with per-song PCM storage).**
-  Add **Move...** next to **Relink...**, visible only when the current
-  module has been saved to or loaded from an unpacked `.hm.json` file.
-  Open a standard File Save dialog initially located in that module's
-  per-song PCM directory. Cancel leaves the Sample and filesystem unchanged.
-  On destination selection, write the Sample's currently loaded **encoded
-  bytes** (not a fresh PCM encoding or unverified bytes from the old path)
-  to the destination and update its persisted asset reference to the
-  new location.
-
-  Delete the original file only if its path lies inside this module's
-  own per-song PCM directory. Never delete an original outside that
-  directory. When deletion would be appropriate, first attempt
-  `File.Move` from the original path to the destination. On success,
-  reread the moved file and compare its contents with the currently
-  loaded encoding. If identical, avoid rewriting; if different, truncate
-  the moved file with `SetLength(0)` and rewrite the loaded bytes so the
-  result is exactly the same as the write-then-delete path. If moving
-  fails, fall back to writing the loaded encoding to the destination and
-  deleting the eligible original only after a successful write.
-
-  During implementation, resolve same-path and destination-collision
-  behavior, path containment (including symlinks and platform-specific
-  path rules), shared asset references, missing original files, failure
-  recovery after a move/truncate, asset-reference publication, save/reload
-  and Undo/Redo semantics. Preserve the loaded encoding if a filesystem
-  operation fails and do not remove files still needed by other Samples
-  or songs. Qualify visibility in unsaved/packed/unpacked modules, picker
-  initial directory and cancellation, original files inside/outside the
-  owned directory, successful move without rewrite, stale externally
-  edited source bytes requiring truncation/rewrite, move failure with
-  write/delete fallback, and failure/collision cases.
 
 ## Node Envelope and Synth graph editor improvements
 

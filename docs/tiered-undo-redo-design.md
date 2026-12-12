@@ -364,3 +364,52 @@ Audit approved two-tier contract against MainWindow, DocumentWorkspace, editor-s
 ## Final acceptance — 2026-11-29
 
 All fifteen U6 desktop acceptance cases passed at f8641631d76d: session coalescing, empty local cursor isolation, direct editor transitions, local and song Save/dirty round trips, no-op Redo preservation, divergent branches, nested Filter transactions, script draft isolation, unsuccessful and successful document replacement, live publication, frozen playback, Sample ownership and keyboard/menu parity. Exact-head [CI #46317542695](https://github.com/logiclrd/Heresy/actions/runs/46317542695) succeeded in both Release build/test/package smoke and Linux ARM64 shared-codec jobs. All U1–U6 work is accepted; U5h5c uses the narrower owner-approved correctness acceptance rather than claiming every legacy Script Instrument physical case passed. Retain future Instrument consolidation/procedural redesign, script projection, and independent issues #84, #85, #86. Remove only completed Undo/Redo TODO, preserving intervening main-branch documentation changes. No production/test code changes in final documentation synchronization; final HEAD CI still required before merge. PR #83 closes #82 on merge; leave merge decision to owner.
+
+## Explicit Sample placement history (#110, 2026-12-12)
+
+This extension supersedes the purely in-memory restoration rule in U3a
+and the path-agnostic Sample history rule in U5b only when crossing an
+authored Move boundary. All other editor/session boundaries are unchanged.
+
+- `SamplePlacementEdit` assigns a fresh marker per committed explicit
+  Move, not a verified no-op, Save, Save As or ordinary encoding edit.
+  It is in-memory lineage metadata, not a manifest field.
+  `SampleStoragePlacement` is a lexical owned-relative suffix rebased
+  against current unpacked manifest, or absolute external location;
+  neither grants filesystem ownership.
+- `SampleHistoryPayload` shares immutable PCM/encoding, marker and optional
+  observed location. Ordinary materialization reconciles compatible current
+  references (same ID, marker, encoding and audio), otherwise restores
+  pending bytes without disk I/O. Refresh observed hints only for compatible
+  checkpoints; incidental Save/Save As does not create history or discard Redo.
+- `SongPlacementIdentity` is independent of path-agnostic
+  `SongContentIdentity`; saved baseline compares both plus recovery/repair.
+  New/Open starts a new lineage; successful Save establishes both baselines
+  without advancing cursor.
+- Local marker-crossing replay saves the whole resulting song in a detached
+  transaction before updating live Sample, other persisted references
+  and baseline. Preserve live instances and ongoing audition if audio
+  unchanged. Ordinary edits/replay remain in memory.
+- Whole-song history records directed placement-edge inventories, including
+  a newly added Sample with a Move in the same checkpoint. Ordinary creation
+  or deletion alone is not Move. Crossing such edges commits all applicable
+  relocations in one save before live replacement/cursor advancement.
+  Removing a coalesced newly created/moved Sample saves its absence without
+  granting retirement authority over its file.
+- Historical owned locations rebase after Save As; external stay absolute.
+  Without observed location use ordinary allocation for pending historical
+  bytes. Packed replay crossing a Move boundary commits packed song without
+  touching old unpacked files; archive names are incidental.
+- Restore result, not mechanism: exact reuse, hard link or independent
+  copy can differ by direction. Refuse occupied different-byte historical
+  destinations, not overwrite or silently suffix. Original interactive
+  overwrite authorization does not enter checkpoints; Undo cannot resurrect
+  unrelated overwritten bytes.
+- Precommit failure preserves live state, baseline and cursor; complete
+  output files may remain. Committed retirement warnings do not prevent
+  cursor advancement. `SavedBaselineEstablished` refreshes the main title
+  during modal Sample editing without another checkpoint/audio revision.
+
+See [Sample storage](sample-storage.md) and
+[PR #111](https://github.com/logiclrd/Heresy/pull/111) for transaction and
+qualification details.
