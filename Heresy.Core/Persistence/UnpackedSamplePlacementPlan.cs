@@ -14,6 +14,7 @@ internal enum SamplePlacementKind
 	Preserve,
 	WritePending,
 	CopyPersisted,
+	WriteRelocated,
 }
 
 /// <summary>
@@ -24,7 +25,8 @@ internal enum SamplePlacementKind
 internal sealed record SamplePlacement(
 	ObjectId SampleId, SamplePlacementKind Kind,
 	ExternalAssetReference? SourceAsset, PendingSampleAsset? PendingEncoding,
-	ExternalAssetReference TargetAsset, string StoredPath);
+	ExternalAssetReference TargetAsset, string StoredPath,
+	PendingSampleAsset? RelocationEncoding = null);
 
 /// <summary>
 /// Plans an unpacked save without writing files or changing Sample state.
@@ -49,7 +51,7 @@ internal sealed class UnpackedSamplePlacementPlan
 	public static UnpackedSamplePlacementPlan Create(
 		UnpackedSampleStorageLayout target, SongDocument document,
 		JsonAssetPathMode pathMode, UnpackedSampleStorageLayout? source = null,
-		string? physicalManifestDirectory = null)
+		string? physicalManifestDirectory = null, SampleRelocationIntent? relocation = null)
 	{
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(document);
@@ -70,10 +72,25 @@ internal sealed class UnpackedSamplePlacementPlan
 		var deferred = new List<(SampleDefinition Sample, ExternalAssetReference? Asset,
 			PendingSampleAsset? Pending, string Hash, string Relative)>();
 
+		if (relocation is not null)
+		{
+			relocation.ValidateCurrent(target, document, pathMode);
+			if (relocation.IsNoOp)
+				throw new InvalidOperationException("A no-op relocation must not initiate a save.");
+			if (source is null || !string.Equals(source.ManifestPath, target.ManifestPath, StringComparison.Ordinal))
+				throw new InvalidOperationException("Explicit relocation requires the current unpacked manifest.");
+			reserved.Add(relocation.TargetAsset.FullPath);
+			decisions.Add(new(relocation.Sample.Id, SamplePlacementKind.WriteRelocated,
+				relocation.SourceAsset, relocation.PendingEncoding, relocation.TargetAsset,
+				relocation.StoredPath, relocation.Encoding));
+		}
+
 		// Resolve and verify all existing references first. Reserve preserved
 		// paths before assigning any new destination, regardless of ID order.
 		foreach (SampleDefinition sample in samples)
 		{
+			if (relocation is not null && ReferenceEquals(sample, relocation.Sample))
+				continue;
 			if (sample.PendingAsset is PendingSampleAsset pending)
 			{
 				deferred.Add((sample, sample.Asset, pending, pending.Sha256, pending.FileName));
@@ -102,6 +119,10 @@ internal sealed class UnpackedSamplePlacementPlan
 			string fullPath = Path.GetFullPath(asset.FullPath);
 			if (names.Equals(fullPath, target.ManifestPath))
 				throw new InvalidOperationException($"Sample '{sample.Name}' references the destination manifest.");
+			if (relocation is not null && (names.Equals(fullPath, relocation.TargetAsset.FullPath)
+				|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
+				|| IsChild(relocation.TargetAsset.FullPath, fullPath, names)))
+				throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
 				new ExternalAssetReference(fullPath, hash), StoredPath(target, sample, fullPath, pathMode)));
@@ -207,7 +228,7 @@ internal sealed class UnpackedSamplePlacementPlan
 		return path.Length > prefix.Length && names.Equals(prefix, path[..prefix.Length]);
 	}
 
-	private static string StoredPath(UnpackedSampleStorageLayout target, SampleDefinition sample,
+	internal static string StoredPath(UnpackedSampleStorageLayout target, SampleDefinition sample,
 		string path, JsonAssetPathMode mode)
 	{
 		if (mode == JsonAssetPathMode.Absolute && SongDocumentJson.LooksAbsoluteStoredPath(path))

@@ -1,0 +1,161 @@
+using System;
+using System.IO;
+
+using Heresy.Core.Assets;
+using Heresy.Core.Objects;
+using Heresy.Core.Samples;
+
+namespace Heresy.Core.Persistence;
+
+/// <summary>
+/// Detached, explicit Sample placement. The retained encoding, not the
+/// current contents of the original file, is the authority. Neither creation
+/// nor revalidation writes files, reserves deletion, or edits the document.
+/// </summary>
+internal sealed class SampleRelocationIntent
+{
+	private readonly SongDocument _document;
+	private readonly string _manifestPath;
+	private readonly string _physicalDirectory;
+	private readonly JsonAssetPathMode _mode;
+	private readonly SamplePcmData? _pcm;
+	private readonly uint _revision;
+
+	private SampleRelocationIntent(UnpackedSampleStorageLayout layout, SongDocument document,
+		SampleDefinition sample, JsonAssetPathMode mode, string physicalDirectory,
+		string physicalDestination, ExternalAssetReference destination, string storedPath,
+		PendingSampleAsset encoding, bool noOp)
+	{
+		_document = document;
+		_manifestPath = layout.ManifestPath;
+		_physicalDirectory = physicalDirectory;
+		_mode = mode;
+		_pcm = sample.PcmData;
+		_revision = document.DocumentRevision;
+		Sample = sample;
+		SourceAsset = sample.Asset;
+		PendingEncoding = sample.PendingAsset;
+		Encoding = encoding;
+		TargetAsset = destination;
+		StoredPath = storedPath;
+		PhysicalDestination = physicalDestination;
+		IsNoOp = noOp;
+	}
+
+	public SampleDefinition Sample { get; }
+	public ExternalAssetReference? SourceAsset { get; }
+	public PendingSampleAsset? PendingEncoding { get; }
+	public PendingSampleAsset Encoding { get; }
+	public ExternalAssetReference TargetAsset { get; }
+	public string StoredPath { get; }
+	public string PhysicalDestination { get; }
+	public bool IsNoOp { get; }
+
+	public static SampleRelocationIntent Create(UnpackedSampleStorageLayout layout,
+		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination)
+	{
+		ArgumentNullException.ThrowIfNull(layout);
+		ArgumentNullException.ThrowIfNull(document);
+		ArgumentNullException.ThrowIfNull(sample);
+		ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+		if (!document.Objects.TryGetValue(sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, sample))
+			throw new ArgumentException("Sample must belong to the current document.", nameof(sample));
+
+		if (mode is not (JsonAssetPathMode.Relative or JsonAssetPathMode.Absolute))
+			throw new ArgumentOutOfRangeException(nameof(mode));
+
+		PendingSampleAsset encoding = sample.PendingAsset ?? sample.RetainedEncoding
+			?? throw new InvalidOperationException($"Sample '{sample.Name}' has no retained encoding.");
+		if (sample.PcmData is null || !ReferenceEquals(sample.RetainedEncoding, encoding))
+			throw new InvalidOperationException($"Sample '{sample.Name}' has no matching decoded payload.");
+
+		// Do not normalize away traversal or platform aliases supplied as
+		// the chosen destination. The selected manifest base alone may
+		// be explicitly anchored; descendants must pass physical inspection.
+		if (!Path.IsPathFullyQualified(destination)
+			|| !string.Equals(destination, Path.GetFullPath(destination), StringComparison.Ordinal)
+			|| Path.EndsInDirectorySeparator(destination)
+			|| StoragePathInspector.Inspect(destination).Status == StoragePathStatus.InvalidPath
+			|| SongDocumentStorage.IsJsonPath(destination) || SongDocumentStorage.IsPackagePath(destination)
+			|| layout.Classify(destination).Kind == SampleStorageLocationKind.ArchiveOrAmbiguous)
+			throw new IOException($"Invalid explicit Sample destination '{destination}'.");
+
+		if (!string.Equals(Path.GetExtension(encoding.FileName), Path.GetExtension(destination),
+			StringComparison.OrdinalIgnoreCase))
+			throw new InvalidOperationException("Sample relocation must preserve the encoded file extension.");
+
+		string storedPath = UnpackedSamplePlacementPlan.StoredPath(layout, sample, destination, mode);
+		string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
+		string prefix = Path.EndsInDirectorySeparator(layout.ManifestDirectory)
+			? layout.ManifestDirectory : layout.ManifestDirectory + Path.DirectorySeparatorChar;
+		bool beneathExactBase = destination.StartsWith(prefix, StringComparison.Ordinal);
+		// Relative serialization must reconstruct the same logical path,
+		// including on a case-sensitive Windows directory. Do not infer
+		// that differently spelled directory prefixes are interchangeable.
+		if (mode == JsonAssetPathMode.Relative && !beneathExactBase)
+			throw new InvalidOperationException("The relative destination must use the selected manifest directory spelling.");
+		string physical = beneathExactBase
+			? Path.Combine(physicalDirectory, destination[prefix.Length..]) : destination;
+		StoragePathInspection inspection = StoragePathInspector.Inspect(physical);
+
+		bool samePath = sample.PendingAsset is null && sample.Asset is not null
+			&& string.Equals(sample.Asset.FullPath, destination, StringComparison.Ordinal);
+		bool noOp = false;
+		if (samePath)
+		{
+			// An absent or changed original at the same name is not a
+			// no-op and must not be repaired by overwriting it.
+			if (inspection.Status != StoragePathStatus.ExistingFileEntry
+				|| NativeStorageFile.Inspect(physical).Status != NativeStorageStatus.Success
+				|| (!string.IsNullOrWhiteSpace(sample.Asset!.Sha256)
+					&& !string.Equals(sample.Asset.Sha256, encoding.Sha256, StringComparison.OrdinalIgnoreCase))
+				|| !MatchesEncoding(physical, encoding))
+				throw new IOException($"The current Sample location '{destination}' cannot be verified. Choose a distinct destination.");
+			noOp = true;
+		}
+		else if (inspection.Status != StoragePathStatus.Missing)
+		{
+			// Exact-byte reuse, case aliases and other existing names are
+			// deliberately not implicit permission to reuse a destination.
+			throw new IOException($"Explicit destination '{destination}' is unavailable: {inspection.Status} at '{inspection.Component}'.");
+		}
+
+		return new(layout, document, sample, mode, physicalDirectory, physical,
+			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp);
+	}
+
+	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
+	{
+		if (!ReferenceEquals(document, _document) || _revision != document.DocumentRevision
+			|| !string.Equals(layout.ManifestPath, _manifestPath, StringComparison.Ordinal) || mode != _mode
+			|| !document.Objects.TryGetValue(Sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, Sample) || !ReferenceEquals(Sample.Asset, SourceAsset)
+			|| !ReferenceEquals(Sample.PendingAsset, PendingEncoding)
+			|| !ReferenceEquals(Sample.RetainedEncoding, Encoding) || !ReferenceEquals(Sample.PcmData, _pcm))
+			throw new InvalidOperationException("The Sample relocation intent is no longer current.");
+
+		var refreshed = Create(layout, document, Sample, mode, TargetAsset.FullPath);
+		if (refreshed.IsNoOp != IsNoOp
+			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
+			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal))
+			throw new IOException("The Sample relocation destination changed during planning.");
+	}
+
+	private static bool MatchesEncoding(string path, PendingSampleAsset encoding)
+	{
+		using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+		ReadOnlySpan<byte> expected = encoding.Bytes.Span;
+		if (input.Length != expected.Length)
+			return false;
+		Span<byte> buffer = stackalloc byte[8192];
+		while (!expected.IsEmpty)
+		{
+			int count = input.Read(buffer[..Math.Min(buffer.Length, expected.Length)]);
+			if (count == 0 || !buffer[..count].SequenceEqual(expected[..count]))
+				return false;
+			expected = expected[count..];
+		}
+		return input.ReadByte() == -1;
+	}
+}
