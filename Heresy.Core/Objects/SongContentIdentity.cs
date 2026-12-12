@@ -61,16 +61,20 @@ public sealed record SongContentIdentity
 }
 
 /// <summary>
-/// Saved content plus the separate obligation to persist recovered assets.
-/// A recovered Open can have identical audio content yet still need Save.
+/// Saved content plus the separate obligation to persist recovered assets
+/// or repair resolved manifest paths, plus authored placement identity.
+/// A recovered Open can have identical
+/// audio content yet still need Save.
 /// Only a successful Save/Save As or replacement by a new clean document
 /// should establish a clean baseline. Ordinary history replay is not Save.
 /// </summary>
-public sealed record SongSavedBaseline(SongContentIdentity Content, bool RequiresRecoverySave = false)
+public sealed record SongSavedBaseline(SongContentIdentity Content, bool RequiresRecoverySave = false,
+    SongPlacementIdentity? Placement = null)
 {
-    public bool IsModified(SongContentIdentity current)
+    public bool IsModified(SongContentIdentity current, SongPlacementIdentity? placement = null)
     {
         ArgumentNullException.ThrowIfNull(current);
-        return RequiresRecoverySave || Content != current;
+        return RequiresRecoverySave || Content != current
+            || (Placement ?? SongPlacementIdentity.Empty) != (placement ?? SongPlacementIdentity.Empty);
     }
 }

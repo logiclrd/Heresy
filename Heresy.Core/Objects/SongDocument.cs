@@ -56,6 +56,10 @@ public sealed partial class SongDocument
 	/// <summary>Raised on the editing thread after revisions change.</summary>
 	public event EventHandler<SongDocumentChangedEventArgs>? Changed;
 
+	/// <summary>Load resolved a verified renamed asset; the saved manifest
+	/// still names its old path. Not authored content or an audio revision.</summary>
+	public bool RequiresManifestRepair { get; internal set; }
+
 	public uint DocumentRevision { get; private set; }
 	public uint AudioRevision { get; private set; }
 

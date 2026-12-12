@@ -616,6 +616,219 @@ public sealed class SampleAuditionLoopUpdateTests
         finally { if (dialog.IsVisible) dialog.Close(); }
     }
 
+    [AvaloniaTest]
+    public void LocalMoveUndoRedoKeepsLiveInstancesAndLatchedPreview()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, playback, events, work) = Setup();
+            string path = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(path);
+            var document = work.Document;
+            var pcm = sample.PcmData;
+            string original = sample.Asset!.FullPath;
+            string moved = Path.Combine(path + ".pcm", "moved.wav");
+            uint revision = document.AudioRevision;
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            Assert.That(dialog.CommitMove(moved), Is.False);
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(dialog._redo.IsEnabled, Is.True);
+            dialog.ReplayHistory(true);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(work.Document, Is.SameAs(document));
+            Assert.That(document.Objects[sample.Id], Is.SameAs(sample));
+            Assert.That(sample.PcmData, Is.SameAs(pcm));
+            Assert.That(document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(events, Is.Empty);
+            Assert.That(playback.HasVoices, Is.True);
+            Assert.That(((SampleDefinition)SongDocumentStorage.Load(path).Objects[sample.Id]).Asset!.FullPath,
+                Is.EqualTo(moved));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void LocalMoveFailurePreservesCursorAndRetrySucceeds()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, _, _, work) = Setup();
+            string path = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(path);
+            string original = sample.Asset!.FullPath;
+            string moved = Path.Combine(path + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            byte[] manifest = File.ReadAllBytes(path);
+            File.WriteAllBytes(original, [9]);
+            uint revision = work.Document.DocumentRevision;
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+            Assert.That(dialog._redo.IsEnabled, Is.False);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(manifest));
+            Assert.That(File.ReadAllBytes(original), Is.EqualTo(new byte[] { 9 }));
+            File.Delete(original);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(dialog._redo.IsEnabled, Is.True);
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void LocalPlacementReplaySavesOtherEditsAndPendingAssetsWithoutReplacingObjects()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            DocumentWorkspace work = new();
+            var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+            var other = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave(8192));
+            work.Document.Add(sample);
+            work.Document.Add(other);
+            string path = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(path);
+            other.ReplaceImportedEncoding("new-other.wav", Wave(-8192));
+            other.Name = "Changed";
+            work.Document.MarkChanged(true);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            string moved = Path.Combine(path + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            Assert.That(other.PendingAsset, Is.Null);
+            dialog.ReplayHistory(false);
+            Assert.That(work.Document.Objects[other.Id], Is.SameAs(other));
+            Assert.That(other.Name, Is.EqualTo("Changed"));
+            Assert.That(other.PendingAsset, Is.Null);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(work.IsModified, Is.False);
+            var loaded = SongDocumentStorage.Load(path);
+            Assert.That(loaded.Objects[other.Id].Name, Is.EqualTo("Changed"));
+            Assert.That(((SampleDefinition)loaded.Objects[other.Id]).PcmData!.GetSample(0, 0), Is.EqualTo(-0.25f));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void LocalMoveOfPendingImportUndoAllocatesOrdinaryNameAndRedoRestoresExplicitLocation()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            DocumentWorkspace work = new();
+            string path = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(path);
+            var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+            work.Document.Add(sample);
+            var dialog = new SampleEditorDialog(work, sample);
+            var pcm = sample.PcmData;
+            string moved = Path.Combine(path + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            string occupied = Path.Combine(path + ".pcm", "tone.wav");
+            File.WriteAllBytes(occupied, [9]);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.Combine(path + ".pcm", "tone-2.wav")));
+            Assert.That(sample.PendingAsset, Is.Null);
+            Assert.That(sample.PcmData, Is.SameAs(pcm));
+            Assert.That(File.ReadAllBytes(occupied), Is.EqualTo(new byte[] { 9 }));
+            Assert.That(work.IsModified, Is.False);
+            dialog.ReplayHistory(true);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void LocalOrdinaryUndoAfterMoveDoesNotSaveUntilCrossingMoveBoundary()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, _, _, work) = Setup();
+            string path = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(path);
+            string original = sample.Asset!.FullPath;
+            string moved = Path.Combine(path + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 12, 40));
+            work.Save();
+            byte[] manifest = File.ReadAllBytes(path);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.None, 0, 0)));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
+            Assert.That(work.IsModified, Is.True);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(manifest));
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(((SampleDefinition)SongDocumentStorage.Load(path).Objects[sample.Id]).Loop,
+                Is.EqualTo(sample.Loop));
+            dialog.ReplayHistory(true);
+            Assert.That(work.IsModified, Is.False);
+            dialog.ReplayHistory(true);
+            Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.Forward, 12, 40)));
+            Assert.That(work.IsModified, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void LocalPlacementReplayAfterPackingPreservesLiveAudioAndOldFiles()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-local-packed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, playback, events, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string moved = Path.Combine(manifest + ".pcm", "moved.wav");
+            Assert.That(dialog.CommitMove(moved), Is.True);
+            byte[] original = File.ReadAllBytes(manifest);
+            byte[] bytes = File.ReadAllBytes(moved);
+            string packed = Path.Combine(directory, "packed.hm");
+            work.SaveAs(packed);
+            var doc = work.Document;
+            var pcm = sample.PcmData;
+            uint revision = doc.AudioRevision;
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            dialog.ReplayHistory(false);
+            Assert.That(dialog._redo.IsEnabled, Is.True);
+            Assert.That(work.IsModified, Is.False);
+            dialog.ReplayHistory(true);
+            Assert.That(dialog._redo.IsEnabled, Is.False);
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(work.Document, Is.SameAs(doc));
+            Assert.That(sample.PcmData, Is.SameAs(pcm));
+            Assert.That(doc.AudioRevision, Is.EqualTo(revision));
+            Assert.That(events, Is.Empty);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(moved), Is.EqualTo(bytes));
+            Assert.That(SongDocumentStorage.Load(packed).Objects.ContainsKey(sample.Id), Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
         PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events,
         DocumentWorkspace Workspace)

@@ -1,6 +1,8 @@
 using System;
 
+using Heresy.Core.Assets;
 using Heresy.Core.Objects;
+using Heresy.Core.Persistence;
 
 namespace Heresy.Core.Samples;
 
@@ -12,18 +14,43 @@ namespace Heresy.Core.Samples;
 /// </summary>
 public sealed class SampleHistoryPayload
 {
-    private SampleHistoryPayload(ObjectId id, SamplePcmData pcm, PendingSampleAsset encoding)
+    private SampleHistoryPayload(ObjectId id, SamplePcmData pcm, PendingSampleAsset encoding,
+        SamplePlacementEdit? authoredPlacement, ExternalAssetReference? observedAsset,
+        SampleStoragePlacement? observedPlacement)
     {
         Id = id;
         Pcm = pcm;
         Encoding = encoding;
+        AuthoredPlacement = authoredPlacement;
+        ObservedAsset = observedAsset;
+        ObservedPlacement = observedPlacement;
     }
 
     public ObjectId Id { get; }
     public SamplePcmData Pcm { get; }
     public PendingSampleAsset Encoding { get; }
 
-    public static SampleHistoryPayload Capture(SampleDefinition sample)
+    /// <summary>History identity of the last explicit Move, independent
+    /// of the incidental path and encoding currently materialized.</summary>
+    public SamplePlacementEdit? AuthoredPlacement { get; }
+
+    /// <summary>Historical persisted reference, if any. Not verified or
+    /// installed during materialization.</summary>
+    public ExternalAssetReference? ObservedAsset { get; }
+
+    /// <summary>Workspace-relative owned location or absolute external
+    /// location, when capture knows the unpacked workspace context.</summary>
+    public SampleStoragePlacement? ObservedPlacement { get; }
+
+    public bool CrossesPlacementBoundary(SampleHistoryPayload other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (Id != other.Id)
+            throw new ArgumentException("Placement comparison requires the same Sample identity.", nameof(other));
+        return AuthoredPlacement != other.AuthoredPlacement;
+    }
+
+    public static SampleHistoryPayload Capture(SampleDefinition sample, string? manifestPath = null)
     {
         ArgumentNullException.ThrowIfNull(sample);
         SamplePcmData pcm = sample.PcmData
@@ -32,7 +59,57 @@ public sealed class SampleHistoryPayload
         PendingSampleAsset encoding = sample.RetainedEncoding ?? sample.PendingAsset
             ?? throw new InvalidOperationException(
                 $"Sample '{sample.Name}' ({sample.Id}) has no retained encoding for history.");
-        return new SampleHistoryPayload(sample.Id, pcm, encoding);
+        ExternalAssetReference? observed = sample.PendingAsset is null ? sample.Asset : null;
+        SampleStoragePlacement? location = ObserveLocation(observed, manifestPath);
+        return new SampleHistoryPayload(sample.Id, pcm, encoding,
+            sample.AuthoredPlacement, observed, location);
+    }
+
+    private static SampleStoragePlacement? ObserveLocation(ExternalAssetReference? asset, string? manifestPath)
+    {
+        if (asset is null || manifestPath is null || !SongDocumentStorage.IsJsonPath(manifestPath))
+            return null;
+        // Synthetic archive paths or noncanonical legacy spellings may not
+        // admit a normalized unpacked location. Keep the raw historical
+        // reference without turning a metadata capture into a load failure.
+        try { return SampleStoragePlacement.FromPath(manifestPath, asset.FullPath); }
+        catch (ArgumentException) { return null; }
+        catch (NotSupportedException) { return null; }
+        catch (System.IO.PathTooLongException) { return null; }
+    }
+
+    private bool HasCompatibleCurrentAsset(SampleDefinition current)
+        => current.Id == Id && current.AuthoredPlacement == AuthoredPlacement
+            && current.PendingAsset is null && current.Asset is not null
+            && current.RetainedEncoding is PendingSampleAsset retained
+            && string.Equals(retained.Sha256, Encoding.Sha256, StringComparison.OrdinalIgnoreCase)
+            && (string.IsNullOrWhiteSpace(current.Asset.Sha256)
+                || string.Equals(current.Asset.Sha256, Encoding.Sha256, StringComparison.OrdinalIgnoreCase))
+            && current.PcmData is SamplePcmData pcm && Pcm.HasSameAudio(pcm);
+
+    internal SampleHistoryPayload WithObservedLocationFrom(SampleDefinition current, string? manifestPath)
+    {
+        if (!HasCompatibleCurrentAsset(current))
+            return this;
+        // A packed representation has no unpacked pathname to observe.
+        // Preserve the prior logical hint while refreshing the actual
+        // archive reference; never treat an archive entry as a local path.
+        var location = manifestPath is not null && SongDocumentStorage.IsPackagePath(manifestPath)
+            ? ObservedPlacement : ObserveLocation(current.Asset, manifestPath);
+        if (ObservedAsset == current.Asset && ObservedPlacement == location)
+            return this;
+        return new(Id, Pcm, Encoding, AuthoredPlacement, current.Asset, location);
+    }
+
+    /// <summary>Only carry the current live reference, never a historical
+    /// one. Ordinary replay remains I/O-free; strict Save will still check
+    /// the reference against authoritative retained bytes. A different
+    /// placement marker or encoding leaves the restored payload pending.</summary>
+    internal void ReconcileCurrentAsset(SampleDefinition target, SampleDefinition current)
+    {
+        if (target.Id != Id || !HasCompatibleCurrentAsset(current))
+            return;
+        target.SetLoadedPcm(Pcm, current.Asset!, Encoding);
     }
 
     /// <summary>
@@ -49,5 +126,6 @@ public sealed class SampleHistoryPayload
                 "Cannot restore a Sample payload into a different object identity.",
                 nameof(target));
         target.SetImportedData(Pcm, Encoding);
+        target.AuthoredPlacement = AuthoredPlacement;
     }
 }

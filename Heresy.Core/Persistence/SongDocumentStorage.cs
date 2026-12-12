@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
@@ -15,19 +16,20 @@ public static class SongDocumentStorage
 		string path,
 		SongDocument document,
 		JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative,
-		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
+		string? sourceManifestPath = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
 
 		if (IsPackagePath(path))
 		{
-			SongDocumentPackage.Save(path, document, scriptReferenceAnalyzer);
+			SongDocumentPackage.Save(path, document, scriptReferenceAnalyzer, sourceManifestPath);
 			return;
 		}
 		if (IsJsonPath(path))
 		{
-			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer);
+			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer, sourceManifestPath);
 			return;
 		}
 
@@ -69,6 +71,18 @@ public static class SongDocumentStorage
 		if (!IsJsonPath(path))
 			throw new ArgumentException("The path must identify a .hm.json file.", nameof(path));
 		return SongDocumentJson.DetectPathMode(path);
+	}
+
+	/// <summary>Logical song basename, without either complete Heresy suffix.
+	/// Also supplies the default name for an untitled song.</summary>
+	public static string GetSongBaseName(string? path)
+	{
+		if (string.IsNullOrWhiteSpace(path))
+			return "song";
+		string name = Path.GetFileName(path);
+		string stem = IsJsonPath(name) ? name[..^".hm.json".Length]
+			: Path.GetFileNameWithoutExtension(name);
+		return string.IsNullOrWhiteSpace(stem) ? "song" : stem;
 	}
 
 	public static bool IsPackagePath(string path)
