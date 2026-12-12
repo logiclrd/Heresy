@@ -257,3 +257,25 @@ system-provided aliases, are refused by this primitive; callers will need an
 explicit safe canonical-directory policy before using it for persistence.
 Neither this inspection nor a later identity comparison closes a POSIX race
 against concurrent path substitution. No Save or Move caller is changed yet.
+
+S2a introduces explicit existing-directory anchoring and exclusive staging.
+A caller may resolve aliases in the explicitly selected base directory (for
+example a system-provided temporary directory alias); the complete resolved
+path is reinspected, with a bounded hop count. Do not apply this operation to
+untrusted asset descendants to bypass link checks. The result is a canonical
+path spelling, not a held directory identity. Missing parent creation and
+ownership decisions belong to the later placement planner.
+
+A staging file is created with `FileMode.CreateNew` in the same directory as
+its proposed destination. A synchronous writer supplies bytes; the stream is
+flushed and its SHA-256 calculated, optionally compared to an authoritative
+expected hash. Publication rechecks the destination and staging hash, then
+uses no-overwrite `File.Move`. The manifest replacement operation is separate.
+An existing destination or missing parent is not silently replaced or created.
+Failed writes retain their staging path in the diagnostic; failed publication
+leaves the stage available for diagnosis/retry under ordinary filesystem
+conditions. Until native identity/reservation support is available, failed
+stages are deliberately retained rather than unlinked by an unverified path.
+This is not a defense against hostile concurrent directory substitution or a
+power-loss durability guarantee. Existing Save/Move code does not yet call
+these primitives.
