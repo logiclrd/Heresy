@@ -1384,6 +1384,32 @@ public static class SongDocumentJson
 		});
 	}
 
+	/// <summary>Read saved Sample references without constructing objects,
+	/// decoding PCM, or repairing paths. Used only for conservative retirement
+	/// eligibility; an unreadable or unsupported manifest denies retirement.</summary>
+	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath)
+	{
+		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
+		if (JsonNode.Parse(File.ReadAllText(manifestPath, Encoding.UTF8)) is not JsonObject root
+			|| RequiredString(root, "format") != FormatName
+			|| RequiredInt32(root, "version") != SongDocument.FormatVersion)
+			throw new InvalidDataException($"Unsupported manifest '{manifestPath}'.");
+		var references = new List<(ObjectId Id, string Path)>();
+		foreach ((string key, JsonNode? value) in RequiredObject(root, "objects"))
+		{
+			if (value is not JsonObject node)
+				throw new InvalidDataException($"Invalid object '{key}' in '{manifestPath}'.");
+			if (RequiredString(node, "type") != "sample")
+				continue;
+			ObjectId id = ParseObjectIdKey(key);
+			if (id.IsNone)
+				throw new InvalidDataException("Sample ID may not be zero.");
+			string storedPath = RequiredString(RequiredObject(node, "asset"), "path");
+			references.Add((id, ResolveStoredPath(directory, storedPath, allowMissing: true)));
+		}
+		return references.AsReadOnly();
+	}
+
 	private static string ResolveStoredPath(
 		string jsonDirectory,
 		string storedPath,

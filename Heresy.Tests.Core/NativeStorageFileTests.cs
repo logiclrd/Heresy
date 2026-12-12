@@ -305,6 +305,56 @@ public sealed class NativeStorageFileTests
 		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
 	}
 
+	[Test]
+	public void WindowsReadOnlySourceIsNotSilentlyForcedDeleted()
+	{
+		if (!OperatingSystem.IsWindows())
+			Assert.Ignore("Windows read-only disposition fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		var before = RequireIdentity(source);
+		File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+		try
+		{
+			var acquired = NativeStorageFile.TryReserveDeletion(source, before.Identity);
+			if (acquired.Status == NativeStorageStatus.Success)
+			{
+				using var reservation = acquired.Reservation!;
+				var result = reservation.Delete();
+				Assert.That(result.Status, Is.Not.EqualTo(NativeStorageStatus.Success), result.ToString());
+				Assert.That(result.Disposition, Is.EqualTo(NativeDeletionDisposition.None));
+			}
+			else
+				Assert.That(acquired.Reservation, Is.Null);
+			Assert.That(File.Exists(source), Is.True);
+			Assert.That(File.GetAttributes(source).HasFlag(FileAttributes.ReadOnly), Is.True);
+			Assert.That(RequireIdentity(source), Is.EqualTo(before));
+		}
+		finally
+		{
+			if (File.Exists(source))
+				File.SetAttributes(source, File.GetAttributes(source) & ~FileAttributes.ReadOnly);
+		}
+	}
+
+	[Test]
+	public void WindowsCaseAliasIsTheSameIdentityOnCaseInsensitiveVolume()
+	{
+		if (!OperatingSystem.IsWindows())
+			Assert.Ignore("Windows case alias fixture.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("Tone.wav");
+		string alias = Path.Combine(tree.Root, "tone.wav");
+		if (!File.Exists(alias))
+			Assert.Ignore("Test directory has case-sensitive lookup.");
+		var before = RequireIdentity(source);
+		Assert.That(RequireIdentity(alias).Identity, Is.EqualTo(before.Identity));
+		var result = NativeStorageFile.TryCreateHardLink(source, alias, before.Identity);
+		Assert.That(result.Status, Is.EqualTo(NativeStorageStatus.Collision));
+		Assert.That(result.CreatedEntry, Is.False);
+		Assert.That(RequireIdentity(source), Is.EqualTo(before));
+	}
+
 	private static NativeDeletionReservation RequireReservation(string path, NativeFileIdentity identity)
 	{
 		var result = NativeStorageFile.TryReserveDeletion(path, identity);

@@ -455,3 +455,30 @@ Eight additional native tests cover unarmed disposal, link retirement,
 wrong identity, single-use, Linux substitution, Windows sharing before/after
 reservation and compatible reader across disposition. Windows runtime
 qualification still outstanding; Linux CI cannot qualify those branches.
+
+## S3b1 — conservative retirement eligibility
+
+Owner requested Windows-specific automated qualification runnable by hand;
+`dotnet test Heresy.Tests.Core/Heresy.Tests.Core.csproj -c Release --filter
+"FullyQualifiedName~NativeStorageFileTests|FullyQualifiedName~SampleRetirementEligibilityTests|FullyQualifiedName~StoragePathInspectionTests"`
+selects the focused suite. Windows-only sharing, disposition, read-only and
+case-alias tests explicitly ignore on other OSes; Linux-only fixtures ignore
+on Windows. Run from a local NTFS checkout/temp volume. Symlink tests may
+skip without permission; do not count skipped cases as passed.
+
+Retirement eligibility is a non-mutating assessment, not an acquired
+reservation or deletion authority. Only persisted ordinary files under the
+current exact-spelling owned root with native identity and one link qualify
+for consideration. Anchor only the selected manifest directory, not asset
+descendants. Inspect every other live reference, saved current manifest
+references (including removed Samples), direct sibling unpacked manifests,
+and caller-supplied additional known manifests. Only the moving Sample's
+reference in the exact current manifest is excluded. Read saved reference
+paths without decoding or constructing a song. Compare native identities,
+not hashes, and fail closed on unresolved/unsafe references or unreadable
+manifests. This intentionally may preserve more files than necessary and
+cannot discover arbitrary external manifests. Old, external, shared,
+unknown or missing sources are copy-only. Recheck before commitment and
+retirement in the eventual coordinator; an Eligible assessment alone never
+permits deletion. No content verification or relocation integration yet.
+Twelve eligibility cases plus two Windows-only PAL cases added.
