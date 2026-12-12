@@ -99,6 +99,17 @@ public sealed class DocumentWorkspace
 		return true;
 	}
 
+	internal void RestoreSamplePlacement(SampleDefinition sample, SampleHistoryPayload payload,
+		string name, SampleLoop loop, IReadOnlyList<string> placementNames)
+	{
+		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
+			throw new InvalidOperationException("Placement history replay requires a current unpacked workspace.");
+		LastPlacementWarnings = SampleHistoryPersistence.RestoreLocal(FilePath, Document, sample, payload,
+			name, loop, placementNames, JsonPathMode ?? JsonAssetPathMode.Relative,
+			RoslynScriptObjectReferenceAnalyzer.Instance);
+		EstablishSavedBaseline();
+	}
+
 	/// <summary>Call only at a completed authored operation or editor
 	/// session boundary, not on each Changed notification.</summary>
 	public bool RecordSongCheckpoint(SongTreeNode? selection = null)

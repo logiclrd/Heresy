@@ -68,7 +68,7 @@ public sealed class SampleEditorDialog : Window
 	private bool _refreshingHistory;
 	private bool _projectingLoop;
 	private bool _closed;
-	private enum EditTarget { Name, Loop, Audio }
+	private enum EditTarget { Name, Loop, Audio, Placement }
 	private EditTarget _historyTarget;
 	private sealed record SampleHistoryState(string Name, SampleLoop Loop,
 		SampleHistoryPayload Audio, string[] PlacementNames, EditTarget Target);
@@ -78,6 +78,7 @@ public sealed class SampleEditorDialog : Window
 			=> ReferenceEquals(a, b) || (a is not null && b is not null
 				&& a.Name == b.Name && a.Loop == b.Loop
 				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
+				&& !a.Audio.CrossesPlacementBoundary(b.Audio)
 				&& SameAudio(a.Audio, b.Audio));
 		public int GetHashCode(SampleHistoryState state) => state.Name.GetHashCode();
 	}
@@ -239,7 +240,7 @@ public sealed class SampleEditorDialog : Window
 	private SampleHistoryState CaptureHistory()
 	{
 		VerifyTarget();
-		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample),
+		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample, _workspace.FilePath),
 			Placements(_sessionDocument.Root).Select(node => node.Name).ToArray(), _historyTarget);
 	}
 
@@ -249,7 +250,14 @@ public sealed class SampleEditorDialog : Window
 		SongTreeObject[] placements = Placements(_sessionDocument.Root).ToArray();
 		if (placements.Length != state.PlacementNames.Length)
 			throw new InvalidOperationException("Sample tree placements changed outside this session.");
-		bool audioChanged = !SameAudio(SampleHistoryPayload.Capture(_sample), state.Audio);
+		var current = SampleHistoryPayload.Capture(_sample);
+		if (current.CrossesPlacementBoundary(state.Audio))
+		{
+			_workspace.RestoreSamplePlacement(_sample, state.Audio, state.Name, state.Loop, state.PlacementNames);
+			_historyTarget = state.Target;
+			return;
+		}
+		bool audioChanged = !SameAudio(current, state.Audio);
 		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
@@ -340,7 +348,9 @@ public sealed class SampleEditorDialog : Window
 			RefreshWaveform();
 			// Historical replacement data is pending and diagnostics require
 			// no old-file access. A metadata-only replay leaves diagnostics alone.
-			if (!SameAudio(before, SampleHistoryPayload.Capture(_sample))) RefreshDiagnostics();
+			var after = SampleHistoryPayload.Capture(_sample);
+			bool placementChanged = before.CrossesPlacementBoundary(after);
+			if (placementChanged || !SameAudio(before, after)) RefreshDiagnostics();
 			Title = $"Sample — {_sample.Name}";
 			if (focusedField is not null && previousText[focusedField] != focusedField.Text)
 				focusedField.Focus();
@@ -350,6 +360,8 @@ public sealed class SampleEditorDialog : Window
 			foreach (TextBox field in fields)
 				HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
 			_message.Text = redo ? "Redid Sample edit" : "Undid Sample edit";
+			if (placementChanged)
+				AppendPlacementWarnings();
 			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
@@ -592,6 +604,27 @@ public sealed class SampleEditorDialog : Window
 		{
 			_message.Text = ex.Message;
 		}
+	}
+
+	// Shared by the future picker and headless qualification. No UI
+	// entry point until the remaining song-history boundary cases land.
+	internal bool CommitMove(string path)
+	{
+		if (_closed || !CommitPendingFields()) return false;
+		VerifyTarget();
+		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path)))
+			return false;
+		RefreshDiagnostics();
+		_message.Text = "Sample moved and song saved.";
+		AppendPlacementWarnings();
+		return true;
+	}
+
+	private void AppendPlacementWarnings()
+	{
+		if (_workspace.LastPlacementWarnings.Count != 0)
+			_message.Text += " " + string.Join(" ", _workspace.LastPlacementWarnings.Select(
+				warning => $"Original '{warning.OriginalPath}': {warning.Diagnostic}"));
 	}
 
 	internal void CommitRelink(string path)

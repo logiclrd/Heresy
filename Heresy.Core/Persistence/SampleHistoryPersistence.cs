@@ -41,6 +41,78 @@ public static class SampleHistoryPersistence
 		return true;
 	}
 
+	/// <summary>Replay one local editor checkpoint without replacing the
+	/// live document or any of its objects. The detached full-song save
+	/// is authoritative; only after commitment publish the selected
+	/// Sample state and the ordinary Save housekeeping to live objects.</summary>
+	public static IReadOnlyList<SamplePlacementWarning> RestoreLocal(string manifestPath,
+		SongDocument document, SampleDefinition sample, SampleHistoryPayload payload,
+		string name, SampleLoop loop, IReadOnlyList<string> placementNames,
+		JsonAssetPathMode mode, IScriptObjectReferenceAnalyzer? analyzer = null)
+	{
+		ArgumentNullException.ThrowIfNull(placementNames);
+		if (!document.Objects.TryGetValue(sample.Id, out SongObject? obj) || !ReferenceEquals(obj, sample)
+			|| sample.Id != payload.Id || sample.AuthoredPlacement == payload.AuthoredPlacement)
+			throw new InvalidOperationException("Local placement replay requires a current Sample and a changed placement marker.");
+		var livePlacements = TreePlacements(document.Root, sample.Id).ToArray();
+		if (livePlacements.Length != placementNames.Count)
+			throw new InvalidOperationException("Sample tree placements changed outside this session.");
+		bool sameAudio = sample.PcmData is SamplePcmData pcm && pcm.HasSameAudio(payload.Pcm)
+			&& sample.RetainedEncoding?.Sha256 == payload.Encoding.Sha256;
+		bool affectsAudio = !sameAudio || sample.Loop != loop;
+
+		var detached = SongHistorySnapshot.Capture(document, analyzer, manifestPath).Materialize(document);
+		var target = (SampleDefinition)detached.Objects[sample.Id];
+		payload.RestoreInto(target);
+		target.Name = name;
+		target.Loop = loop;
+		var targetPlacements = TreePlacements(detached.Root, sample.Id).ToArray();
+		for (int index = 0; index < targetPlacements.Length; index++)
+			targetPlacements[index].Name = placementNames[index];
+
+		// Capture the resulting authored state, retaining the *historical*
+		// location hint supplied by the local checkpoint rather than the
+		// pending placeholder created by detached materialization.
+		var snapshot = SongHistorySnapshot.Capture(detached, analyzer, manifestPath);
+		var result = CommitLocalCore(manifestPath, document, detached, snapshot, payload, mode, analyzer);
+		var warnings = Warnings(result);
+
+		// No more filesystem work. Preserve every live instance and the
+		// actual current PCM instance for placement-only history traversal.
+		sample.SetLoadedPcm(sameAudio ? sample.PcmData! : target.PcmData!,
+			target.Asset!, target.RetainedEncoding!);
+		sample.AuthoredPlacement = target.AuthoredPlacement;
+		sample.Name = name;
+		sample.Loop = loop;
+		for (int index = 0; index < livePlacements.Length; index++)
+			livePlacements[index].Name = placementNames[index];
+		foreach (SampleDefinition other in document.Objects.Values.OfType<SampleDefinition>())
+			if (other.Id != sample.Id)
+				other.MarkAssetPersisted(((SampleDefinition)detached.Objects[other.Id]).Asset!);
+		document.PruneTombstones(detached.Tombstones.Keys.ToHashSet());
+		document.RequiresManifestRepair = false;
+		document.MarkChanged(affectsAudio);
+		return warnings;
+	}
+
+	private static IEnumerable<SongTreeObject> TreePlacements(SongTreeFolder folder, ObjectId id)
+	{
+		foreach (SongTreeNode child in folder.Children)
+		{
+			if (child is SongTreeObject placement && placement.ObjectId == id)
+				yield return placement;
+			else if (child is SongTreeFolder nested)
+				foreach (SongTreeObject item in TreePlacements(nested, id))
+					yield return item;
+		}
+	}
+
+	private static UnpackedSaveResult CommitLocalCore(string manifestPath, SongDocument current,
+		SongDocument restored, SongHistorySnapshot snapshot, SampleHistoryPayload payload,
+		JsonAssetPathMode mode, IScriptObjectReferenceAnalyzer? analyzer)
+		=> CommitCore(manifestPath, current, restored, snapshot, [payload.Id], mode, analyzer,
+			localPayload: payload);
+
 	public static IReadOnlyList<SamplePlacementWarning> Commit(string manifestPath,
 		SongDocument current, SongDocument restored, SongHistorySnapshot target,
 		IReadOnlyList<ObjectId> transitions, JsonAssetPathMode mode,
@@ -53,7 +125,8 @@ public static class SampleHistoryPersistence
 		IScriptObjectReferenceAnalyzer? analyzer = null,
 		Action? beforeManifestCommitForTesting = null,
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
-		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
+		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
+		SampleHistoryPayload? localPayload = null)
 	{
 		ArgumentNullException.ThrowIfNull(current);
 		ArgumentNullException.ThrowIfNull(restored);
@@ -78,7 +151,7 @@ public static class SampleHistoryPersistence
 			if (!seen.Add(id) || current.Objects[id] is not SampleDefinition source
 				|| restored.Objects[id] is not SampleDefinition destination)
 				throw new InvalidOperationException("Invalid historical Sample placement transition.");
-			var payload = target.GetSamplePayload(id);
+			var payload = localPayload is not null && localPayload.Id == id ? localPayload : target.GetSamplePayload(id);
 			if (source.AuthoredPlacement == payload.AuthoredPlacement
 				|| destination.AuthoredPlacement != payload.AuthoredPlacement
 				|| !ReferenceEquals(destination.RetainedEncoding, payload.Encoding)
