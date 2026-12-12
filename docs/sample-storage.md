@@ -13,8 +13,7 @@ sample, and render-time source resolution uses it directly.
 A sample may also have one of two encoded-source states:
 
 1. **Persisted encoded identity** — a path/location belonging to the current
-   saved song plus the recorded content signature. The encoded bytes are not
-   retained in memory. This identity exists so a later save can reuse the
+   saved song plus the recorded content signature. This identity exists so a later save can reuse the
    already-persisted encoded representation after verifying that its signature
    still matches.
 2. **Pending encoded payload** — immutable encoded bytes plus their identity
@@ -23,7 +22,12 @@ A sample may also have one of two encoded-source states:
    module). The original external location is not a dependency of the imported
    sample.
 
-These states are mutually exclusive. Decoded PCM is present in both.
+These persistence states are mutually exclusive. Decoded PCM is present in
+both. Since the tiered Undo/Redo work, an authoring Sample also retains the
+immutable original encoding paired with its decoded PCM after load and save.
+History shares these buffers without rereading mutable files or decoding again.
+The retained encoding is not itself a pending save request. Playback snapshots
+need only the audio state; see [tiered Undo/Redo](tiered-undo-redo-design.md).
 
 ## Native PCM rate and musical tuning
 
@@ -92,8 +96,8 @@ loaded. Archive entries are opened and compressed audio formats are decoded at
 this point. Once loading completes, playback no longer needs the archive,
 external file, or codec.
 
-For a loaded sample, only the persisted encoded identity/signature and decoded
-PCM remain in the live document. The encoded bytes themselves are discarded.
+For a loaded authoring sample, the persisted encoded identity/signature,
+immutable retained encoding and decoded PCM remain in the live document.
 
 A Heresy module must not create a live cross-module sample dependency. Loading
 or importing a sample from another module copies the sample into the current
@@ -123,7 +127,7 @@ song, rather than persisted references to the recovery file. They retain
 decoded PCM and encoded bytes until successfully saved, even if the selected
 file disappears. The successfully opened song is marked *modified* so that
 saving writes these bytes into its own .hm archive or .hm.json PCM subtree,
-then replaces pending bytes with new persisted identities. Neither the
+then clears the pending marker and establishes new persisted identities. Neither the
 song's version 1 manifest format nor its existing path-mode rules change.
 
 The original active song, save path and dirty state remain untouched if any
@@ -204,8 +208,8 @@ operation.
 
 For a pending imported payload, save writes the encoded bytes into the current
 song's storage. After the save commits successfully, the live sample replaces
-the pending bytes with the new persisted encoded identity/signature and releases
-the encoded byte buffer. Its state is then equivalent to a sample freshly loaded
+the pending bytes with the new persisted encoded identity/signature and clears
+the pending marker, retaining the immutable encoded buffer for history. Its state is then equivalent to a sample freshly loaded
 from that saved song.
 
 Decoded PCM remains resident throughout saving.
@@ -222,3 +226,21 @@ PCM, but it must not:
 
 Support for additional encoded formats therefore belongs to the load/import
 codec layer, not to a "realtime decoder" layer.
+
+## Per-song PCM storage — planned layout (#110)
+
+The layout primitive derives the prospective owned root by appending `.pcm`
+to the complete normalized `.hm.json` path. It distinguishes strict lexical
+children of this root from the legacy sibling `pcm` directory, external
+paths, and synthetic/ambiguous archive paths. No directory creation, save
+routing, migration, or deletion is performed by this primitive. Case and
+component checks do not prove physical ownership: symlinks, reparse points,
+file identity, shared references and native deletion semantics must be
+handled separately before any destructive action. Linux/macOS path-based
+unlink retains a TOCTOU window even after an identity check; do not claim
+atomic identity-conditioned unlink there. The Windows PAL will hold a
+DELETE-access reservation across the transaction. FreeBSD's `funlinkat`
+is an example of identity-conditioned unlink, not an API assumed available
+on the supported platforms. See [#110](https://github.com/logiclrd/Heresy/issues/110)
+for the proposed transaction and history contract. Existing unpacked save
+behavior remains unchanged until the staged persistence implementation.
