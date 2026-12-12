@@ -21,7 +21,10 @@ internal static class UnpackedSongSave
 {
 	public static void Execute(string path, SongDocument document, JsonAssetPathMode mode,
 		IScriptObjectReferenceAnalyzer? analyzer, string? sourceManifestPath,
-		Action? beforeManifestCommitForTesting = null)
+		Action? beforeManifestCommitForTesting = null,
+		SampleRelocationIntent? relocation = null,
+		IEnumerable<string>? additionalKnownManifests = null,
+		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -41,7 +44,16 @@ internal static class UnpackedSongSave
 		UnpackedSampleStorageLayout? source =
 			sourceManifestPath is not null && SongDocumentStorage.IsJsonPath(sourceManifestPath)
 				? new(sourceManifestPath) : null;
-		var plan = UnpackedSamplePlacementPlan.Create(layout, document, mode, source, physicalDirectory);
+		if (relocation is not null)
+		{
+			if (oldHash is null || source is null
+				|| !string.Equals(source.ManifestPath, layout.ManifestPath, StringComparison.Ordinal))
+				throw new InvalidOperationException("Relocation requires an existing current unpacked manifest.");
+			relocation.ValidateCurrent(layout, document, mode);
+			if (relocation.IsNoOp)
+				return;
+		}
+		var plan = UnpackedSamplePlacementPlan.Create(layout, document, mode, source, physicalDirectory, relocation);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
 		HashSet<ObjectId> retained = SongDocumentJson.GetRetainedTombstoneIds(document, analyzer);
 		string json = SongDocumentJson.Serialize(document,
@@ -51,6 +63,9 @@ internal static class UnpackedSongSave
 			retainedTombstones: retained);
 
 		// All planning, source verification and serialization precede writes.
+		// An eligible original is reserved before any output is created.
+		using var publication = relocation is null ? null :
+			SampleRelocationPublication.Prepare(layout, document, relocation, additionalKnownManifests);
 		EnsureDirectory(physicalDirectory);
 		var staged = new List<StagedStorageFile>();
 		var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -61,11 +76,16 @@ internal static class UnpackedSongSave
 				if (placement.Kind == SamplePlacementKind.Preserve
 					|| !seen.Add(placement.TargetAsset.FullPath))
 					continue;
-				string destination = Physical(placement.TargetAsset.FullPath);
+				bool relocating = placement.Kind == SamplePlacementKind.WriteRelocated;
+				string destination = relocating ? relocation!.PhysicalDestination : Physical(placement.TargetAsset.FullPath);
 				EnsureDirectory(Path.GetDirectoryName(destination)!);
+				if (relocating && publication!.TryPublishHardLink(createHardLinkForTesting))
+					continue;
 				staged.Add(StagedStorageFile.Create(destination, stream =>
 				{
-					if (placement.PendingEncoding is PendingSampleAsset pending)
+					if (placement.RelocationEncoding is PendingSampleAsset encoding)
+						stream.Write(encoding.Bytes.Span);
+					else if (placement.PendingEncoding is PendingSampleAsset pending)
 						stream.Write(pending.Bytes.Span);
 					else
 					{
@@ -84,21 +104,28 @@ internal static class UnpackedSongSave
 
 			// Recheck the final asset graph, including preserved paths, before
 			// publishing a manifest that refers to it.
-			foreach (ExternalAssetReference asset in plan.Placements.Select(p => p.TargetAsset).Distinct())
+			beforeManifestCommitForTesting?.Invoke();
+			foreach (ExternalAssetReference asset in plan.Placements
+				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).Select(p => p.TargetAsset).Distinct())
 				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset.FullPath),
 					asset.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
+			if (relocation is not null)
+			{
+				relocation.ValidateModel(layout, document, mode);
+				publication!.VerifyPublished();
+			}
 
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
 				throw new IOException("Manifest directory changed during save.");
-			beforeManifestCommitForTesting?.Invoke();
 			if (oldHash is null) manifestStage.PublishNew();
 			else manifestStage.PublishReplacement(oldHash);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
-			string entries = string.Join(", ", staged.SelectMany(f => new[] { f.StagingPath, f.DestinationPath }));
+			string entries = string.Join(", ", staged.SelectMany(f => new[] { f.StagingPath, f.DestinationPath })
+				.Concat(publication?.CreatedLink == true ? new[] { relocation!.PhysicalDestination } : Array.Empty<string>()));
 			throw new IOException($"Unpacked save failed before manifest commitment. New/staged entries may remain: {entries}. {ex.Message}", ex);
 		}
 

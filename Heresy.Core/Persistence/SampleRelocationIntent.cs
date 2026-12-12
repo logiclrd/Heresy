@@ -127,13 +127,7 @@ internal sealed class SampleRelocationIntent
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
 	{
-		if (!ReferenceEquals(document, _document) || _revision != document.DocumentRevision
-			|| !string.Equals(layout.ManifestPath, _manifestPath, StringComparison.Ordinal) || mode != _mode
-			|| !document.Objects.TryGetValue(Sample.Id, out SongObject? current)
-			|| !ReferenceEquals(current, Sample) || !ReferenceEquals(Sample.Asset, SourceAsset)
-			|| !ReferenceEquals(Sample.PendingAsset, PendingEncoding)
-			|| !ReferenceEquals(Sample.RetainedEncoding, Encoding) || !ReferenceEquals(Sample.PcmData, _pcm))
-			throw new InvalidOperationException("The Sample relocation intent is no longer current.");
+		ValidateModel(layout, document, mode);
 
 		var refreshed = Create(layout, document, Sample, mode, TargetAsset.FullPath);
 		if (refreshed.IsNoOp != IsNoOp
@@ -142,7 +136,18 @@ internal sealed class SampleRelocationIntent
 			throw new IOException("The Sample relocation destination changed during planning.");
 	}
 
-	private static bool MatchesEncoding(string path, PendingSampleAsset encoding)
+	internal void ValidateModel(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
+	{
+		if (!ReferenceEquals(document, _document) || _revision != document.DocumentRevision
+			|| !string.Equals(layout.ManifestPath, _manifestPath, StringComparison.Ordinal) || mode != _mode
+			|| !document.Objects.TryGetValue(Sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, Sample) || !ReferenceEquals(Sample.Asset, SourceAsset)
+			|| !ReferenceEquals(Sample.PendingAsset, PendingEncoding)
+			|| !ReferenceEquals(Sample.RetainedEncoding, Encoding) || !ReferenceEquals(Sample.PcmData, _pcm))
+			throw new InvalidOperationException("The Sample relocation intent is no longer current.");
+	}
+
+	internal static bool MatchesEncoding(string path, PendingSampleAsset encoding)
 	{
 		using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
 		ReadOnlySpan<byte> expected = encoding.Bytes.Span;
