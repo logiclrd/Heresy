@@ -116,23 +116,25 @@ public static class SongDocumentPackage
 						entries[sample.Id]),
 					hash));
 		}
+		document.RequiresManifestRepair = false;
 	}
 
 	public static SongDocument Load(string path)
-		=> ReadDocument(path, allowMissingEntries: false);
+		=> ReadDocument(path, allowMissingEntries: false, out _);
 
 	public static async Task<SongDocument> LoadWithRecoveryAsync(
 		string path,
 		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync)
 	{
 		ArgumentNullException.ThrowIfNull(locateAsync);
-		SongDocument document = ReadDocument(path, allowMissingEntries: true);
+		SongDocument document = ReadDocument(path, allowMissingEntries: true, out var candidates);
 		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
-			document, locateAsync);
+			document, locateAsync, candidates);
 		return document;
 	}
 
-	private static SongDocument ReadDocument(string path, bool allowMissingEntries)
+	private static SongDocument ReadDocument(string path, bool allowMissingEntries,
+		out Dictionary<ObjectId, string> candidates)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		string packagePath = Path.GetFullPath(path);
@@ -149,10 +151,12 @@ public static class SongDocumentPackage
 		using (StreamReader reader = new(manifests[0].Open(), Encoding.UTF8))
 			json = reader.ReadToEnd();
 
+		var paths = new Dictionary<ObjectId, string>();
+		candidates = paths;
 		SongDocument document =
-			SongDocumentJson.Deserialize(
+			SongDocumentJson.DeserializeWithAssetPaths(
 				json,
-				storedPath =>
+				(id, storedPath) =>
 				{
 					try
 					{
@@ -165,16 +169,20 @@ public static class SongDocumentPackage
 							ex);
 					}
 
-					if (!allowMissingEntries && archive.GetEntry(storedPath) is null)
+					if (archive.GetEntry(storedPath) is null)
 					{
-						throw new InvalidDataException(
-							$"The .hm manifest references missing archive entry '{storedPath}'.");
+						if (ManifestSampleLayout.TryGetRenamedEntry(manifests[0].FullName,
+							storedPath, out string renamedEntry) && archive.GetEntry(renamedEntry) is not null)
+							paths.Add(id, HeresyModulePath.MakeSyntheticPath(packagePath, renamedEntry));
+						else if (!allowMissingEntries)
+							throw new InvalidDataException(
+								$"The .hm manifest references missing archive entry '{storedPath}'.");
 					}
 
 					return HeresyModulePath.MakeSyntheticPath(packagePath, storedPath);
 				});
 		if (!allowMissingEntries)
-			SampleAssetPersistence.HydratePersistedSamples(document);
+			SampleAssetPersistence.HydratePersistedSamples(document, paths);
 		return document;
 	}
 

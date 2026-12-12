@@ -51,6 +51,32 @@ internal static class ManifestSampleLayout
 		return false;
 	}
 
+	/// <summary>
+	/// A narrowly scoped candidate for a missing relative PCM entry. A
+	/// recognizable old root is a naming hint, not evidence of ownership.
+	/// The caller must verify absence of the exact reference and content.
+	/// </summary>
+	public static bool TryGetRenamedEntry(string manifestName, string storedPath, out string candidate)
+	{
+		candidate = string.Empty;
+		if (!SongDocumentStorage.IsJsonPath(manifestName)
+			|| SongDocumentJson.LooksAbsoluteStoredPath(storedPath))
+			return false;
+		HeresyModulePath.ValidateEntryPath(storedPath);
+		int slash = storedPath.IndexOf('/');
+		if (slash <= 0)
+			return false;
+		string root = storedPath[..slash];
+		if (root != LegacyRootName
+			&& !root.EndsWith(".hm.json.pcm", StringComparison.OrdinalIgnoreCase))
+			return false;
+		string expected = OwnedEntry(manifestName, storedPath[(slash + 1)..]);
+		if (string.Equals(expected, storedPath, StringComparison.Ordinal))
+			return false;
+		candidate = expected;
+		return true;
+	}
+
 	public static ZipArchiveEntry[] FindManifests(ZipArchive archive)
 		=> archive.Entries.Where(entry => !entry.FullName.Contains('/')
 			&& SongDocumentStorage.IsJsonPath(entry.FullName)).ToArray();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -18,7 +19,7 @@ namespace Heresy.Core.Persistence;
 internal static class SampleAssetPersistence
 {
 	public static void HydratePersistedSamples(
-		SongDocument document)
+		SongDocument document, IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 
@@ -30,33 +31,7 @@ internal static class SampleAssetPersistence
 					?? throw new InvalidDataException(
 						$"Persisted sample '{sample.Name}' ({sample.Id}) has no encoded asset identity.");
 
-			PendingSampleAsset encoding =
-				new(asset.FullPath, ReadAllBytes(asset.FullPath));
-			string actualHash = encoding.Sha256;
-
-			if (!string.IsNullOrWhiteSpace(asset.Sha256)
-				&& !string.Equals(
-					asset.Sha256,
-					actualHash,
-					StringComparison.OrdinalIgnoreCase))
-			{
-				throw new InvalidDataException(
-					$"Persisted sample asset '{asset.FullPath}' changed: its SHA-256 does not match the song manifest.");
-			}
-
-			ExternalAssetReference verified =
-				asset with
-				{
-					Sha256 = actualHash,
-				};
-			SamplePcmData pcm =
-				SampleAudioCodec.Decode(
-					encoding.Bytes.Span,
-					asset.FullPath);
-			sample.SetLoadedPcm(
-				pcm,
-				verified,
-				encoding);
+			HydrateExactOrRenamed(document, sample, asset, renamedCandidates);
 		}
 	}
 
@@ -70,7 +45,8 @@ internal static class SampleAssetPersistence
 	/// </summary>
 	public static async Task HydratePersistedSamplesWithRecoveryAsync(
 		SongDocument document,
-		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync)
+		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync,
+		IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(locateAsync);
@@ -86,18 +62,7 @@ internal static class SampleAssetPersistence
 			Exception failure;
 			try
 			{
-				PendingSampleAsset encoding =
-					new(asset.FullPath, ReadAllBytes(asset.FullPath));
-				string hash = encoding.Sha256;
-				if (!string.IsNullOrWhiteSpace(asset.Sha256)
-					&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
-				{
-					throw new InvalidDataException(
-						$"Persisted sample asset '{asset.FullPath}' changed: its SHA-256 does not match the song manifest.");
-				}
-
-				SamplePcmData pcm = SampleAudioCodec.Decode(encoding.Bytes.Span, asset.FullPath);
-				sample.SetLoadedPcm(pcm, asset with { Sha256 = hash }, encoding);
+				HydrateExactOrRenamed(document, sample, asset, renamedCandidates);
 				continue;
 			}
 			catch (Exception ex) when (IsRecoverableAssetFailure(ex))
@@ -154,6 +119,49 @@ internal static class SampleAssetPersistence
 					failure);
 			}
 		}
+	}
+
+	// Both load routes use the same exact-first rule. Only the absence
+	// of an exact reference, established by the resolver, can authorize
+	// a single candidate. Integrity failures of existing files never do.
+	private static void HydrateExactOrRenamed(SongDocument document, SampleDefinition sample,
+		ExternalAssetReference asset, IReadOnlyDictionary<ObjectId, string>? renamedCandidates)
+	{
+		try
+		{
+			HydrateVerified(sample, asset);
+		}
+		catch (Exception original) when (original is FileNotFoundException or DirectoryNotFoundException
+			&& renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
+		{
+			string candidate = renamedCandidates![sample.Id];
+			if (string.IsNullOrWhiteSpace(asset.Sha256))
+				throw new InvalidDataException(
+					$"Original asset '{asset.FullPath}' is missing. Candidate '{candidate}' requires confirmation because the manifest has no SHA-256.", original);
+			try
+			{
+				HydrateVerified(sample, asset with { FullPath = candidate });
+			}
+			catch (Exception ex) when (IsRecoverableAssetFailure(ex)
+				|| ex is NotSupportedException or ArgumentException)
+			{
+				throw new InvalidDataException(
+					$"Original asset '{asset.FullPath}' is missing. Expected-path candidate '{candidate}' was rejected: {ex.Message}", original);
+			}
+			document.RequiresManifestRepair = true;
+		}
+	}
+
+	private static void HydrateVerified(SampleDefinition sample, ExternalAssetReference asset)
+	{
+		PendingSampleAsset encoding = new(asset.FullPath, ReadAllBytes(asset.FullPath));
+		string hash = encoding.Sha256;
+		if (!string.IsNullOrWhiteSpace(asset.Sha256)
+			&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+			throw new InvalidDataException(
+				$"Persisted sample asset '{asset.FullPath}' changed: its SHA-256 does not match the song manifest.");
+		SamplePcmData pcm = SampleAudioCodec.Decode(encoding.Bytes.Span, asset.FullPath);
+		sample.SetLoadedPcm(pcm, asset with { Sha256 = hash }, encoding);
 	}
 
 	private static bool IsRecoverableAssetFailure(Exception exception)

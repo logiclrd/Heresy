@@ -139,7 +139,7 @@ public sealed class DocumentWorkspace
 		Document = document;
 		FilePath = path;
 		JsonPathMode = mode;
-		_savedBaseline = new(initial.SavedContent, recovered);
+		_savedBaseline = new(initial.SavedContent, recovered || document.RequiresManifestRepair);
 		CacheContent(initial.SavedContent);
 	}
 
@@ -166,6 +166,7 @@ public sealed class DocumentWorkspace
 	/// Stages all sample decoding/recovery before publishing the new document.
 	/// Recovered encoded bytes are pending song-owned assets; mark the open
 	/// document dirty because the original manifest still names missing files.
+	/// Verified automatic path repair also requires Save, without new pending bytes.
 	/// </summary>
 	public async Task OpenWithRecoveryAsync(
 		string path,

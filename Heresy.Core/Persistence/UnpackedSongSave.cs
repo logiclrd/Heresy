@@ -107,6 +107,7 @@ internal static class UnpackedSongSave
 		foreach (SamplePlacement placement in plan.Placements)
 			((SampleDefinition)document.Objects[placement.SampleId]).MarkAssetPersisted(placement.TargetAsset);
 		document.PruneTombstones(retained);
+		document.RequiresManifestRepair = false;
 	}
 
 	private static void EnsureDirectory(string directory)
