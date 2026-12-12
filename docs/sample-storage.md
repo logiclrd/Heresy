@@ -350,3 +350,28 @@ Three new cases cover direct extraction parity, renamed archive resave and
 legacy package migration. Updated old output expectations without changing
 legacy input fixtures. Hash-verified missing-path fallback and repair state
 are the next slice, not part of this implementation.
+
+## Rename-aware missing-path resolution (revised S2c2b)
+
+Exact stored paths have precedence. For a missing relative reference with
+an old `<name>.hm.json.pcm/` or `pcm/` root, derive one candidate under the
+actual manifest name, preserving the entire suffix. Filesystem discovery
+requires observable absence and an ordinary existing candidate entry under
+the explicitly anchored manifest directory; archive discovery checks entry
+presence using the actual internal manifest name. No arbitrary basename
+search, absolute external-path substitution or fallback for an existing
+changed original. Candidate association is by ObjectId, not just absolute
+path, and ordinary and recovery loads share the same hydration logic.
+A candidate is auto-adopted only if the expected hash exists, matches, and
+decoding succeeds. Mismatch/unhashed candidate errors retain original and
+candidate locations for interactive recovery; unhashed files require user
+confirmation. Automatic recovery uses the actual persisted identity, not
+pending imported bytes, and sets RequiresManifestRepair without audio or
+content revisions. No load-time writes. Both save routes clear the flag only
+after commitment; workspace saved baseline includes the independent repair
+obligation and retains it through ordinary history traversal until successful
+Save/Save As. Existing history materialization still uses retained pending
+payloads; preserving exact placement across history remains S4 work.
+If only the unpacked manifest was renamed and the original reference still
+resolves, preserve the link (no speculative ownership or deletion). Actual
+filesystem identity and hostile substitution protection remain PAL work.

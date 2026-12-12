@@ -61,8 +61,9 @@ public sealed record SongContentIdentity
 }
 
 /// <summary>
-/// Saved content plus the separate obligation to persist recovered assets.
-/// A recovered Open can have identical audio content yet still need Save.
+/// Saved content plus the separate obligation to persist recovered assets
+/// or repair resolved manifest paths. A recovered Open can have identical
+/// audio content yet still need Save.
 /// Only a successful Save/Save As or replacement by a new clean document
 /// should establish a clean baseline. Ordinary history replay is not Save.
 /// </summary>

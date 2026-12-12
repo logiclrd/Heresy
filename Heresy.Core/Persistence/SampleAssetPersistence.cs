@@ -131,7 +131,7 @@ internal static class SampleAssetPersistence
 		{
 			HydrateVerified(sample, asset);
 		}
-		catch (Exception original) when (original is FileNotFoundException or DirectoryNotFoundException
+		catch (Exception original) when ((original is FileNotFoundException or DirectoryNotFoundException)
 			&& renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
 		{
 			string candidate = renamedCandidates![sample.Id];

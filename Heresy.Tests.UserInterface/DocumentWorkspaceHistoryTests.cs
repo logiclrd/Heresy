@@ -205,6 +205,60 @@ public sealed class DocumentWorkspaceHistoryTests
         Assert.That(SongDocumentStorage.Load(original).Objects.ContainsKey(id), Is.True);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task VerifiedRenameRequiresSaveIndependentlyOfAuthoredHistory(bool interactive)
+    {
+        using TempDir temp = new();
+        var song = new SongDocument();
+        ObjectId id = song.AllocateObjectId();
+        song.Add(Heresy.Core.Samples.SampleDefinition.CreateImported(id, "Tone", "tone.wav", Wave()));
+        string original = Path.Combine(temp.Path, "original.hm.json");
+        SongDocumentStorage.Save(original, song);
+        string renamed = Path.Combine(temp.Path, "renamed.hm.json");
+        File.Move(original, renamed);
+        Directory.Move(original + ".pcm", renamed + ".pcm");
+        var workspace = new DocumentWorkspace();
+        if (interactive)
+            await workspace.OpenWithRecoveryAsync(renamed, _ =>
+            {
+                Assert.Fail("Verified rename must not prompt.");
+                return Task.FromResult<string?>(null);
+            });
+        else
+            workspace.Open(renamed);
+
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.CanUndoSong, Is.False);
+        var sample = (Heresy.Core.Samples.SampleDefinition)workspace.Document.Objects[id];
+        Assert.That(sample.PendingAsset, Is.Null);
+        byte[] saved = File.ReadAllBytes(renamed);
+        string occupied = Path.Combine(temp.Path, "occupied.hm.json");
+        File.WriteAllText(occupied + ".pcm", "occupied");
+        Assert.Throws<IOException>(() => workspace.SaveAs(occupied));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(File.ReadAllBytes(renamed), Is.EqualTo(saved));
+        workspace.Save();
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.Combine(renamed + ".pcm", "tone.wav")));
+        Assert.That(Directory.GetFiles(renamed + ".pcm"), Has.Length.EqualTo(1));
+        Assert.That(workspace.CanUndoSong, Is.False);
+
+        // Reintroduce the original serialized paths and verify that normal
+        // authored undo cannot discharge the independent repair obligation.
+        File.WriteAllBytes(renamed, saved);
+        workspace.Open(renamed);
+        workspace.Document.Objects[id].Name = "Edited";
+        workspace.Document.MarkChanged(false);
+        workspace.RecordSongCheckpoint();
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        workspace.Save();
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+    }
+
     private static byte[] Wave()
     {
         using MemoryStream stream = new();
