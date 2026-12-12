@@ -83,7 +83,7 @@ internal static class UnpackedSongSave
 			sample => placements[sample.Id].StoredPath, analyzer,
 			pruneUnreferencedTombstones: false,
 			assetHashSelector: sample => placements[sample.Id].TargetAsset.Sha256,
-			retainedTombstones: retained);
+			retainedTombstones: retained, pathModePreference: mode);
 
 		// All planning, source verification and serialization precede writes.
 		// An eligible original is reserved before any output is created.

@@ -160,7 +160,7 @@ public static class SongDocumentJson
 		return Serialize(
 			document,
 			sample => ToStoredPath(directory, sample, pathMode),
-			scriptReferenceAnalyzer);
+			scriptReferenceAnalyzer, pathModePreference: pathMode);
 	}
 
 	/// <summary>
@@ -187,7 +187,8 @@ public static class SongDocumentJson
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
 		bool pruneUnreferencedTombstones = true,
 		Func<SampleDefinition, string?>? assetHashSelector = null,
-		IReadOnlySet<ObjectId>? retainedTombstones = null)
+		IReadOnlySet<ObjectId>? retainedTombstones = null,
+		JsonAssetPathMode? pathModePreference = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(assetPathSelector);
@@ -203,6 +204,13 @@ public static class SongDocumentJson
 				["nextObjectId"] = document.NextObjectIdForPersistence,
 				["rootSequenceId"] = document.RootSequenceId.Value,
 			};
+
+		// Actual Sample paths determine mode when present. Only an empty
+		// absolute-path song needs an otherwise unobservable preference.
+		// Keep this persistence metadata out of authored snapshots/packages.
+		if (pathModePreference == JsonAssetPathMode.Absolute
+			&& !document.Objects.Values.Any(obj => obj is SampleDefinition))
+			root["assetPathMode"] = "absolute";
 
 		JsonObject objects = new();
 		foreach ((ObjectId id, SongObject songObject) in
@@ -1294,7 +1302,7 @@ public static class SongDocumentJson
 		throw new InvalidOperationException(
 			$"Sample '{sample.Name}' ({sample.Id}) uses asset '{RequireAsset(sample).FullPath}', " +
 			"which is outside the .hm.json directory subtree. " +
-			"Choose the '.hm.json (absolute paths)' save type or move the asset beneath the JSON file's directory. " +
+			"Choose absolute paths or move the asset beneath the JSON file's directory. " +
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
@@ -1496,6 +1504,7 @@ public static class SongDocumentJson
 			throw new InvalidDataException("The Heresy document root must be a JSON object.");
 
 		JsonObject objects = RequiredObject(root, "objects");
+		bool hasSamples = false;
 		foreach ((_, JsonNode? node) in objects)
 		{
 			if (node is not JsonObject songObject
@@ -1507,10 +1516,16 @@ public static class SongDocumentJson
 				continue;
 			}
 
+			hasSamples = true;
 			JsonObject asset = RequiredObject(songObject, "asset");
 			if (LooksAbsoluteStoredPath(RequiredString(asset, "path")))
 				return JsonAssetPathMode.Absolute;
 		}
+
+		if (!hasSamples && root["assetPathMode"] is JsonValue preference
+			&& preference.TryGetValue<string>(out string? value)
+			&& string.Equals(value, "absolute", StringComparison.Ordinal))
+			return JsonAssetPathMode.Absolute;
 
 		return JsonAssetPathMode.Relative;
 	}

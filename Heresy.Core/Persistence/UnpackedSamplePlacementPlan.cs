@@ -259,6 +259,6 @@ internal sealed class UnpackedSamplePlacementPlan
 
 		throw new InvalidOperationException(
 			$"Sample '{sample.Name}' uses asset '{path}', which cannot be represented in the selected .hm.json path mode. "
-			+ "Choose the absolute paths save type or place the asset beneath the JSON directory.");
+			+ "Choose absolute paths or place the asset beneath the JSON directory.");
 	}
 }

@@ -276,11 +276,18 @@ an ordinary Sample destination.
 
 Relative JSON paths must remain beneath the manifest directory. Absolute
 JSON uses full host paths. Open infers mode from any absolute Sample asset
-path; ordinary Save uses the workspace preference, Save As requests the mode
-from its picker filter. Core rejects unrepresentable relative references.
-A reported picker conversion defect and explicit preference question remain
-separate TODO work, not a silent fallback in the Core contract. The logical
-basename strips the complete `.hm.json` or `.hm` suffix.
+path; when no Samples exist, the optional root field `"assetPathMode": "absolute"`
+preserves the otherwise unobservable absolute preference. Old manifests
+without Samples and without this field default to relative. Actual asset
+paths take precedence when Samples exist. This optional metadata is not
+authored content, history, or package data and does not change the format version.
+Ordinary Save uses the workspace preference. Save As offers one native JSON
+file filter and asks for the path mode explicitly after selecting a JSON
+destination; cancellation does not save. This avoids depending on returned
+filter identity for identical extension patterns. Core rejects
+unrepresentable relative references, with a modal error in Save As; it does
+not automatically relocate external assets or silently select absolute mode.
+The logical basename strips the complete `.hm.json` or `.hm` suffix.
 
 `UnpackedSongSave` serializes the detached plan before writing. Ordinary
 new assets use exclusive same-directory staging, flush, hash verification

@@ -256,6 +256,132 @@ public sealed class DocumentWorkspaceTests
 	}
 
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void JsonPathModeRoundTripWithInternalAsset(bool sameManifest)
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-convert-{Guid.NewGuid():N}");
+		string original = Path.Combine(root, "track.hm.json");
+		string target = sameManifest ? original : Path.Combine(root, "new.hm.json");
+		string assetPath = Path.Combine(root, "track.hm.json.pcm", "tone.wav");
+		try
+		{
+			WritePcm16MonoWave(assetPath);
+			byte[] bytes = File.ReadAllBytes(assetPath);
+			SongDocument source = new();
+			ObjectId id = source.AllocateObjectId();
+			source.Add(new SampleDefinition(id, "Tone",
+				ExternalAssetIntegrity.CreateReference(assetPath)));
+			SongDocumentStorage.Save(original, source);
+			DocumentWorkspace workspace = new();
+			workspace.Open(original);
+
+			workspace.SaveAs(original, JsonAssetPathMode.Absolute);
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
+			workspace.Open(original);
+			workspace.Save();
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
+
+			workspace.SaveAs(target, JsonAssetPathMode.Relative);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+			Assert.That(workspace.IsModified, Is.False);
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
+			workspace.Open(target);
+			workspace.Save();
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
+			var sample = (SampleDefinition)workspace.Document.Objects[id];
+			Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.Combine(target + ".pcm", "tone.wav")));
+			Assert.That(File.ReadAllBytes(sample.Asset!.FullPath), Is.EqualTo(bytes));
+			Assert.That(File.ReadAllBytes(assetPath), Is.EqualTo(bytes));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RelativeConversionRefusesExternalAssetWithoutPublishingAnything(bool sameManifest)
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-refuse-{Guid.NewGuid():N}");
+		string original = Path.Combine(root, "song", "track.hm.json");
+		string target = sameManifest ? original : Path.Combine(root, "song", "new.hm.json");
+		string assetPath = Path.Combine(root, "library", "tone.wav");
+		try
+		{
+			WritePcm16MonoWave(assetPath);
+			byte[] bytes = File.ReadAllBytes(assetPath);
+			SongDocument source = new();
+			ObjectId id = source.AllocateObjectId();
+			source.Add(new SampleDefinition(id, "External Tone",
+				ExternalAssetIntegrity.CreateReference(assetPath)));
+			SongDocumentStorage.Save(original, source, JsonAssetPathMode.Absolute);
+			DocumentWorkspace workspace = new();
+			workspace.Open(original);
+			SongDocument document = workspace.Document;
+			var sample = (SampleDefinition)document.Objects[id];
+			var beforeAsset = sample.Asset;
+			workspace.Document.Add(new DataPatternDefinition(document.AllocateObjectId(), "Unsaved"));
+			workspace.RecordSongCheckpoint();
+			byte[] originalBytes = File.ReadAllBytes(original);
+			if (!sameManifest)
+				File.WriteAllText(target, "existing destination");
+			byte[] targetBytes = File.ReadAllBytes(target);
+
+			var error = Assert.Throws<InvalidOperationException>(() =>
+				workspace.SaveAs(target, JsonAssetPathMode.Relative));
+			Assert.That(error!.Message, Does.Contain("External Tone"));
+			Assert.That(workspace.Document, Is.SameAs(document));
+			Assert.That(sample.Asset, Is.SameAs(beforeAsset));
+			Assert.That(workspace.FilePath, Is.EqualTo(original));
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+			Assert.That(workspace.IsModified, Is.True);
+			Assert.That(workspace.CanUndoSong, Is.True);
+			Assert.That(File.ReadAllBytes(original), Is.EqualTo(originalBytes));
+			Assert.That(File.ReadAllBytes(target), Is.EqualTo(targetBytes));
+			Assert.That(File.ReadAllBytes(assetPath), Is.EqualTo(bytes));
+			Assert.That(Directory.Exists(target + ".pcm"), Is.False);
+			workspace.Save();
+			Assert.That(workspace.IsModified, Is.False);
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void SampleFreeJsonRemembersAbsolutePreferenceUntilExplicitConversion(bool hasOtherObject)
+	{
+		string path = Path.Combine(Path.GetTempPath(), $"heresy-ui-empty-mode-{Guid.NewGuid():N}.hm.json");
+		try
+		{
+			DocumentWorkspace workspace = new();
+			if (hasOtherObject)
+				workspace.Document.Add(new DataPatternDefinition(workspace.Document.AllocateObjectId(), "Pattern"));
+			workspace.SaveAs(path, JsonAssetPathMode.Absolute);
+			workspace.Open(path);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+			workspace.Save();
+			workspace.Open(path);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+			workspace.SaveAs(path, JsonAssetPathMode.Relative);
+			workspace.Open(path);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+			Assert.That(workspace.IsModified, Is.False);
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
 	[Test]
 	public async Task RecoveredOpenIsDirtyAndCancelPreservesCurrentWorkspace()
 	{

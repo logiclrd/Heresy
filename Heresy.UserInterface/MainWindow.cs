@@ -67,12 +67,6 @@ public sealed class MainWindow : Window
 			Patterns = new[] { "*.hm.json" },
 		};
 
-	private static readonly FilePickerFileType AbsoluteJsonFileType =
-		new("Heresy JSON (absolute paths)")
-		{
-			Patterns = new[] { "*.hm.json" },
-		};
-
 	private static readonly FilePickerFileType SampleFileType =
 		new("Audio sample")
 		{
@@ -1047,7 +1041,6 @@ public sealed class MainWindow : Window
 						{
 							PackageFileType,
 							JsonFileType,
-							AbsoluteJsonFileType,
 						},
 				});
 
@@ -1064,13 +1057,19 @@ public sealed class MainWindow : Window
 
 		try
 		{
-			JsonAssetPathMode jsonPathMode =
-				string.Equals(
-					result.SelectedFileType?.Name,
-					AbsoluteJsonFileType.Name,
-					StringComparison.Ordinal)
-					? JsonAssetPathMode.Absolute
-					: JsonAssetPathMode.Relative;
+			// Native providers can identify filters by their extension patterns.
+			// JSON path mode is independent of the filename and must be an
+			// explicit choice, never inferred from two identical patterns.
+			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
+			if (SongDocumentStorage.IsJsonPath(path))
+			{
+				JsonAssetPathMode? choice = await new JsonPathModeDialog(
+					_workspace.JsonPathMode ?? JsonAssetPathMode.Relative)
+					.ShowDialog<JsonAssetPathMode?>(this);
+				if (choice is null)
+					return false;
+				jsonPathMode = choice.Value;
+			}
 
 			_workspace.SaveAs(path, jsonPathMode);
 			RefreshAfterPersistence($"Saved {_workspace.DisplayName}", _selectedItem?.Node);
@@ -1078,9 +1077,9 @@ public sealed class MainWindow : Window
 		}
 		catch (Exception ex)
 		{
-			// TODO: when a relative JSON save identifies an offending asset,
-			// navigate directly to that sample before presenting the error.
+			// TODO: navigate directly to the offending Sample when applicable.
 			SetStatus($"Save failed: {ex.Message}");
+			await MessageBox.Show(this, ex.Message, "Save failed");
 			return false;
 		}
 	}
