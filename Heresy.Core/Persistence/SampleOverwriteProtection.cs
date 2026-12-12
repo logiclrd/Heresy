@@ -42,7 +42,7 @@ internal static class SampleOverwriteProtection
 
 		foreach (var sample in document.Objects.Values.OfType<SampleDefinition>())
 			if (sample.Asset is not null)
-				Check(sample.Asset.FullPath, $"Live Sample {sample.Id} references it");
+				Check(sample.Asset.FullPath, $"Sample '{sample.Name}' ({sample.Id}) in the current song references it");
 
 		var manifests = new HashSet<string>(StringComparer.Ordinal) { Physical(layout.ManifestPath) };
 		foreach (string directory in new[] { physicalDirectory, Path.GetDirectoryName(physicalDestination)! }.Distinct())

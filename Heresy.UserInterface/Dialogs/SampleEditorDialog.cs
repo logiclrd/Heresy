@@ -616,7 +616,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		if (OperatingSystem.IsWindows())
 		{
-			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync);
+			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync);
 			return;
 		}
 		if (!StorageProvider.CanSave)
@@ -630,12 +630,15 @@ public sealed class SampleEditorDialog : Window
 		// before first inspection; request the native overwrite prompt
 		// and treat successful return as authority for that observation.
 		if (OperatingSystem.IsLinux())
-			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true));
+			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync);
 		else
 			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
 				async destination => await new ConfirmDialog("Reuse existing Sample file",
-					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this));
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync);
 	}
+
+	private Task ShowMoveErrorAsync(string message)
+		=> new ErrorMessageDialog("Cannot move Sample", message).ShowDialog(this);
 
 	private async Task<string?> PickMovePathAsync(string directory, string fileName, bool overwritePrompt)
 	{
@@ -677,16 +680,17 @@ public sealed class SampleEditorDialog : Window
 	// Linux acceptance is the authorization; prepare exactly once after
 	// the returned path. A distinct existing file does not need a second
 	// Heresy prompt. No destructive replacement on unsupported platforms.
-	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick)
+	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick,
+		Func<string, Task>? reportError = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
 			return path is null ? null : prepare(path, true);
-		});
+		}, reportError);
 
 	// Strict fallback for other providers and the existing headless tests.
 	internal Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
-		Func<string, Task<bool>> confirm)
+		Func<string, Task<bool>> confirm, Func<string, Task>? reportError = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
@@ -694,14 +698,15 @@ public sealed class SampleEditorDialog : Window
 			var prepared = prepare(path, false);
 			return !prepared.RequiresDestinationConfirmation || await confirm(prepared.Destination)
 				? prepared : null;
-		});
+		}, reportError);
 
 	// A successful picker returns the exact prepared capability whose
 	// selection it authorized, or null on cancellation/refusal. All
 	// providers share a single history/commit boundary. Validation can be
 	// called inside the native modal loop, or after an async portal result.
 	internal async Task<bool> MoveWithPreparedPickerAsync(
-		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick)
+		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick,
+		Func<string, Task>? reportError = null)
 	{
 		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
 		_moveButton.IsEnabled = false;
@@ -750,7 +755,13 @@ public sealed class SampleEditorDialog : Window
 			AppendPlacementWarnings();
 			return true;
 		}
-		catch (Exception ex) { _message.Text = ex.Message; return false; }
+		catch (Exception ex)
+		{
+			_message.Text = ex.Message;
+			if (!_closed && reportError is not null)
+				await reportError(ex.Message);
+			return false;
+		}
 		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSamples; }
 	}
 

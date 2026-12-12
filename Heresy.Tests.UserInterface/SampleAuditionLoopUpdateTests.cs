@@ -850,7 +850,8 @@ public sealed class SampleAuditionLoopUpdateTests
                 Assert.That(start, Is.EqualTo(directory));
                 Assert.That(name, Is.EqualTo("tone.wav"));
                 return Task.FromResult<string?>(null);
-            }, _ => throw new InvalidOperationException("No confirmation on cancel.")), Is.False);
+            }, _ => throw new InvalidOperationException("No confirmation on cancel."),
+                _ => throw new InvalidOperationException("No error dialog on cancel.")), Is.False);
             Assert.That(Directory.Exists(manifest + ".pcm"), Is.False);
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
             Assert.That(sample.PendingAsset, Is.Not.Null);
@@ -1087,7 +1088,17 @@ public sealed class SampleAuditionLoopUpdateTests
             string original = sample.Asset!.FullPath;
             string destination = other.Asset!.FullPath;
             byte[] before = File.ReadAllBytes(manifest);
-            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination)), Is.False);
+            var errors = new List<string>();
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination),
+                message =>
+                {
+                    Assert.That(dialog._moveButton.IsEnabled, Is.False);
+                    errors.Add(message);
+                    return Task.CompletedTask;
+                }), Is.False);
+            Assert.That(errors, Has.Count.EqualTo(1));
+            Assert.That(errors[0], Does.Contain("Cannot overwrite").And.Contain("Other").And.Contain("current song"));
+            Assert.That(dialog._moveButton.IsEnabled, Is.True);
             Assert.That(File.ReadAllBytes(destination), Is.EqualTo(Wave(123)));
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
             Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
