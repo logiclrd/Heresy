@@ -200,7 +200,7 @@ public sealed class DocumentWorkspaceHistoryTests
         Assert.That(workspace.CanUndoSong, Is.True);
         Assert.That(workspace.FilePath, Is.EqualTo(package));
         using var zip = System.IO.Compression.ZipFile.OpenRead(package);
-        Assert.That(zip.GetEntry("pcm/tone.wav"), Is.Not.Null);
+        Assert.That(zip.GetEntry("packed.hm.json.pcm/tone.wav"), Is.Not.Null);
         Assert.That(zip.GetEntry("original.hm.json.pcm/tone.wav"), Is.Null);
         Assert.That(SongDocumentStorage.Load(original).Objects.ContainsKey(id), Is.True);
     }

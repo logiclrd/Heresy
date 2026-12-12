@@ -362,7 +362,7 @@ public sealed class AssetPersistenceTests
 			Is.EqualTo(
 				HeresyModulePath.MakeSyntheticPath(
 					packagePath,
-					"pcm/tone.wav")));
+					"test.hm.json.pcm/tone.wav")));
 		using ZipArchive zip = ZipFile.OpenRead(packagePath);
 		JsonObject manifest =
 			JsonNode.Parse(
@@ -375,7 +375,7 @@ public sealed class AssetPersistenceTests
 		Assert.That(manifest["objects"]![id.Value.ToString()]!
 			.AsObject().ContainsKey("referenceFrequencyHz"), Is.False,
 			"Packages must not emit dead sample tuning metadata.");
-		using Stream stream = zip.GetEntry("pcm/tone.wav")!.Open();
+		using Stream stream = zip.GetEntry("test.hm.json.pcm/tone.wav")!.Open();
 		using MemoryStream copy = new();
 		stream.CopyTo(copy);
 		Assert.That(copy.ToArray(), Is.EqualTo(originalBytes));
@@ -618,18 +618,18 @@ public sealed class AssetPersistenceTests
 
 		using ZipArchive zip = ZipFile.OpenRead(packagePath);
 		Assert.That(zip.GetEntry("test.hm.json"), Is.Not.Null);
-		Assert.That(zip.GetEntry("pcm/hihat.wav"), Is.Not.Null);
+		Assert.That(zip.GetEntry("test.hm.json.pcm/hihat.wav"), Is.Not.Null);
 
 		string manifest = ReadEntry(zip, "test.hm.json");
 		JsonObject json = JsonNode.Parse(manifest)!.AsObject();
 		Assert.That(
 			json["objects"]![sampleId.Value.ToString()]!["asset"]!["path"]!.GetValue<string>(),
-			Is.EqualTo("pcm/hihat.wav"));
+			Is.EqualTo("test.hm.json.pcm/hihat.wav"));
 
 		SampleDefinition sample = (SampleDefinition)document.Objects[sampleId];
 		Assert.That(
 			sample.Asset!.FullPath,
-			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "pcm/hihat.wav")));
+			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "test.hm.json.pcm/hihat.wav")));
 	}
 
 	[TestCase(false)]
@@ -649,7 +649,7 @@ public sealed class AssetPersistenceTests
 		SongDocumentStorage.Save(package, document, sourceManifestPath: manifest);
 		using (ZipArchive zip = ZipFile.OpenRead(package))
 		{
-			var entry = zip.GetEntry("pcm/bells/tone.wav");
+			var entry = zip.GetEntry("packed.hm.json.pcm/bells/tone.wav");
 			Assert.That(entry, Is.Not.Null);
 			using Stream input = entry!.Open();
 			using MemoryStream output = new();
@@ -691,7 +691,7 @@ public sealed class AssetPersistenceTests
 		{
 			Assert.That(zip.Entries.Select(entry => entry.FullName), Is.EquivalentTo(new[]
 			{
-				"packed.hm.json", "pcm/tone.wav", "assets/tone.wav", "pcm/tone-2.wav",
+				"packed.hm.json", "packed.hm.json.pcm/tone.wav", "assets/tone.wav", "packed.hm.json.pcm/tone-2.wav",
 			}));
 		}
 		var restored = SongDocumentStorage.Load(package);
@@ -785,6 +785,78 @@ public sealed class AssetPersistenceTests
 	}
 
 	[Test]
+	public void PackedAndUnpackedOwnedPathsAreIdenticalForSameManifestName()
+	{
+		using TempProject project = new();
+		string original = WritePcm16MonoWave(project.Path("imports", "tone.wav"), 8000, [8192]);
+		byte[] bytes = File.ReadAllBytes(original);
+		var document = new SongDocument();
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav", bytes);
+		document.Add(sample);
+		string package = project.Path("song.hm");
+		SongDocumentStorage.Save(package, document);
+		string extracted = project.Path("extracted");
+		ZipFile.ExtractToDirectory(package, extracted);
+		string manifest = Path.Combine(extracted, "song.hm.json");
+		string asset = Path.Combine(manifest + ".pcm", "tone.wav");
+		Assert.That(File.ReadAllBytes(asset), Is.EqualTo(bytes));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset!.FullPath,
+			Is.EqualTo(asset));
+	}
+
+	[Test]
+	public void ExternallyRenamedPackageRebasesFromActualManifestOnNextSave()
+	{
+		using TempProject project = new();
+		string original = project.Path("original.hm");
+		string wave = WritePcm16MonoWave(project.Path("imports", "tone.wav"), 8000, [8192]);
+		var document = new SongDocument();
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav",
+			File.ReadAllBytes(wave));
+		document.Add(sample);
+		SongDocumentStorage.Save(original, document);
+		string renamed = project.Path("renamed.hm");
+		File.Move(original, renamed);
+		byte[] before = File.ReadAllBytes(renamed);
+		document = SongDocumentStorage.Load(renamed);
+		sample = (SampleDefinition)document.Objects[sample.Id];
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(
+			HeresyModulePath.MakeSyntheticPath(renamed, "original.hm.json.pcm/tone.wav")));
+		Assert.That(File.ReadAllBytes(renamed), Is.EqualTo(before));
+		var pcm = sample.PcmData;
+		SongDocumentStorage.Save(renamed, document);
+		using (ZipArchive zip = ZipFile.OpenRead(renamed))
+			Assert.That(zip.Entries.Select(e => e.FullName), Is.EquivalentTo(new[]
+			{
+				"renamed.hm.json", "renamed.hm.json.pcm/tone.wav",
+			}));
+		Assert.That(sample.PcmData, Is.SameAs(pcm));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(renamed).Objects[sample.Id]).PcmData!
+			.HasSameAudio(pcm), Is.True);
+	}
+
+	[Test]
+	public void LegacyPackedManifestLoadsUnchangedAndMigratesOnSave()
+	{
+		using TempProject project = new();
+		string wave = WritePcm16MonoWave(project.Path("tone.wav"), 8000, [8192]);
+		string package = project.Path("legacy.hm");
+		using (ZipArchive zip = ZipFile.Open(package, ZipArchiveMode.Create))
+		{
+			WriteEntry(zip, "legacy.hm.json", MinimalManifest("pcm/bells/tone.wav"));
+			using Stream stream = zip.CreateEntry("pcm/bells/tone.wav").Open();
+			stream.Write(File.ReadAllBytes(wave));
+		}
+		byte[] prior = File.ReadAllBytes(package);
+		var document = SongDocumentStorage.Load(package);
+		Assert.That(File.ReadAllBytes(package), Is.EqualTo(prior));
+		SongDocumentStorage.Save(package, document);
+		using ZipArchive saved = ZipFile.OpenRead(package);
+		Assert.That(saved.GetEntry("legacy.hm.json.pcm/bells/tone.wav"), Is.Not.Null);
+		Assert.That(saved.GetEntry("pcm/bells/tone.wav"), Is.Null);
+	}
+
+	[Test]
 	public void PackageSavePreservesFilesystemSubdirectoryBelowPackageContainer()
 	{
 		using TempProject project = new();
@@ -821,7 +893,7 @@ public sealed class AssetPersistenceTests
 
 		Assert.That(
 			sample.Asset!.FullPath,
-			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "pcm/tone.wav")));
+			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "test.hm.json.pcm/tone.wav")));
 		ExternalAssetCheck check = ExternalAssetIntegrity.Check(sample.Asset);
 		Assert.That(check.Status, Is.EqualTo(ExternalAssetStatus.Match));
 	}
@@ -889,12 +961,12 @@ public sealed class AssetPersistenceTests
 		SongDocumentStorage.Save(packagePath, loaded);
 
 		using ZipArchive zip = ZipFile.OpenRead(packagePath);
-		Assert.That(zip.GetEntry("pcm/original.wav"), Is.Not.Null);
-		Assert.That(zip.GetEntry("pcm/clap.wav"), Is.Not.Null);
+		Assert.That(zip.GetEntry("test.hm.json.pcm/original.wav"), Is.Not.Null);
+		Assert.That(zip.GetEntry("test.hm.json.pcm/clap.wav"), Is.Not.Null);
 		SampleDefinition added = (SampleDefinition)loaded.Objects[newId];
 		Assert.That(
 			added.Asset!.FullPath,
-			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "pcm/clap.wav")));
+			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "test.hm.json.pcm/clap.wav")));
 	}
 
 	[Test]

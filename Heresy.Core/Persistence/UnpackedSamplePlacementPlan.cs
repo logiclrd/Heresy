@@ -66,6 +66,7 @@ internal sealed class UnpackedSamplePlacementPlan
 		var reserved = new HashSet<string>(names) { target.ManifestPath };
 		var sharedCopies = new Dictionary<(string Path, string Hash), ExternalAssetReference>();
 		var decisions = new List<SamplePlacement>(samples.Length);
+		var archiveLayouts = new ArchiveSampleLayouts();
 		var deferred = new List<(SampleDefinition Sample, ExternalAssetReference? Asset,
 			PendingSampleAsset? Pending, string Hash, string Relative)>();
 
@@ -91,7 +92,7 @@ internal sealed class UnpackedSamplePlacementPlan
 					$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
 			}
 
-			string? copyRelative = CopyRelativePath(target, source, asset.FullPath);
+			string? copyRelative = CopyRelativePath(target, source, asset.FullPath, archiveLayouts);
 			if (copyRelative is not null)
 			{
 				deferred.Add((sample, asset, null, hash, copyRelative));
@@ -131,16 +132,17 @@ internal sealed class UnpackedSamplePlacementPlan
 	}
 
 	private static string? CopyRelativePath(
-		UnpackedSampleStorageLayout target, UnpackedSampleStorageLayout? source, string assetPath)
+		UnpackedSampleStorageLayout target, UnpackedSampleStorageLayout? source, string assetPath,
+		ArchiveSampleLayouts archiveLayouts)
 	{
 		// Follow the existing reader's real-file precedence, including normal
 		// directories whose names happen to end in .hm.
 		if (!File.Exists(assetPath)
-			&& HeresyModulePath.TrySplit(assetPath, out _, out string entry))
+			&& HeresyModulePath.TrySplit(assetPath, out string archivePath, out string entry))
 		{
 			HeresyModulePath.ValidateEntryPath(entry);
-			if (entry.StartsWith("pcm/", StringComparison.Ordinal))
-				entry = entry[4..];
+			if (archiveLayouts.TryGetPcmRelativePath(archivePath, entry, out string relative))
+				entry = relative;
 			return entry.Replace('/', Path.DirectorySeparatorChar);
 		}
 

@@ -138,11 +138,7 @@ public static class SongDocumentPackage
 		string packagePath = Path.GetFullPath(path);
 
 		using ZipArchive archive = ZipFile.OpenRead(packagePath);
-		ZipArchiveEntry[] manifests = archive.Entries
-			.Where(entry =>
-				!entry.FullName.Contains('/')
-				&& entry.FullName.EndsWith(".hm.json", StringComparison.OrdinalIgnoreCase))
-			.ToArray();
+		ZipArchiveEntry[] manifests = ManifestSampleLayout.FindManifests(archive);
 		if (manifests.Length != 1)
 		{
 			throw new InvalidDataException(
@@ -190,13 +186,14 @@ public static class SongDocumentPackage
 		HashSet<string> used = new(StringComparer.OrdinalIgnoreCase) { manifestName };
 		Dictionary<string, string> bySource = new(StringComparer.Ordinal);
 		Dictionary<ObjectId, string> result = [];
+		var archiveLayouts = new ArchiveSampleLayouts();
 
 		foreach (SampleDefinition sample in Samples(document))
 		{
 			if (sample.PendingAsset is PendingSampleAsset pending)
 			{
 				string pendingPreferred =
-					"pcm/" + pending.FileName.Replace('\\', '_');
+					ManifestSampleLayout.OwnedEntry(manifestName, pending.FileName.Replace('\\', '_'));
 				string pendingEntryName = MakeUnique(pendingPreferred, used);
 				used.Add(pendingEntryName);
 				result.Add(sample.Id, pendingEntryName);
@@ -213,7 +210,7 @@ public static class SongDocumentPackage
 				continue;
 			}
 
-			string preferred = PreferredEntryPath(packagePath, asset.FullPath, sourceLayout);
+			string preferred = PreferredEntryPath(packagePath, manifestName, asset.FullPath, sourceLayout, archiveLayouts);
 			string entry = MakeUnique(preferred, used);
 			used.Add(entry);
 			bySource.Add(asset.FullPath, entry);
@@ -223,22 +220,23 @@ public static class SongDocumentPackage
 		return result;
 	}
 
-	private static string PreferredEntryPath(string packagePath, string sourcePath,
-		UnpackedSampleStorageLayout? sourceLayout)
+	private static string PreferredEntryPath(string packagePath, string manifestName, string sourcePath,
+		UnpackedSampleStorageLayout? sourceLayout, ArchiveSampleLayouts archiveLayouts)
 	{
 		if (!File.Exists(sourcePath)
 			&& HeresyModulePath.TrySplit(sourcePath, out string sourceArchive, out string sourceEntry)
 			&& File.Exists(sourceArchive))
 		{
-			return sourceEntry;
+			return archiveLayouts.TryGetPcmRelativePath(sourceArchive, sourceEntry, out string relativeEntry)
+				? ManifestSampleLayout.OwnedEntry(manifestName, relativeEntry) : sourceEntry;
 		}
 
 		// The source song, not the destination package directory, defines
-		// its owned PCM subtree. Keep the version-one archive convention.
+		// its owned PCM subtree. Apply the same logical root to both media.
 		SampleStorageLocation? location = sourceLayout?.Classify(sourcePath);
 		if (location is { Kind: SampleStorageLocationKind.OwnedDirectory
 			or SampleStorageLocationKind.LegacyDirectory, RelativePath: string relativePcm })
-			return "pcm/" + ToArchiveEntry(relativePcm);
+			return ManifestSampleLayout.OwnedEntry(manifestName, ToArchiveEntry(relativePcm));
 
 		string fullSource = Path.GetFullPath(sourcePath);
 		string packageDirectory = Path.GetDirectoryName(packagePath)!;
@@ -247,7 +245,7 @@ public static class SongDocumentPackage
 			return ToArchiveEntry(relative);
 
 		string fileName = Path.GetFileName(fullSource).Replace('\\', '_');
-		return "pcm/" + fileName;
+		return ManifestSampleLayout.OwnedEntry(manifestName, fileName);
 	}
 
 	private static bool IsStrictDescendant(string relative)

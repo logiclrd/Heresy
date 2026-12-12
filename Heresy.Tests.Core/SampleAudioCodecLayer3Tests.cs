@@ -140,7 +140,7 @@ public sealed class SampleAudioCodecLayer3Tests
 			using (ZipArchive archive = ZipFile.OpenRead(path))
 			{
 				ZipArchiveEntry entry = archive.Entries.Single(
-					e => e.FullName == "pcm/tone.mp3");
+					e => e.FullName == "layer3.hm.json.pcm/tone.mp3");
 				using Stream stream = entry.Open();
 				using MemoryStream stored = new();
 				stream.CopyTo(stored);

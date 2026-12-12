@@ -34,8 +34,8 @@ internal sealed class UnpackedSampleStorageLayout
 
 		ManifestDirectory = Path.GetDirectoryName(ManifestPath)
 			?? throw new ArgumentException("The manifest path must identify a file.", nameof(manifestPath));
-		OwnedDirectory = ManifestPath + ".pcm";
-		LegacyDirectory = Path.Combine(ManifestDirectory, "pcm");
+		OwnedDirectory = Path.Combine(ManifestDirectory, ManifestSampleLayout.OwnedRootName(Path.GetFileName(ManifestPath)));
+		LegacyDirectory = Path.Combine(ManifestDirectory, ManifestSampleLayout.LegacyRootName);
 	}
 
 	public string ManifestPath { get; }

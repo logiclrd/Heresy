@@ -334,3 +334,19 @@ colliding entries, unpacked tombstone commitment and workspace failure/history.
 Additional cases exercise two case-distinct source ZIP entries and saving
 through an explicitly selected directory alias with missing descendants,
 retaining logical manifest/asset paths across repeated saves.
+
+## Unified logical PCM layout (revised S2c2a)
+
+Supersedes the earlier conventional `pcm/` packed-output mapping. The
+manifest's complete filename plus `.pcm` is the owned root in both media.
+`ManifestSampleLayout` supplies the common naming and portable entry rules;
+`ArchiveSampleLayouts` discovers the actual internal root-level manifest
+once per source archive per save. A renamed outer archive is loaded using
+its stored references and rebases its manifest and owned root on next save.
+Legacy `pcm/` references continue to load and migrate on save; no schema bump.
+For archives with no manifest (asset-only fixtures), only the legacy root
+is recognized. Other existing external hierarchy policy is unchanged.
+Three new cases cover direct extraction parity, renamed archive resave and
+legacy package migration. Updated old output expectations without changing
+legacy input fixtures. Hash-verified missing-path fallback and repair state
+are the next slice, not part of this implementation.
