@@ -158,7 +158,7 @@ internal static class WindowsNativeSaveDialog
 					parent = hwnd;
 			}
 			catch (Exception) { /* Parent fallback still displays the diagnostic. */ }
-			MessageBoxW(parent, error.Message, title, 0x10); // MB_OK | MB_ICONERROR
+			MessageBox.TryShowWindows(parent, error.Message, title);
 		}
 
 		public int OnFolderChanging(IFileDialog dialog, IShellItem folder) { session.Reset(); return S_OK; }
@@ -245,6 +245,4 @@ internal static class WindowsNativeSaveDialog
 	private static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext,
 		ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 
-	[DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-	private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 }

@@ -638,7 +638,7 @@ public sealed class SampleEditorDialog : Window
 	}
 
 	private Task ShowMoveErrorAsync(string message)
-		=> new ErrorMessageDialog("Cannot move Sample", message).ShowDialog(this);
+		=> MessageBox.Show(this, message, "Cannot move Sample");
 
 	private async Task<string?> PickMovePathAsync(string directory, string fileName, bool overwritePrompt)
 	{

@@ -2,7 +2,7 @@ using System;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
+using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 
 namespace Heresy.UserInterface.Dialogs;
@@ -16,17 +16,20 @@ internal sealed class ErrorMessageDialog : Window
 		ArgumentNullException.ThrowIfNull(title);
 		ArgumentNullException.ThrowIfNull(message);
 		Title = title;
-		Width = 560;
-		Height = 240;
-		MinWidth = 320;
-		MinHeight = 180;
+		SizeToContent = SizeToContent.WidthAndHeight;
+		CanResize = false;
+		MinWidth = 220;
+		MaxWidth = 580;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
 		Button ok = new() { Content = "OK", MinWidth = 90, IsDefault = true, IsCancel = true };
 		ok.Click += (_, _) => Close();
 		var content = new ScrollViewer
 		{
-			Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+			MaxHeight = 360,
+			Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
 		};
 		Content = DialogActionLayout.Create(content, ok, new Thickness(18), spacing: 16);
 	}
