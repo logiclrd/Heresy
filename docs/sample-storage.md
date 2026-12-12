@@ -244,3 +244,16 @@ is an example of identity-conditioned unlink, not an API assumed available
 on the supported platforms. See [#110](https://github.com/logiclrd/Heresy/issues/110)
 for the proposed transaction and history contract. Existing unpacked save
 behavior remains unchanged until the staged persistence implementation.
+
+The S1b planning inspector checks each component of a normalized absolute
+filesystem path, including its ancestors, for observable links/reparse points,
+non-directory ancestors, missing entries and inspection failures. It refuses
+Win32 device/alias paths, including alternate data streams and reserved DOS
+names. A missing component is not permission to create or overwrite anything;
+exclusive publication and native file identity checks are separate. A regular
+filesystem entry reported by the inspector is not yet proven to be a regular
+file (Unix special files require native checks). Ancestor aliases, including
+system-provided aliases, are refused by this primitive; callers will need an
+explicit safe canonical-directory policy before using it for persistence.
+Neither this inspection nor a later identity comparison closes a POSIX race
+against concurrent path substitution. No Save or Move caller is changed yet.
