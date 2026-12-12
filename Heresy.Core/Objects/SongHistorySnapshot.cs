@@ -48,12 +48,12 @@ public sealed class SongHistorySnapshot
     }
 
     public static SongHistorySnapshot Capture(SongDocument document,
-        IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
+        IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null, string? manifestPath = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         Dictionary<ObjectId, SampleHistoryPayload> samples = [];
         foreach (SampleDefinition sample in document.Objects.Values.OfType<SampleDefinition>())
-            samples.Add(sample.Id, SampleHistoryPayload.Capture(sample));
+            samples.Add(sample.Id, SampleHistoryPayload.Capture(sample, manifestPath));
 
         // Reuse the established domain codec, without save-time pruning or
         // asset hydration. The paths in this private representation are
@@ -118,6 +118,21 @@ public sealed class SongHistorySnapshot
         return new SongHistorySnapshot(root.ToJsonString(), samples, filters.ToArray(), savedContent);
     }
 
+    /// <summary>Find Samples present in both checkpoints whose explicitly
+    /// authored placement changed. Creation/deletion alone is not a Move
+    /// boundary. The payloads retain both historical encodings and hints;
+    /// the persistence adapter must resolve and verify them before replay.</summary>
+    public IReadOnlyList<ObjectId> PlacementTransitionsTo(SongHistorySnapshot target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Array.AsReadOnly(_samples
+            .Where(pair => target._samples.TryGetValue(pair.Key, out SampleHistoryPayload? other)
+                && pair.Value.CrossesPlacementBoundary(other))
+            .Select(pair => pair.Key).OrderBy(id => id.Value).ToArray());
+    }
+
+    public SampleHistoryPayload GetSamplePayload(ObjectId id) => _samples[id];
+
     /// <summary>
     /// Produce a new independent document every time, with the checkpoint's
     /// IDs, allocator, tree and authored metadata. The new document has
@@ -175,6 +190,7 @@ public sealed class SongHistorySnapshot
                 return false;
             foreach ((ObjectId id, SampleHistoryPayload sample) in left._samples)
                 if (!right._samples.TryGetValue(id, out SampleHistoryPayload? other)
+                    || sample.CrossesPlacementBoundary(other)
                     || !sample.Pcm.HasSameAudio(other.Pcm))
                     return false;
             for (int index = 0; index < left._filters.Length; index++)
