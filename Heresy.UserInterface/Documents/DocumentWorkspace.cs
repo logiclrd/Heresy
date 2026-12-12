@@ -85,16 +85,16 @@ public sealed class DocumentWorkspace
 		= Array.Empty<SamplePlacementWarning>();
 
 	/// <summary>Domain entry point; the Sample editor owns its local
-	/// checkpoint and the usual song-session boundary. No picker yet.</summary>
+	/// checkpoint and the usual song-session boundary.</summary>
 	internal bool CanMoveSamples => FilePath is not null && SongDocumentStorage.IsJsonPath(FilePath)
 		&& File.Exists(FilePath);
 
-	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination)
+	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false)
 	{
 		if (!CanMoveSamples)
 			throw new InvalidOperationException("Move requires a current unpacked workspace.");
 		return SampleHistoryPersistence.PrepareMove(FilePath!, Document, sample, destination,
-			JsonPathMode ?? JsonAssetPathMode.Relative);
+			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite);
 	}
 
 	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)

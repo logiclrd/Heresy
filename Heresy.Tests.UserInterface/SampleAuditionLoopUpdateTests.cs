@@ -949,6 +949,185 @@ public sealed class SampleAuditionLoopUpdateTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [AvaloniaTest]
+    public async Task NativeAuthorizedOverwritePreservesAudioAndHistory()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            byte[] bytes = File.ReadAllBytes(original);
+            string destination = Path.Combine(manifest + ".pcm", "existing.wav");
+            File.WriteAllBytes(destination, Wave(123));
+            var pcm = sample.PcmData;
+            uint revision = work.Document.AudioRevision;
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination)), Is.True);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(bytes));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(original), Is.EqualTo(bytes));
+            dialog.ReplayHistory(true);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(bytes));
+            Assert.That(sample.PcmData, Is.SameAs(pcm));
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task NativeAuthorizedExactReuseDoesNotNeedAnotherPrompt()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string destination = Path.Combine(manifest + ".pcm", "existing.wav");
+            File.Copy(sample.Asset!.FullPath, destination);
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination)), Is.True);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task WindowsMovePolicySuppressesSameFilePromptAndDoesNotSave()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            byte[] before = File.ReadAllBytes(manifest);
+            var pending = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave());
+            work.Document.Add(pending);
+            Assert.That(await dialog.MoveWithPreparedPickerAsync((_, _, prepare) =>
+            {
+                var session = new NativeSaveDialogSession(path => SampleEditorDialog.WindowsMoveDecision(prepare(path, true)));
+                Assert.That(session.OnOverwrite(original), Is.EqualTo(NativeSaveOverwriteResponse.Accept));
+                session.OnFileOk(original);
+                return Task.FromResult((PreparedSampleMove?)session.Complete(original).Decision.Token);
+            }), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(work.IsModified, Is.True);
+            Assert.That(pending.PendingAsset, Is.Not.Null);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task WindowsMovePolicyRequiresPromptAndRetainsPreconfirmationIdentity()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "existing.wav");
+            File.WriteAllBytes(destination, Wave(123));
+            byte[] before = File.ReadAllBytes(manifest);
+            Assert.That(await dialog.MoveWithPreparedPickerAsync((_, _, prepare) =>
+            {
+                var session = new NativeSaveDialogSession(path => SampleEditorDialog.WindowsMoveDecision(prepare(path, true)));
+                Assert.That(session.OnOverwrite(destination), Is.EqualTo(NativeSaveOverwriteResponse.Default));
+                File.Move(destination, destination + ".old");
+                File.WriteAllBytes(destination, Wave(123));
+                session.OnFileOk(destination);
+                return Task.FromResult((PreparedSampleMove?)session.Complete(destination).Decision.Token);
+            }), Is.False);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(Wave(123)));
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task NativeAuthorizedMoveRefusesProtectedDestination()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            var other = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave(123));
+            work.Document.Add(other);
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            string destination = other.Asset!.FullPath;
+            byte[] before = File.ReadAllBytes(manifest);
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination)), Is.False);
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(Wave(123)));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task WindowsMovePolicyCanRejectAndRetryWithinOnePicker()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-authorized-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            var other = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave(123));
+            work.Document.Add(other);
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string destination = Path.Combine(manifest + ".pcm", "existing.wav");
+            File.WriteAllBytes(destination, Wave(456));
+            Assert.That(await dialog.MoveWithPreparedPickerAsync((_, _, prepare) =>
+            {
+                var session = new NativeSaveDialogSession(path => SampleEditorDialog.WindowsMoveDecision(prepare(path, true)));
+                Assert.Throws<IOException>(() => session.OnOverwrite(other.Asset!.FullPath));
+                Assert.That(session.OnOverwrite(destination), Is.EqualTo(NativeSaveOverwriteResponse.Default));
+                session.OnFileOk(destination);
+                return Task.FromResult((PreparedSampleMove?)session.Complete(destination).Decision.Token);
+            }), Is.True);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(File.ReadAllBytes(other.Asset!.FullPath), Is.EqualTo(Wave(123)));
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(Wave()));
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
         PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events,
         DocumentWorkspace Workspace)

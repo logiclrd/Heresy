@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -613,35 +614,94 @@ public sealed class SampleEditorDialog : Window
 
 	private async Task MoveAsync()
 	{
+		if (OperatingSystem.IsWindows())
+		{
+			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync);
+			return;
+		}
 		if (!StorageProvider.CanSave)
 		{
 			_message.Text = "This platform does not provide a save-file picker.";
 			return;
 		}
-		await MoveWithPickerAsync(async (directory, fileName) =>
-		{
-			IStorageFolder? folder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory));
-			string extension = Path.GetExtension(fileName);
-			var file = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
-			{
-				Title = "Move sample asset",
-				SuggestedStartLocation = folder,
-				SuggestedFileName = fileName,
-				DefaultExtension = extension.TrimStart('.'),
-				ShowOverwritePrompt = false,
-				FileTypeChoices = new[] { new FilePickerFileType("Current encoded format") { Patterns = new[] { "*" + extension } } },
-			});
-			if (file.File is null) return null;
-			return file.File.TryGetLocalPath()
-				?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
-		}, async destination => await new ConfirmDialog("Reuse existing Sample file",
-			$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this));
+
+		// Linux's portal returns the accepted path, not a separate
+		// overwrite-confirmed bit. The owner accepts the short ambiguity
+		// before first inspection; request the native overwrite prompt
+		// and treat successful return as authority for that observation.
+		if (OperatingSystem.IsLinux())
+			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true));
+		else
+			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
+				async destination => await new ConfirmDialog("Reuse existing Sample file",
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this));
 	}
 
-	// Picker and confirmation are the only asynchronous boundaries. The
-	// selected intent retains its identity and revision across confirmation.
-	internal async Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
+	private async Task<string?> PickMovePathAsync(string directory, string fileName, bool overwritePrompt)
+	{
+		IStorageFolder? folder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory));
+		string extension = Path.GetExtension(fileName);
+		var file = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
+		{
+			Title = "Move sample asset",
+			SuggestedStartLocation = folder,
+			SuggestedFileName = fileName,
+			DefaultExtension = extension.TrimStart('.'),
+			ShowOverwritePrompt = overwritePrompt,
+			FileTypeChoices = new[] { new FilePickerFileType("Current encoded format") { Patterns = new[] { "*" + extension } } },
+		});
+		if (file.File is null) return null;
+		return file.File.TryGetLocalPath()
+			?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+	}
+
+	[SupportedOSPlatform("windows")]
+	private Task<PreparedSampleMove?> PickWindowsMoveAsync(string directory, string fileName,
+		Func<string, bool, PreparedSampleMove> prepare)
+	{
+		var owner = TryGetPlatformHandle();
+		if (owner is null || owner.Handle == IntPtr.Zero)
+			throw new InvalidOperationException("The Sample editor has no native owner window.");
+		string extension = Path.GetExtension(fileName);
+		var result = WindowsNativeSaveDialog.Show(owner.Handle,
+			new("Move sample asset", directory, fileName, extension, "Current encoded format", "*" + extension, "Move"),
+			path => WindowsMoveDecision(prepare(path, true)));
+		return Task.FromResult(result is null ? null
+			: result.Decision.Token as PreparedSampleMove
+				?? throw new InvalidOperationException("The native picker returned no prepared Sample Move."));
+	}
+
+	internal static NativeSaveDestinationDecision WindowsMoveDecision(PreparedSampleMove prepared)
+		=> new(prepared.RequiresDestinationConfirmation, prepared);
+
+	// Linux acceptance is the authorization; prepare exactly once after
+	// the returned path. A distinct existing file does not need a second
+	// Heresy prompt. No destructive replacement on unsupported platforms.
+	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick)
+		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
+		{
+			string? path = await pick(directory, name);
+			return path is null ? null : prepare(path, true);
+		});
+
+	// Strict fallback for other providers and the existing headless tests.
+	internal Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
 		Func<string, Task<bool>> confirm)
+		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
+		{
+			string? path = await pick(directory, name);
+			if (path is null) return null;
+			var prepared = prepare(path, false);
+			return !prepared.RequiresDestinationConfirmation || await confirm(prepared.Destination)
+				? prepared : null;
+		});
+
+	// A successful picker returns the exact prepared capability whose
+	// selection it authorized, or null on cancellation/refusal. All
+	// providers share a single history/commit boundary. Validation can be
+	// called inside the native modal loop, or after an async portal result.
+	internal async Task<bool> MoveWithPreparedPickerAsync(
+		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick)
 	{
 		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
 		_moveButton.IsEnabled = false;
@@ -654,24 +714,33 @@ public sealed class SampleEditorDialog : Window
 			var asset = _sample.Asset;
 			var pending = _sample.PendingAsset;
 			var pcm = _sample.PcmData;
+			var encoding = _sample.RetainedEncoding;
+			void VerifySelectionContext()
+			{
+				if (_closed)
+					throw new InvalidOperationException("The Sample editor has closed.");
+				VerifyTarget();
+				if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
+					|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
+					|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm)
+					|| !ReferenceEquals(_sample.RetainedEncoding, encoding))
+					throw new InvalidOperationException("The Sample or workspace changed while choosing or confirming a Move destination.");
+			}
+
 			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
 			string name = Path.GetFileName(asset?.FullPath ?? SampleHistoryPayload.Capture(_sample).Encoding.FileName);
-			string? destination = await pick(directory, name);
-			if (destination is null || _closed) return false;
-			VerifyTarget();
-			if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
-				|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
-				|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm))
-				throw new InvalidOperationException("The Sample or workspace changed while choosing a Move destination.");
-			var prepared = _workspace.PrepareSampleMove(_sample, destination);
-			bool confirmed = !prepared.RequiresReuseConfirmation || await confirm(prepared.Destination);
-			if (!confirmed || _closed) return false;
-			VerifyTarget();
-			if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
-				|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
-				|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm))
-				throw new InvalidOperationException("The Sample or workspace changed while confirming the Move destination.");
-			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(prepared, confirmed)))
+			PreparedSampleMove? latestPrepared = null;
+			var accepted = await pick(directory, name, (destination, allowOverwrite) =>
+			{
+				latestPrepared = null;
+				VerifySelectionContext();
+				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite);
+			});
+			if (accepted is null || _closed) return false;
+			VerifySelectionContext();
+			if (!ReferenceEquals(accepted, latestPrepared))
+				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
+			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true)))
 			{
 				_message.Text = "Sample is already at the selected location.";
 				return false;
