@@ -29,6 +29,7 @@ public sealed class PersistenceFileNamingTests
 	[TestCase("tone-01.wav", "tone-01-2.wav", "tone-01-3.wav")]
 	[TestCase("tone-1.wav", "tone-1-2.wav", "tone-1-3.wav")]
 	[TestCase("tone-2147483647.wav", "tone-2147483648.wav", "tone-2147483649.wav")]
+	[TestCase("tone-2147483648.wav", "tone-2147483649.wav", "tone-2147483650.wav")]
 	[TestCase("tone-v2.wav", "tone-v2-2.wav", "tone-v2-3.wav")]
 	public void CollisionCandidatesPreservePreferredNameAndAdvanceCanonicalSuffix(
 		string preferred, string second, string third)

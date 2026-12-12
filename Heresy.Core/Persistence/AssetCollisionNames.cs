@@ -1,7 +1,7 @@
-using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 
 namespace Heresy.Core.Persistence;
 
@@ -18,16 +18,16 @@ internal static class AssetCollisionNames
 		yield return preferredFileName;
 		string extension = Path.GetExtension(preferredFileName);
 		string stem = preferredFileName[..^extension.Length];
-		long suffix = 2;
+		BigInteger suffix = 2;
 		int dash = stem.LastIndexOf('-');
 		if (dash > 0
-			&& int.TryParse(stem.AsSpan(dash + 1), NumberStyles.None,
-				CultureInfo.InvariantCulture, out int prior)
+			&& BigInteger.TryParse(stem[(dash + 1)..], NumberStyles.None,
+				CultureInfo.InvariantCulture, out BigInteger prior)
 			&& prior >= 2
-			&& stem.AsSpan(dash + 1).SequenceEqual(prior.ToString(CultureInfo.InvariantCulture)))
+			&& stem[(dash + 1)..] == prior.ToString(CultureInfo.InvariantCulture))
 		{
 			stem = stem[..dash];
-			suffix = (long)prior + 1;
+			suffix = prior + 1;
 		}
 
 		// Bound the number of probes, not the numeric suffix itself.
