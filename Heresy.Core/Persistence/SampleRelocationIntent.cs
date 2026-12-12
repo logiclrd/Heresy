@@ -166,9 +166,9 @@ internal sealed class SampleRelocationIntent
 			existingIdentity = probe.Information!.Value.Identity;
 			if (!historical && sample.PendingAsset is null && sample.Asset is not null)
 			{
-				string original = sample.Asset.FullPath;
-				string physicalOriginal = original.StartsWith(prefix, StringComparison.Ordinal)
-					? Path.Combine(physicalDirectory, original[prefix.Length..]) : original;
+				string originalPath = sample.Asset.FullPath;
+				string physicalOriginal = originalPath.StartsWith(prefix, StringComparison.Ordinal)
+					? Path.Combine(physicalDirectory, originalPath[prefix.Length..]) : originalPath;
 				var originalProbe = NativeStorageFile.Inspect(physicalOriginal);
 				// A verified alias of the same file is not a relocation.
 				if (originalProbe.Status == NativeStorageStatus.Success
