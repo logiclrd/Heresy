@@ -154,6 +154,57 @@ public sealed class DocumentWorkspaceHistoryTests
         Assert.That(workspace.IsModified, Is.False);
     }
 
+    [Test]
+    public void UnpackedSaveAsFailurePreservesWorkspacePathBaselineAndHistory()
+    {
+        using TempDir temp = new();
+        DocumentWorkspace workspace = new();
+        ObjectId id = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(Heresy.Core.Samples.SampleDefinition.CreateImported(id, "Tone", "tone.wav", Wave()));
+        workspace.RecordSongCheckpoint();
+        string original = Path.Combine(temp.Path, "original.hm.json");
+        workspace.SaveAs(original);
+        workspace.Document.Objects[id].Name = "Edited";
+        workspace.Document.MarkChanged(false);
+        workspace.RecordSongCheckpoint();
+        SongDocument document = workspace.Document;
+        var asset = ((Heresy.Core.Samples.SampleDefinition)document.Objects[id]).Asset;
+        byte[] manifest = File.ReadAllBytes(original);
+        string target = Path.Combine(temp.Path, "other.hm.json");
+        File.WriteAllText(target + ".pcm", "occupied parent");
+        Assert.Throws<IOException>(() => workspace.SaveAs(target));
+        Assert.That(workspace.FilePath, Is.EqualTo(original));
+        Assert.That(workspace.Document, Is.SameAs(document));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.CanUndoSong, Is.True);
+        Assert.That(workspace.CanRedoSong, Is.False);
+        Assert.That(((Heresy.Core.Samples.SampleDefinition)document.Objects[id]).Asset, Is.SameAs(asset));
+        Assert.That(File.ReadAllBytes(original), Is.EqualTo(manifest));
+        Assert.That(File.ReadAllText(target + ".pcm"), Is.EqualTo("occupied parent"));
+        Assert.That(File.Exists(target), Is.False);
+    }
+
+    [Test]
+    public void WorkspacePackingUsesOriginalManifestContext()
+    {
+        using TempDir temp = new();
+        DocumentWorkspace workspace = new();
+        ObjectId id = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(Heresy.Core.Samples.SampleDefinition.CreateImported(id, "Tone", "tone.wav", Wave()));
+        string original = Path.Combine(temp.Path, "original.hm.json");
+        workspace.RecordSongCheckpoint();
+        workspace.SaveAs(original);
+        string package = Path.Combine(temp.Path, "packed.hm");
+        workspace.SaveAs(package);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.CanUndoSong, Is.True);
+        Assert.That(workspace.FilePath, Is.EqualTo(package));
+        using var zip = System.IO.Compression.ZipFile.OpenRead(package);
+        Assert.That(zip.GetEntry("pcm/tone.wav"), Is.Not.Null);
+        Assert.That(zip.GetEntry("original.hm.json.pcm/tone.wav"), Is.Null);
+        Assert.That(SongDocumentStorage.Load(original).Objects.ContainsKey(id), Is.True);
+    }
+
     private static byte[] Wave()
     {
         using MemoryStream stream = new();

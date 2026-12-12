@@ -301,7 +301,7 @@ public sealed class AssetPersistenceTests
 	}
 
 	[Test]
-	public void PackageLoadHydratesDecodedPcmAndDropsEncodedBytes()
+	public void PackageLoadHydratesDecodedPcmAndRetainsOriginalEncoding()
 	{
 		using TempProject project = new();
 		string assetPath =
@@ -326,6 +326,8 @@ public sealed class AssetPersistenceTests
 		Assert.That(sample.PcmData.GetSample(1, 0), Is.EqualTo(0.5f).Within(1e-6));
 		Assert.That(sample.PendingAsset, Is.Null);
 		Assert.That(sample.Asset, Is.Not.Null);
+		Assert.That(sample.RetainedEncoding, Is.Not.Null);
+		Assert.That(sample.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(File.ReadAllBytes(assetPath)));
 	}
 
 	[Test]
@@ -628,6 +630,98 @@ public sealed class AssetPersistenceTests
 		Assert.That(
 			sample.Asset!.FullPath,
 			Is.EqualTo(HeresyModulePath.MakeSyntheticPath(packagePath, "pcm/hihat.wav")));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PackingKnownUnpackedSourceUsesPcmHierarchyAndPreservesOriginal(bool legacy)
+	{
+		using TempProject project = new();
+		string manifest = project.Path("songs", "song.hm.json");
+		string root = legacy ? project.Path("songs", "pcm") : manifest + ".pcm";
+		string asset = WritePcm16MonoWave(Path.Combine(root, "bells", "tone.wav"), 8000, [8192]);
+		byte[] encoded = File.ReadAllBytes(asset);
+		var document = DocumentWithSample(asset, out ObjectId id);
+		SongDocumentStorage.Save(manifest, document);
+		document = SongDocumentStorage.Load(manifest);
+		byte[] saved = File.ReadAllBytes(manifest);
+		string package = project.Path("elsewhere", "packed.hm");
+		SongDocumentStorage.Save(package, document, sourceManifestPath: manifest);
+		using (ZipArchive zip = ZipFile.OpenRead(package))
+		{
+			var entry = zip.GetEntry("pcm/bells/tone.wav");
+			Assert.That(entry, Is.Not.Null);
+			using Stream input = entry!.Open();
+			using MemoryStream output = new();
+			input.CopyTo(output);
+			Assert.That(output.ToArray(), Is.EqualTo(encoded));
+			Assert.That(zip.Entries.Count, Is.EqualTo(2));
+		}
+		Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(saved));
+		Assert.That(File.ReadAllBytes(asset), Is.EqualTo(encoded));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[id]).Asset!.FullPath,
+			Is.EqualTo(asset));
+		var loaded = SongDocumentStorage.Load(package);
+		string unpacked = project.Path("roundtrip", "again.hm.json");
+		SongDocumentStorage.Save(unpacked, loaded);
+		Assert.That(File.ReadAllBytes(Path.Combine(unpacked + ".pcm", "bells", "tone.wav")),
+			Is.EqualTo(encoded));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(unpacked).Objects[id]).PcmData!
+			.GetSample(0, 0), Is.EqualTo(0.25f).Within(1e-6));
+	}
+
+	[Test]
+	public void PackingKnownSourcePreservesExternalHierarchyAndDistinctCollisionPayloads()
+	{
+		using TempProject project = new();
+		string manifest = project.Path("songs", "song.hm.json");
+		string owned = WritePcm16MonoWave(Path.Combine(manifest + ".pcm", "tone.wav"), 8000, [8192]);
+		string external = WritePcm16MonoWave(project.Path("songs", "assets", "tone.wav"), 8000, [-8192]);
+		string legacy = WritePcm16MonoWave(project.Path("songs", "pcm", "tone.wav"), 8000, [4096]);
+		var document = DocumentWithSample(owned, out ObjectId first);
+		ObjectId second = document.AllocateObjectId();
+		ObjectId third = document.AllocateObjectId();
+		ObjectId shared = document.AllocateObjectId();
+		document.Add(new SampleDefinition(second, "External", ExternalAssetIntegrity.CreateReference(external)));
+		document.Add(new SampleDefinition(third, "Legacy", ExternalAssetIntegrity.CreateReference(legacy)));
+		document.Add(new SampleDefinition(shared, "Shared", ExternalAssetIntegrity.CreateReference(owned)));
+		string package = project.Path("songs", "packed.hm");
+		SongDocumentStorage.Save(package, document, sourceManifestPath: manifest);
+		using (ZipArchive zip = ZipFile.OpenRead(package))
+		{
+			Assert.That(zip.Entries.Select(entry => entry.FullName), Is.EquivalentTo(new[]
+			{
+				"packed.hm.json", "pcm/tone.wav", "assets/tone.wav", "pcm/tone-2.wav",
+			}));
+		}
+		var restored = SongDocumentStorage.Load(package);
+		SampleDefinition Get(ObjectId id) => (SampleDefinition)restored.Objects[id];
+		Assert.That(Get(first).Asset, Is.EqualTo(Get(shared).Asset));
+		Assert.That(Get(first).PcmData!.GetSample(0, 0), Is.EqualTo(0.25f));
+		Assert.That(Get(second).PcmData!.GetSample(0, 0), Is.EqualTo(-0.25f));
+		Assert.That(Get(third).PcmData!.GetSample(0, 0), Is.EqualTo(0.125f));
+		Assert.That(File.Exists(owned) && File.Exists(external) && File.Exists(legacy), Is.True);
+	}
+
+	[Test]
+	public void UnpackedTombstonePruningOccursOnlyAfterManifestCommit()
+	{
+		using TempProject project = new();
+		var document = new SongDocument();
+		string path = project.Path("song.hm.json");
+		var id = document.AllocateObjectId();
+		document.Add(new Heresy.Core.Patterns.DataPatternDefinition(id, "Removed"));
+		SongDocumentStorage.Save(path, document);
+		byte[] prior = File.ReadAllBytes(path);
+		Assert.That(document.Remove(id), Is.True);
+		Assert.That(document.Tombstones.ContainsKey(id), Is.True);
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(path, document, JsonAssetPathMode.Relative,
+			null, path, beforeManifestCommitForTesting: () => throw new IOException("injected")));
+		Assert.That(document.Tombstones.ContainsKey(id), Is.True);
+		Assert.That(File.ReadAllBytes(path), Is.EqualTo(prior));
+		SongDocumentStorage.Save(path, document, sourceManifestPath: path);
+		Assert.That(document.Tombstones.ContainsKey(id), Is.False);
+		Assert.That(SongDocumentStorage.Load(path).Tombstones.ContainsKey(id), Is.False);
 	}
 
 	[Test]

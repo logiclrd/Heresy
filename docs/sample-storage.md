@@ -318,3 +318,15 @@ preflight failure before directory creation, injected precommit failure
 with pending state and saved manifest unchanged, and external manifest
 replacement between staging and publication. The internal precommit test
 seam is synchronous, authoring-only; it is not exposed by public Save.
+
+S2c2 supplies source manifest context to packed saving as well. Known owned
+and legacy relative subpaths map to `pcm/` within the archive, independent
+of the destination package directory. Unrelated filesystem subdirectories
+and existing archive entry names retain their previous mapping. Exact source
+path spellings, rather than a platform-wide case-insensitive comparer, are
+used for sharing: distinct case-sensitive entries must not be coalesced.
+Archive name collisions remain case-insensitively reserved. This is a mapping
+change, not a redesign of the packed-save transaction. Unpacked desktop
+qualification S2c-A through F was reported passing by the owner on S2c1;
+CI #48915802159 passed. Additional tests cover packed roundtrips, shared and
+colliding entries, unpacked tombstone commitment and workspace failure/history.

@@ -23,7 +23,7 @@ public static class SongDocumentStorage
 
 		if (IsPackagePath(path))
 		{
-			SongDocumentPackage.Save(path, document, scriptReferenceAnalyzer);
+			SongDocumentPackage.Save(path, document, scriptReferenceAnalyzer, sourceManifestPath);
 			return;
 		}
 		if (IsJsonPath(path))

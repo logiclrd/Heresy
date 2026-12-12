@@ -18,7 +18,8 @@ public static class SongDocumentPackage
 	public static void Save(
 		string path,
 		SongDocument document,
-		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
+		string? sourceManifestPath = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
@@ -30,10 +31,13 @@ public static class SongDocumentPackage
 		Directory.CreateDirectory(packageDirectory);
 
 		string manifestName = Path.GetFileName(packagePath) + ".json";
+		UnpackedSampleStorageLayout? sourceLayout =
+			sourceManifestPath is not null && SongDocumentStorage.IsJsonPath(sourceManifestPath)
+				? new(sourceManifestPath) : null;
 		Dictionary<ObjectId, string> entries = AssignEntries(
 			packagePath,
 			document,
-			manifestName);
+			manifestName, sourceLayout);
 
 		string temporaryPath = packagePath + ".tmp-" + Guid.NewGuid().ToString("N");
 		try
@@ -55,7 +59,7 @@ public static class SongDocumentPackage
 				}
 
 				Dictionary<string, string> writtenSources =
-					new(PathComparer);
+					new(StringComparer.Ordinal);
 				foreach (SampleDefinition sample in Samples(document))
 				{
 					string entryName = entries[sample.Id];
@@ -181,10 +185,10 @@ public static class SongDocumentPackage
 	private static Dictionary<ObjectId, string> AssignEntries(
 		string packagePath,
 		SongDocument document,
-		string manifestName)
+		string manifestName, UnpackedSampleStorageLayout? sourceLayout)
 	{
 		HashSet<string> used = new(StringComparer.OrdinalIgnoreCase) { manifestName };
-		Dictionary<string, string> bySource = new(PathComparer);
+		Dictionary<string, string> bySource = new(StringComparer.Ordinal);
 		Dictionary<ObjectId, string> result = [];
 
 		foreach (SampleDefinition sample in Samples(document))
@@ -209,7 +213,7 @@ public static class SongDocumentPackage
 				continue;
 			}
 
-			string preferred = PreferredEntryPath(packagePath, asset.FullPath);
+			string preferred = PreferredEntryPath(packagePath, asset.FullPath, sourceLayout);
 			string entry = MakeUnique(preferred, used);
 			used.Add(entry);
 			bySource.Add(asset.FullPath, entry);
@@ -219,13 +223,22 @@ public static class SongDocumentPackage
 		return result;
 	}
 
-	private static string PreferredEntryPath(string packagePath, string sourcePath)
+	private static string PreferredEntryPath(string packagePath, string sourcePath,
+		UnpackedSampleStorageLayout? sourceLayout)
 	{
-		if (HeresyModulePath.TrySplit(sourcePath, out string sourceArchive, out string sourceEntry)
+		if (!File.Exists(sourcePath)
+			&& HeresyModulePath.TrySplit(sourcePath, out string sourceArchive, out string sourceEntry)
 			&& File.Exists(sourceArchive))
 		{
 			return sourceEntry;
 		}
+
+		// The source song, not the destination package directory, defines
+		// its owned PCM subtree. Keep the version-one archive convention.
+		SampleStorageLocation? location = sourceLayout?.Classify(sourcePath);
+		if (location is { Kind: SampleStorageLocationKind.OwnedDirectory
+			or SampleStorageLocationKind.LegacyDirectory, RelativePath: string relativePcm })
+			return "pcm/" + ToArchiveEntry(relativePcm);
 
 		string fullSource = Path.GetFullPath(sourcePath);
 		string packageDirectory = Path.GetDirectoryName(packagePath)!;
@@ -299,8 +312,4 @@ public static class SongDocumentPackage
 			.Select(pair => pair.Value)
 			.OfType<SampleDefinition>();
 
-	private static StringComparer PathComparer
-		=> OperatingSystem.IsWindows()
-			? StringComparer.OrdinalIgnoreCase
-			: StringComparer.Ordinal;
 }
