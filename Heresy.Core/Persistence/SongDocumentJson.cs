@@ -401,8 +401,10 @@ public static class SongDocumentJson
 		SongDocument document,
 		JsonAssetPathMode pathMode = JsonAssetPathMode.Relative,
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
-		string? sourceManifestPath = null)
-		=> UnpackedSongSave.Execute(path, document, pathMode, scriptReferenceAnalyzer, sourceManifestPath);
+		string? sourceManifestPath = null,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+		=> UnpackedSongSave.Execute(path, document, pathMode, scriptReferenceAnalyzer, sourceManifestPath,
+			approvedExternalCopies: approvedExternalCopies);
 
 	public static SongDocument Load(string path)
 	{
@@ -1518,6 +1520,8 @@ public static class SongDocumentJson
 
 			hasSamples = true;
 			JsonObject asset = RequiredObject(songObject, "asset");
+			// The actual path wins over a hand-edited relative preference.
+			// Do not relax the separate validation of malformed relative paths.
 			if (LooksAbsoluteStoredPath(RequiredString(asset, "path")))
 				return JsonAssetPathMode.Absolute;
 		}

@@ -321,9 +321,47 @@ public sealed class DocumentWorkspace
 		SavedBaselineEstablished?.Invoke(this, EventArgs.Empty);
 	}
 
+	/// <summary>Ask only about extra copies needed for a relative Save As.
+	/// No save is attempted before consent; recheck the workspace afterwards.</summary>
+	internal async Task<bool> SaveAsWithExternalCopyConfirmationAsync(
+		string path, JsonAssetPathMode mode, Func<int, Task<bool>> confirmAsync)
+	{
+		ArgumentNullException.ThrowIfNull(confirmAsync);
+		string fullPath = Path.GetFullPath(path);
+		if (mode != JsonAssetPathMode.Relative || !SongDocumentStorage.IsJsonPath(fullPath))
+		{
+			SaveAs(fullPath, mode);
+			return true;
+		}
+		SongDocument document = Document;
+		string? source = FilePath;
+		JsonAssetPathMode? originalMode = JsonPathMode;
+		var candidates = SongDocumentStorage.GetExternalCopyCandidates(fullPath, document, source);
+		if (candidates.Count == 0)
+		{
+			SaveAs(fullPath, mode);
+			return true;
+		}
+		uint revision = document.DocumentRevision;
+		string snapshot = SongDocumentJson.SerializeAuthoringSnapshot(document);
+		if (!await confirmAsync(candidates.Count))
+			return false;
+		if (!ReferenceEquals(Document, document) || FilePath != source || JsonPathMode != originalMode
+			|| document.DocumentRevision != revision
+			|| SongDocumentJson.SerializeAuthoringSnapshot(document) != snapshot
+			|| !candidates.SequenceEqual(SongDocumentStorage.GetExternalCopyCandidates(fullPath, document, source)))
+			throw new InvalidOperationException("The song or Sample references changed while confirming Save As. Please try again.");
+		SaveAsCore(fullPath, mode, candidates.ToHashSet());
+		return true;
+	}
+
 	public void SaveAs(
 		string path,
 		JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative)
+		=> SaveAsCore(path, jsonPathMode, null);
+
+	private void SaveAsCore(string path, JsonAssetPathMode jsonPathMode,
+		IReadOnlySet<ObjectId>? approvedExternalCopies)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -332,7 +370,7 @@ public sealed class DocumentWorkspace
 			fullPath,
 			Document,
 			jsonPathMode,
-			RoslynScriptObjectReferenceAnalyzer.Instance, FilePath);
+			RoslynScriptObjectReferenceAnalyzer.Instance, FilePath, approvedExternalCopies);
 
 		FilePath = fullPath;
 		JsonPathMode = SongDocumentStorage.IsJsonPath(fullPath)

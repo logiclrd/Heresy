@@ -281,12 +281,20 @@ preserves the otherwise unobservable absolute preference. Old manifests
 without Samples and without this field default to relative. Actual asset
 paths take precedence when Samples exist. This optional metadata is not
 authored content, history, or package data and does not change the format version.
-Ordinary Save uses the workspace preference. Save As offers one native JSON
-file filter and asks for the path mode explicitly after selecting a JSON
-destination; cancellation does not save. This avoids depending on returned
-filter identity for identical extension patterns. Core rejects
-unrepresentable relative references, with a modal error in Save As; it does
-not automatically relocate external assets or silently select absolute mode.
+Ordinary Save uses the workspace preference. For interim qualification Save As
+offers one native JSON file filter and asks for path mode explicitly after
+selecting a JSON destination; cancellation does not save. The final UI should
+avoid this extra step where the provider can reliably distinguish filters.
+Any actual absolute Sample path overrides a contradictory hand-edited
+relative preference; malformed relative path traversal remains invalid.
+For relative Save As, a read-only inventory identifies preserved references
+that cannot be represented. Ask Yes/No (default No) before saving. Yes
+authorizes copy-only placement of those Sample IDs into the destination
+owned PCM root using the existing collision and shared-copy rules; No
+does not attempt a save. Recheck the workspace after confirmation.
+Originals are retained; no authored Move marker or retirement authority
+is created. Without this explicit authorization Core still refuses
+unrepresentable relative references.
 The logical basename strips the complete `.hm.json` or `.hm` suffix.
 
 `UnpackedSongSave` serializes the detached plan before writing. Ordinary

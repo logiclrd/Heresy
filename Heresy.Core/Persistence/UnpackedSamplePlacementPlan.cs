@@ -58,7 +58,8 @@ internal sealed class UnpackedSamplePlacementPlan
 	internal static UnpackedSamplePlacementPlan CreateBatch(
 		UnpackedSampleStorageLayout target, SongDocument document, JsonAssetPathMode pathMode,
 		UnpackedSampleStorageLayout? source, string? physicalManifestDirectory,
-		IReadOnlyList<SampleRelocationIntent> relocations)
+		IReadOnlyList<SampleRelocationIntent> relocations,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(document);
@@ -142,6 +143,14 @@ internal sealed class UnpackedSamplePlacementPlan
 					|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
 					|| IsChild(relocation.TargetAsset.FullPath, fullPath, names))
 					throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
+			if (pathMode == JsonAssetPathMode.Relative
+				&& RequiresExternalCopy(target, fullPath)
+				&& approvedExternalCopies?.Contains(sample.Id) == true)
+			{
+				// This is ordinary copy-only placement, never explicit Move.
+				deferred.Add((sample, asset, null, hash, Path.GetFileName(fullPath)));
+				continue;
+			}
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
 				new ExternalAssetReference(fullPath, hash), StoredPath(target, sample, fullPath, pathMode)));
@@ -170,6 +179,24 @@ internal sealed class UnpackedSamplePlacementPlan
 
 		return new(target, decisions.OrderBy(item => item.SampleId.Value).ToArray());
 	}
+
+	// Identify only copies that would otherwise be refused, not ordinary
+	// pending, archive extraction or known owned/legacy Save As copies.
+	internal static IReadOnlyList<ObjectId> GetExternalCopyCandidates(
+		UnpackedSampleStorageLayout target, SongDocument document,
+		UnpackedSampleStorageLayout? source)
+	{
+		var archiveLayouts = new ArchiveSampleLayouts();
+		return document.Objects.Values.OfType<SampleDefinition>()
+			.Where(sample => sample.PendingAsset is null && sample.Asset is not null
+				&& CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null
+				&& RequiresExternalCopy(target, sample.Asset.FullPath))
+			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
+	}
+
+	private static bool RequiresExternalCopy(UnpackedSampleStorageLayout target, string path)
+		=> !SongDocumentJson.TryGetPortableRelativePath(target.ManifestDirectory, path, out string relative)
+			|| relative == ".";
 
 	private static string? CopyRelativePath(
 		UnpackedSampleStorageLayout target, UnpackedSampleStorageLayout? source, string assetPath,

@@ -28,12 +28,13 @@ internal static class UnpackedSongSave
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
 		Action? beforeRetirementForTesting = null,
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
-		Action? afterDestinationTruncateForTesting = null)
+		Action? afterDestinationTruncateForTesting = null,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{
 		return ExecuteBatch(path, document, mode, analyzer, sourceManifestPath,
 			relocation is null ? Array.Empty<SampleRelocationIntent>() : new[] { relocation },
 			beforeManifestCommitForTesting, additionalKnownManifests, createHardLinkForTesting,
-			beforeRetirementForTesting, deleteForTesting, afterDestinationTruncateForTesting);
+			beforeRetirementForTesting, deleteForTesting, afterDestinationTruncateForTesting, approvedExternalCopies);
 	}
 
 	internal static UnpackedSaveResult ExecuteBatch(string path, SongDocument document, JsonAssetPathMode mode,
@@ -44,7 +45,8 @@ internal static class UnpackedSongSave
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
 		Action? beforeRetirementForTesting = null,
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
-		Action? afterDestinationTruncateForTesting = null)
+		Action? afterDestinationTruncateForTesting = null,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -75,7 +77,7 @@ internal static class UnpackedSongSave
 			relocations[0].ValidateCurrent(layout, document, mode);
 			return new(Committed: false);
 		}
-		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations);
+		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations, approvedExternalCopies);
 		var explicitById = relocations.ToDictionary(intent => intent.Sample.Id);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
 		HashSet<ObjectId> retained = SongDocumentJson.GetRetainedTombstoneIds(document, analyzer);

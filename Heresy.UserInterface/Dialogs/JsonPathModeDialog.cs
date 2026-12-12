@@ -41,7 +41,7 @@ internal sealed class JsonPathModeDialog : Window
 		{
 			Text = "Choose how Sample asset paths are stored in this JSON song.\n\n"
 				+ "Relative paths: portable within the song's directory tree. "
-				+ "Samples outside that tree must be moved first.\n\n"
+				+ "Samples outside that tree can be copied into the local PCM directory with your confirmation.\n\n"
 				+ "Absolute paths: full filesystem paths, including files outside that tree.",
 			TextWrapping = TextWrapping.Wrap,
 		}, buttons, new Thickness(18), spacing: 16);

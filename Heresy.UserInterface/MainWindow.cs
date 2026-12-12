@@ -1071,7 +1071,13 @@ public sealed class MainWindow : Window
 				jsonPathMode = choice.Value;
 			}
 
-			_workspace.SaveAs(path, jsonPathMode);
+			if (!await _workspace.SaveAsWithExternalCopyConfirmationAsync(path, jsonPathMode,
+				count => MessageBox.AskYesNo(this,
+					$"{count} Sample reference(s) cannot be stored as relative paths at the selected destination. "
+					+ "To save this song, the affected Sample files will be copied into the song's local PCM directory. "
+					+ "The original files will remain unchanged.\n\nProceed with Save As?",
+					"Copy Sample files?")))
+				return false;
 			RefreshAfterPersistence($"Saved {_workspace.DisplayName}", _selectedItem?.Node);
 			return true;
 		}

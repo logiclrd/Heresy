@@ -382,6 +382,140 @@ public sealed class DocumentWorkspaceTests
 		}
 	}
 
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	public async Task ExternalCopyRequiresConsentAndPreservesOriginals(bool sameManifest, bool consent)
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-copy-{Guid.NewGuid():N}");
+		string original = Path.Combine(root, "song", "track.hm.json");
+		string target = sameManifest ? original : Path.Combine(root, "new", "new.hm.json");
+		string assetPath = Path.Combine(root, "library", "tone.wav");
+		try
+		{
+			WritePcm16MonoWave(assetPath);
+			byte[] bytes = File.ReadAllBytes(assetPath);
+			SongDocument source = new();
+			ObjectId id = source.AllocateObjectId();
+			ObjectId sharedId = source.AllocateObjectId();
+			source.Add(new SampleDefinition(id, "Tone", ExternalAssetIntegrity.CreateReference(assetPath)));
+			source.Add(new SampleDefinition(sharedId, "Shared", ExternalAssetIntegrity.CreateReference(assetPath)));
+			SongDocumentStorage.Save(original, source, JsonAssetPathMode.Absolute);
+			DocumentWorkspace workspace = new();
+			workspace.Open(original);
+			var sample = (SampleDefinition)workspace.Document.Objects[id];
+			var beforeAsset = sample.Asset;
+			var pcm = sample.PcmData;
+			workspace.Document.Add(new DataPatternDefinition(workspace.Document.AllocateObjectId(), "Unsaved"));
+			workspace.RecordSongCheckpoint();
+			byte[] oldManifest = File.ReadAllBytes(original);
+			string owned = target + ".pcm";
+			Directory.CreateDirectory(owned);
+			string collision = Path.Combine(owned, "tone.wav");
+			File.WriteAllText(collision, "occupied");
+			int prompts = 0;
+			bool saved = await workspace.SaveAsWithExternalCopyConfirmationAsync(target,
+				JsonAssetPathMode.Relative, count =>
+				{
+					prompts++;
+					Assert.That(count, Is.EqualTo(2));
+					Assert.That(sample.Asset, Is.SameAs(beforeAsset));
+					Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
+					Assert.That(Directory.GetFiles(owned), Has.Length.EqualTo(1));
+					return Task.FromResult(consent);
+				});
+			Assert.That(prompts, Is.EqualTo(1));
+			Assert.That(saved, Is.EqualTo(consent));
+			Assert.That(File.ReadAllBytes(assetPath), Is.EqualTo(bytes));
+			Assert.That(File.ReadAllText(collision), Is.EqualTo("occupied"));
+			Assert.That(workspace.CanUndoSong, Is.True);
+			Assert.That(sample.PcmData, Is.SameAs(pcm));
+			if (consent)
+			{
+				string copied = Path.Combine(owned, "tone-2.wav");
+				Assert.That(sample.Asset!.FullPath, Is.EqualTo(copied));
+				Assert.That(((SampleDefinition)workspace.Document.Objects[sharedId]).Asset!.FullPath, Is.EqualTo(copied));
+				Assert.That(File.ReadAllBytes(copied), Is.EqualTo(bytes));
+				Assert.That(Directory.GetFiles(owned), Has.Length.EqualTo(2));
+				Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+				Assert.That(workspace.IsModified, Is.False);
+				workspace.Open(target);
+				workspace.Save();
+				Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+			}
+			else
+			{
+				Assert.That(sample.Asset, Is.SameAs(beforeAsset));
+				Assert.That(workspace.FilePath, Is.EqualTo(original));
+				Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+				Assert.That(workspace.IsModified, Is.True);
+				Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
+				Assert.That(File.Exists(target), Is.EqualTo(sameManifest));
+				Assert.That(Directory.GetFiles(owned), Has.Length.EqualTo(1));
+			}
+			if (!sameManifest)
+				Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task ActualAbsolutePathsOverrideExplicitRelativePreference(bool recoveryOpen)
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-mode-conflict-{Guid.NewGuid():N}");
+		string original = Path.Combine(root, "song", "track.hm.json");
+		string assetPath = Path.Combine(root, "library", "tone.wav");
+		try
+		{
+			WritePcm16MonoWave(assetPath);
+			SongDocument source = new();
+			ObjectId id = source.AllocateObjectId();
+			source.Add(new SampleDefinition(id, "Tone", ExternalAssetIntegrity.CreateReference(assetPath)));
+			SongDocumentStorage.Save(original, source, JsonAssetPathMode.Absolute);
+			var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(original))!.AsObject();
+			json["assetPathMode"] = "relative";
+			File.WriteAllText(original, json.ToJsonString());
+			DocumentWorkspace workspace = new();
+			if (recoveryOpen)
+				await workspace.OpenWithRecoveryAsync(original, _ => throw new InvalidOperationException("Unexpected recovery"));
+			else
+				workspace.Open(original);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+			Assert.That(workspace.IsModified, Is.False);
+			workspace.Save();
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
+			Assert.That(((SampleDefinition)workspace.Document.Objects[id]).Asset!.FullPath, Is.EqualTo(assetPath));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[Test]
+	public async Task RelativeSaveAsWithoutExternalReferencesDoesNotPrompt()
+	{
+		string path = Path.Combine(Path.GetTempPath(), $"heresy-ui-no-copy-{Guid.NewGuid():N}.hm.json");
+		try
+		{
+			DocumentWorkspace workspace = new();
+			Assert.That(await workspace.SaveAsWithExternalCopyConfirmationAsync(path,
+				JsonAssetPathMode.Relative, _ => throw new InvalidOperationException("Unexpected confirmation")), Is.True);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
+		}
+		finally
+		{
+			File.Delete(path);
+		}
+	}
+
 	[Test]
 	public async Task RecoveredOpenIsDirtyAndCancelPreservesCurrentWorkspace()
 	{
