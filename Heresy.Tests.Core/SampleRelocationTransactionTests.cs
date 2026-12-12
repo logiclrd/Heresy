@@ -629,6 +629,66 @@ public sealed class SampleRelocationTransactionTests
 		song.AssertCommitted();
 	}
 
+	[Test]
+	public void PreparedInteractiveReuseRequiresConfirmationAndPreservesTargetIdentity()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.Copy(song.Source, song.Destination);
+		var identity = Identity(song.Destination);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative);
+		Assert.That(prepared.RequiresReuseConfirmation, Is.True);
+		Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, false, out _));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _), Is.True);
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+		song.AssertCommitted();
+	}
+
+	[Test]
+	public void PreparedInteractiveReuseCannotAuthorizeReplacementWithIdenticalBytes()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		File.Copy(song.Source, song.Destination);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative);
+		string displaced = song.Destination + ".old";
+		File.Move(song.Destination, displaced);
+		File.Copy(displaced, song.Destination);
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
+	[Test]
+	public void InteractiveHardLinkAliasIsVerifiedNoOp()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+		Assert.That(NativeStorageFile.TryCreateHardLink(song.Source, song.Destination,
+			Identity(song.Source)).Status, Is.EqualTo(NativeStorageStatus.Success));
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative);
+		Assert.That(prepared.IsNoOp, Is.True);
+		Assert.That(prepared.RequiresReuseConfirmation, Is.False);
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, false, out _), Is.False);
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		Assert.That(song.Sample.AuthoredPlacement, Is.Null);
+	}
+
 	private static byte[] ReadShared(string path)
 	{
 		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);

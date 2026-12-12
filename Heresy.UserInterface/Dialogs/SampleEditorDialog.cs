@@ -16,6 +16,7 @@ using Avalonia.Platform.Storage;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
+using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Documents;
@@ -51,6 +52,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _relativePath;
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
+	internal readonly Button _moveButton = new() { Content = "Move..." };
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
@@ -446,9 +448,12 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Full path", _relativePath);
 		AddField(form, ref row, "Storage", _resolvedPath);
 		_relinkButton.Click += async (_, _) => await RelinkAsync();
+		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		_moveButton.Click += async (_, _) => await MoveAsync();
 		_refreshHashButton.Click += (_, _) => RefreshHash();
 		StackPanel storageButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
 		storageButtons.Children.Add(_relinkButton);
+		storageButtons.Children.Add(_moveButton);
 		storageButtons.Children.Add(_refreshHashButton);
 		AddField(form, ref row, string.Empty, storageButtons);
 		AddField(form, ref row, "Integrity", _integrityStatus);
@@ -606,8 +611,81 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
-	// Shared by the future picker and headless qualification. No UI
-	// entry point until the remaining song-history boundary cases land.
+	private async Task MoveAsync()
+	{
+		if (!StorageProvider.CanSave)
+		{
+			_message.Text = "This platform does not provide a save-file picker.";
+			return;
+		}
+		await MoveWithPickerAsync(async (directory, fileName) =>
+		{
+			IStorageFolder? folder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory));
+			string extension = Path.GetExtension(fileName);
+			var file = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
+			{
+				Title = "Move sample asset",
+				SuggestedStartLocation = folder,
+				SuggestedFileName = fileName,
+				DefaultExtension = extension.TrimStart('.'),
+				ShowOverwritePrompt = false,
+				FileTypeChoices = new[] { new FilePickerFileType("Current encoded format") { Patterns = new[] { "*" + extension } } },
+			});
+			if (file.File is null) return null;
+			return file.File.TryGetLocalPath()
+				?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+		}, async destination => await new ConfirmDialog("Reuse existing Sample file",
+			$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this));
+	}
+
+	// Picker and confirmation are the only asynchronous boundaries. The
+	// selected intent retains its identity and revision across confirmation.
+	internal async Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
+		Func<string, Task<bool>> confirm)
+	{
+		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		_moveButton.IsEnabled = false;
+		try
+		{
+			VerifyTarget();
+			string manifest = _workspace.FilePath!;
+			var mode = _workspace.JsonPathMode;
+			uint revision = _sessionDocument.DocumentRevision;
+			var asset = _sample.Asset;
+			var pending = _sample.PendingAsset;
+			var pcm = _sample.PcmData;
+			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
+			string name = Path.GetFileName(asset?.FullPath ?? SampleHistoryPayload.Capture(_sample).Encoding.FileName);
+			string? destination = await pick(directory, name);
+			if (destination is null || _closed) return false;
+			VerifyTarget();
+			if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
+				|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
+				|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm))
+				throw new InvalidOperationException("The Sample or workspace changed while choosing a Move destination.");
+			var prepared = _workspace.PrepareSampleMove(_sample, destination);
+			bool confirmed = !prepared.RequiresReuseConfirmation || await confirm(prepared.Destination);
+			if (!confirmed || _closed) return false;
+			VerifyTarget();
+			if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
+				|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
+				|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm))
+				throw new InvalidOperationException("The Sample or workspace changed while confirming the Move destination.");
+			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(prepared, confirmed)))
+			{
+				_message.Text = "Sample is already at the selected location.";
+				return false;
+			}
+			RefreshDiagnostics();
+			_message.Text = "Sample moved and song saved.";
+			AppendPlacementWarnings();
+			return true;
+		}
+		catch (Exception ex) { _message.Text = ex.Message; return false; }
+		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSamples; }
+	}
+
+	// Headless qualification uses the strict non-confirming entry point.
 	internal bool CommitMove(string path)
 	{
 		if (_closed || !CommitPendingFields()) return false;
@@ -900,6 +978,7 @@ public sealed class SampleEditorDialog : Window
 
 	internal void RefreshDiagnostics()
 	{
+		_moveButton.IsVisible = _workspace.CanMoveSamples;
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath

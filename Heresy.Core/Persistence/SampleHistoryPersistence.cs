@@ -16,8 +16,33 @@ public sealed record SamplePlacementWarning(ObjectId SampleId, string? OriginalP
 /// <summary>Authoring-thread boundary for a full-song save of historical
 /// placement transitions. The caller owns publication of the detached
 /// document and history cursor after this returns successfully.</summary>
+public sealed class PreparedSampleMove
+{
+	internal PreparedSampleMove(SampleRelocationIntent intent) => Intent = intent;
+	internal SampleRelocationIntent Intent { get; }
+	public string Destination => Intent.TargetAsset.FullPath;
+	public bool IsNoOp => Intent.IsNoOp;
+	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp;
+}
+
 public static class SampleHistoryPersistence
 {
+	/// <summary>Nonmutating preview of a chosen destination. The capability
+	/// captures exact target identity; confirmation never authorizes overwrite.</summary>
+	public static PreparedSampleMove PrepareMove(string manifestPath, SongDocument document,
+		SampleDefinition sample, string destination, JsonAssetPathMode mode)
+		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath), document, sample, mode, destination));
+
+	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
+		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
+		IScriptObjectReferenceAnalyzer? analyzer = null)
+	{
+		ArgumentNullException.ThrowIfNull(prepared);
+		if (prepared.RequiresReuseConfirmation && !reuseConfirmed)
+			throw new InvalidOperationException("Existing destination reuse has not been confirmed.");
+		return CommitMoveCore(new(manifestPath), document, prepared.Intent, mode, out warnings, analyzer);
+	}
+
 	/// <summary>Establish one explicit location and the full resulting
 	/// song. A verified no-op neither saves nor mints an authored edit.
 	/// The caller owns the workspace baseline and history boundary.</summary>
@@ -27,7 +52,14 @@ public static class SampleHistoryPersistence
 	{
 		var layout = new UnpackedSampleStorageLayout(manifestPath);
 		var intent = SampleRelocationIntent.Create(layout, document, sample, mode, destination);
-		var placement = SampleStoragePlacement.FromPath(layout.ManifestPath, destination);
+		return CommitMoveCore(layout, document, intent, mode, out warnings, analyzer);
+	}
+
+	private static bool CommitMoveCore(UnpackedSampleStorageLayout layout, SongDocument document,
+		SampleRelocationIntent intent, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
+		IScriptObjectReferenceAnalyzer? analyzer)
+	{
+		var placement = SampleStoragePlacement.FromPath(layout.ManifestPath, intent.TargetAsset.FullPath);
 		var result = UnpackedSongSave.Execute(layout.ManifestPath, document, mode, analyzer,
 			layout.ManifestPath, relocation: intent);
 		if (!result.Committed)
@@ -35,7 +67,7 @@ public static class SampleHistoryPersistence
 			warnings = Array.Empty<SamplePlacementWarning>();
 			return false;
 		}
-		sample.RecordAuthoredPlacement(placement);
+		intent.Sample.RecordAuthoredPlacement(placement);
 		warnings = Warnings(result);
 		document.MarkChanged(affectsAudio: false);
 		return true;

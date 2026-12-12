@@ -829,6 +829,126 @@ public sealed class SampleAuditionLoopUpdateTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [AvaloniaTest]
+    public async Task MovePickerCancelDoesNotCreateOwnedRootOrHistory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            DocumentWorkspace work = new();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var sample = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+            work.Document.Add(sample);
+            var dialog = new SampleEditorDialog(work, sample);
+            byte[] before = File.ReadAllBytes(manifest);
+            uint revision = work.Document.DocumentRevision;
+            Assert.That(dialog._moveButton.IsVisible, Is.True);
+            Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+            {
+                Assert.That(start, Is.EqualTo(directory));
+                Assert.That(name, Is.EqualTo("tone.wav"));
+                return Task.FromResult<string?>(null);
+            }, _ => throw new InvalidOperationException("No confirmation on cancel.")), Is.False);
+            Assert.That(Directory.Exists(manifest + ".pcm"), Is.False);
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(sample.PendingAsset, Is.Not.Null);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task MovePickerVisibilityAndOwnedStartLocation()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            Assert.That(new SampleEditorDialog(work, sample)._moveButton.IsVisible, Is.False);
+            string packed = Path.Combine(directory, "song.hm");
+            work.SaveAs(packed);
+            Assert.That(new SampleEditorDialog(work, sample)._moveButton.IsVisible, Is.False);
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.IsVisible, Is.True);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+            {
+                Assert.That(start, Is.EqualTo(manifest + ".pcm"));
+                Assert.That(name, Is.EqualTo(Path.GetFileName(original)));
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task MovePickerRefusesStaleWorkspaceAfterAwait()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            string other = Path.Combine(directory, "other.hm.json");
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
+            {
+                work.SaveAs(other);
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("Stale selection must not be confirmed.")), Is.False);
+            Assert.That(File.Exists(destination), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(work.FilePath, Is.EqualTo(other));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task MovePickerExistingExactBytesRequiresConfirmationAndNeverOverwrites()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            var dialog = new SampleEditorDialog(work, sample);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "existing.wav");
+            File.Copy(original, destination);
+            byte[] before = File.ReadAllBytes(manifest);
+            int confirmations = 0;
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => { confirmations++; return Task.FromResult(false); }), Is.False);
+            Assert.That(confirmations, Is.EqualTo(1));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => { confirmations++; return Task.FromResult(true); }), Is.True);
+            Assert.That(confirmations, Is.EqualTo(2));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static (SampleEditorDialog Dialog, SampleDefinition Sample,
         PianoPreviewPlaybackController Playback, List<LivePlaybackEvent> Events,
         DocumentWorkspace Workspace)

@@ -86,6 +86,30 @@ public sealed class DocumentWorkspace
 
 	/// <summary>Domain entry point; the Sample editor owns its local
 	/// checkpoint and the usual song-session boundary. No picker yet.</summary>
+	internal bool CanMoveSamples => FilePath is not null && SongDocumentStorage.IsJsonPath(FilePath)
+		&& File.Exists(FilePath);
+
+	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination)
+	{
+		if (!CanMoveSamples)
+			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		return SampleHistoryPersistence.PrepareMove(FilePath!, Document, sample, destination,
+			JsonPathMode ?? JsonAssetPathMode.Relative);
+	}
+
+	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)
+	{
+		if (!CanMoveSamples)
+			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!SampleHistoryPersistence.CommitMove(FilePath!, Document, prepared,
+			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings,
+			RoslynScriptObjectReferenceAnalyzer.Instance))
+			return false;
+		LastPlacementWarnings = warnings;
+		EstablishSavedBaseline();
+		return true;
+	}
+
 	internal bool MoveSample(SampleDefinition sample, string destination)
 	{
 		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))

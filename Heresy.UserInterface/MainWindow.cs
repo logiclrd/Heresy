@@ -3993,7 +3993,11 @@ public sealed class MainWindow : Window
 				return;
 			SongTreeNode? selectNode = _workspace.ResolveSongCheckpointSelection()
 				?? previous?.Resolve(_workspace.Document);
-			RefreshDocumentView(redo ? "Redid song edit" : "Undid song edit", selectNode);
+			string message = redo ? "Redid song edit" : "Undid song edit";
+			if (_workspace.LastPlacementWarnings.Count != 0)
+				message += " " + string.Join(" ", _workspace.LastPlacementWarnings.Select(
+					warning => $"Original '{warning.OriginalPath}': {warning.Diagnostic}"));
+			RefreshDocumentView(message, selectNode);
 			if (selectNode is not null && _selectedTree is TreeView origin)
 				RestoreTreeSelectionFocus(origin, selectNode);
 			else if (_selectedTree is null)
