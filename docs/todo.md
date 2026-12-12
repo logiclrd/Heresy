@@ -86,6 +86,52 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage
 
+- [ ] **Unpacked JSON path-mode conversion and optional linked Sample import.**
+  Owner reported after #110 desktop acceptance that a song saved with absolute
+  asset paths could not be converted back by Save As using the ordinary
+  Heresy JSON filter. Investigate the selected filter returned by each native
+  provider/Avalonia: both JSON filters have the same `*.hm.json` pattern,
+  and the UI chooses mode using the returned filter name. The Core writer
+  already accepts an explicit mode and can emit relative paths for assets
+  beneath the target manifest directory; out-of-tree assets must be rejected
+  or deliberately relocated/copied, never silently converted to absolute
+  paths. Verify conversion in both directions, including same-name Save As,
+  reopen and subsequent ordinary Save, on Windows and Linux. Currently the
+  mode is inferred on load from any absolute Sample asset path; an empty
+  or Sample-free song loses its absolute-mode preference on reopen. Consider
+  explicit backward-compatible persistence of the path-mode preference
+  separately from the selected path representation; do not assume a schema
+  change is required until the design is agreed.
+
+  In absolute-path unpacked songs, offer **Add As Copy** (current behavior,
+  default) and **Add As Link** (retain the selected local source file as the
+  persisted external asset reference; do not create an OS symlink/hard link).
+  Both choices still decode PCM and retain immutable exact encoded bytes for
+  playback/history. Preserve the normal single-step import workflow for
+  relative-path/packed/unsaved songs unless a broader design is agreed.
+  Prefer native picker affordances:
+  - Windows: Visual Studio-style split Open/Add button using
+    [IFileDialogCustomize::EnableOpenDropDown](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialogcustomize-enableopendropdown),
+    AddControlItem and GetSelectedControlItem. Reuse/generalize the native
+    Common Item Dialog infrastructure introduced for Sample Move.
+  - Linux: investigate the XDG FileChooser portal's
+    [choices option](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html)
+    (combo box or checkbox, returned selected IDs; no split acceptance
+    button). Avalonia's public picker options do not expose this facility;
+    determine provider/backend support before extending the adapter.
+  - macOS: investigate NSOpenPanel accessory views. On platforms/providers
+    where an integrated choice is unavailable, ask in a small owned
+    post-selection dialog, Add As Copy / Add As Link / Cancel, only for
+    absolute-path unpacked songs.
+  Define explicit link ownership/provenance and semantics for duplicate,
+  shared references, Save As to relative JSON or packed storage, Move,
+  Relink, missing/changed linked file recovery, waveform edits, Undo/Redo
+  and cancellation. Never overwrite or retire an external linked source
+  merely because it was imported; no realtime file reads. Qualify source
+  retention and reference sharing, exact-byte persistence and cross-platform
+  picker behavior. This is independent follow-up work, not an expansion of
+  the completed #110 per-song PCM/Move contract.
+
 - [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
   region of sample frames and provide Delete Selection (remove that region)
   and Crop to Selection (retain only that region). Consider an automatic
