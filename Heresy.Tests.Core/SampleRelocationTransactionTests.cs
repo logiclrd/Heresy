@@ -26,7 +26,7 @@ public sealed class SampleRelocationTransactionTests
 		var identity = Identity(song.Source);
 		var before = File.ReadAllBytes(song.Layout.ManifestPath);
 		int visits = 0;
-		song.Move(beforeCommit: () =>
+		var result = song.Move(beforeCommit: () =>
 		{
 			visits++;
 			Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
@@ -38,9 +38,10 @@ public sealed class SampleRelocationTransactionTests
 		});
 		Assert.That(visits, Is.EqualTo(1));
 		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
-		// S3b2b intentionally leaves the unarmed original reservation intact
-		// until transaction-aware retirement is implemented in S3b2c.
-		Assert.That(File.Exists(song.Source), Is.True);
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(NativeStorageFile.Inspect(song.Destination).Information!.Value.LinkCount, Is.EqualTo(1));
 		Assert.That(song.Sample.PcmData, Is.SameAs(pcm));
 		Assert.That(song.Sample.RetainedEncoding, Is.SameAs(retained));
 		Assert.That(song.Document.AudioRevision, Is.EqualTo(revision));
@@ -54,9 +55,15 @@ public sealed class SampleRelocationTransactionTests
 		using var song = new TemporarySong();
 		if (state == "missing") File.Delete(song.Source);
 		else File.WriteAllBytes(song.Source, [9, 8]);
-		song.Move();
+		var result = song.Move();
 		song.AssertCommitted();
-		if (state == "changed")
+		Assert.That(result.Committed, Is.True);
+		if (state == "changed" && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
+		{
+			Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+			Assert.That(File.Exists(song.Source), Is.False);
+		}
+		else if (state == "changed")
 			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 9, 8 }));
 		else Assert.That(File.Exists(song.Source), Is.False);
 	}
@@ -86,8 +93,9 @@ public sealed class SampleRelocationTransactionTests
 		}
 		else File.WriteAllText(Path.Combine(song.Root, "broken.hm.json"), "not JSON");
 		var identity = Identity(source);
-		song.Move();
+		var result = song.Move();
 		song.AssertCommitted();
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.CopyOnly));
 		Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(new byte[] { 1, 2, 3 }));
 	}
@@ -100,7 +108,7 @@ public sealed class SampleRelocationTransactionTests
 		using var song = new TemporarySong();
 		var identity = Identity(song.Source);
 		int calls = 0;
-		song.Move(link: (source, destination, expected) =>
+		var result = song.Move(link: (source, destination, expected) =>
 		{
 			calls++;
 			Assert.That(expected, Is.EqualTo(identity));
@@ -110,7 +118,8 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(calls, Is.EqualTo(1));
 		song.AssertCommitted();
 		Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
-		Assert.That(Identity(song.Source), Is.EqualTo(identity));
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
 	}
 
 	[Test]
@@ -274,6 +283,162 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.Exists(song.Destination), Is.False);
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void OriginalRetiresOnlyAfterManifestAndLivePublication(bool hardLink)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		int visits = 0;
+		var result = song.Move(
+			link: hardLink ? null : (_, _, _) => new(NativeStorageStatus.CrossDevice),
+			beforeRetirement: () =>
+			{
+				visits++;
+				Assert.That(File.Exists(song.Source), Is.True);
+				Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Destination));
+				Assert.That(SongDocumentJson.ReadAssetReferences(song.Layout.ManifestPath)
+					.Single(x => x.Id == song.Sample.Id).Path, Is.EqualTo(song.Destination));
+				Assert.That(ReadShared(song.Destination), Is.EqualTo(new byte[] { 1, 2, 3 }));
+			});
+		Assert.That(visits, Is.EqualTo(1));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NewSavedReferenceBeforeCommitPreventsRetirement(bool hardLink)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		byte[] oldManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		string neighbour = Path.Combine(song.Root, "neighbour.hm.json");
+		Action introduceReference = () => File.WriteAllBytes(neighbour, oldManifest);
+		if (hardLink)
+		{
+			Assert.Throws<IOException>(() => song.Move(beforeCommit: introduceReference));
+			Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(oldManifest));
+			Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		}
+		else
+		{
+			var result = song.Move(beforeCommit: introduceReference,
+				link: (_, _, _) => new(NativeStorageStatus.CrossDevice));
+			Assert.That(result.Committed, Is.True);
+			Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+			Assert.That(result.Retirement.Eligibility, Is.EqualTo(SampleRetirementStatus.Shared));
+			song.AssertCommitted();
+		}
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(File.ReadAllBytes(neighbour), Is.EqualTo(oldManifest));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NewSavedReferenceAfterCommitLeavesOriginalAndReportsWarning(bool hardLink)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		byte[] oldManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		string neighbour = Path.Combine(song.Root, "neighbour.hm.json");
+		var result = song.Move(
+			link: hardLink ? null : (_, _, _) => new(NativeStorageStatus.CrossDevice),
+			beforeRetirement: () => File.WriteAllBytes(neighbour, oldManifest));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+		Assert.That(result.Retirement.Eligibility, Is.EqualTo(SampleRetirementStatus.Shared));
+		Assert.That(result.Retirement.OriginalPath, Is.EqualTo(song.Source));
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		song.AssertCommitted();
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void UnexpectedExtraHardLinkBlocksRetirement(bool afterCommit)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string alias = Path.Combine(song.Root, "extra.wav");
+		Action introduceLink = () =>
+		{
+			var link = NativeStorageFile.TryCreateHardLink(song.Source, alias, Identity(song.Source));
+			Assert.That(link.Status, Is.EqualTo(NativeStorageStatus.Success), link.Diagnostic);
+		};
+		if (afterCommit)
+		{
+			var result = song.Move(beforeRetirement: introduceLink);
+			Assert.That(result.Committed, Is.True);
+			Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+			Assert.That(result.Retirement.Eligibility, Is.EqualTo(SampleRetirementStatus.Shared));
+			song.AssertCommitted();
+		}
+		else
+		{
+			Assert.Throws<IOException>(() => song.Move(beforeCommit: introduceLink));
+			Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		}
+		Assert.That(Identity(alias), Is.EqualTo(Identity(song.Source)));
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NativeRetirementWarningDoesNotUndoCommittedSave(bool deferred)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		var result = song.Move(delete: _ => deferred
+			? new(NativeStorageStatus.Success, NativeDeletionDisposition.AcceptedMayBeDeferred,
+				Diagnostic: "Injected deferred disposition.")
+			: new(NativeStorageStatus.AccessDenied, Diagnostic: "Injected deletion refusal."));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(deferred
+			? SampleRetirementOutcomeKind.DeferredWarning : SampleRetirementOutcomeKind.RetainedWarning));
+		Assert.That(result.Retirement.Diagnostic, Does.Contain("Injected"));
+		Assert.That(result.Retirement.OriginalPath, Is.EqualTo(song.Source));
+		Assert.That(File.Exists(song.Source), Is.True);
+		song.AssertCommitted();
+		using var reader = File.OpenRead(song.Source); // reservation released
+	}
+
+	[Test]
+	public void ChangedCommittedManifestBlocksRetirement()
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		byte[] oldManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		var result = song.Move(beforeRetirement: () => File.WriteAllBytes(song.Layout.ManifestPath, oldManifest));
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+		Assert.That(result.Retirement.Diagnostic, Does.Contain("manifest changed"));
+		Assert.That(File.Exists(song.Source), Is.True);
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Destination));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(oldManifest));
+	}
+
+	[Test]
+	public void LinuxOriginalNameSubstitutionNeverDeletesReplacement()
+	{
+		if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux pathname substitution fixture.");
+		using var song = new TemporarySong();
+		string displaced = Path.Combine(song.Root, "displaced.wav");
+		var result = song.Move(
+			link: (_, _, _) => new(NativeStorageStatus.CrossDevice),
+			beforeRetirement: () =>
+			{
+				File.Move(song.Source, displaced);
+				File.WriteAllBytes(song.Source, [9]);
+			});
+		Assert.That(result.Committed, Is.True);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.RetainedWarning));
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 9 }));
+		Assert.That(File.ReadAllBytes(displaced), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		song.AssertCommitted();
+	}
+
 	private static byte[] ReadShared(string path)
 	{
 		using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -327,13 +492,16 @@ public sealed class SampleRelocationTransactionTests
 
 		public SampleDefinition AddPending() => Add("other.wav", [4]);
 
-		public void Move(Action? beforeCommit = null,
-			Func<string, string, NativeFileIdentity, NativeHardLinkResult>? link = null)
+		public UnpackedSaveResult Move(Action? beforeCommit = null,
+			Func<string, string, NativeFileIdentity, NativeHardLinkResult>? link = null,
+			Action? beforeRetirement = null,
+			Func<NativeDeletionReservation, NativeDeletionResult>? delete = null)
 		{
 			var intent = SampleRelocationIntent.Create(Layout, Document, Sample,
 				JsonAssetPathMode.Relative, Destination);
-			UnpackedSongSave.Execute(Layout.ManifestPath, Document, JsonAssetPathMode.Relative, null,
-				Layout.ManifestPath, beforeCommit, intent, createHardLinkForTesting: link);
+			return UnpackedSongSave.Execute(Layout.ManifestPath, Document, JsonAssetPathMode.Relative, null,
+				Layout.ManifestPath, beforeCommit, intent, createHardLinkForTesting: link,
+				beforeRetirementForTesting: beforeRetirement, deleteForTesting: delete);
 		}
 
 		public void AssertCommitted()

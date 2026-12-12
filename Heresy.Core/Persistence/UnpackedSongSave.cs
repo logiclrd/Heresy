@@ -14,17 +14,20 @@ namespace Heresy.Core.Persistence;
 /// <summary>
 /// Single-authoring-thread unpacked save. New files are prepared before the
 /// manifest is replaced; live asset identities are published only afterwards.
-/// No source assets are removed. Failed operations may leave new files or
-/// staging entries; native identity-aware cleanup is a later responsibility.
+/// Only an explicit, revalidated relocation may retire an original after
+/// commitment. Failed operations may leave new files or staging entries;
+/// no unverified pathname is deleted.
 /// </summary>
 internal static class UnpackedSongSave
 {
-	public static void Execute(string path, SongDocument document, JsonAssetPathMode mode,
+	public static UnpackedSaveResult Execute(string path, SongDocument document, JsonAssetPathMode mode,
 		IScriptObjectReferenceAnalyzer? analyzer, string? sourceManifestPath,
 		Action? beforeManifestCommitForTesting = null,
 		SampleRelocationIntent? relocation = null,
 		IEnumerable<string>? additionalKnownManifests = null,
-		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null)
+		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting = null,
+		Action? beforeRetirementForTesting = null,
+		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -51,7 +54,7 @@ internal static class UnpackedSongSave
 				throw new InvalidOperationException("Relocation requires an existing current unpacked manifest.");
 			relocation.ValidateCurrent(layout, document, mode);
 			if (relocation.IsNoOp)
-				return;
+				return new(Committed: false);
 		}
 		var plan = UnpackedSamplePlacementPlan.Create(layout, document, mode, source, physicalDirectory, relocation);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
@@ -69,6 +72,7 @@ internal static class UnpackedSongSave
 		EnsureDirectory(physicalDirectory);
 		var staged = new List<StagedStorageFile>();
 		var seen = new HashSet<string>(StringComparer.Ordinal);
+		string committedHash;
 		try
 		{
 			foreach (SamplePlacement placement in plan.Placements)
@@ -114,11 +118,13 @@ internal static class UnpackedSongSave
 			{
 				relocation.ValidateModel(layout, document, mode);
 				publication!.VerifyPublished();
+				publication.RevalidateBeforeCommit(layout, document);
 			}
 
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
 				throw new IOException("Manifest directory changed during save.");
+			committedHash = manifestStage.Sha256;
 			if (oldHash is null) manifestStage.PublishNew();
 			else manifestStage.PublishReplacement(oldHash);
 		}
@@ -129,12 +135,15 @@ internal static class UnpackedSongSave
 			throw new IOException($"Unpacked save failed before manifest commitment. New/staged entries may remain: {entries}. {ex.Message}", ex);
 		}
 
-		// No file or codec work after the manifest commit. The workspace
-		// establishes its saved baseline after this method returns.
+		// Publish the committed model before any best-effort retirement.
+		// The workspace establishes its saved baseline even if retirement
+		// returns a warning; cleanup cannot roll back a committed save.
 		foreach (SamplePlacement placement in plan.Placements)
 			((SampleDefinition)document.Objects[placement.SampleId]).MarkAssetPersisted(placement.TargetAsset);
 		document.PruneTombstones(retained);
 		document.RequiresManifestRepair = false;
+		return new(Committed: true, Retirement: publication?.RetireAfterCommit(layout, document,
+			manifest, committedHash, beforeRetirementForTesting, deleteForTesting));
 	}
 
 	private static void EnsureDirectory(string directory)

@@ -44,7 +44,35 @@ internal static class SampleRetirementEligibility
 		if (sample.PendingAsset is not null || sample.Asset is null)
 			return new(SampleRetirementStatus.NotPersisted);
 
-		string source = sample.Asset.FullPath;
+		return AssessCore(layout, document, sample, sample.Asset.FullPath, additionalKnownManifests,
+			reservation: null, publishedDestination: null, linked: false, committed: false);
+	}
+
+	/// <summary>
+	/// Recheck only the originally reserved name. The transaction's own
+	/// verified hard link is the sole allowed additional physical name.
+	/// After commitment the moving Sample must reference the exact intended
+	/// destination, both live and in the current saved manifest.
+	/// </summary>
+	public static SampleRetirementAssessment Reassess(
+		UnpackedSampleStorageLayout layout, SongDocument document, SampleRelocationIntent intent,
+		NativeDeletionReservation reservation, bool linked, bool committed,
+		IEnumerable<string>? additionalKnownManifests)
+	{
+		if (!document.Objects.TryGetValue(intent.Sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, intent.Sample) || intent.SourceAsset is null
+			|| intent.Sample.PendingAsset is not null
+			|| !ReferenceEquals(intent.Sample.Asset, committed ? intent.TargetAsset : intent.SourceAsset))
+			return new(SampleRetirementStatus.Uncertain, Diagnostic: "Moving Sample state no longer matches the transaction.");
+		return AssessCore(layout, document, intent.Sample, intent.SourceAsset.FullPath,
+			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed);
+	}
+
+	private static SampleRetirementAssessment AssessCore(
+		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
+		string source, IEnumerable<string>? additionalKnownManifests,
+		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed)
+	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
 		string ownedPrefix = layout.OwnedDirectory + Path.DirectorySeparatorChar;
@@ -68,8 +96,18 @@ internal static class SampleRetirementEligibility
 			if (sourceProbe.Status != NativeStorageStatus.Success)
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: $"Source inspection: {sourceProbe.Status}. {sourceProbe.Diagnostic}");
 			NativeFileInformation info = sourceProbe.Information!.Value;
-			if (info.LinkCount != 1)
-				return new(SampleRetirementStatus.Shared, Diagnostic: "Source has more than one physical name.");
+			if (reservation is not null && (!string.Equals(physical, reservation.Path, StringComparison.Ordinal)
+				|| info.Identity != reservation.Identity))
+				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Original name or identity changed since reservation.");
+			if (info.LinkCount != (linked ? 2u : 1u))
+				return new(SampleRetirementStatus.Shared, Diagnostic: "Unexpected number of physical names for the original.");
+			if (linked)
+			{
+				NativeFileProbe targetProbe = NativeStorageFile.Inspect(publishedDestination!);
+				if (targetProbe.Status != NativeStorageStatus.Success
+					|| targetProbe.Information!.Value.Identity != info.Identity)
+					return new(SampleRetirementStatus.Uncertain, Diagnostic: "Transaction hard link no longer names the original.");
+			}
 
 			SampleRetirementAssessment? CheckReference(string reference, string description)
 			{
@@ -107,6 +145,7 @@ internal static class SampleRetirementEligibility
 				foreach (string path in additionalKnownManifests)
 					manifests.Add(Physical(Path.GetFullPath(path)));
 
+			bool foundCommittedReference = false;
 			foreach (string path in manifests)
 			{
 				// No alias traversal for manifests. A manifest we cannot
@@ -119,12 +158,23 @@ internal static class SampleRetirementEligibility
 				foreach (var reference in SongDocumentJson.ReadAssetReferences(path))
 				{
 					if (ownManifest && reference.Id == sample.Id)
-						continue; // this is the one reference replaced at commit
+					{
+						if (committed)
+						{
+							if (foundCommittedReference || !string.Equals(Physical(reference.Path),
+								publishedDestination, StringComparison.Ordinal))
+								return new(SampleRetirementStatus.Uncertain, Diagnostic: "Committed manifest does not name the intended destination.");
+							foundCommittedReference = true;
+						}
+						continue; // only this one reference is replaced by the transaction
+					}
 					if (CheckReference(reference.Path, $"Saved Sample {reference.Id} in '{path}' references the source.") is { } blocked)
 						return blocked;
 				}
 			}
 
+			if (committed && !foundCommittedReference)
+				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Committed moving Sample reference is missing.");
 			return new(SampleRetirementStatus.Eligible, physical, info.Identity);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
