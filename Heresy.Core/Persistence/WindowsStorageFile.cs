@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 
 using Microsoft.Win32.SafeHandles;
@@ -77,6 +78,36 @@ internal static class WindowsStorageFile
 		return new(NativeStorageStatus.Success, new NativeFileInformation(
 			new NativeFileIdentity(NativeStoragePlatform.Windows,
 				identity.VolumeSerial, identity.IdLow, identity.IdHigh), standard.LinkCount));
+	}
+
+	// Hold data and DELETE access in a single capability. Do not allow
+	// other data writers or renames while the transaction owns the file.
+	// Attribute-only identity probes remain possible with this share mode.
+	internal static SafeFileHandle OpenDestination(string path, bool create)
+	{
+		const uint genericReadWrite = 0xc0000000, shareRead = 1, createNew = 1;
+		SafeFileHandle handle = CreateFileNative(path, genericReadWrite | DeleteAccess,
+			shareRead, IntPtr.Zero, create ? createNew : OpenExisting, OpenReparsePoint, IntPtr.Zero);
+		if (!handle.IsInvalid)
+			return handle;
+		int error = Marshal.GetLastPInvokeError();
+		handle.Dispose();
+		throw new IOException($"Cannot acquire destination '{path}': Win32 {error}.");
+	}
+
+	internal static NativeDeletionResult DeleteDestination(SafeFileHandle handle)
+	{
+		uint flags = FileDispositionDelete | FileDispositionPosixSemantics;
+		if (SetDispositionEx(handle, FileDispositionInfoExClass, ref flags, sizeof(uint)))
+			return new(NativeStorageStatus.Success, NativeDeletionDisposition.Removed);
+		int error = Marshal.GetLastPInvokeError();
+		if (error is not (1 or 50 or 87 or 120))
+			return new(MapError(error), NativeError: error, Diagnostic: $"FileDispositionInfoEx failed (Win32 {error}).");
+		byte delete = 1;
+		if (SetDisposition(handle, FileDispositionInfoClass, ref delete, sizeof(byte)))
+			return new(NativeStorageStatus.Success, NativeDeletionDisposition.AcceptedMayBeDeferred);
+		error = Marshal.GetLastPInvokeError();
+		return new(MapError(error), NativeError: error, Diagnostic: $"FileDispositionInfo failed (Win32 {error}).");
 	}
 
 	public static NativeDeletionReservationResult ReserveDeletion(string path, NativeFileIdentity expected)

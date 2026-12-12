@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 
 using Microsoft.Win32.SafeHandles;
@@ -55,6 +56,39 @@ internal static class LinuxStorageFile
 		return new(NativeStorageStatus.Success, new NativeFileInformation(
 			new NativeFileIdentity(NativeStoragePlatform.Linux, volume, info.Inode, 0), info.LinkCount));
 	}
+
+	// O_CREAT|O_EXCL acquires the final directory entry atomically.
+	// Existing acquisition never truncates. NONBLOCK avoids blocking
+	// on a FIFO substituted between path inspection and open.
+	internal static SafeFileHandle OpenDestination(string path, bool create)
+	{
+		int noFollow = RuntimeInformation.ProcessArchitecture switch
+		{
+			Architecture.X64 => 1 << 17,
+			Architecture.Arm64 => 1 << 15,
+			_ => throw new PlatformNotSupportedException("Linux destination flags are unavailable."),
+		};
+		const int readWrite = 2, nonBlock = 0x800, createExclusive = 0x40 | 0x80;
+		int fd = OpenWithMode(path, readWrite | nonBlock | OCloexec | noFollow
+			| (create ? createExclusive : 0), 0x1b6); // 0666, subject to umask
+		if (fd < 0)
+			throw new IOException($"Cannot acquire destination '{path}': errno {Marshal.GetLastPInvokeError()}.");
+		return new SafeFileHandle(new IntPtr(fd), ownsHandle: true);
+	}
+
+	internal static NativeFileProbe InspectHandle(SafeFileHandle handle)
+		=> InspectAt(handle.DangerousGetHandle().ToInt32(), string.Empty, AtEmptyPath | AtSymlinkNofollow);
+
+	internal static NativeDeletionResult DeleteDestination(string path)
+	{
+		if (UnlinkNative(path) == 0)
+			return new(NativeStorageStatus.Success, NativeDeletionDisposition.Removed);
+		int error = Marshal.GetLastPInvokeError();
+		return new(MapError(error), NativeError: error, Diagnostic: $"unlink failed (errno {error}).");
+	}
+
+	[DllImport("libc", EntryPoint = "open", SetLastError = true)]
+	private static extern int OpenWithMode([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mode);
 
 	public static NativeDeletionReservationResult ReserveDeletion(string path, NativeFileIdentity expected)
 	{
