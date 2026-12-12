@@ -60,11 +60,52 @@ public sealed class SampleHistoryPayload
             ?? throw new InvalidOperationException(
                 $"Sample '{sample.Name}' ({sample.Id}) has no retained encoding for history.");
         ExternalAssetReference? observed = sample.PendingAsset is null ? sample.Asset : null;
-        SampleStoragePlacement? location = observed is not null && manifestPath is not null
-            && SongDocumentStorage.IsJsonPath(manifestPath)
-            ? SampleStoragePlacement.FromPath(manifestPath, observed.FullPath) : null;
+        SampleStoragePlacement? location = ObserveLocation(observed, manifestPath);
         return new SampleHistoryPayload(sample.Id, pcm, encoding,
             sample.AuthoredPlacement, observed, location);
+    }
+
+    private static SampleStoragePlacement? ObserveLocation(ExternalAssetReference? asset, string? manifestPath)
+    {
+        if (asset is null || manifestPath is null || !SongDocumentStorage.IsJsonPath(manifestPath))
+            return null;
+        // Synthetic archive paths or noncanonical legacy spellings may not
+        // admit a normalized unpacked location. Keep the raw historical
+        // reference without turning a metadata capture into a load failure.
+        try { return SampleStoragePlacement.FromPath(manifestPath, asset.FullPath); }
+        catch (ArgumentException) { return null; }
+        catch (NotSupportedException) { return null; }
+        catch (System.IO.PathTooLongException) { return null; }
+    }
+
+    private bool HasCompatibleCurrentAsset(SampleDefinition current)
+        => current.Id == Id && current.AuthoredPlacement == AuthoredPlacement
+            && current.PendingAsset is null && current.Asset is not null
+            && current.RetainedEncoding is PendingSampleAsset retained
+            && string.Equals(retained.Sha256, Encoding.Sha256, StringComparison.OrdinalIgnoreCase)
+            && (string.IsNullOrWhiteSpace(current.Asset.Sha256)
+                || string.Equals(current.Asset.Sha256, Encoding.Sha256, StringComparison.OrdinalIgnoreCase))
+            && current.PcmData is SamplePcmData pcm && Pcm.HasSameAudio(pcm);
+
+    internal SampleHistoryPayload WithObservedLocationFrom(SampleDefinition current, string? manifestPath)
+    {
+        if (!HasCompatibleCurrentAsset(current))
+            return this;
+        var location = ObserveLocation(current.Asset, manifestPath);
+        if (ObservedAsset == current.Asset && ObservedPlacement == location)
+            return this;
+        return new(Id, Pcm, Encoding, AuthoredPlacement, current.Asset, location);
+    }
+
+    /// <summary>Only carry the current live reference, never a historical
+    /// one. Ordinary replay remains I/O-free; strict Save will still check
+    /// the reference against authoritative retained bytes. A different
+    /// placement marker or encoding leaves the restored payload pending.</summary>
+    internal void ReconcileCurrentAsset(SampleDefinition target, SampleDefinition current)
+    {
+        if (target.Id != Id || !HasCompatibleCurrentAsset(current))
+            return;
+        target.SetLoadedPcm(Pcm, current.Asset!, Encoding);
     }
 
     /// <summary>

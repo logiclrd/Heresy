@@ -31,6 +31,7 @@ public sealed class SongHistorySnapshot
     private readonly FilterUse[] _filters;
 
     public SongContentIdentity SavedContent { get; }
+    public SongPlacementIdentity SavedPlacement { get; }
 
     /// <summary>For the history cursor, compare meaningful authored state
     /// plus history-only Filter state, not persistence housekeeping.</summary>
@@ -39,12 +40,13 @@ public sealed class SongHistorySnapshot
 
     private SongHistorySnapshot(string json,
         Dictionary<ObjectId, SampleHistoryPayload> samples, FilterUse[] filters,
-        SongContentIdentity savedContent)
+        SongContentIdentity savedContent, SongPlacementIdentity savedPlacement)
     {
         _json = json;
         _samples = samples;
         _filters = filters;
         SavedContent = savedContent;
+        SavedPlacement = savedPlacement;
     }
 
     public static SongHistorySnapshot Capture(SongDocument document,
@@ -115,7 +117,8 @@ public sealed class SongHistorySnapshot
             }
         }
 
-        return new SongHistorySnapshot(root.ToJsonString(), samples, filters.ToArray(), savedContent);
+        return new SongHistorySnapshot(root.ToJsonString(), samples, filters.ToArray(), savedContent,
+            SongPlacementIdentity.Capture(document));
     }
 
     /// <summary>Find Samples present in both checkpoints whose explicitly
@@ -133,14 +136,39 @@ public sealed class SongHistorySnapshot
 
     public SampleHistoryPayload GetSamplePayload(ObjectId id) => _samples[id];
 
+    /// <summary>Refresh only incidental location hints for compatible
+    /// Samples. Does not capture other live edits or alter checkpoint
+    /// content, placement identity, filters, or historical encoding.
+    /// </summary>
+    public SongHistorySnapshot WithObservedLocationsFrom(SongDocument document, string? manifestPath)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        Dictionary<ObjectId, SampleHistoryPayload>? updated = null;
+        foreach ((ObjectId id, SampleHistoryPayload payload) in _samples)
+        {
+            if (!document.Objects.TryGetValue(id, out SongObject? obj) || obj is not SampleDefinition sample)
+                continue;
+            SampleHistoryPayload refreshed = payload.WithObservedLocationFrom(sample, manifestPath);
+            if (ReferenceEquals(refreshed, payload))
+                continue;
+            updated ??= new(_samples);
+            updated[id] = refreshed;
+        }
+        return updated is null ? this : new SongHistorySnapshot(_json, updated, _filters, SavedContent, SavedPlacement);
+    }
+
     /// <summary>
     /// Produce a new independent document every time, with the checkpoint's
     /// IDs, allocator, tree and authored metadata. The new document has
     /// fresh revision counters; the workspace owns publication and revision
     /// identity across replacement. Historical Sample bytes are pending
     /// song-owned assets, never references to potentially overwritten paths.
+/// With a current document, an unchanged encoding and authored placement
+/// may carry the current persisted reference, without reading that file.
     /// </summary>
-    public SongDocument Materialize()
+    public SongDocument Materialize() => Materialize(null);
+
+    public SongDocument Materialize(SongDocument? current)
     {
         Dictionary<FilterDefinition, FilterDefinition> detachedDefinitions =
             new(ReferenceEqualityComparer.Instance);
@@ -174,7 +202,13 @@ public sealed class SongHistorySnapshot
         SongDocument restored = SongDocumentJson.Deserialize(_json,
             path => path, RestoreFilter);
         foreach ((ObjectId id, SampleHistoryPayload sample) in _samples)
-            sample.RestoreInto((SampleDefinition)restored.Objects[id]);
+        {
+            SampleDefinition target = (SampleDefinition)restored.Objects[id];
+            sample.RestoreInto(target);
+            if (current is not null && current.Objects.TryGetValue(id, out SongObject? obj)
+                && obj is SampleDefinition live)
+                sample.ReconcileCurrentAsset(target, live);
+        }
         return restored;
     }
 

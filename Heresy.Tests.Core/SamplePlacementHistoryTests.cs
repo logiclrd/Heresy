@@ -180,6 +180,88 @@ public sealed class SamplePlacementHistoryTests
         Assert.That(SongHistorySnapshot.HistoryComparer.Equals(first, second), Is.False);
     }
 
+    [Test]
+    public void SavedBaselineIncludesExplicitPlacementButNotIncidentalPaths()
+    {
+        using var tree = new TemporarySong();
+        var original = tree.Snapshot();
+        var baseline = new SongSavedBaseline(original.SavedContent, Placement: original.SavedPlacement);
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var saved = tree.Snapshot();
+        Assert.That(baseline.IsModified(saved.SavedContent, saved.SavedPlacement), Is.False);
+
+        tree.Sample.RecordAuthoredPlacement(tree.Location("new.wav"));
+        var moved = tree.Snapshot();
+        Assert.That(moved.SavedContent, Is.EqualTo(saved.SavedContent));
+        Assert.That(baseline.IsModified(moved.SavedContent, moved.SavedPlacement), Is.True);
+        var movedBaseline = new SongSavedBaseline(moved.SavedContent, Placement: moved.SavedPlacement);
+        Assert.That(movedBaseline.IsModified(moved.SavedContent, moved.SavedPlacement), Is.False);
+        Assert.That(movedBaseline.IsModified(saved.SavedContent, saved.SavedPlacement), Is.True);
+        Assert.That(SongPlacementIdentity.Capture(moved.Materialize()), Is.EqualTo(moved.SavedPlacement));
+        var recovery = movedBaseline with { RequiresRecoverySave = true };
+        Assert.That(recovery.IsModified(moved.SavedContent, moved.SavedPlacement), Is.True);
+    }
+
+    [Test]
+    public void RefreshObservedLocationPreservesUnrelatedHistoricalEditsAndBuffers()
+    {
+        using var tree = new TemporarySong();
+        var before = tree.Snapshot();
+        var original = before.GetSamplePayload(tree.Sample.Id);
+        tree.Sample.Name = "Unrecorded name";
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var refreshed = before.WithObservedLocationsFrom(tree.Document, tree.Layout.ManifestPath);
+        var payload = refreshed.GetSamplePayload(tree.Sample.Id);
+        Assert.That(payload.ObservedAsset, Is.SameAs(tree.Sample.Asset));
+        Assert.That(payload.ObservedPlacement, Is.EqualTo(tree.Location("tone.wav")));
+        Assert.That(payload.Pcm, Is.SameAs(original.Pcm));
+        Assert.That(payload.Encoding, Is.SameAs(original.Encoding));
+        Assert.That(original.ObservedAsset, Is.Null);
+        Assert.That(refreshed.SavedContent, Is.EqualTo(before.SavedContent));
+        Assert.That(refreshed.SavedPlacement, Is.EqualTo(before.SavedPlacement));
+        Assert.That(refreshed.Materialize().Objects[tree.Sample.Id].Name, Is.EqualTo("Tone"));
+        Assert.That(SongHistorySnapshot.HistoryComparer.Equals(before, refreshed), Is.True);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void IncompatibleCurrentStateCannotReplaceHistoricalLocation(bool placementChanged)
+    {
+        using var tree = new TemporarySong();
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var before = tree.Snapshot();
+        if (placementChanged)
+            tree.Sample.RecordAuthoredPlacement(tree.Location("new.wav"));
+        else
+        {
+            tree.Sample.SetImportedData(new SamplePcmData(8000, 1, [1f]), new PendingSampleAsset("new.wav", [2]));
+            SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        }
+        Assert.That(before.WithObservedLocationsFrom(tree.Document, tree.Layout.ManifestPath), Is.SameAs(before));
+        var restored = (SampleDefinition)before.Materialize(tree.Document).Objects[tree.Sample.Id];
+        Assert.That(restored.Asset, Is.Null);
+        Assert.That(restored.PendingAsset, Is.SameAs(before.GetSamplePayload(tree.Sample.Id).Encoding));
+    }
+
+    [Test]
+    public void CompatibleCurrentReferenceIsCarriedWithoutDiskAccessAfterSaveAs()
+    {
+        using var tree = new TemporarySong();
+        var before = tree.Snapshot();
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        string next = Path.Combine(tree.Root, "next.hm.json");
+        SongDocumentStorage.Save(next, tree.Document, sourceManifestPath: tree.Layout.ManifestPath);
+        var currentAsset = tree.Sample.Asset!;
+        File.Delete(currentAsset.FullPath);
+        var restored = (SampleDefinition)before.Materialize(tree.Document).Objects[tree.Sample.Id];
+        Assert.That(restored.Asset, Is.SameAs(currentAsset));
+        Assert.That(restored.PendingAsset, Is.Null);
+        Assert.That(restored.PcmData, Is.SameAs(before.GetSamplePayload(tree.Sample.Id).Pcm));
+        Assert.That(File.Exists(currentAsset.FullPath), Is.False);
+        // Carrying the current reference is not acceptance of stale bytes.
+        Assert.That(() => SongDocumentStorage.Save(next, before.Materialize(tree.Document)), Throws.Exception);
+    }
+
     private sealed class TemporarySong : IDisposable
     {
         public TemporarySong()

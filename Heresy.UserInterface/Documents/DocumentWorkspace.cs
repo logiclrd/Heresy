@@ -32,6 +32,7 @@ public sealed class DocumentWorkspace
 	private SongSavedBaseline _savedBaseline;
 	private readonly CheckpointHistory<SongHistoryEntry> _songHistory;
 	private SongContentIdentity? _cachedContent;
+	private SongPlacementIdentity _cachedPlacement = SongPlacementIdentity.Empty;
 	private uint _cachedRevision;
 
 	public DocumentWorkspace()
@@ -39,8 +40,8 @@ public sealed class DocumentWorkspace
 		Document = new SongDocument();
 		SongHistorySnapshot initial = CaptureCheckpoint(Document);
 		_songHistory = new(new SongHistoryEntry(initial, null), new SongHistoryEntryComparer());
-		_savedBaseline = new(initial.SavedContent);
-		CacheContent(initial.SavedContent);
+		_savedBaseline = new(initial.SavedContent, Placement: initial.SavedPlacement);
+		CacheContent(initial.SavedContent, initial.SavedPlacement);
 	}
 
 	public SongDocument Document { get; private set; }
@@ -68,7 +69,14 @@ public sealed class DocumentWorkspace
 			? "Untitled"
 			: Path.GetFileName(FilePath);
 
-	public bool IsModified => _savedBaseline.IsModified(CurrentContent());
+	public bool IsModified
+	{
+		get
+		{
+			SongContentIdentity content = CurrentContent();
+			return _savedBaseline.IsModified(content, _cachedPlacement);
+		}
+	}
 
 	public bool CanUndoSong => _songHistory.CanUndo;
 	public bool CanRedoSong => _songHistory.CanRedo;
@@ -77,33 +85,52 @@ public sealed class DocumentWorkspace
 	/// session boundary, not on each Changed notification.</summary>
 	public bool RecordSongCheckpoint(SongTreeNode? selection = null)
 	{
-		SongHistorySnapshot snapshot = CaptureCheckpoint(Document);
+		SongHistorySnapshot snapshot = CaptureCheckpoint(Document, FilePath);
 		bool recorded = _songHistory.Record(new SongHistoryEntry(snapshot,
 			SongTreeHistorySelection.Capture(Document, selection)));
-		CacheContent(snapshot.SavedContent);
+		if (!recorded)
+			RefreshCurrentHistoryLocations();
+		CacheContent(snapshot.SavedContent, snapshot.SavedPlacement);
 		return recorded;
 	}
 
 	/// <summary>Only the main song view may invoke these operations. The
 	/// caller completes any pending session before replay and rebinds all
 	/// views and audio consumers after a successful document replacement.</summary>
-	public bool TryUndoSong() => _songHistory.TryUndo(RestoreCheckpoint);
-	public bool TryRedoSong() => _songHistory.TryRedo(RestoreCheckpoint);
+	public bool TryUndoSong() => ReplaySong(redo: false);
+	public bool TryRedoSong() => ReplaySong(redo: true);
 
-	private static SongHistorySnapshot CaptureCheckpoint(SongDocument document)
-		=> SongHistorySnapshot.Capture(document, RoslynScriptObjectReferenceAnalyzer.Instance);
+	private bool ReplaySong(bool redo)
+	{
+		bool restored = redo ? _songHistory.TryRedo(RestoreCheckpoint) : _songHistory.TryUndo(RestoreCheckpoint);
+		if (restored)
+			RefreshCurrentHistoryLocations();
+		return restored;
+	}
+
+	private static SongHistorySnapshot CaptureCheckpoint(SongDocument document, string? path = null)
+		=> SongHistorySnapshot.Capture(document, RoslynScriptObjectReferenceAnalyzer.Instance, path);
+
+	private void RefreshCurrentHistoryLocations()
+	{
+		SongHistoryEntry entry = _songHistory.Current;
+		SongHistorySnapshot refreshed = entry.Snapshot.WithObservedLocationsFrom(Document, FilePath);
+		if (!ReferenceEquals(refreshed, entry.Snapshot))
+			_songHistory.RefreshCurrentMetadata(entry with { Snapshot = refreshed });
+	}
 
 	private SongContentIdentity CurrentContent()
 	{
 		if (_cachedContent is null || _cachedRevision != Document.DocumentRevision)
 			CacheContent(SongContentIdentity.Capture(Document,
-				RoslynScriptObjectReferenceAnalyzer.Instance));
+				RoslynScriptObjectReferenceAnalyzer.Instance), SongPlacementIdentity.Capture(Document));
 		return _cachedContent!;
 	}
 
-	private void CacheContent(SongContentIdentity content)
+	private void CacheContent(SongContentIdentity content, SongPlacementIdentity placement)
 	{
 		_cachedContent = content;
+		_cachedPlacement = placement;
 		_cachedRevision = Document.DocumentRevision;
 	}
 
@@ -126,21 +153,21 @@ public sealed class DocumentWorkspace
 	{
 		// Stage the complete detached replacement before changing the live
 		// workspace. Do not publish events from inside the history callback.
-		SongDocument restored = entry.Snapshot.Materialize();
+		SongDocument restored = entry.Snapshot.Materialize(Document);
 		Document = restored;
-		CacheContent(entry.Snapshot.SavedContent);
+		CacheContent(entry.Snapshot.SavedContent, entry.Snapshot.SavedPlacement);
 	}
 
 	private void ReplaceDocument(SongDocument document, string? path,
 		JsonAssetPathMode? mode, bool recovered = false)
 	{
-		SongHistorySnapshot initial = CaptureCheckpoint(document);
+		SongHistorySnapshot initial = CaptureCheckpoint(document, path);
 		_songHistory.Reset(new SongHistoryEntry(initial, null));
 		Document = document;
 		FilePath = path;
 		JsonPathMode = mode;
-		_savedBaseline = new(initial.SavedContent, recovered || document.RequiresManifestRepair);
-		CacheContent(initial.SavedContent);
+		_savedBaseline = new(initial.SavedContent, recovered || document.RequiresManifestRepair, initial.SavedPlacement);
+		CacheContent(initial.SavedContent, initial.SavedPlacement);
 	}
 
 	public void New() => ReplaceDocument(new SongDocument(), null, null);
@@ -211,8 +238,10 @@ public sealed class DocumentWorkspace
 		// or advances the song history.
 		SongContentIdentity content = SongContentIdentity.Capture(Document,
 			RoslynScriptObjectReferenceAnalyzer.Instance);
-		_savedBaseline = new(content);
-		CacheContent(content);
+		SongPlacementIdentity placement = SongPlacementIdentity.Capture(Document);
+		_savedBaseline = new(content, Placement: placement);
+		CacheContent(content, placement);
+		RefreshCurrentHistoryLocations();
 	}
 
 	public void SaveAs(

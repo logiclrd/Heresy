@@ -259,6 +259,67 @@ public sealed class DocumentWorkspaceHistoryTests
         Assert.That(workspace.CanRedoSong, Is.True);
     }
 
+    [TestCase(".hm.json")]
+    [TestCase(".hm")]
+    public void OrdinaryHistoryAfterSaveAsPreservesCurrentAssetAndRedo(string extension)
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        workspace.RecordSongCheckpoint();
+        string first = Path.Combine(temp.Path, "first.hm.json");
+        workspace.SaveAs(first);
+        sample.Name = "Edited";
+        workspace.Document.MarkChanged(false);
+        workspace.RecordSongCheckpoint();
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        string second = Path.Combine(temp.Path, "second" + extension);
+        workspace.SaveAs(second);
+        var asset = ((Heresy.Core.Samples.SampleDefinition)workspace.Document.Objects[sample.Id]).Asset;
+        Assert.That(asset, Is.Not.Null);
+        byte[] manifest = File.ReadAllBytes(second);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.False);
+        Assert.That(workspace.CanRedoSong, Is.True);
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        var restored = (Heresy.Core.Samples.SampleDefinition)workspace.Document.Objects[sample.Id];
+        Assert.That(restored.Asset, Is.SameAs(asset));
+        Assert.That(restored.PendingAsset, Is.Null);
+        Assert.That(restored.Name, Is.EqualTo("Edited"));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(File.ReadAllBytes(second), Is.EqualTo(manifest));
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(((Heresy.Core.Samples.SampleDefinition)workspace.Document.Objects[sample.Id]).Asset, Is.SameAs(asset));
+        Assert.That(File.ReadAllBytes(second), Is.EqualTo(manifest));
+    }
+
+    [Test]
+    public void SaveDuringUnrecordedEditDoesNotSilentlyReplaceCheckpoint()
+    {
+        using TempDir temp = new();
+        var workspace = new DocumentWorkspace();
+        var sample = Heresy.Core.Samples.SampleDefinition.CreateImported(
+            workspace.Document.AllocateObjectId(), "Tone", "tone.wav", Wave());
+        workspace.Document.Add(sample);
+        workspace.RecordSongCheckpoint();
+        sample.Name = "Edited";
+        workspace.Document.MarkChanged(false);
+        string path = Path.Combine(temp.Path, "song.hm.json");
+        workspace.SaveAs(path);
+        Assert.That(workspace.IsModified, Is.False);
+        Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+        Assert.That(workspace.TryUndoSong(), Is.True);
+        var restored = (Heresy.Core.Samples.SampleDefinition)workspace.Document.Objects[sample.Id];
+        Assert.That(restored.Name, Is.EqualTo("Tone"));
+        Assert.That(restored.Asset, Is.SameAs(sample.Asset));
+        Assert.That(workspace.IsModified, Is.True);
+        Assert.That(workspace.TryRedoSong(), Is.True);
+        Assert.That(workspace.IsModified, Is.False);
+    }
+
     private static byte[] Wave()
     {
         using MemoryStream stream = new();
