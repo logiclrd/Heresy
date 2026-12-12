@@ -391,3 +391,33 @@ reported duplicate recovery is covered end-to-end. CI #48927943832 had two
 archive-rename fixture failures: the fixture bundled a normal imports/
 external path instead of an owned root. Construct an imported Sample and
 assert the intended original archive entry before testing rename recovery.
+
+## S3a1 — native identity and no-replace hard links
+
+Owner reported S2c-N1–N3 passed; #48929825650 passed exact-head CI.
+The authoring-only PAL separates stable-in-context physical file identity
+from observed link count and content hash. Linux uses fixed Linux UAPI
+`statx` (type/inode/link count and device major/minor), not libc `stat`
+layouts; Windows opens with read-attributes, all share flags and
+OPEN_REPARSE_POINT, checks disk/ordinary-file attributes, then uses
+FileIdInfo (volume + 128-bit ID) and FileStandardInfo (link count).
+Unsupported platforms/APIs or unusable identities fail closed. The first
+slice implements Linux and Windows only; macOS/FreeBSD native backends
+remain later work, and no guessed stat ABI is used.
+
+Hard-link creation requires a pre-observed source identity, a currently
+matching ordinary file and absent destination in existing ordinary parent.
+Use link()/CreateHardLinkW (no replace); classify native failure including
+cross-device, collision, access, sharing and unsupported where known.
+After success, verify both names match original physical identity. If
+verification fails, report CreatedEntry=true rather than silently deleting
+an uncertain name or retrying as if nothing was created. Neither identity
+nor link count proves ownership; no destructive operation is implemented.
+Path observations can race, and remote filesystems may have weaker identity
+semantics. Later coordinator must verify retained bytes and own-source
+eligibility; Windows DELETE handle reservation and POSIX retirement follow.
+Eight tests cover actual identity, hard links and nonmutation, Unicode names,
+source replacement, occupied/missing destinations, links and Linux FIFO.
+Linux ARM64 runtime qualification and actual Windows execution remain
+outstanding; existing CI builds Linux x64 and publishes ARM64. No production
+Save/Move caller uses this PAL yet.

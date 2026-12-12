@@ -1,0 +1,130 @@
+using System;
+using System.IO;
+
+namespace Heresy.Core.Persistence;
+
+internal enum NativeStorageStatus
+{
+	Success,
+	Unsupported,
+	Missing,
+	UnsafePath,
+	NotRegularFile,
+	Collision,
+	CrossDevice,
+	AccessDenied,
+	SharingViolation,
+	Failed,
+	VerificationFailed,
+}
+
+internal enum NativeStoragePlatform
+{
+	Linux,
+	Windows,
+}
+
+/// <summary>Identity of a file object, not a pathname or byte hash.</summary>
+internal readonly record struct NativeFileIdentity(
+	NativeStoragePlatform Platform, ulong Volume, ulong FileIdLow, ulong FileIdHigh);
+
+/// <summary>Link count is an observation, not part of identity or proof of ownership.</summary>
+internal readonly record struct NativeFileInformation(NativeFileIdentity Identity, uint LinkCount);
+
+internal readonly record struct NativeFileProbe(
+	NativeStorageStatus Status, NativeFileInformation? Information = null,
+	int NativeError = 0, string? Diagnostic = null);
+
+/// <summary>CreatedEntry means the native link call succeeded, even when
+/// subsequent verification failed. It is not authority to unlink by path.</summary>
+internal readonly record struct NativeHardLinkResult(
+	NativeStorageStatus Status, bool CreatedEntry = false,
+	int NativeError = 0, string? Diagnostic = null);
+
+/// <summary>
+/// Authoring-side PAL. Callers supply canonical ordinary filesystem paths.
+/// Path checks and identity observations do not reserve either directory
+/// entry. This slice never unlinks, truncates or overwrites a file.
+/// </summary>
+internal static class NativeStorageFile
+{
+	public static NativeFileProbe Inspect(string path)
+	{
+		StoragePathInspection inspection = StoragePathInspector.Inspect(path);
+		if (inspection.Status != StoragePathStatus.ExistingFileEntry)
+			return new(inspection.Status switch
+			{
+				StoragePathStatus.Missing => NativeStorageStatus.Missing,
+				StoragePathStatus.ExistingDirectory => NativeStorageStatus.NotRegularFile,
+				StoragePathStatus.Inaccessible => NativeStorageStatus.Failed,
+				_ => NativeStorageStatus.UnsafePath,
+			}, Diagnostic: $"{inspection.Status} at '{inspection.Component}'. {inspection.Diagnostic}");
+
+		try
+		{
+			if (OperatingSystem.IsWindows()) return WindowsStorageFile.Inspect(path);
+			if (OperatingSystem.IsLinux()) return LinuxStorageFile.Inspect(path);
+			return new(NativeStorageStatus.Unsupported, Diagnostic: "Native file identity is unavailable on this platform.");
+		}
+		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+		{
+			return new(NativeStorageStatus.Unsupported, Diagnostic: ex.Message);
+		}
+	}
+
+	/// <summary>
+	/// Create a second name for the observed source. The kernel link
+	/// operation must refuse an occupied destination. Verify both names
+	/// afterwards; the caller must still verify exact encoded bytes and
+	/// establish deletion authority independently.
+	/// </summary>
+	public static NativeHardLinkResult TryCreateHardLink(string source, string destination,
+		NativeFileIdentity expectedSource)
+	{
+		NativeFileProbe before = Inspect(source);
+		if (before.Status != NativeStorageStatus.Success)
+			return new(before.Status, NativeError: before.NativeError, Diagnostic: before.Diagnostic);
+		if (before.Information!.Value.Identity != expectedSource)
+			return new(NativeStorageStatus.VerificationFailed, Diagnostic: "Source identity changed before link creation.");
+
+		StoragePathInspection target = StoragePathInspector.Inspect(destination);
+		if (target.Status != StoragePathStatus.Missing
+			|| !string.Equals(target.Component, destination, StringComparison.Ordinal))
+			return new(target.Status switch
+			{
+				StoragePathStatus.ExistingFileEntry or StoragePathStatus.ExistingDirectory
+					=> NativeStorageStatus.Collision,
+				StoragePathStatus.Missing => NativeStorageStatus.Missing,
+				StoragePathStatus.Inaccessible => NativeStorageStatus.Failed,
+				_ => NativeStorageStatus.UnsafePath,
+			}, Diagnostic: $"{target.Status} at '{target.Component}'. {target.Diagnostic}");
+
+		NativeHardLinkResult result;
+		try
+		{
+			result = OperatingSystem.IsWindows()
+				? WindowsStorageFile.CreateHardLink(source, destination)
+				: OperatingSystem.IsLinux()
+					? LinuxStorageFile.CreateHardLink(source, destination)
+					: new(NativeStorageStatus.Unsupported);
+		}
+		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+		{
+			return new(NativeStorageStatus.Unsupported, Diagnostic: ex.Message);
+		}
+
+		if (result.Status != NativeStorageStatus.Success)
+			return result;
+
+		NativeFileProbe after = Inspect(source);
+		NativeFileProbe linked = Inspect(destination);
+		if (after.Status != NativeStorageStatus.Success
+			|| linked.Status != NativeStorageStatus.Success
+			|| after.Information!.Value.Identity != expectedSource
+			|| linked.Information!.Value.Identity != expectedSource)
+			return new(NativeStorageStatus.VerificationFailed, CreatedEntry: true,
+				Diagnostic: "Link creation succeeded but both names could not be verified against the original identity.");
+
+		return result;
+	}
+}
