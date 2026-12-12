@@ -1,7 +1,45 @@
-#!/bin/sh
-dotnet run --project=Heresy --configuration=Release -v m -- $@ &
-PARENT_PID=$!
-until HERESY_PID=$(pgrep -P $PARENT_PID -x Heresy); do
-  waitpid -t 0.25 $PARENT_PID && exit 1
-done
-echo "[$HERESY_PID] Heresy"
+#!/bin/bash
+
+echo_error() {
+  echo -en "\033[91;49m" >&2
+  echo "$@" >&2
+  echo -en "\033[39m" >&2
+}
+
+resolve_project() {
+  local dir="${1:-.}"
+
+  if [[ ! -d "$dir" ]]; then
+    echo_error "The provided file path does not exist: $dir."
+    return 1
+  fi
+
+  shopt -s nullglob
+  local matches=("$dir"/*.*proj)
+  shopt -u nullglob
+
+  if (( ${#matches[@]} == 0 )); then
+    echo_error "Couldn't find a project to run. Ensure a project exists in $dir, or pass the path to the project using --project."
+    return 1
+  fi
+
+  if (( ${#matches[@]} > 1 )); then
+    echo_error "Specify which project file to use because $dir contains more than one project file."
+    return 1
+  fi
+
+  echo "${matches[0]}"
+}
+
+set -e
+
+HeresyProjectFile=$(resolve_project Heresy)
+
+HeresyProgramFilePath=$(dotnet msbuild "$HeresyProjectFile" -getProperty:TargetPath)
+HeresyProgramFilePath="${HeresyProgramFilePath%.dll}"
+
+dotnet build "$HeresyProjectFile" --configuration=Release
+
+"$HeresyProgramFilePath" &
+
+echo "[$!] Heresy"

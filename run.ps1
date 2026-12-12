@@ -1,89 +1,55 @@
-$helperDLL = Join-Path $PSScriptRoot "run_helper.dll"
-$loadHelperDLL = $true
+$ErrorActionPreference = 'Stop'
 
-# Compile run_helper.dll only if it doesn't exist or if this script was modified more recently
-if (-not (Test-Path $helperDLL) -or (Get-Item $PSCommandPath).LastWriteTime -gt (Get-Item $helperDLL).LastWriteTime) {
-	$csharpCode = @"
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
+function Write-CustomError
+{
+	param([string]$Message)
 
-public static class ProcessHelper {
-	[StructLayout(LayoutKind.Sequential)]
-	private struct PROCESS_BASIC_INFORMATION {
-		public IntPtr ExitStatus;
-		public IntPtr PebBaseAddress;
-		public IntPtr AffinityMask;
-		public IntPtr BasePriority;
-		public IntPtr UniqueProcessId;
-		public IntPtr InheritedFromUniqueProcessId;
-	}
+	$Previous = $Host.UI.RawUI.ForegroundColor
+	$Host.UI.RawUI.ForegroundColor = 'Red'
 
-	[DllImport("ntdll.dll")]
-	private static extern int NtQueryInformationProcess(
-		IntPtr processHandle,
-		int processInformationClass,
-		ref PROCESS_BASIC_INFORMATION processInformation,
-		int processInformationLength,
-		out int returnLength);
-
-	public static int GetParentId(Process p) {
-		try {
-			var pbi = new PROCESS_BASIC_INFORMATION();
-			int status = NtQueryInformationProcess(p.Handle, 0, ref pbi, Marshal.SizeOf(pbi), out _);
-			return status == 0 ? pbi.InheritedFromUniqueProcessId.ToInt32() : -1;
-		} catch {
-			return -1;
-		}
-	}
-}
-"@
-
-	# Out-of-date file may exist from a previous run
 	try
 	{
-		Remove-Item -Force $helperDLL -ErrorAction SilentlyContinue
+		Write-Error $Message
 	}
-	catch { }
-
-	# Out-of-date file might be locked from a previous run -- just use a transient if so
-	try
+	finally
 	{
-		Add-Type -TypeDefinition $csharpCode -OutputAssembly $helperDLL -OutputType Library
-	}
-	catch
-	{
-		Add-Type -TypeDefinition $csharpCode
-		$loadHelperDLL = $false
+		$Host.UI.RawUI.ForegroundColor = $Previous
 	}
 }
 
-# Load the pre-compiled assembly
-if ($loadHelperDLL) {
-	Add-Type -Path $helperDLL
+function Resolve-Project
+{
+    param([string]$Dir = '.')
+
+    if (-not (Test-Path -Path $Dir -PathType Container)) {
+        Write-CustomError "The provided file path does not exist: $Dir."
+        exit 1
+    }
+
+    $matches = @(Get-ChildItem -Path $Dir -Filter '*.*proj' -File)
+
+    if ($matches.Count -eq 0) {
+        Write-CustomError "Couldn't find a project to run. Ensure a project exists in $Dir, or pass the path to the project using --project."
+        exit 1
+    }
+
+    if ($matches.Count -gt 1) {
+        Write-CustomError "Specify which project file to use because $Dir contains more than one project file."
+        exit 1
+    }
+
+    return $matches[0].FullName
 }
 
-# Launch dotnet run detached and track the exact child process
-$dotnetArgs = @("run", "--project=Heresy", "--configuration=Release", "-v", "m", "--") + $args
-$parent = Start-Process -FilePath "dotnet" -ArgumentList $dotnetArgs -NoNewWindow -PassThru
+$HeresyProjectFile = Resolve-Project -Dir 'Heresy'
 
-$heresyPid = $null
+$HeresyProgramFilePath = (dotnet msbuild $HeresyProjectFile -p:Configuration=Release -getProperty:TargetPath).Trim()
+$HeresyProgramFilePath = [System.IO.Path]::ChangeExtension($HeresyProgramFilePath, '.exe')
 
-while (-not $heresyPid) {
-	if ($parent.HasExited) {
-		exit 1
-	}
+dotnet build $HeresyProjectFile --configuration Release
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-	$child = [System.Diagnostics.Process]::GetProcessesByName("Heresy") |
-		Where-Object { [ProcessHelper]::GetParentId($_) -eq $parent.Id } |
-		Select-Object -First 1
+$Process = Start-Process -FilePath $HeresyProgramFilePath -PassThru -NoNewWindow
 
-	if ($child) {
-		$heresyPid = $child.Id
-		break
-	}
+Write-Output "[$($Process.Id)] Heresy"
 
-	Start-Sleep -Milliseconds 250
-}
-
-Write-Output "[$heresyPid] Heresy"
