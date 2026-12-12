@@ -185,7 +185,9 @@ public static class SongDocumentJson
 		SongDocument document,
 		Func<SampleDefinition, string> assetPathSelector,
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
-		bool pruneUnreferencedTombstones = true)
+		bool pruneUnreferencedTombstones = true,
+		Func<SampleDefinition, string?>? assetHashSelector = null,
+		IReadOnlySet<ObjectId>? retainedTombstones = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(assetPathSelector);
@@ -207,7 +209,7 @@ public static class SongDocumentJson
 			document.Objects.OrderBy(pair => pair.Key.Value))
 		{
 			objects[id.Value.ToString(CultureInfo.InvariantCulture)] =
-				WriteSongObject(songObject, assetPathSelector);
+				WriteSongObject(songObject, assetPathSelector, assetHashSelector);
 		}
 		root["objects"] = objects;
 
@@ -215,6 +217,8 @@ public static class SongDocumentJson
 		foreach ((ObjectId id, ObjectTombstone tombstone) in
 			document.Tombstones.OrderBy(pair => pair.Key.Value))
 		{
+			if (retainedTombstones is not null && !retainedTombstones.Contains(id))
+				continue;
 			tombstones[id.Value.ToString(CultureInfo.InvariantCulture)] =
 				new JsonObject
 				{
@@ -247,19 +251,23 @@ public static class SongDocumentJson
 		ArgumentNullException.ThrowIfNull(json);
 		ArgumentException.ThrowIfNullOrWhiteSpace(jsonPath);
 		string fullPath = Path.GetFullPath(jsonPath);
-		string directory = Path.GetDirectoryName(fullPath)
-			?? throw new ArgumentException("The JSON path must identify a file.", nameof(jsonPath));
-		SongDocument document =
-			Deserialize(
-				json,
-				storedPath => ResolveStoredPath(directory, storedPath));
-		SampleAssetPersistence.HydratePersistedSamples(document);
+		SongDocument document = ReadWithLoadPaths(json, fullPath, allowMissing: false, out var candidates);
+		SampleAssetPersistence.HydratePersistedSamples(document, candidates);
 		return document;
 	}
 
 	internal static SongDocument Deserialize(
 		string json,
 		Func<string, string> assetPathResolver,
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter = null)
+	{
+		ArgumentNullException.ThrowIfNull(assetPathResolver);
+		return DeserializeWithAssetPaths(json, (_, path) => assetPathResolver(path), restoreHistoryFilter);
+	}
+
+	internal static SongDocument DeserializeWithAssetPaths(
+		string json,
+		Func<ObjectId, string, string> assetPathResolver,
 		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter = null)
 	{
 		ArgumentNullException.ThrowIfNull(json);
@@ -384,56 +392,17 @@ public static class SongDocumentJson
 		string path,
 		SongDocument document,
 		JsonAssetPathMode pathMode = JsonAssetPathMode.Relative,
-		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
-	{
-		ArgumentException.ThrowIfNullOrWhiteSpace(path);
-		ArgumentNullException.ThrowIfNull(document);
-
-		string fullPath = Path.GetFullPath(path);
-		string directory = Path.GetDirectoryName(fullPath)
-			?? throw new ArgumentException("The JSON path must identify a file.", nameof(path));
-		Directory.CreateDirectory(directory);
-
-		List<PendingAssetTransition> pending =
-			MaterializePendingAssets(
-				directory,
-				document);
-		try
-		{
-			SampleAssetPersistence.VerifyPersistedAssetsForSave(document);
-
-			if (pathMode == JsonAssetPathMode.Relative)
-				ValidateRelativeAssetLocations(directory, document);
-
-			MaterializeArchiveAssets(directory, document);
-
-			File.WriteAllText(
-				fullPath,
-				Serialize(
-					document,
-					sample => ToStoredPath(directory, sample, pathMode),
-					scriptReferenceAnalyzer),
-				new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-		}
-		catch
-		{
-			RestorePendingAssets(pending);
-			throw;
-		}
-	}
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
+		string? sourceManifestPath = null)
+		=> UnpackedSongSave.Execute(path, document, pathMode, scriptReferenceAnalyzer, sourceManifestPath);
 
 	public static SongDocument Load(string path)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		string fullPath = Path.GetFullPath(path);
-		string directory = Path.GetDirectoryName(fullPath)
-			?? throw new ArgumentException("The JSON path must identify a file.", nameof(path));
-
-		SongDocument document =
-			Deserialize(
-				File.ReadAllText(fullPath, Encoding.UTF8),
-				storedPath => ResolveStoredPath(directory, storedPath));
-		SampleAssetPersistence.HydratePersistedSamples(document);
+		SongDocument document = ReadWithLoadPaths(File.ReadAllText(fullPath, Encoding.UTF8),
+			fullPath, allowMissing: false, out var candidates);
+		SampleAssetPersistence.HydratePersistedSamples(document, candidates);
 		return document;
 	}
 
@@ -450,15 +419,10 @@ public static class SongDocumentJson
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(locateAsync);
 		string fullPath = Path.GetFullPath(path);
-		string directory = Path.GetDirectoryName(fullPath)
-			?? throw new ArgumentException("The JSON path must identify a file.", nameof(path));
-		SongDocument document =
-			Deserialize(
-				File.ReadAllText(fullPath, Encoding.UTF8),
-				storedPath => ResolveStoredPath(
-					directory, storedPath, allowMissing: true));
+		SongDocument document = ReadWithLoadPaths(File.ReadAllText(fullPath, Encoding.UTF8),
+			fullPath, allowMissing: true, out var candidates);
 		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
-			document, locateAsync);
+			document, locateAsync, candidates);
 		return document;
 	}
 
@@ -517,7 +481,8 @@ public static class SongDocumentJson
 
 	private static JsonObject WriteSongObject(
 		SongObject songObject,
-		Func<SampleDefinition, string> assetPathSelector)
+		Func<SampleDefinition, string> assetPathSelector,
+		Func<SampleDefinition, string?>? assetHashSelector)
 	{
 		JsonObject result =
 			new()
@@ -542,8 +507,8 @@ public static class SongDocumentJson
 					{
 						["path"] = assetPathSelector(sample),
 						["sha256"] =
-							sample.Asset?.Sha256
-								?? sample.PendingAsset?.Sha256,
+							assetHashSelector is not null ? assetHashSelector(sample)
+								: sample.Asset?.Sha256 ?? sample.PendingAsset?.Sha256,
 					};
 				result["loop"] =
 					JsonSerializer.SerializeToNode(sample.Loop, JsonOptions);
@@ -695,7 +660,7 @@ public static class SongDocumentJson
 	private static SongObject ReadSongObject(
 		ObjectId id,
 		JsonObject node,
-		Func<string, string> assetPathResolver,
+		Func<ObjectId, string, string> assetPathResolver,
 		SongDocument document,
 		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
 	{
@@ -717,7 +682,7 @@ public static class SongDocumentJson
 							: null;
 					ExternalAssetReference asset =
 						new(
-							assetPathResolver(storedPath),
+							assetPathResolver(id, storedPath),
 							sha256);
 					SampleDefinition sample =
 						new(id, name, asset)
@@ -1296,186 +1261,11 @@ public static class SongDocumentJson
 		return result;
 	}
 
-	private static List<PendingAssetTransition> MaterializePendingAssets(
-		string jsonDirectory,
-		SongDocument document)
-	{
-		List<PendingAssetTransition> transitions = [];
-		HashSet<string> reserved =
-			new(
-				OperatingSystem.IsWindows()
-					? StringComparer.OrdinalIgnoreCase
-					: StringComparer.Ordinal);
-
-		foreach (SampleDefinition sample in
-			document.Objects.Values.OfType<SampleDefinition>())
-		{
-			if (sample.PendingAsset is not PendingSampleAsset pending)
-				continue;
-
-			string directory =
-				Path.Combine(
-					jsonDirectory,
-					"pcm");
-			Directory.CreateDirectory(directory);
-			string destination =
-				MakeUniquePendingDestination(
-					directory,
-					pending.FileName,
-					reserved);
-			File.WriteAllBytes(
-				destination,
-				pending.Bytes.ToArray());
-
-			ExternalAssetReference? previousAsset = sample.Asset;
-			transitions.Add(
-				new PendingAssetTransition(
-					sample,
-					previousAsset,
-					pending));
-			sample.MarkAssetPersisted(
-				new ExternalAssetReference(
-					destination,
-					pending.Sha256));
-		}
-
-		return transitions;
-	}
-
-	private static string MakeUniquePendingDestination(
-		string directory,
-		string fileName,
-		HashSet<string> reserved)
-	{
-		string safeName =
-			Path.GetFileName(fileName);
-		if (string.IsNullOrWhiteSpace(safeName))
-			safeName = "sample.wav";
-
-		string candidate =
-			Path.Combine(
-				directory,
-				safeName);
-		if (!File.Exists(candidate)
-			&& reserved.Add(candidate))
-		{
-			return candidate;
-		}
-
-		string extension = Path.GetExtension(safeName);
-		string stem =
-			safeName[..^extension.Length];
-		for (int suffix = 2; ; suffix++)
-		{
-			candidate =
-				Path.Combine(
-					directory,
-					$"{stem}-{suffix}{extension}");
-			if (!File.Exists(candidate)
-				&& reserved.Add(candidate))
-			{
-				return candidate;
-			}
-		}
-	}
-
-	private static void RestorePendingAssets(
-		IEnumerable<PendingAssetTransition> transitions)
-	{
-		foreach (PendingAssetTransition transition in transitions)
-		{
-			transition.Sample.Asset = transition.PreviousAsset;
-			transition.Sample.PendingAsset = transition.PendingAsset;
-		}
-	}
-
 	private static ExternalAssetReference RequireAsset(
 		SampleDefinition sample)
 		=> sample.Asset
 			?? throw new InvalidOperationException(
 				$"Sample '{sample.Name}' ({sample.Id}) has not yet persisted its encoded data.");
-
-	private sealed record PendingAssetTransition(
-		SampleDefinition Sample,
-		ExternalAssetReference? PreviousAsset,
-		PendingSampleAsset PendingAsset);
-
-	private static void MaterializeArchiveAssets(
-		string jsonDirectory,
-		SongDocument document)
-	{
-		foreach (SampleDefinition sample in
-			document.Objects.Values.OfType<SampleDefinition>())
-		{
-			if (!HeresyModulePath.TrySplit(
-				RequireAsset(sample).FullPath,
-				out string archivePath,
-				out string entryPath)
-				|| !File.Exists(archivePath))
-			{
-				continue;
-			}
-
-			HeresyModulePath.ValidateEntryPath(entryPath);
-			string nativeEntry =
-				entryPath.Replace('/', Path.DirectorySeparatorChar);
-			string destination =
-				Path.GetFullPath(Path.Combine(jsonDirectory, nativeEntry));
-			string rootWithSeparator =
-				Path.GetFullPath(jsonDirectory)
-				.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-				+ Path.DirectorySeparatorChar;
-			if (!destination.StartsWith(
-				rootWithSeparator,
-				OperatingSystem.IsWindows()
-					? StringComparison.OrdinalIgnoreCase
-					: StringComparison.Ordinal))
-			{
-				throw new InvalidDataException(
-					$"Archive asset path '{entryPath}' escapes the JSON directory.");
-			}
-
-			Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-			using (Stream source =
-				ExternalAssetIntegrity.OpenRead(RequireAsset(sample).FullPath))
-			using (FileStream target = File.Create(destination))
-				source.CopyTo(target);
-
-			sample.Asset = RequireAsset(sample) with
-			{
-				FullPath = destination,
-			};
-		}
-	}
-
-	private static void ValidateRelativeAssetLocations(
-		string jsonDirectory,
-		SongDocument document)
-	{
-		foreach (SampleDefinition sample in
-			document.Objects.Values.OfType<SampleDefinition>())
-		{
-			if (HeresyModulePath.TrySplit(
-				RequireAsset(sample).FullPath,
-				out string archivePath,
-				out _)
-				&& File.Exists(archivePath))
-			{
-				continue;
-			}
-
-			if (!TryGetPortableRelativePath(
-				jsonDirectory,
-				RequireAsset(sample).FullPath,
-				out _))
-			{
-				throw new InvalidOperationException(
-					$"Sample '{sample.Name}' ({sample.Id}) uses asset '{RequireAsset(sample).FullPath}', " +
-					"which is outside the .hm.json directory subtree. " +
-					"Choose the '.hm.json (absolute paths)' save type or move the asset beneath the JSON file's directory.");
-			}
-		}
-	}
 
 	private static string ToStoredPath(
 		string jsonDirectory,
@@ -1508,7 +1298,7 @@ public static class SongDocumentJson
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
-	private static bool TryGetPortableRelativePath(
+	internal static bool TryGetPortableRelativePath(
 		string jsonDirectory,
 		string fullAssetPath,
 		out string relativePath)
@@ -1549,6 +1339,75 @@ public static class SongDocumentJson
 
 		relativePath = relative;
 		return true;
+	}
+
+	// Validate the exact stored path before considering a candidate. Keep
+	// candidates keyed by Sample ID, so an absolute reference to the same
+	// spelling never accidentally inherits a relative reference's fallback.
+	private static SongDocument ReadWithLoadPaths(string json, string manifestPath, bool allowMissing,
+		out Dictionary<ObjectId, string> candidates)
+	{
+		string directory = Path.GetDirectoryName(manifestPath)
+			?? throw new ArgumentException("The JSON path must identify a file.", nameof(manifestPath));
+		var paths = new Dictionary<ObjectId, string>();
+		candidates = paths;
+		return DeserializeWithAssetPaths(json, (id, storedPath) =>
+		{
+			string exact = ResolveStoredPath(directory, storedPath, allowMissing: true);
+			if (File.Exists(exact))
+				return exact;
+			if (ManifestSampleLayout.TryGetRenamedEntry(Path.GetFileName(manifestPath), storedPath,
+				out string renamedEntry))
+			{
+				string renamed = ResolveStoredPath(directory, renamedEntry, allowMissing: true);
+				// Inspect using the selected base's resolved directory. Do not
+				// confuse inaccessible paths, dangling links or directories
+				// with absent originals; do not follow a descendant alias.
+				try
+				{
+					string physical = StorageDirectoryAnchor.Resolve(directory);
+					string Physical(string path) => Path.Combine(physical, Path.GetRelativePath(directory, path));
+					if (StoragePathInspector.Inspect(Physical(exact)).Status == StoragePathStatus.Missing
+						&& StoragePathInspector.Inspect(Physical(renamed)).Status == StoragePathStatus.ExistingFileEntry)
+					{
+						paths.Add(id, renamed);
+						return exact;
+					}
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+				{
+					// An unestablished candidate is not a reason to redirect.
+					// Preserve normal exact-path failure/recovery below.
+				}
+			}
+			return ResolveStoredPath(directory, storedPath, allowMissing);
+		});
+	}
+
+	/// <summary>Read saved Sample references without constructing objects,
+	/// decoding PCM, or repairing paths. Used only for conservative retirement
+	/// eligibility; an unreadable or unsupported manifest denies retirement.</summary>
+	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath)
+	{
+		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
+		if (JsonNode.Parse(File.ReadAllText(manifestPath, Encoding.UTF8)) is not JsonObject root
+			|| RequiredString(root, "format") != FormatName
+			|| RequiredInt32(root, "version") != SongDocument.FormatVersion)
+			throw new InvalidDataException($"Unsupported manifest '{manifestPath}'.");
+		var references = new List<(ObjectId Id, string Path)>();
+		foreach ((string key, JsonNode? value) in RequiredObject(root, "objects"))
+		{
+			if (value is not JsonObject node)
+				throw new InvalidDataException($"Invalid object '{key}' in '{manifestPath}'.");
+			if (RequiredString(node, "type") != "sample")
+				continue;
+			ObjectId id = ParseObjectIdKey(key);
+			if (id.IsNone)
+				throw new InvalidDataException("Sample ID may not be zero.");
+			string storedPath = RequiredString(RequiredObject(node, "asset"), "path");
+			references.Add((id, ResolveStoredPath(directory, storedPath, allowMissing: true)));
+		}
+		return references.AsReadOnly();
 	}
 
 	private static string ResolveStoredPath(

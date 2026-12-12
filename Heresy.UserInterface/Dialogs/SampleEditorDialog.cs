@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -16,6 +17,7 @@ using Avalonia.Platform.Storage;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
+using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Documents;
@@ -51,6 +53,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _relativePath;
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
+	internal readonly Button _moveButton = new() { Content = "Move..." };
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
@@ -68,7 +71,7 @@ public sealed class SampleEditorDialog : Window
 	private bool _refreshingHistory;
 	private bool _projectingLoop;
 	private bool _closed;
-	private enum EditTarget { Name, Loop, Audio }
+	private enum EditTarget { Name, Loop, Audio, Placement }
 	private EditTarget _historyTarget;
 	private sealed record SampleHistoryState(string Name, SampleLoop Loop,
 		SampleHistoryPayload Audio, string[] PlacementNames, EditTarget Target);
@@ -78,6 +81,7 @@ public sealed class SampleEditorDialog : Window
 			=> ReferenceEquals(a, b) || (a is not null && b is not null
 				&& a.Name == b.Name && a.Loop == b.Loop
 				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
+				&& !a.Audio.CrossesPlacementBoundary(b.Audio)
 				&& SameAudio(a.Audio, b.Audio));
 		public int GetHashCode(SampleHistoryState state) => state.Name.GetHashCode();
 	}
@@ -239,7 +243,7 @@ public sealed class SampleEditorDialog : Window
 	private SampleHistoryState CaptureHistory()
 	{
 		VerifyTarget();
-		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample),
+		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample, _workspace.FilePath),
 			Placements(_sessionDocument.Root).Select(node => node.Name).ToArray(), _historyTarget);
 	}
 
@@ -249,7 +253,14 @@ public sealed class SampleEditorDialog : Window
 		SongTreeObject[] placements = Placements(_sessionDocument.Root).ToArray();
 		if (placements.Length != state.PlacementNames.Length)
 			throw new InvalidOperationException("Sample tree placements changed outside this session.");
-		bool audioChanged = !SameAudio(SampleHistoryPayload.Capture(_sample), state.Audio);
+		var current = SampleHistoryPayload.Capture(_sample);
+		if (current.CrossesPlacementBoundary(state.Audio))
+		{
+			_workspace.RestoreSamplePlacement(_sample, state.Audio, state.Name, state.Loop, state.PlacementNames);
+			_historyTarget = state.Target;
+			return;
+		}
+		bool audioChanged = !SameAudio(current, state.Audio);
 		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
@@ -340,7 +351,9 @@ public sealed class SampleEditorDialog : Window
 			RefreshWaveform();
 			// Historical replacement data is pending and diagnostics require
 			// no old-file access. A metadata-only replay leaves diagnostics alone.
-			if (!SameAudio(before, SampleHistoryPayload.Capture(_sample))) RefreshDiagnostics();
+			var after = SampleHistoryPayload.Capture(_sample);
+			bool placementChanged = before.CrossesPlacementBoundary(after);
+			if (placementChanged || !SameAudio(before, after)) RefreshDiagnostics();
 			Title = $"Sample — {_sample.Name}";
 			if (focusedField is not null && previousText[focusedField] != focusedField.Text)
 				focusedField.Focus();
@@ -350,6 +363,8 @@ public sealed class SampleEditorDialog : Window
 			foreach (TextBox field in fields)
 				HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
 			_message.Text = redo ? "Redid Sample edit" : "Undid Sample edit";
+			if (placementChanged)
+				AppendPlacementWarnings();
 			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
@@ -434,9 +449,12 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Full path", _relativePath);
 		AddField(form, ref row, "Storage", _resolvedPath);
 		_relinkButton.Click += async (_, _) => await RelinkAsync();
+		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		_moveButton.Click += async (_, _) => await MoveAsync();
 		_refreshHashButton.Click += (_, _) => RefreshHash();
 		StackPanel storageButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
 		storageButtons.Children.Add(_relinkButton);
+		storageButtons.Children.Add(_moveButton);
 		storageButtons.Children.Add(_refreshHashButton);
 		AddField(form, ref row, string.Empty, storageButtons);
 		AddField(form, ref row, "Integrity", _integrityStatus);
@@ -592,6 +610,179 @@ public sealed class SampleEditorDialog : Window
 		{
 			_message.Text = ex.Message;
 		}
+	}
+
+	private async Task MoveAsync()
+	{
+		if (OperatingSystem.IsWindows())
+		{
+			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync);
+			return;
+		}
+		if (!StorageProvider.CanSave)
+		{
+			_message.Text = "This platform does not provide a save-file picker.";
+			return;
+		}
+
+		// Linux's portal returns the accepted path, not a separate
+		// overwrite-confirmed bit. The owner accepts the short ambiguity
+		// before first inspection; request the native overwrite prompt
+		// and treat successful return as authority for that observation.
+		if (OperatingSystem.IsLinux())
+			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync);
+		else
+			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
+				async destination => await new ConfirmDialog("Reuse existing Sample file",
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync);
+	}
+
+	private Task ShowMoveErrorAsync(string message)
+		=> MessageBox.Show(this, message, "Cannot move Sample");
+
+	private async Task<string?> PickMovePathAsync(string directory, string fileName, bool overwritePrompt)
+	{
+		IStorageFolder? folder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory));
+		string extension = Path.GetExtension(fileName);
+		var file = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
+		{
+			Title = "Move sample asset",
+			SuggestedStartLocation = folder,
+			SuggestedFileName = fileName,
+			DefaultExtension = extension.TrimStart('.'),
+			ShowOverwritePrompt = overwritePrompt,
+			FileTypeChoices = new[] { new FilePickerFileType("Current encoded format") { Patterns = new[] { "*" + extension } } },
+		});
+		if (file.File is null) return null;
+		return file.File.TryGetLocalPath()
+			?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+	}
+
+	[SupportedOSPlatform("windows")]
+	private Task<PreparedSampleMove?> PickWindowsMoveAsync(string directory, string fileName,
+		Func<string, bool, PreparedSampleMove> prepare)
+	{
+		var owner = TryGetPlatformHandle();
+		if (owner is null || owner.Handle == IntPtr.Zero)
+			throw new InvalidOperationException("The Sample editor has no native owner window.");
+		string extension = Path.GetExtension(fileName);
+		var result = WindowsNativeSaveDialog.Show(owner.Handle,
+			new("Move sample asset", directory, fileName, extension, "Current encoded format", "*" + extension, "Move"),
+			path => WindowsMoveDecision(prepare(path, true)));
+		return Task.FromResult(result is null ? null
+			: result.Decision.Token as PreparedSampleMove
+				?? throw new InvalidOperationException("The native picker returned no prepared Sample Move."));
+	}
+
+	internal static NativeSaveDestinationDecision WindowsMoveDecision(PreparedSampleMove prepared)
+		=> new(prepared.RequiresDestinationConfirmation, prepared);
+
+	// Linux acceptance is the authorization; prepare exactly once after
+	// the returned path. A distinct existing file does not need a second
+	// Heresy prompt. No destructive replacement on unsupported platforms.
+	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick,
+		Func<string, Task>? reportError = null)
+		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
+		{
+			string? path = await pick(directory, name);
+			return path is null ? null : prepare(path, true);
+		}, reportError);
+
+	// Strict fallback for other providers and the existing headless tests.
+	internal Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
+		Func<string, Task<bool>> confirm, Func<string, Task>? reportError = null)
+		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
+		{
+			string? path = await pick(directory, name);
+			if (path is null) return null;
+			var prepared = prepare(path, false);
+			return !prepared.RequiresDestinationConfirmation || await confirm(prepared.Destination)
+				? prepared : null;
+		}, reportError);
+
+	// A successful picker returns the exact prepared capability whose
+	// selection it authorized, or null on cancellation/refusal. All
+	// providers share a single history/commit boundary. Validation can be
+	// called inside the native modal loop, or after an async portal result.
+	internal async Task<bool> MoveWithPreparedPickerAsync(
+		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick,
+		Func<string, Task>? reportError = null)
+	{
+		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		_moveButton.IsEnabled = false;
+		try
+		{
+			VerifyTarget();
+			string manifest = _workspace.FilePath!;
+			var mode = _workspace.JsonPathMode;
+			uint revision = _sessionDocument.DocumentRevision;
+			var asset = _sample.Asset;
+			var pending = _sample.PendingAsset;
+			var pcm = _sample.PcmData;
+			var encoding = SampleHistoryPayload.Capture(_sample).Encoding;
+			void VerifySelectionContext()
+			{
+				if (_closed)
+					throw new InvalidOperationException("The Sample editor has closed.");
+				VerifyTarget();
+				if (_workspace.FilePath != manifest || _workspace.JsonPathMode != mode
+					|| _sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.Asset, asset)
+					|| !ReferenceEquals(_sample.PendingAsset, pending) || !ReferenceEquals(_sample.PcmData, pcm)
+					|| !ReferenceEquals(SampleHistoryPayload.Capture(_sample).Encoding, encoding))
+					throw new InvalidOperationException("The Sample or workspace changed while choosing or confirming a Move destination.");
+			}
+
+			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
+			string name = Path.GetFileName(asset?.FullPath ?? encoding.FileName);
+			PreparedSampleMove? latestPrepared = null;
+			var accepted = await pick(directory, name, (destination, allowOverwrite) =>
+			{
+				latestPrepared = null;
+				VerifySelectionContext();
+				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite);
+			});
+			if (accepted is null || _closed) return false;
+			VerifySelectionContext();
+			if (!ReferenceEquals(accepted, latestPrepared))
+				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
+			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true)))
+			{
+				_message.Text = "Sample is already at the selected location.";
+				return false;
+			}
+			RefreshDiagnostics();
+			_message.Text = "Sample moved and song saved.";
+			AppendPlacementWarnings();
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_message.Text = ex.Message;
+			if (!_closed && reportError is not null)
+				await reportError(ex.Message);
+			return false;
+		}
+		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSamples; }
+	}
+
+	// Headless qualification uses the strict non-confirming entry point.
+	internal bool CommitMove(string path)
+	{
+		if (_closed || !CommitPendingFields()) return false;
+		VerifyTarget();
+		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path)))
+			return false;
+		RefreshDiagnostics();
+		_message.Text = "Sample moved and song saved.";
+		AppendPlacementWarnings();
+		return true;
+	}
+
+	private void AppendPlacementWarnings()
+	{
+		if (_workspace.LastPlacementWarnings.Count != 0)
+			_message.Text += " " + string.Join(" ", _workspace.LastPlacementWarnings.Select(
+				warning => $"Original '{warning.OriginalPath}': {warning.Diagnostic}"));
 	}
 
 	internal void CommitRelink(string path)
@@ -867,6 +1058,7 @@ public sealed class SampleEditorDialog : Window
 
 	internal void RefreshDiagnostics()
 	{
+		_moveButton.IsVisible = _workspace.CanMoveSamples;
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath

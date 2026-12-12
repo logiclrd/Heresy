@@ -18,7 +18,8 @@ public static class SongDocumentPackage
 	public static void Save(
 		string path,
 		SongDocument document,
-		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
+		string? sourceManifestPath = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
@@ -30,10 +31,13 @@ public static class SongDocumentPackage
 		Directory.CreateDirectory(packageDirectory);
 
 		string manifestName = Path.GetFileName(packagePath) + ".json";
+		UnpackedSampleStorageLayout? sourceLayout =
+			sourceManifestPath is not null && SongDocumentStorage.IsJsonPath(sourceManifestPath)
+				? new(sourceManifestPath) : null;
 		Dictionary<ObjectId, string> entries = AssignEntries(
 			packagePath,
 			document,
-			manifestName);
+			manifestName, sourceLayout);
 
 		string temporaryPath = packagePath + ".tmp-" + Guid.NewGuid().ToString("N");
 		try
@@ -55,7 +59,7 @@ public static class SongDocumentPackage
 				}
 
 				Dictionary<string, string> writtenSources =
-					new(PathComparer);
+					new(StringComparer.Ordinal);
 				foreach (SampleDefinition sample in Samples(document))
 				{
 					string entryName = entries[sample.Id];
@@ -112,33 +116,31 @@ public static class SongDocumentPackage
 						entries[sample.Id]),
 					hash));
 		}
+		document.RequiresManifestRepair = false;
 	}
 
 	public static SongDocument Load(string path)
-		=> ReadDocument(path, allowMissingEntries: false);
+		=> ReadDocument(path, allowMissingEntries: false, out _);
 
 	public static async Task<SongDocument> LoadWithRecoveryAsync(
 		string path,
 		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync)
 	{
 		ArgumentNullException.ThrowIfNull(locateAsync);
-		SongDocument document = ReadDocument(path, allowMissingEntries: true);
+		SongDocument document = ReadDocument(path, allowMissingEntries: true, out var candidates);
 		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
-			document, locateAsync);
+			document, locateAsync, candidates);
 		return document;
 	}
 
-	private static SongDocument ReadDocument(string path, bool allowMissingEntries)
+	private static SongDocument ReadDocument(string path, bool allowMissingEntries,
+		out Dictionary<ObjectId, string> candidates)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		string packagePath = Path.GetFullPath(path);
 
 		using ZipArchive archive = ZipFile.OpenRead(packagePath);
-		ZipArchiveEntry[] manifests = archive.Entries
-			.Where(entry =>
-				!entry.FullName.Contains('/')
-				&& entry.FullName.EndsWith(".hm.json", StringComparison.OrdinalIgnoreCase))
-			.ToArray();
+		ZipArchiveEntry[] manifests = ManifestSampleLayout.FindManifests(archive);
 		if (manifests.Length != 1)
 		{
 			throw new InvalidDataException(
@@ -149,10 +151,12 @@ public static class SongDocumentPackage
 		using (StreamReader reader = new(manifests[0].Open(), Encoding.UTF8))
 			json = reader.ReadToEnd();
 
+		var paths = new Dictionary<ObjectId, string>();
+		candidates = paths;
 		SongDocument document =
-			SongDocumentJson.Deserialize(
+			SongDocumentJson.DeserializeWithAssetPaths(
 				json,
-				storedPath =>
+				(id, storedPath) =>
 				{
 					try
 					{
@@ -165,34 +169,39 @@ public static class SongDocumentPackage
 							ex);
 					}
 
-					if (!allowMissingEntries && archive.GetEntry(storedPath) is null)
+					if (archive.GetEntry(storedPath) is null)
 					{
-						throw new InvalidDataException(
-							$"The .hm manifest references missing archive entry '{storedPath}'.");
+						if (ManifestSampleLayout.TryGetRenamedEntry(manifests[0].FullName,
+							storedPath, out string renamedEntry) && archive.GetEntry(renamedEntry) is not null)
+							paths.Add(id, HeresyModulePath.MakeSyntheticPath(packagePath, renamedEntry));
+						else if (!allowMissingEntries)
+							throw new InvalidDataException(
+								$"The .hm manifest references missing archive entry '{storedPath}'.");
 					}
 
 					return HeresyModulePath.MakeSyntheticPath(packagePath, storedPath);
 				});
 		if (!allowMissingEntries)
-			SampleAssetPersistence.HydratePersistedSamples(document);
+			SampleAssetPersistence.HydratePersistedSamples(document, paths);
 		return document;
 	}
 
 	private static Dictionary<ObjectId, string> AssignEntries(
 		string packagePath,
 		SongDocument document,
-		string manifestName)
+		string manifestName, UnpackedSampleStorageLayout? sourceLayout)
 	{
 		HashSet<string> used = new(StringComparer.OrdinalIgnoreCase) { manifestName };
-		Dictionary<string, string> bySource = new(PathComparer);
+		Dictionary<string, string> bySource = new(StringComparer.Ordinal);
 		Dictionary<ObjectId, string> result = [];
+		var archiveLayouts = new ArchiveSampleLayouts();
 
 		foreach (SampleDefinition sample in Samples(document))
 		{
 			if (sample.PendingAsset is PendingSampleAsset pending)
 			{
 				string pendingPreferred =
-					"pcm/" + pending.FileName.Replace('\\', '_');
+					ManifestSampleLayout.OwnedEntry(manifestName, pending.FileName.Replace('\\', '_'));
 				string pendingEntryName = MakeUnique(pendingPreferred, used);
 				used.Add(pendingEntryName);
 				result.Add(sample.Id, pendingEntryName);
@@ -209,7 +218,7 @@ public static class SongDocumentPackage
 				continue;
 			}
 
-			string preferred = PreferredEntryPath(packagePath, asset.FullPath);
+			string preferred = PreferredEntryPath(packagePath, manifestName, asset.FullPath, sourceLayout, archiveLayouts);
 			string entry = MakeUnique(preferred, used);
 			used.Add(entry);
 			bySource.Add(asset.FullPath, entry);
@@ -219,13 +228,23 @@ public static class SongDocumentPackage
 		return result;
 	}
 
-	private static string PreferredEntryPath(string packagePath, string sourcePath)
+	private static string PreferredEntryPath(string packagePath, string manifestName, string sourcePath,
+		UnpackedSampleStorageLayout? sourceLayout, ArchiveSampleLayouts archiveLayouts)
 	{
-		if (HeresyModulePath.TrySplit(sourcePath, out string sourceArchive, out string sourceEntry)
+		if (!File.Exists(sourcePath)
+			&& HeresyModulePath.TrySplit(sourcePath, out string sourceArchive, out string sourceEntry)
 			&& File.Exists(sourceArchive))
 		{
-			return sourceEntry;
+			return archiveLayouts.TryGetPcmRelativePath(sourceArchive, sourceEntry, out string relativeEntry)
+				? ManifestSampleLayout.OwnedEntry(manifestName, relativeEntry) : sourceEntry;
 		}
+
+		// The source song, not the destination package directory, defines
+		// its owned PCM subtree. Apply the same logical root to both media.
+		SampleStorageLocation? location = sourceLayout?.Classify(sourcePath);
+		if (location is { Kind: SampleStorageLocationKind.OwnedDirectory
+			or SampleStorageLocationKind.LegacyDirectory, RelativePath: string relativePcm })
+			return ManifestSampleLayout.OwnedEntry(manifestName, ToArchiveEntry(relativePcm));
 
 		string fullSource = Path.GetFullPath(sourcePath);
 		string packageDirectory = Path.GetDirectoryName(packagePath)!;
@@ -234,7 +253,7 @@ public static class SongDocumentPackage
 			return ToArchiveEntry(relative);
 
 		string fileName = Path.GetFileName(fullSource).Replace('\\', '_');
-		return "pcm/" + fileName;
+		return ManifestSampleLayout.OwnedEntry(manifestName, fileName);
 	}
 
 	private static bool IsStrictDescendant(string relative)
@@ -277,20 +296,16 @@ public static class SongDocumentPackage
 	private static string MakeUnique(string preferred, HashSet<string> used)
 	{
 		HeresyModulePath.ValidateEntryPath(preferred);
-		if (!used.Contains(preferred))
-			return preferred;
-
 		int slash = preferred.LastIndexOf('/');
 		string directory = slash >= 0 ? preferred[..(slash + 1)] : string.Empty;
 		string file = slash >= 0 ? preferred[(slash + 1)..] : preferred;
-		string extension = Path.GetExtension(file);
-		string stem = file[..^extension.Length];
-		for (int suffix = 2; ; suffix++)
+		foreach (string name in AssetCollisionNames.Candidates(file))
 		{
-			string candidate = $"{directory}{stem}-{suffix}{extension}";
+			string candidate = directory + name;
 			if (!used.Contains(candidate))
 				return candidate;
 		}
+		throw new IOException($"Could not allocate a unique archive entry for '{preferred}'.");
 	}
 
 	private static IEnumerable<SampleDefinition> Samples(SongDocument document)
@@ -299,8 +314,4 @@ public static class SongDocumentPackage
 			.Select(pair => pair.Value)
 			.OfType<SampleDefinition>();
 
-	private static StringComparer PathComparer
-		=> OperatingSystem.IsWindows()
-			? StringComparer.OrdinalIgnoreCase
-			: StringComparer.Ordinal;
 }

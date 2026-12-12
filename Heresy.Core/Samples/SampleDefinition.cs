@@ -75,6 +75,20 @@ public sealed class SampleDefinition : SongObject
 	public ExternalAssetReference? Asset { get; set; }
 
 	/// <summary>
+	/// Last explicitly authored storage placement in this history lineage.
+	/// Ordinary Save, Save As and encoding changes do not create a Move
+	/// boundary. This is not evidence of current materialization or ownership.
+	/// A new Open starts a new lineage; no manifest schema field is needed.
+	/// </summary>
+	public SamplePlacementEdit? AuthoredPlacement { get; internal set; }
+
+	/// <summary>Record a completed explicit Move, never an ordinary
+	/// persistence relocation or verified no-op. The authoring coordinator
+	/// owns the non-audio document revision and transaction boundary.</summary>
+	internal void RecordAuthoredPlacement(SampleStoragePlacement destination)
+		=> AuthoredPlacement = new SamplePlacementEdit(destination);
+
+	/// <summary>
 	/// Immutable decoded PCM owned by the live song and used by realtime
 	/// playback without filesystem or codec work.
 	/// </summary>

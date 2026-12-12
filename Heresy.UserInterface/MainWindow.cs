@@ -275,6 +275,7 @@ public sealed class MainWindow : Window
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
 		_workspace.SharedAudioObjectCommitted += OnSharedAudioObjectCommitted;
+		_workspace.SavedBaselineEstablished += OnSavedBaselineEstablished;
 		_playbackTransport = playbackTransport;
 		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
@@ -364,6 +365,7 @@ public sealed class MainWindow : Window
 			if (_observedDocument is not null)
 				_observedDocument.Changed -= OnDocumentChanged;
 			_workspace.SharedAudioObjectCommitted -= OnSharedAudioObjectCommitted;
+			_workspace.SavedBaselineEstablished -= OnSavedBaselineEstablished;
 			_runtimeDiagnosticsWindow?.Close();
 			_scopeHost.Shutdown();
 			if (_playbackPositionTransport is not null)
@@ -1036,10 +1038,9 @@ public sealed class MainWindow : Window
 				new FilePickerSaveOptions
 				{
 					Title = "Save Heresy song",
-					SuggestedFileName =
-						_workspace.FilePath is null
-							? "song.hm"
-							: Path.GetFileName(_workspace.FilePath),
+					// The picker strips one extension when changing its filter.
+					// Supply a single-extension suggestion for the default type.
+					SuggestedFileName = SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".hm",
 					DefaultExtension = "hm",
 					FileTypeChoices =
 						new[]
@@ -1219,21 +1220,7 @@ public sealed class MainWindow : Window
 	}
 
 	private string GetSuggestedRenderFileName()
-	{
-		string sourceName =
-			_workspace.FilePath is null
-				? "song"
-				: Path.GetFileName(_workspace.FilePath);
-		string baseName =
-			sourceName.EndsWith(
-					".hm.json",
-					StringComparison.OrdinalIgnoreCase)
-				? sourceName[..^8]
-				: Path.GetFileNameWithoutExtension(sourceName);
-		if (string.IsNullOrWhiteSpace(baseName))
-			baseName = "song";
-		return baseName + ".flac";
-	}
+		=> SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".flac";
 
 	private static OfflineAudioFileFormat ResolveRenderFormat(
 		string? selectedFileTypeName,
@@ -3951,6 +3938,12 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private void OnSavedBaselineEstablished(object? sender, EventArgs e)
+	{
+		if (!_windowClosed)
+			UpdateWindowTitle();
+	}
+
 	private void UpdateWindowTitle()
 	{
 		Title =
@@ -4008,7 +4001,11 @@ public sealed class MainWindow : Window
 				return;
 			SongTreeNode? selectNode = _workspace.ResolveSongCheckpointSelection()
 				?? previous?.Resolve(_workspace.Document);
-			RefreshDocumentView(redo ? "Redid song edit" : "Undid song edit", selectNode);
+			string message = redo ? "Redid song edit" : "Undid song edit";
+			if (_workspace.LastPlacementWarnings.Count != 0)
+				message += " " + string.Join(" ", _workspace.LastPlacementWarnings.Select(
+					warning => $"Original '{warning.OriginalPath}': {warning.Diagnostic}"));
+			RefreshDocumentView(message, selectNode);
 			if (selectNode is not null && _selectedTree is TreeView origin)
 				RestoreTreeSelectionFocus(origin, selectNode);
 			else if (_selectedTree is null)

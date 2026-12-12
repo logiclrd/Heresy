@@ -13,8 +13,7 @@ sample, and render-time source resolution uses it directly.
 A sample may also have one of two encoded-source states:
 
 1. **Persisted encoded identity** — a path/location belonging to the current
-   saved song plus the recorded content signature. The encoded bytes are not
-   retained in memory. This identity exists so a later save can reuse the
+   saved song plus the recorded content signature. This identity exists so a later save can reuse the
    already-persisted encoded representation after verifying that its signature
    still matches.
 2. **Pending encoded payload** — immutable encoded bytes plus their identity
@@ -23,7 +22,12 @@ A sample may also have one of two encoded-source states:
    module). The original external location is not a dependency of the imported
    sample.
 
-These states are mutually exclusive. Decoded PCM is present in both.
+These persistence states are mutually exclusive. Decoded PCM is present in
+both. Since the tiered Undo/Redo work, an authoring Sample also retains the
+immutable original encoding paired with its decoded PCM after load and save.
+History shares these buffers without rereading mutable files or decoding again.
+The retained encoding is not itself a pending save request. Playback snapshots
+need only the audio state; see [tiered Undo/Redo](tiered-undo-redo-design.md).
 
 ## Native PCM rate and musical tuning
 
@@ -92,8 +96,8 @@ loaded. Archive entries are opened and compressed audio formats are decoded at
 this point. Once loading completes, playback no longer needs the archive,
 external file, or codec.
 
-For a loaded sample, only the persisted encoded identity/signature and decoded
-PCM remain in the live document. The encoded bytes themselves are discarded.
+For a loaded authoring sample, the persisted encoded identity/signature,
+immutable retained encoding and decoded PCM remain in the live document.
 
 A Heresy module must not create a live cross-module sample dependency. Loading
 or importing a sample from another module copies the sample into the current
@@ -118,12 +122,12 @@ identifies the sample and original location and offers:
 - **Cancel:** abandon this open. A failed candidate reopens the recovery
   options with its validation error, without accepting partial recovery.
 
-All substitutions become **pending encoded payloads** belonging to the staged
+Explicit user-selected recovery substitutions become **pending encoded payloads** belonging to the staged
 song, rather than persisted references to the recovery file. They retain
 decoded PCM and encoded bytes until successfully saved, even if the selected
 file disappears. The successfully opened song is marked *modified* so that
 saving writes these bytes into its own .hm archive or .hm.json PCM subtree,
-then replaces pending bytes with new persisted identities. Neither the
+then clears the pending marker and establishes new persisted identities. Neither the
 song's version 1 manifest format nor its existing path-mode rules change.
 
 The original active song, save path and dirty state remain untouched if any
@@ -132,6 +136,10 @@ referenced ZIP entry may enter the opt-in recovery path, but an invalid entry
 path, malformed manifest, or unreadable root archive is **not** silently
 reinterpreted. Normal noninteractive loading keeps its strict missing-entry
 error. No recovery operation happens in the realtime PCM worker.
+
+Verified automatic rename repair instead adopts an existing persisted
+reference and marks the manifest as needing repair, without importing another
+copy. See the layout rules below.
 
 ## MP3 decoding and Layer III continuity — 12 October 2026
 
@@ -203,9 +211,8 @@ Playback never depends on this check; it is solely a persistence-integrity
 operation.
 
 For a pending imported payload, save writes the encoded bytes into the current
-song's storage. After the save commits successfully, the live sample replaces
-the pending bytes with the new persisted encoded identity/signature and releases
-the encoded byte buffer. Its state is then equivalent to a sample freshly loaded
+song's storage. After the save commits successfully, the live sample adopts
+the new persisted encoded identity/signature and clears the pending marker, retaining the immutable encoded buffer for history. Its state is then equivalent to a sample freshly loaded
 from that saved song.
 
 Decoded PCM remains resident throughout saving.
@@ -222,3 +229,201 @@ PCM, but it must not:
 
 Support for additional encoded formats therefore belongs to the load/import
 codec layer, not to a "realtime decoder" layer.
+
+## Per-song PCM storage and exact-byte persistence (#110)
+
+The complete manifest filename plus `.pcm` is the logical owned root in both
+unpacked and packed songs. For example, `demo.hm.json` and
+`demo.hm.json.pcm/tone.wav` live beside each other on disk or inside the
+`demo.hm` ZIP. `ManifestSampleLayout` defines the shared naming rules.
+There is no schema bump. The directory is created only when needed.
+Legacy sibling `pcm/` assets remain readable; Save migrates known legacy
+assets by copying, not deleting. Save As copies known old owned/legacy assets
+into the destination layout and preserves their hierarchy. External references
+are preserved where the requested path mode permits; without known source
+context, do not infer ownership from a filename. Packed saving discovers the
+actual internal manifest per source archive per save and rebases recognized
+owned/legacy hierarchy. Other safe archive/external hierarchy rules remain.
+Renaming an outer archive alone does not invalidate its internal references.
+
+### Exact-first loading and repair
+
+For missing relative references beneath an old manifest-named PCM root or
+legacy `pcm/`, derive one candidate beneath the actual manifest's owned
+root, preserving its descendant suffix. Require observable original absence
+and an ordinary candidate beneath the anchored manifest directory on disk;
+check exact entry presence in ZIP. Adopt only after recorded SHA-256 matches
+and decoding succeeds. Existing exact references take precedence even if
+changed; no arbitrary basename search, absolute-path substitution or
+automatic adoption without a hash. Mismatch/unhashed candidates enter
+ordinary error/recovery handling.
+
+Automatic adoption is a persisted identity repair, not a pending import.
+It performs no writes and sets `RequiresManifestRepair`; successful Save
+or Save As clears the repair obligation, ordinary history does not. If a
+renamed unpacked manifest's original reference still resolves, preserve it.
+
+### Ordinary Save and Save As
+
+`UnpackedSamplePlacementPlan` plans in ObjectId order without mutation.
+Verify persisted hashes against both reference and retained encoding;
+reserve preserved and explicit names before allocating pending/copy
+destinations. Exact source spelling plus verified hash may share a copy;
+equal content alone does not imply shared ownership. Collision allocation
+preserves an available name or advances canonical `-N` suffixes (N >= 2,
+no leading zeros), skipping occupied file/directory entries. Never overwrite
+an ordinary Sample destination.
+
+Relative JSON paths must remain beneath the manifest directory. Absolute
+JSON uses full host paths. Open infers mode from any absolute Sample asset
+path; ordinary Save uses the workspace preference, Save As requests the mode
+from its picker filter. Core rejects unrepresentable relative references.
+A reported picker conversion defect and explicit preference question remain
+separate TODO work, not a silent fallback in the Core contract. The logical
+basename strips the complete `.hm.json` or `.hm` suffix.
+
+`UnpackedSongSave` serializes the detached plan before writing. Ordinary
+new assets use exclusive same-directory staging, flush, hash verification
+and no-replace publication. Reverify the final asset graph before publishing
+the staged manifest; replacement checks its previous hash. Only after
+commit publish persisted references, clear pending markers, prune tombstones
+and clear repair. Ordinary Save, Save As and Sample deletion do not retire
+old files. Packed saving retains its package commit mechanism.
+
+## Explicit Sample Move
+
+Available beside Relink only for an established saved/loaded unpacked
+workspace. Start in the current owned PCM root if present, otherwise the
+manifest parent. Cancellation creates no directory or history step.
+Preserve the encoding extension; require a normalized local destination
+representable in current mode. Use exact retained bytes, not fresh PCM
+encoding or unverified original contents. Missing/changed originals can
+be relocated to distinct destinations; unrelated assets retain strict
+verification.
+
+Verified current-file selection (including a verified physical alias) is
+a no-op: no implicit Save, marker or history step. A changed current file
+is not silently repaired by selecting its own name. Distinct exact bytes
+may be reused without rewriting, subject to identity and placement checks.
+Distinct different existing files require explicit interactive overwrite
+authorization and reference protection. Historical replay never authorizes
+destructive replacement of unrelated bytes.
+
+Windows uses an HWND-owned native Common Item Save dialog: validate and
+retain the prepared destination across native confirmation, bypass the
+prompt for verified same-file no-op, reject invalid/protected selections
+without closing. Linux requests native confirmation and accepts the returned
+local path as authority for the initial observation, accepting the short
+ambiguity before inspection. No redundant Heresy confirmation. Other
+providers retain strict non-destructive selection/reuse. Stale workspace,
+Sample, encoding or destination identity refuses commitment. Editor-level
+failures use an owned MessageBox (native Windows, compact content-sized
+Avalonia fallback elsewhere).
+
+### Physical acquisition and protection
+
+Lexical classification alone grants no destructive authority.
+`StoragePathInspector` checks normalized absolute components, rejecting
+observed links/reparse points, unsafe ancestors and Win32 device/ADS/DOS
+aliases. `StorageDirectoryAnchor` explicitly resolves aliases of the
+selected manifest directory with bounded traversal and reinspection;
+it does not canonicalize arbitrary descendants or pin the namespace.
+
+`NativeStorageFile` distinguishes physical identity, link count and
+content hash. Linux x64/ARM64 uses fixed-layout statx (device/inode);
+Windows uses no-follow attribute handles, volume and full file ID.
+Special files and unsupported identities fail closed for destructive
+operations. macOS/FreeBSD native identity/deletion backends remain absent.
+
+An eligible original may be published with a no-replace hard link only if
+its bytes match the retained encoding. Verify both names and identity.
+Clean failure with no created entry and still-missing destination permits
+independent writing; collision or ambiguous created link is an error.
+Existing exact reuse does not write the destination.
+
+Independent Move writes on Windows/Linux acquire the final name exclusively
+(new) or open the expected existing identity without truncating.
+`AcquiredSampleDestination` writes, flushes and verifies through the held
+handle, retaining it through commitment. Incomplete new files may be
+visible; no temporary Sample name needed. Other platforms use staged
+no-replace independent copies.
+
+Replacement checks every live Sample (including the moving one), saved
+current manifest (including deleted live Samples), sibling manifests of
+song/destination, explicitly known manifests, physical aliases and link
+count. Uncertain nonmissing references and multiple hard links prevent
+truncation. Recheck after acquisition before writing. No global discovery
+of arbitrary manifests.
+
+Arm incomplete cleanup before truncation. Untouched existing files are
+left alone; incomplete newly created or destructively modified files may
+be removed only if safely attributable. Retain verified output on manifest
+failure; no backup/restoration of expressly overwritten unrelated bytes.
+Report retained/uncertain artifacts. Linux retains externally renamed
+entries rather than chasing a new pathname.
+
+### Manifest commitment and original retirement
+
+Move performs an ordinary full-song Save, including unrelated dirty edits
+and pending assets. The manifest remains staged. Only after commitment
+and live publication may the original retire. Successful Move establishes
+a fresh saved baseline; verified no-op does not.
+
+`SampleRetirementEligibility` considers only persisted ordinary files
+in the exact current owned root with verifiable identity and one link
+(or two after our own verified link). Other live/saved/known references
+and uncertainty block retirement. Legacy, external, shared, missing and
+unknown sources are copy-only. A changed but otherwise eligible owned
+original is not hard-linked; retained bytes are written independently
+and the original may still retire after commitment.
+
+Acquire an unarmed deletion reservation before publication. Windows uses
+DELETE plus read attributes, all share flags, no DELETE_ON_CLOSE:
+incompatible sharing blocks acquisition; compatible writers may modify
+contents. Explicit deletion uses FileDispositionInfoEx DELETE with POSIX
+semantics, legacy disposition fallback only if unsupported (may defer).
+Linux holds an O_PATH descriptor, verifies statx identity, then checks
+name and unlinks: identity reservation, not deletion permission. Dispose
+without explicit Delete never retires an original.
+
+Reassess sharing, identity and prospective references before commitment;
+new sharing aborts hard-link publication, independent copy may commit
+while retaining original. After commitment recheck manifest hash, target
+bytes/identity and source eligibility. Postcommit refusal/deferred removal
+produces warning, not rollback of save/history. Never retry by blindly
+unlinking a path. Historical replay can fall back to independent copy
+with warning on reservation failure; direct eligible Move refuses.
+
+These safeguards are best effort under concurrent external modification:
+Linux check/unlink and manifest hash-check/replacement are not atomic
+identity-conditioned operations or compare-and-swap. No hostile-concurrency
+or power-loss multi-file transaction guarantee, global orphan collection
+or automatic removal of uncertain staged/link artifacts.
+
+### History and qualification
+
+Move creates a placement marker independent of audio identity. Local
+and whole-song Undo/Redo crossing it save the whole resulting document,
+restore exact historical encoding and logical placement, and choose
+safe publication afresh. Ordinary history remains in memory.
+See [tiered Undo/Redo](tiered-undo-redo-design.md).
+
+[#110](https://github.com/logiclrd/Heresy/issues/110) and
+[PR #111](https://github.com/logiclrd/Heresy/pull/111) retain the slice
+history and owner refinements. The original proposed move/truncate
+algorithm was superseded by commitment before retirement.
+278 additional automated cases cover layout, loading, persistence, native
+identity, relocation, history and UI. Implementation
+[CI #49035136090](https://github.com/logiclrd/Heresy/actions/runs/49035136090)
+passed at `2f2bc0ec`; Linux ARM64 publish is not native runtime
+qualification. Owner passed all applicable M1–M20 cases on Windows and
+Linux, including message box, in-picker retry and immediate dirty title
+refresh, plus preceding layout/recovery/naming qualification.
+[Final desktop record](https://github.com/logiclrd/Heresy/pull/111#issuecomment-7661626939).
+
+Focused native tests on Windows (Release; Linux-specific cases skip):
+
+```cmd
+dotnet test Heresy.Tests.Core/Heresy.Tests.Core.csproj -c Release --filter "FullyQualifiedName~NativeStorageFileTests|FullyQualifiedName~SampleRetirementEligibilityTests|FullyQualifiedName~StoragePathInspectionTests|FullyQualifiedName~SampleRelocationTransactionTests|FullyQualifiedName~AcquiredSampleDestinationTests"
+dotnet test Heresy.Tests.UserInterface/Heresy.Tests.UserInterface.csproj -c Release --filter "FullyQualifiedName~NativeSaveDialogTests|FullyQualifiedName~SampleAuditionLoopUpdateTests|FullyQualifiedName~MessageBoxTests"
+```
