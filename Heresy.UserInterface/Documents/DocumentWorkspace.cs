@@ -81,6 +81,24 @@ public sealed class DocumentWorkspace
 	public bool CanUndoSong => _songHistory.CanUndo;
 	public bool CanRedoSong => _songHistory.CanRedo;
 
+	public IReadOnlyList<SamplePlacementWarning> LastPlacementWarnings { get; private set; }
+		= Array.Empty<SamplePlacementWarning>();
+
+	/// <summary>Domain entry point; the Sample editor owns its local
+	/// checkpoint and the usual song-session boundary. No picker yet.</summary>
+	internal bool MoveSample(SampleDefinition sample, string destination)
+	{
+		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
+			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!SampleHistoryPersistence.Move(FilePath, Document, sample, destination,
+			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings,
+			RoslynScriptObjectReferenceAnalyzer.Instance))
+			return false;
+		LastPlacementWarnings = warnings;
+		EstablishSavedBaseline();
+		return true;
+	}
+
 	/// <summary>Call only at a completed authored operation or editor
 	/// session boundary, not on each Changed notification.</summary>
 	public bool RecordSongCheckpoint(SongTreeNode? selection = null)
@@ -154,6 +172,19 @@ public sealed class DocumentWorkspace
 		// Stage the complete detached replacement before changing the live
 		// workspace. Do not publish events from inside the history callback.
 		SongDocument restored = entry.Snapshot.Materialize(Document);
+		var transitions = _songHistory.Current.Snapshot.PlacementTransitionsTo(entry.Snapshot);
+		if (transitions.Count != 0)
+		{
+			if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
+				throw new InvalidOperationException("Placement history replay requires a current unpacked workspace.");
+			var warnings = SampleHistoryPersistence.Commit(FilePath, Document, restored,
+				entry.Snapshot, transitions, JsonPathMode ?? JsonAssetPathMode.Relative,
+				RoslynScriptObjectReferenceAnalyzer.Instance);
+			_savedBaseline = new(entry.Snapshot.SavedContent, Placement: entry.Snapshot.SavedPlacement);
+			LastPlacementWarnings = warnings;
+		}
+		else
+			LastPlacementWarnings = Array.Empty<SamplePlacementWarning>();
 		Document = restored;
 		CacheContent(entry.Snapshot.SavedContent, entry.Snapshot.SavedPlacement);
 	}
@@ -163,6 +194,7 @@ public sealed class DocumentWorkspace
 	{
 		SongHistorySnapshot initial = CaptureCheckpoint(document, path);
 		_songHistory.Reset(new SongHistoryEntry(initial, null));
+		LastPlacementWarnings = Array.Empty<SamplePlacementWarning>();
 		Document = document;
 		FilePath = path;
 		JsonPathMode = mode;

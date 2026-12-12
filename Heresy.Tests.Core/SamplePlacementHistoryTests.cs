@@ -262,6 +262,82 @@ public sealed class SamplePlacementHistoryTests
         Assert.That(() => SongDocumentStorage.Save(next, before.Materialize(tree.Document)), Throws.Exception);
     }
 
+    [Test]
+    public void DetachedHistoricalEncodingUsesLiveOriginalOnlyForRetirement()
+    {
+        using var tree = new TemporarySong();
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var before = tree.Snapshot();
+        string original = tree.Sample.Asset!.FullPath;
+        tree.Sample.SetImportedData(new SamplePcmData(8000, 1, [1f]), new PendingSampleAsset("replacement.wav", [2]));
+        string destination = tree.Location("moved.wav").Resolve(tree.Layout.ManifestPath);
+        Assert.That(SampleHistoryPersistence.Move(tree.Layout.ManifestPath, tree.Document, tree.Sample,
+            destination, JsonAssetPathMode.Relative, out _), Is.True);
+        var current = tree.Snapshot();
+        var restored = before.Materialize(tree.Document);
+        var target = (SampleDefinition)restored.Objects[tree.Sample.Id];
+        Assert.That(target.Asset, Is.Null);
+        var result = SampleHistoryPersistence.CommitCore(tree.Layout.ManifestPath, tree.Document,
+            restored, before, current.PlacementTransitionsTo(before), JsonAssetPathMode.Relative);
+        Assert.That(result.Committed, Is.True);
+        Assert.That(target.Asset!.FullPath, Is.EqualTo(original));
+        Assert.That(target.PcmData, Is.SameAs(before.GetSamplePayload(tree.Sample.Id).Pcm));
+        Assert.That(File.ReadAllBytes(original), Is.EqualTo(new byte[] { 1 }));
+        Assert.That(tree.Sample.Asset!.FullPath, Is.EqualTo(destination));
+        Assert.That(tree.Sample.PcmData!.GetSample(0, 0), Is.EqualTo(1f));
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            Assert.That(File.Exists(destination), Is.False);
+    }
+
+    [Test]
+    public void AutomaticHistoricalDestinationUsesOrdinaryCollisionAllocation()
+    {
+        using var tree = new TemporarySong();
+        var before = tree.Snapshot();
+        // Establish a manifest without materializing this pending Sample.
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, new SongDocument());
+        string moved = tree.Location("moved.wav").Resolve(tree.Layout.ManifestPath);
+        Assert.That(SampleHistoryPersistence.Move(tree.Layout.ManifestPath, tree.Document, tree.Sample,
+            moved, JsonAssetPathMode.Relative, out _), Is.True);
+        var current = tree.Snapshot();
+        string occupied = tree.Location("tone.wav").Resolve(tree.Layout.ManifestPath);
+        File.WriteAllBytes(occupied, [9]);
+        var restored = before.Materialize(tree.Document);
+        var result = SampleHistoryPersistence.CommitCore(tree.Layout.ManifestPath, tree.Document, restored,
+            before, current.PlacementTransitionsTo(before), JsonAssetPathMode.Relative);
+        Assert.That(result.Committed, Is.True);
+        Assert.That(((SampleDefinition)restored.Objects[tree.Sample.Id]).Asset!.FullPath,
+            Is.EqualTo(tree.Location("tone-2.wav").Resolve(tree.Layout.ManifestPath)));
+        Assert.That(File.ReadAllBytes(occupied), Is.EqualTo(new byte[] { 9 }));
+    }
+
+    [Test]
+    public void DetachedReplayReevaluatesRetirementWarningAfterCommit()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native retirement backend required.");
+        using var tree = new TemporarySong();
+        SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+        var before = tree.Snapshot();
+        string destination = tree.Location("moved.wav").Resolve(tree.Layout.ManifestPath);
+        Assert.That(SampleHistoryPersistence.Move(tree.Layout.ManifestPath, tree.Document, tree.Sample,
+            destination, JsonAssetPathMode.Relative, out _), Is.True);
+        var current = tree.Snapshot();
+        var restored = before.Materialize(tree.Document);
+        var result = SampleHistoryPersistence.CommitCore(tree.Layout.ManifestPath, tree.Document,
+            restored, before, current.PlacementTransitionsTo(before), JsonAssetPathMode.Relative,
+            createHardLinkForTesting: (_, _, _) => new(NativeStorageStatus.CrossDevice),
+            deleteForTesting: _ => new(NativeStorageStatus.AccessDenied, Diagnostic: "Injected refusal."));
+        Assert.That(result.Committed, Is.True);
+        var warnings = SampleHistoryPersistence.Warnings(result);
+        Assert.That(warnings, Has.Count.EqualTo(1));
+        Assert.That(warnings[0].OriginalPath, Is.EqualTo(destination));
+        Assert.That(warnings[0].Diagnostic, Does.Contain("Injected refusal"));
+        Assert.That(File.Exists(destination), Is.True);
+        Assert.That(((SampleDefinition)restored.Objects[tree.Sample.Id]).Asset!.FullPath,
+            Is.EqualTo(before.GetSamplePayload(tree.Sample.Id).ObservedAsset!.FullPath));
+    }
+
     private sealed class TemporarySong : IDisposable
     {
         public TemporarySong()

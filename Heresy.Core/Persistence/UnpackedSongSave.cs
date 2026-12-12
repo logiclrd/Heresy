@@ -139,7 +139,7 @@ internal static class UnpackedSongSave
 				publications[intent.Sample.Id].VerifyPublished();
 			}
 			foreach (SampleRelocationIntent intent in relocations)
-				publications[intent.Sample.Id].RevalidateBeforeCommit(layout, document);
+				publications[intent.Sample.Id].RevalidateBeforeCommit(layout, document, plan.Placements);
 
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))

@@ -57,21 +57,24 @@ internal static class SampleRetirementEligibility
 	public static SampleRetirementAssessment Reassess(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleRelocationIntent intent,
 		NativeDeletionReservation reservation, bool linked, bool committed,
-		IEnumerable<string>? additionalKnownManifests)
+		IEnumerable<string>? additionalKnownManifests, IReadOnlyList<SamplePlacement>? planned = null)
 	{
-		if (!document.Objects.TryGetValue(intent.Sample.Id, out SongObject? current)
-			|| !ReferenceEquals(current, intent.Sample) || intent.SourceAsset is null
-			|| intent.Sample.PendingAsset is not null
-			|| !ReferenceEquals(intent.Sample.Asset, committed ? intent.TargetAsset : intent.SourceAsset))
+		SongDocument referenceDocument = committed ? document : intent.SourceDocument;
+		SampleDefinition expectedSample = committed ? intent.Sample : intent.SourceSample;
+		if (!referenceDocument.Objects.TryGetValue(intent.Sample.Id, out SongObject? current)
+			|| !ReferenceEquals(current, expectedSample) || intent.SourceAsset is null
+			|| expectedSample.PendingAsset is not null
+			|| !ReferenceEquals(expectedSample.Asset, committed ? intent.TargetAsset : intent.SourceAsset))
 			return new(SampleRetirementStatus.Uncertain, Diagnostic: "Moving Sample state no longer matches the transaction.");
-		return AssessCore(layout, document, intent.Sample, intent.SourceAsset.FullPath,
-			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed);
+		return AssessCore(layout, referenceDocument, expectedSample, intent.SourceAsset.FullPath,
+			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned);
 	}
 
 	private static SampleRetirementAssessment AssessCore(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
 		string source, IEnumerable<string>? additionalKnownManifests,
-		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed)
+		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed,
+		IReadOnlyList<SamplePlacement>? planned = null)
 	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
@@ -131,6 +134,19 @@ internal static class SampleRetirementEligibility
 				if (CheckReference(other.Asset.FullPath, $"Live Sample {other.Id} references the source.") is { } blocked)
 					return blocked;
 			}
+
+			// The detached target graph may restore a reference absent from
+			// the live source graph. Check every other planned destination
+			// after publication, before the old manifest is replaced.
+			if (planned is not null)
+				foreach (SamplePlacement placement in planned)
+				{
+					if (placement.SampleId == sample.Id)
+						continue;
+					if (CheckReference(placement.TargetAsset.FullPath,
+						$"Planned Sample {placement.SampleId} references the source.") is { } blocked)
+						return blocked;
+				}
 
 			string manifest = Physical(layout.ManifestPath);
 			// The current saved manifest can contain Samples deleted from

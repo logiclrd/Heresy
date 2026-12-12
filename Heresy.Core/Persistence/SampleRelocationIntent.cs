@@ -20,11 +20,15 @@ internal sealed class SampleRelocationIntent
 	private readonly JsonAssetPathMode _mode;
 	private readonly SamplePcmData? _pcm;
 	private readonly uint _revision;
+	private readonly uint _sourceRevision;
+	private readonly ExternalAssetReference? _modelAsset;
+	private readonly PendingSampleAsset? _sourcePending;
 
 	private SampleRelocationIntent(UnpackedSampleStorageLayout layout, SongDocument document,
 		SampleDefinition sample, JsonAssetPathMode mode, string physicalDirectory,
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
-		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity)
+		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity,
+		SongDocument sourceDocument, SampleDefinition sourceSample)
 	{
 		_document = document;
 		_manifestPath = layout.ManifestPath;
@@ -33,7 +37,12 @@ internal sealed class SampleRelocationIntent
 		_pcm = sample.PcmData;
 		_revision = document.DocumentRevision;
 		Sample = sample;
-		SourceAsset = sample.Asset;
+		SourceDocument = sourceDocument;
+		SourceSample = sourceSample;
+		_sourceRevision = sourceDocument.DocumentRevision;
+		_sourcePending = sourceSample.PendingAsset;
+		SourceAsset = sourceSample.Asset;
+		_modelAsset = sample.Asset;
 		PendingEncoding = sample.PendingAsset;
 		Encoding = encoding;
 		TargetAsset = destination;
@@ -45,6 +54,8 @@ internal sealed class SampleRelocationIntent
 	}
 
 	public SampleDefinition Sample { get; }
+	public SongDocument SourceDocument { get; }
+	public SampleDefinition SourceSample { get; }
 	public ExternalAssetReference? SourceAsset { get; }
 	public PendingSampleAsset? PendingEncoding { get; }
 	public PendingSampleAsset Encoding { get; }
@@ -61,14 +72,20 @@ internal sealed class SampleRelocationIntent
 	// user-facing Move implicitly accepts an occupied distinct destination.
 	internal static SampleRelocationIntent CreateHistorical(UnpackedSampleStorageLayout layout,
 		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination)
-		=> CreateCore(layout, document, sample, mode, destination, historical: true);
+		=> CreateCore(layout, document, sample, mode, destination, historical: true, document, sample);
+
+	internal static SampleRelocationIntent CreateHistorical(UnpackedSampleStorageLayout layout,
+		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination,
+		SongDocument sourceDocument, SampleDefinition sourceSample)
+		=> CreateCore(layout, document, sample, mode, destination, historical: true, sourceDocument, sourceSample);
 
 	public static SampleRelocationIntent Create(UnpackedSampleStorageLayout layout,
 		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination)
-		=> CreateCore(layout, document, sample, mode, destination, historical: false);
+		=> CreateCore(layout, document, sample, mode, destination, historical: false, document, sample);
 
 	private static SampleRelocationIntent CreateCore(UnpackedSampleStorageLayout layout,
-		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination, bool historical)
+		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination, bool historical,
+		SongDocument sourceDocument, SampleDefinition sourceSample)
 	{
 		ArgumentNullException.ThrowIfNull(layout);
 		ArgumentNullException.ThrowIfNull(document);
@@ -77,6 +94,10 @@ internal sealed class SampleRelocationIntent
 		if (!document.Objects.TryGetValue(sample.Id, out SongObject? current)
 			|| !ReferenceEquals(current, sample))
 			throw new ArgumentException("Sample must belong to the current document.", nameof(sample));
+
+		if (sourceSample.Id != sample.Id || !sourceDocument.Objects.TryGetValue(sourceSample.Id, out SongObject? original)
+			|| !ReferenceEquals(original, sourceSample))
+			throw new ArgumentException("Relocation source must be the corresponding current Sample.", nameof(sourceSample));
 
 		if (mode is not (JsonAssetPathMode.Relative or JsonAssetPathMode.Absolute))
 			throw new ArgumentOutOfRangeException(nameof(mode));
@@ -146,14 +167,14 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp, historical, existingIdentity);
+			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample);
 	}
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
 	{
 		ValidateModel(layout, document, mode);
 
-		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical);
+		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample);
 		if (refreshed.IsNoOp != IsNoOp || refreshed.ExistingIdentity != ExistingIdentity
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
 			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal))
@@ -165,7 +186,11 @@ internal sealed class SampleRelocationIntent
 		if (!ReferenceEquals(document, _document) || _revision != document.DocumentRevision
 			|| !string.Equals(layout.ManifestPath, _manifestPath, StringComparison.Ordinal) || mode != _mode
 			|| !document.Objects.TryGetValue(Sample.Id, out SongObject? current)
-			|| !ReferenceEquals(current, Sample) || !ReferenceEquals(Sample.Asset, SourceAsset)
+			|| !ReferenceEquals(current, Sample) || !ReferenceEquals(Sample.Asset, _modelAsset)
+			|| SourceDocument.DocumentRevision != _sourceRevision
+			|| !SourceDocument.Objects.TryGetValue(SourceSample.Id, out SongObject? source)
+			|| !ReferenceEquals(source, SourceSample) || !ReferenceEquals(SourceSample.Asset, SourceAsset)
+			|| !ReferenceEquals(SourceSample.PendingAsset, _sourcePending)
 			|| !ReferenceEquals(Sample.PendingAsset, PendingEncoding)
 			|| !ReferenceEquals(Sample.RetainedEncoding, Encoding) || !ReferenceEquals(Sample.PcmData, _pcm))
 			throw new InvalidOperationException("The Sample relocation intent is no longer current.");

@@ -42,11 +42,11 @@ internal sealed class SampleRelocationPublication : IDisposable
 		string[]? known = additionalKnownManifests?.Select(Path.GetFullPath).ToArray();
 		// Historical reuse of the current exact name is a successful save
 		// boundary, not authority to delete that name.
-		if (intent.ReusesExisting && intent.SourceAsset is not null
+		if (intent.SourceAsset is not null
 			&& string.Equals(intent.SourceAsset.FullPath, intent.TargetAsset.FullPath, StringComparison.Ordinal))
 			return new(intent, null, new(SampleRetirementStatus.NotOwned,
 				Diagnostic: "Historical destination is already the current name."), known);
-		var assessment = SampleRetirementEligibility.Assess(layout, document, intent.Sample, known);
+		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known);
 		if (assessment.Status != SampleRetirementStatus.Eligible)
 			return new(intent, null, assessment, known);
 
@@ -148,12 +148,13 @@ internal sealed class SampleRelocationPublication : IDisposable
 	/// <summary>Called after destination verification and before commit.
 	/// A new sharing conflict cannot justify publishing a mutable hard-link
 	/// alias. Independent publication can still commit without retirement.</summary>
-	public void RevalidateBeforeCommit(UnpackedSampleStorageLayout layout, SongDocument document)
+	public void RevalidateBeforeCommit(UnpackedSampleStorageLayout layout, SongDocument document,
+		IReadOnlyList<SamplePlacement> placements)
 	{
 		if (_reservation is null)
 			return;
 		var assessment = SampleRetirementEligibility.Reassess(layout, document, _intent,
-			_reservation, CreatedLink, committed: false, _knownManifests);
+			_reservation, CreatedLink, committed: false, _knownManifests, placements);
 		if (assessment.Status == SampleRetirementStatus.Eligible)
 			return;
 		_blocked = assessment;
