@@ -311,3 +311,10 @@ and tombstone pruning occur only after manifest commitment. Failed saves can
 leave harmless new/staged files; no old assets are removed. Native identity,
 cleanup and hostile-concurrency limitations remain as above. Packed saving
 is unchanged in this slice; unpacking now uses the new owned PCM root.
+
+Five end-to-end cases exercise exact-byte pending save/reload and same-song
+resave, legacy migration/Save As with original manifest preservation,
+preflight failure before directory creation, injected precommit failure
+with pending state and saved manifest unchanged, and external manifest
+replacement between staging and publication. The internal precommit test
+seam is synchronous, authoring-only; it is not exposed by public Save.

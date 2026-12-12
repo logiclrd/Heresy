@@ -14,12 +14,14 @@ namespace Heresy.Core.Persistence;
 internal sealed class StagedStorageFile
 {
 	private bool _published;
+	private readonly string? _replaceExpectedSha256;
 
-	private StagedStorageFile(string destinationPath, string stagingPath, string sha256)
+	private StagedStorageFile(string destinationPath, string stagingPath, string sha256, string? replaceExpectedSha256)
 	{
 		DestinationPath = destinationPath;
 		StagingPath = stagingPath;
 		Sha256 = sha256;
+		_replaceExpectedSha256 = replaceExpectedSha256;
 	}
 
 	public string DestinationPath { get; }
@@ -54,7 +56,7 @@ internal sealed class StagedStorageFile
 				&& !string.Equals(expectedSha256, hash, StringComparison.OrdinalIgnoreCase))
 				throw new InvalidDataException("Staged bytes do not match the expected SHA-256.");
 
-			return new(destinationPath, stagingPath, hash);
+			return new(destinationPath, stagingPath, hash, replaceExpectedSha256);
 		}
 		catch (Exception ex) when (created)
 		{
@@ -64,8 +66,9 @@ internal sealed class StagedStorageFile
 	}
 
 	/// <summary>
-	/// Publish an immutable new file, never replace an existing destination.
-	/// An explicitly requested manifest replacement verifies the prior hash. Inspect and verify again before publication; a concurrent
+	/// Publish an immutable new file without overwrite. Explicit manifest
+	/// replacement is separately authorized at staging and verifies the prior
+	/// hash. Inspect and verify again before publication; a concurrent
 	/// hostile path substitution still requires native/platform handling.
 	/// </summary>
 	public void PublishNew() => Publish(null);
@@ -80,6 +83,8 @@ internal sealed class StagedStorageFile
 	{
 		if (_published)
 			throw new InvalidOperationException("The staged file has already been published.");
+		if (!string.Equals(_replaceExpectedSha256, expectedOldSha256, StringComparison.OrdinalIgnoreCase))
+			throw new InvalidOperationException("The publication policy differs from the staged policy.");
 
 		RequireDestination(DestinationPath, expectedOldSha256);
 		StoragePathInspection inspection = StoragePathInspector.Inspect(StagingPath);
@@ -90,8 +95,9 @@ internal sealed class StagedStorageFile
 			if (!string.Equals(Hash(stream), Sha256, StringComparison.Ordinal))
 				throw new InvalidDataException($"Staging entry '{StagingPath}' changed before publication.");
 
-		// Same-directory publication; the no-overwrite operation, not the
-		// earlier availability check, decides whether the name is available.
+		// Same-directory publication. New assets never request overwrite.
+		// Manifest replacement rechecks the prior hash, but the subsequent
+		// rename is not an atomic compare-and-swap.
 		RequireDestination(DestinationPath, expectedOldSha256);
 		File.Move(StagingPath, DestinationPath, overwrite: expectedOldSha256 is not null);
 		_published = true;

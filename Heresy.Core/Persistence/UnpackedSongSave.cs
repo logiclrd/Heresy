@@ -20,7 +20,8 @@ namespace Heresy.Core.Persistence;
 internal static class UnpackedSongSave
 {
 	public static void Execute(string path, SongDocument document, JsonAssetPathMode mode,
-		IScriptObjectReferenceAnalyzer? analyzer, string? sourceManifestPath)
+		IScriptObjectReferenceAnalyzer? analyzer, string? sourceManifestPath,
+		Action? beforeManifestCommitForTesting = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -88,6 +89,10 @@ internal static class UnpackedSongSave
 					asset.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
 
+			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
+				StringComparison.Ordinal))
+				throw new IOException("Manifest directory changed during save.");
+			beforeManifestCommitForTesting?.Invoke();
 			if (oldHash is null) manifestStage.PublishNew();
 			else manifestStage.PublishReplacement(oldHash);
 		}
@@ -106,14 +111,16 @@ internal static class UnpackedSongSave
 
 	private static void EnsureDirectory(string directory)
 	{
-		StoragePathInspection inspection = StoragePathInspector.Inspect(directory);
-		if (inspection.Status == StoragePathStatus.ExistingDirectory)
-			return;
-		if (inspection.Status != StoragePathStatus.Missing)
-			throw new IOException($"Cannot create directory '{directory}': {inspection.Status} at '{inspection.Component}'.");
-		string missing = inspection.Component!;
-		Directory.CreateDirectory(missing);
-		// Inspect again before creating the next component.
-		EnsureDirectory(directory);
+		for (int attempt = 0; attempt < 1024; attempt++)
+		{
+			StoragePathInspection inspection = StoragePathInspector.Inspect(directory);
+			if (inspection.Status == StoragePathStatus.ExistingDirectory)
+				return;
+			if (inspection.Status != StoragePathStatus.Missing)
+				throw new IOException($"Cannot create directory '{directory}': {inspection.Status} at '{inspection.Component}'.");
+			Directory.CreateDirectory(inspection.Component!);
+			// Inspect again before creating the next component.
+		}
+		throw new IOException($"Directory creation did not converge for '{directory}'.");
 	}
 }

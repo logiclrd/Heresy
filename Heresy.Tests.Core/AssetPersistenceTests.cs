@@ -20,6 +20,116 @@ public sealed class AssetPersistenceTests
 {
 
 	[Test]
+	public void UnpackedPendingSaveUsesPerSongDirectoryAndReloadsExactAudio()
+	{
+		using TempProject project = new();
+		string original = WritePcm16MonoWave(project.Path("source", "tone.wav"), 8000, [8192]);
+		byte[] bytes = File.ReadAllBytes(original);
+		var document = new SongDocument();
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav", bytes);
+		document.Add(sample);
+		var pcm = sample.PcmData;
+		var encoding = sample.PendingAsset;
+		string path = project.Path("new", "nested", "song.hm.json");
+		SongDocumentStorage.Save(path, document);
+		string asset = Path.Combine(path + ".pcm", "tone.wav");
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(asset));
+		Assert.That(sample.PendingAsset, Is.Null);
+		Assert.That(sample.RetainedEncoding, Is.SameAs(encoding));
+		Assert.That(sample.PcmData, Is.SameAs(pcm));
+		Assert.That(File.ReadAllBytes(asset), Is.EqualTo(bytes));
+		Assert.That(File.ReadAllBytes(original), Is.EqualTo(bytes));
+		var loaded = (SampleDefinition)SongDocumentStorage.Load(path).Objects[sample.Id];
+		Assert.That(loaded.PcmData!.HasSameAudio(pcm), Is.True);
+		Assert.That(loaded.Asset!.Sha256, Is.EqualTo(encoding!.Sha256));
+		SongDocumentStorage.Save(path, document, sourceManifestPath: path);
+		Assert.That(Directory.GetFiles(path + ".pcm"), Is.EqualTo(new[] { asset }));
+	}
+
+	[Test]
+	public void UnpackedLegacyMigrationAndSaveAsPreserveOldManifestsAndFiles()
+	{
+		using TempProject project = new();
+		string old = WritePcm16MonoWave(project.Path("songs", "pcm", "bells", "tone.wav"), 8000, [8192]);
+		string first = project.Path("songs", "first.hm.json");
+		var document = DocumentWithSample(old, out ObjectId id);
+		SongDocumentStorage.Save(first, document);
+		document = SongDocumentStorage.Load(first);
+		SongDocumentStorage.Save(first, document, sourceManifestPath: first);
+		string migrated = Path.Combine(first + ".pcm", "bells", "tone.wav");
+		Assert.That(File.ReadAllBytes(migrated), Is.EqualTo(File.ReadAllBytes(old)));
+		string second = project.Path("new", "second.hm.json");
+		SongDocumentStorage.Save(second, document, sourceManifestPath: first);
+		string copied = Path.Combine(second + ".pcm", "bells", "tone.wav");
+		Assert.That(File.ReadAllBytes(copied), Is.EqualTo(File.ReadAllBytes(migrated)));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(first).Objects[id]).Asset!.FullPath,
+			Is.EqualTo(migrated));
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(second).Objects[id]).Asset!.FullPath,
+			Is.EqualTo(copied));
+		Assert.That(File.Exists(old), Is.True);
+	}
+
+	[Test]
+	public void UnpackedFailureBeforeManifestCommitKeepsPriorManifestAndPendingState()
+	{
+		using TempProject project = new();
+		string original = WritePcm16MonoWave(project.Path("source", "tone.wav"), 8000, [8192]);
+		var document = new SongDocument();
+		string path = project.Path("song.hm.json");
+		SongDocumentStorage.Save(path, document);
+		byte[] priorManifest = File.ReadAllBytes(path);
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav",
+			File.ReadAllBytes(original));
+		document.Add(sample);
+		var pending = sample.PendingAsset;
+		uint revision = document.DocumentRevision;
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(path, document, JsonAssetPathMode.Relative,
+			null, path, beforeManifestCommitForTesting: () =>
+			{
+				Assert.That(File.ReadAllBytes(path), Is.EqualTo(priorManifest));
+				Assert.That(File.Exists(Path.Combine(path + ".pcm", "tone.wav")), Is.True);
+				Assert.That(sample.Asset, Is.Null);
+				Assert.That(sample.PendingAsset, Is.SameAs(pending));
+				throw new IOException("injected commit failure");
+			}));
+		Assert.That(File.ReadAllBytes(path), Is.EqualTo(priorManifest));
+		Assert.That(SongDocumentStorage.Load(path).Objects.ContainsKey(sample.Id), Is.False);
+		Assert.That(sample.Asset, Is.Null);
+		Assert.That(sample.PendingAsset, Is.SameAs(pending));
+		Assert.That(document.DocumentRevision, Is.EqualTo(revision));
+	}
+
+	[Test]
+	public void UnpackedPreflightFailureDoesNotCreatePendingDestinations()
+	{
+		using TempProject project = new();
+		string original = WritePcm16MonoWave(project.Path("outside", "tone.wav"), 8000, [8192]);
+		var document = DocumentWithSample(original, out ObjectId id);
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Tone", "tone.wav",
+			File.ReadAllBytes(original));
+		document.Add(sample);
+		string path = project.Path("missing", "song.hm.json");
+		Assert.Throws<InvalidOperationException>(() => SongDocumentStorage.Save(path, document));
+		Assert.That(Directory.Exists(Path.GetDirectoryName(path)), Is.False);
+		Assert.That(sample.Asset, Is.Null);
+		Assert.That(sample.PendingAsset, Is.Not.Null);
+		Assert.That(((SampleDefinition)document.Objects[id]).Asset!.FullPath, Is.EqualTo(original));
+	}
+
+	[Test]
+	public void UnpackedCommitRefusesManifestChangedAfterStaging()
+	{
+		using TempProject project = new();
+		string path = project.Path("song.hm.json");
+		var document = new SongDocument();
+		SongDocumentStorage.Save(path, document);
+		string other = "externally replaced manifest";
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(path, document, JsonAssetPathMode.Relative,
+			null, path, beforeManifestCommitForTesting: () => File.WriteAllText(path, other)));
+		Assert.That(File.ReadAllText(path), Is.EqualTo(other));
+	}
+
+	[Test]
 	public async Task MissingJsonSampleCanBeLocatedAndBecomesSongOwnedPendingAsset()
 	{
 		using TempProject project = new();
