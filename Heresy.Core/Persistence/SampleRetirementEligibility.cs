@@ -56,9 +56,11 @@ internal static class SampleRetirementEligibility
 		try
 		{
 			string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
+			string prefix = Path.EndsInDirectorySeparator(layout.ManifestDirectory)
+				? layout.ManifestDirectory : layout.ManifestDirectory + Path.DirectorySeparatorChar;
 			string Physical(string path)
-				=> path.StartsWith(layout.ManifestDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-					? Path.Combine(physicalDirectory, path[(layout.ManifestDirectory.Length + 1)..])
+				=> path.StartsWith(prefix, StringComparison.Ordinal)
+					? Path.Combine(physicalDirectory, path[prefix.Length..])
 					: path;
 
 			string physical = Physical(source);
@@ -126,7 +128,7 @@ internal static class SampleRetirementEligibility
 			return new(SampleRetirementStatus.Eligible, physical, info.Identity);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
-			or JsonException or ArgumentException or InvalidOperationException or NotSupportedException or FormatException)
+			or JsonException or InvalidDataException or ArgumentException or InvalidOperationException or NotSupportedException or FormatException or OverflowException)
 		{
 			return new(SampleRetirementStatus.Uncertain, Diagnostic: ex.Message);
 		}
