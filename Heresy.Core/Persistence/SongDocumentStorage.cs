@@ -15,7 +15,8 @@ public static class SongDocumentStorage
 		string path,
 		SongDocument document,
 		JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative,
-		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null)
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
+		string? sourceManifestPath = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
@@ -27,7 +28,7 @@ public static class SongDocumentStorage
 		}
 		if (IsJsonPath(path))
 		{
-			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer);
+			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer, sourceManifestPath);
 			return;
 		}
 

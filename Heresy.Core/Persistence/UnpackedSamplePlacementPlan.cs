@@ -28,7 +28,8 @@ internal sealed record SamplePlacement(
 
 /// <summary>
 /// Plans an unpacked save without writing files or changing Sample state.
-/// The destination layout must use the caller's canonical directory spelling.
+/// The optional physical manifest directory is the explicitly resolved base;
+/// logical paths retain the user's manifest spelling for serialization.
 /// Source layout, if supplied, identifies the current workspace manifest,
 /// not an inferred owner based on the asset filename. All persisted sources
 /// are verified; the executor must still verify copied bytes at staging time.
@@ -47,7 +48,8 @@ internal sealed class UnpackedSamplePlacementPlan
 
 	public static UnpackedSamplePlacementPlan Create(
 		UnpackedSampleStorageLayout target, SongDocument document,
-		JsonAssetPathMode pathMode, UnpackedSampleStorageLayout? source = null)
+		JsonAssetPathMode pathMode, UnpackedSampleStorageLayout? source = null,
+		string? physicalManifestDirectory = null)
 	{
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(document);
@@ -114,7 +116,7 @@ internal sealed class UnpackedSamplePlacementPlan
 			}
 			else
 			{
-				string path = AllocateDestination(target, item.Relative, reserved, names);
+				string path = AllocateDestination(target, item.Relative, reserved, names, physicalManifestDirectory);
 				destination = new ExternalAssetReference(path, item.Hash);
 				if (item.Pending is null)
 					sharedCopies.Add((item.Asset!.FullPath, item.Hash), destination);
@@ -154,7 +156,7 @@ internal sealed class UnpackedSamplePlacementPlan
 
 	private static string AllocateDestination(
 		UnpackedSampleStorageLayout target, string relative,
-		HashSet<string> reserved, StringComparer names)
+		HashSet<string> reserved, StringComparer names, string? physicalManifestDirectory)
 	{
 		if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
 			throw new InvalidDataException($"Invalid asset placement '{relative}'.");
@@ -183,7 +185,8 @@ internal sealed class UnpackedSamplePlacementPlan
 			if (reserved.Contains(candidate) || reserved.Any(path => IsChild(candidate, path, names)))
 				continue;
 
-			StoragePathInspection inspection = StoragePathInspector.Inspect(candidate);
+			StoragePathInspection inspection = StoragePathInspector.Inspect(physicalManifestDirectory is null ? candidate
+				: Path.Combine(physicalManifestDirectory, Path.GetRelativePath(target.ManifestDirectory, candidate)));
 			if (inspection.Status == StoragePathStatus.Missing)
 			{
 				reserved.Add(candidate);

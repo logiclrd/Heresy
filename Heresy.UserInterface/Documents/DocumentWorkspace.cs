@@ -199,7 +199,7 @@ public sealed class DocumentWorkspace
 			FilePath,
 			Document,
 			JsonPathMode ?? JsonAssetPathMode.Relative,
-			RoslynScriptObjectReferenceAnalyzer.Instance);
+			RoslynScriptObjectReferenceAnalyzer.Instance, FilePath);
 		EstablishSavedBaseline();
 	}
 
@@ -225,7 +225,7 @@ public sealed class DocumentWorkspace
 			fullPath,
 			Document,
 			jsonPathMode,
-			RoslynScriptObjectReferenceAnalyzer.Instance);
+			RoslynScriptObjectReferenceAnalyzer.Instance, FilePath);
 
 		FilePath = fullPath;
 		JsonPathMode = SongDocumentStorage.IsJsonPath(fullPath)

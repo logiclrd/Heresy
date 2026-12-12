@@ -297,3 +297,17 @@ and no source retirement is planned. The target layout is supplied in the
 canonical directory spelling by the caller; actual exclusive publication and
 revalidation are the executor's responsibility. Ordinary save still uses the
 old route until S2c wires the coordinator and manifest commit boundary.
+
+S2c1 activates the unpacked save coordinator. Workspace supplies its current
+manifest path for known owned/legacy copy decisions; low-level callers may
+omit context and preserve external references. Logical manifest spelling is
+retained while new writes use the explicitly anchored physical directory.
+All plan and JSON serialization work occurs before writes, including planned
+hashes and a detached retained-tombstone filter. New assets are staged and
+published without overwrite, then reverified before same-directory manifest
+publication. An existing manifest is replaced only after rechecking its prior
+hash (not an atomic compare-and-swap). Live Sample references, pending markers
+and tombstone pruning occur only after manifest commitment. Failed saves can
+leave harmless new/staged files; no old assets are removed. Native identity,
+cleanup and hostile-concurrency limitations remain as above. Packed saving
+is unchanged in this slice; unpacking now uses the new owned PCM root.

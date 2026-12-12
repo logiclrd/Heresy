@@ -10,6 +10,27 @@ namespace Heresy.Core.Persistence;
 /// </summary>
 internal static class StorageDirectoryAnchor
 {
+	public static string ResolveProspective(string directory)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+		string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+		string current = fullPath;
+		while (!Directory.Exists(current))
+		{
+			string? parent = Path.GetDirectoryName(current);
+			if (parent is null)
+				throw new IOException($"Cannot find an existing base for '{directory}'.");
+			current = parent;
+		}
+		string resolved = Resolve(current);
+		string relative = Path.GetRelativePath(current, fullPath);
+		string result = relative == "." ? resolved : Path.Combine(resolved, relative);
+		StoragePathInspection inspection = StoragePathInspector.Inspect(result);
+		if (inspection.Status is not (StoragePathStatus.Missing or StoragePathStatus.ExistingDirectory))
+			throw new IOException($"Cannot establish prospective directory '{result}': {inspection.Status} at '{inspection.Component}'.");
+		return result;
+	}
+
 	public static string Resolve(string directory)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(directory);

@@ -32,11 +32,11 @@ internal sealed class StagedStorageFile
 	/// optional expected SHA-256 identifies authoritative encoded bytes.
 	/// </summary>
 	public static StagedStorageFile Create(
-		string destinationPath, Action<Stream> write, string? expectedSha256 = null)
+		string destinationPath, Action<Stream> write, string? expectedSha256 = null, string? replaceExpectedSha256 = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
 		ArgumentNullException.ThrowIfNull(write);
-		RequireMissingDestination(destinationPath);
+		RequireDestination(destinationPath, replaceExpectedSha256);
 		string directory = Path.GetDirectoryName(destinationPath)
 			?? throw new ArgumentException("The destination must identify a file.", nameof(destinationPath));
 		string stagingPath = Path.Combine(directory, ".heresy-stage-" + Guid.NewGuid().ToString("N") + ".tmp");
@@ -65,16 +65,23 @@ internal sealed class StagedStorageFile
 
 	/// <summary>
 	/// Publish an immutable new file, never replace an existing destination.
-	/// A manifest replacement is a distinct operation added by the commit
-	/// coordinator. Inspect and verify again before publication; a concurrent
+	/// An explicitly requested manifest replacement verifies the prior hash. Inspect and verify again before publication; a concurrent
 	/// hostile path substitution still requires native/platform handling.
 	/// </summary>
-	public void PublishNew()
+	public void PublishNew() => Publish(null);
+
+	public void PublishReplacement(string expectedOldSha256)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(expectedOldSha256);
+		Publish(expectedOldSha256);
+	}
+
+	private void Publish(string? expectedOldSha256)
 	{
 		if (_published)
 			throw new InvalidOperationException("The staged file has already been published.");
 
-		RequireMissingDestination(DestinationPath);
+		RequireDestination(DestinationPath, expectedOldSha256);
 		StoragePathInspection inspection = StoragePathInspector.Inspect(StagingPath);
 		if (inspection.Status != StoragePathStatus.ExistingFileEntry)
 			throw new IOException($"Staging entry '{StagingPath}' is unavailable: {inspection.Status}.");
@@ -85,13 +92,23 @@ internal sealed class StagedStorageFile
 
 		// Same-directory publication; the no-overwrite operation, not the
 		// earlier availability check, decides whether the name is available.
-		File.Move(StagingPath, DestinationPath, overwrite: false);
+		RequireDestination(DestinationPath, expectedOldSha256);
+		File.Move(StagingPath, DestinationPath, overwrite: expectedOldSha256 is not null);
 		_published = true;
 	}
 
-	private static void RequireMissingDestination(string path)
+	private static void RequireDestination(string path, string? expectedOldSha256)
 	{
 		StoragePathInspection inspection = StoragePathInspector.Inspect(path);
+		if (expectedOldSha256 is not null)
+		{
+			if (inspection.Status != StoragePathStatus.ExistingFileEntry)
+				throw new IOException($"Manifest '{path}' is not an existing ordinary file entry: {inspection.Status}.");
+			using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+			if (!string.Equals(Hash(stream), expectedOldSha256, StringComparison.OrdinalIgnoreCase))
+				throw new IOException($"Manifest '{path}' changed during save.");
+			return;
+		}
 		if (inspection.Status != StoragePathStatus.Missing
 			|| !string.Equals(inspection.Component, path, StringComparison.Ordinal))
 		{

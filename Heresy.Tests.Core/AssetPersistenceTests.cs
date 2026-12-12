@@ -583,7 +583,7 @@ public sealed class AssetPersistenceTests
 
 		SongDocumentStorage.Save(jsonPath, loaded);
 
-		string extracted = project.Path("export", "pcm", "tone.wav");
+		string extracted = jsonPath + ".pcm" + Path.DirectorySeparatorChar + "tone.wav";
 		Assert.That(File.ReadAllBytes(extracted), Is.EqualTo(originalEncoded));
 		SampleDefinition sample = (SampleDefinition)loaded.Objects[sampleId];
 		Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.GetFullPath(extracted)));
@@ -591,7 +591,7 @@ public sealed class AssetPersistenceTests
 		JsonObject json = JsonNode.Parse(File.ReadAllText(jsonPath))!.AsObject();
 		Assert.That(
 			json["objects"]![sampleId.Value.ToString()]!["asset"]!["path"]!.GetValue<string>(),
-			Is.EqualTo("pcm/tone.wav"));
+			Is.EqualTo(Path.GetFileName(jsonPath) + ".pcm/tone.wav"));
 	}
 
 	[Test]
