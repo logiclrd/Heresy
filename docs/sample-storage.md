@@ -279,3 +279,21 @@ stages are deliberately retained rather than unlinked by an unverified path.
 This is not a defense against hostile concurrent directory substitution or a
 power-loss durability guarantee. Existing Save/Move code does not yet call
 these primitives.
+
+S2b adds a detached unpacked placement plan. It visits Samples by ObjectId,
+verifies all persisted bytes without publishing missing hashes, preserves
+existing target-owned and ordinary external references, and assigns pending
+payloads to the new PCM root. A caller-supplied current unpacked manifest
+identifies legacy or previous owned paths to copy; without source context,
+existing filesystem references are preserved, not guessed to be owned.
+Archive extraction maps the conventional pcm/ prefix into the new root and
+keeps other safe hierarchy. Shared persisted source spelling plus verified
+hash shares a destination; equal content alone is not shared ownership.
+New filenames use deterministic suffixes for existing file/directory or
+planned leaf collisions; unsafe ancestors and invalid paths are refused.
+Relative/absolute manifest path-mode validation uses the existing JSON rules.
+No files/directories are created, no asset identity/pending marker is changed,
+and no source retirement is planned. The target layout is supplied in the
+canonical directory spelling by the caller; actual exclusive publication and
+revalidation are the executor's responsibility. Ordinary save still uses the
+old route until S2c wires the coordinator and manifest commit boundary.

@@ -1508,7 +1508,7 @@ public static class SongDocumentJson
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
-	private static bool TryGetPortableRelativePath(
+	internal static bool TryGetPortableRelativePath(
 		string jsonDirectory,
 		string fullAssetPath,
 		out string relativePath)
