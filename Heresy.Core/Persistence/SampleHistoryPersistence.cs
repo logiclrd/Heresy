@@ -159,6 +159,7 @@ public static class SampleHistoryPersistence
 			{
 				if (!intent.ReusesExisting)
 				{
+					intent.ValidateDestinationMapping();
 					UnpackedSongSave.EnsureDirectory(Path.GetDirectoryName(intent.PhysicalDestination)!);
 					if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
 						publication.WriteAcquired(layout, document, null);

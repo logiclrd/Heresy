@@ -116,6 +116,69 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
 	}
 
+	[Test]
+	public void DirectoryAliasMoveCommitsLogicalPathAndReturnMovePreservesSharedFile()
+	{
+		if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+		using var song = new TemporarySong();
+		string actual = Path.Combine(song.Root, "shared");
+		Directory.CreateDirectory(actual);
+		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
+		Directory.CreateSymbolicLink(alias, actual);
+		string destination = Path.Combine(alias, "new.wav");
+		string realFile = Path.Combine(actual, "new.wav");
+		var identity = Identity(song.Source);
+		var intent = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, destination);
+		Assert.That(intent.DestinationThroughOwnedAlias, Is.True);
+		Assert.That(intent.PhysicalDestination, Is.EqualTo(realFile));
+		var result = UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: intent);
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(Identity(realFile), Is.EqualTo(identity));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(destination));
+		Assert.That(SongDocumentJson.ReadAssetReferences(song.Layout.ManifestPath).Single().Path, Is.EqualTo(destination));
+
+		var assessment = SampleRetirementEligibility.Assess(song.Layout, song.Document, song.Sample);
+		Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+		var reverse = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Source);
+		var reversed = UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: reverse);
+		Assert.That(reversed.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.CopyOnly));
+		Assert.That(File.ReadAllBytes(realFile), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(Identity(song.Source), Is.Not.EqualTo(identity));
+	}
+
+	[Test]
+	public void DirectoryAliasRetargetedBeforeCommitDoesNotRetireOriginalOrPublishManifest()
+	{
+		if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+		using var song = new TemporarySong();
+		string first = Path.Combine(song.Root, "first");
+		string second = Path.Combine(song.Root, "second");
+		Directory.CreateDirectory(first);
+		Directory.CreateDirectory(second);
+		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
+		Directory.CreateSymbolicLink(alias, first);
+		var originalManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+		var intent = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, Path.Combine(alias, "new.wav"));
+		Assert.Throws<IOException>(() => UnpackedSongSave.Execute(song.Layout.ManifestPath,
+			song.Document, JsonAssetPathMode.Relative, null, song.Layout.ManifestPath,
+			beforeManifestCommitForTesting: () =>
+			{
+				Directory.Delete(alias);
+				Directory.CreateSymbolicLink(alias, second);
+			}, relocation: intent));
+		Assert.That(File.Exists(song.Source), Is.True);
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(originalManifest));
+		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+		Assert.That(Directory.GetFileSystemEntries(second), Is.Empty);
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	public void MultiplyLinkedOriginalMovesOnlyItsOwnedName(bool independent)

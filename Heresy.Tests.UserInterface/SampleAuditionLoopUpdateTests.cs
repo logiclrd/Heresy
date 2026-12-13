@@ -1033,6 +1033,50 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task MoveIntoOwnedDirectoryAliasInformsBeforeCommitAndReturnMoveCopies()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-alias-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            string original = sample.Asset!.FullPath;
+            string shared = Path.Combine(directory, "shared");
+            Directory.CreateDirectory(shared);
+            string alias = Path.Combine(manifest + ".pcm", "alias");
+            Directory.CreateSymbolicLink(alias, shared);
+            string destination = Path.Combine(alias, "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            int notices = 0;
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                informSharedDestination: message =>
+                {
+                    notices++;
+                    Assert.That(message, Does.Contain(destination).And.Contain("shared"));
+                    Assert.That(File.Exists(original), Is.True);
+                    Assert.That(File.Exists(destination), Is.False);
+                    return Task.CompletedTask;
+                }), Is.True);
+            Assert.That(notices, Is.EqualTo(1));
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(original),
+                _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                informSharedDestination: _ => throw new InvalidOperationException("Ordinary destination needs no notice.")), Is.True);
+            Assert.That(File.ReadAllBytes(original), Is.EqualTo(File.ReadAllBytes(destination)));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task OrdinaryMoveReportsCopyWhenNewSiblingReferenceAppearsDuringPicker()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())

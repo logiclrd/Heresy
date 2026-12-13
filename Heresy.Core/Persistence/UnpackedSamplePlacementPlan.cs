@@ -81,6 +81,7 @@ internal sealed class UnpackedSamplePlacementPlan
 			PendingSampleAsset? Pending, string Hash, string Relative)>();
 
 		var explicitById = new Dictionary<ObjectId, SampleRelocationIntent>();
+		var physicalExplicit = new HashSet<string>(names);
 		foreach (SampleRelocationIntent relocation in relocations)
 		{
 			relocation.ValidateCurrent(target, document, pathMode);
@@ -98,7 +99,18 @@ internal sealed class UnpackedSamplePlacementPlan
 			if (relocations.Any(other => other.Sample.Id != relocation.Sample.Id
 				&& other.SourceAsset is not null && names.Equals(other.SourceAsset.FullPath, destination)))
 				throw new IOException($"Explicit destination '{destination}' is another moving Sample's original name.");
+			string physical = relocation.PhysicalDestination;
+			if (physicalExplicit.Any(path => names.Equals(path, physical)
+				|| IsChild(path, physical, names) || IsChild(physical, path, names)))
+				throw new IOException($"Conflicting physical Sample destination '{physical}'.");
+			physicalExplicit.Add(physical);
 			reserved.Add(destination);
+			// Reserve any in-tree physical spelling against implicit
+			// allocation as well as the original logical spelling.
+			if (physicalManifestDirectory is not null
+				&& IsChild(physicalManifestDirectory, physical, names))
+				reserved.Add(Path.Combine(target.ManifestDirectory,
+					Path.GetRelativePath(physicalManifestDirectory, physical)));
 			decisions.Add(new(relocation.Sample.Id, SamplePlacementKind.WriteRelocated,
 				relocation.SourceAsset, relocation.PendingEncoding, relocation.TargetAsset,
 				relocation.StoredPath, relocation.Encoding));
