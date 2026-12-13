@@ -287,9 +287,16 @@ data and does not change the format version.
 Ordinary Save uses the workspace preference. Save As offers native filters
 for packed modules, relative JSON and absolute JSON, in that stable order.
 The current format and path mode are suggested with the complete matching
-filename suffix. On Linux, KDE compares glob lists rather than labels when
-selecting a default; add the redundant subset `?*.hm.json` to the absolute
-filter after the canonical glob. Both filters accept the same filenames.
+filename suffix. The JSON filters both use `*.hm.json`, with MIME types
+`application/heresy+json;assetPathMode=relative` and
+`application/heresy+json;assetPathMode=absolute` respectively. KDE compares
+glob and MIME lists rather than labels when selecting a default. Avalonia
+12.1.5's XDG portal backend omits MIME types when globs are also supplied;
+[upstream PR #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205)
+addresses this limitation. Until a suitable upstream version is adopted
+and qualified, KDE may select the wrong initial JSON filter; the user can
+choose the intended filter explicitly. No artificial glob difference is
+used. Verify default selection and returned filter identity after upgrading.
 On Windows, use the existing native Common Item Dialog adapter with
 multiple types and explicit initial index. Configure default extensions
 in OnTypeChange (not before Show) and replace the complete known Heresy

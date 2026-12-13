@@ -24,34 +24,29 @@ internal static class SongSaveFilePicker
 		Patterns = new[] { "*.hm" },
 	};
 
+	// The two serialization variants have the same filename extension but
+	// distinct media-type parameters. KDE compares glob and MIME lists, not
+	// labels, when selecting the default. Avalonia 12.1.5 drops MIME types
+	// when portal filters also contain globs (AvaloniaUI/Avalonia#23205).
 	private static readonly FilePickerFileType Relative = new(RelativeName)
 	{
 		Patterns = new[] { "*.hm.json" },
+		MimeTypes = new[] { "application/heresy+json;assetPathMode=relative" },
 	};
 
 	private static readonly FilePickerFileType Absolute = new(AbsoluteName)
 	{
 		Patterns = new[] { "*.hm.json" },
+		MimeTypes = new[] { "application/heresy+json;assetPathMode=absolute" },
 	};
 
-	// KFileFilter equality ignores its label. Add a redundant subset of
-	// the normal glob on Linux: the union matches exactly the same files,
-	// but KDE can distinguish the two filters when selecting a default.
-	// Keep the canonical glob first for automatic suffix selection.
-	private static readonly FilePickerFileType LinuxAbsolute = new(AbsoluteName)
-	{
-		Patterns = new[] { "*.hm.json", "?*.hm.json" },
-	};
-
-	internal static FilePickerSaveOptions CreateOptions(string? currentPath, JsonAssetPathMode? currentMode,
-		bool distinguishLinuxFilters = false)
+	internal static FilePickerSaveOptions CreateOptions(string? currentPath, JsonAssetPathMode? currentMode)
 	{
 		bool json = currentPath is not null && SongDocumentStorage.IsJsonPath(currentPath);
-		FilePickerFileType absolute = distinguishLinuxFilters ? LinuxAbsolute : Absolute;
 		FilePickerFileType preferred = !json ? Package
-			: currentMode == JsonAssetPathMode.Absolute ? absolute : Relative;
+			: currentMode == JsonAssetPathMode.Absolute ? Absolute : Relative;
 		string extension = json ? "hm.json" : "hm";
-		FilePickerFileType[] choices = [Package, Relative, absolute];
+		FilePickerFileType[] choices = [Package, Relative, Absolute];
 
 		return new FilePickerSaveOptions
 		{
@@ -68,7 +63,7 @@ internal static class SongSaveFilePicker
 
 	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
 	{
-		var options = CreateOptions(currentPath, currentMode, OperatingSystem.IsLinux());
+		var options = CreateOptions(currentPath, currentMode);
 		if (OperatingSystem.IsWindows())
 		{
 			var handle = owner.TryGetPlatformHandle();

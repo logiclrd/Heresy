@@ -40,9 +40,9 @@ public sealed class SongSaveFilePickerTests
 
 	[TestCase(JsonAssetPathMode.Relative, 1)]
 	[TestCase(JsonAssetPathMode.Absolute, 2)]
-	public void LinuxJsonFiltersHaveDistinctGlobListsAndStableOrder(JsonAssetPathMode mode, int index)
+	public void JsonFiltersHaveIdenticalGlobsDistinctMimeTypesAndStableOrder(JsonAssetPathMode mode, int index)
 	{
-		var options = SongSaveFilePicker.CreateOptions("song.hm.json", mode, distinguishLinuxFilters: true);
+		var options = SongSaveFilePicker.CreateOptions("song.hm.json", mode);
 		var filters = options.FileTypeChoices!;
 		Assert.That(filters.Select(type => type.Name), Is.EqualTo(new[]
 		{
@@ -50,7 +50,9 @@ public sealed class SongSaveFilePickerTests
 		}));
 		Assert.That(options.SuggestedFileType, Is.SameAs(filters[index]));
 		Assert.That(filters[1].Patterns, Is.EqualTo(new[] { "*.hm.json" }));
-		Assert.That(filters[2].Patterns, Is.EqualTo(new[] { "*.hm.json", "?*.hm.json" }));
+		Assert.That(filters[2].Patterns, Is.EqualTo(new[] { "*.hm.json" }));
+		Assert.That(filters[1].MimeTypes, Is.EqualTo(new[] { "application/heresy+json;assetPathMode=relative" }));
+		Assert.That(filters[2].MimeTypes, Is.EqualTo(new[] { "application/heresy+json;assetPathMode=absolute" }));
 	}
 
 	[TestCase("song.hm.json", 2, "song.hm.json")]
