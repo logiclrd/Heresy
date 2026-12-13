@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -180,6 +181,51 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(restored.PendingAsset, Is.Null);
 		Assert.That(File.Exists(source), Is.False);
 		Assert.That(ExternalAssetIntegrity.Check(restored.Asset!).Status, Is.EqualTo(ExternalAssetStatus.Missing));
+	}
+
+	[TestCase(JsonAssetPathMode.Absolute, false, true)]
+	[TestCase(JsonAssetPathMode.Relative, false, true)]
+	[TestCase(JsonAssetPathMode.Relative, true, false)]
+	public async Task RecoveryRetainsRepresentableLinkOtherwiseCopies(JsonAssetPathMode mode,
+		bool outside, bool remainsLinked)
+	{
+		using var tree = new Tree();
+		string manifest = tree.PathOf("song/song.hm.json");
+		string source = tree.PathOf("song/tone.wav");
+		string replacement = tree.PathOf(outside ? "replacement.wav" : "song/replacement.wav");
+		byte[] bytes = WriteWave(source);
+		File.WriteAllBytes(replacement, bytes);
+		var document = new SongDocument();
+		var sample = AddLink(document, source);
+		SongDocumentStorage.Save(manifest, document, mode);
+		File.Delete(source);
+		int requests = 0;
+		var recovered = await SongDocumentStorage.LoadWithRecoveryAsync(manifest, request =>
+		{
+			requests++;
+			Assert.That(request.IsLinked, Is.True);
+			Assert.That(request.OriginalFullPath, Is.EqualTo(source));
+			return Task.FromResult<string?>(replacement);
+		});
+		Assert.That(requests, Is.EqualTo(1));
+		var restored = (SampleDefinition)recovered.Objects[sample.Id];
+		Assert.That(restored.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(bytes));
+		if (remainsLinked)
+		{
+			Assert.That(restored.Asset!.IsLinked, Is.True);
+			Assert.That(restored.Asset.FullPath, Is.EqualTo(replacement));
+			Assert.That(restored.PendingAsset, Is.Null);
+			Assert.That(recovered.RequiresManifestRepair, Is.True);
+		}
+		else
+		{
+			Assert.That(restored.Asset, Is.Null);
+			Assert.That(restored.PendingAsset, Is.Not.Null);
+		}
+		SongDocumentStorage.Save(manifest, recovered, mode, sourceManifestPath: manifest);
+		Assert.That(restored.Asset!.IsLinked, Is.EqualTo(remainsLinked));
+		Assert.That(File.ReadAllBytes(replacement), Is.EqualTo(bytes));
+		Assert.That(File.Exists(source), Is.False);
 	}
 
 	[Test]

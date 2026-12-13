@@ -40,8 +40,8 @@ internal static class SampleAssetPersistence
 	/// Decode into a staged document, consulting the UI only when the original
 	/// encoded asset is missing, unreadable or fails its integrity check.
 	/// Replacements must pass the original SHA-256 (if present) and decode
-	/// successfully. They become song-owned pending bytes, never dependencies
-	/// on the replacement's temporary location.
+	/// successfully. Ordinary references become song-owned pending bytes;
+	/// explicit links retain a representable selected replacement.
 	/// </summary>
 	public static async Task HydratePersistedSamplesWithRecoveryAsync(
 		SongDocument document,

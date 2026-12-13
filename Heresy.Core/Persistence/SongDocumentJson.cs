@@ -433,9 +433,10 @@ public static class SongDocumentJson
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(locateAsync);
 		string fullPath = Path.GetFullPath(path);
-		SongDocument document = ReadWithLoadPaths(File.ReadAllText(fullPath, Encoding.UTF8),
+		string json = File.ReadAllText(fullPath, Encoding.UTF8);
+		SongDocument document = ReadWithLoadPaths(json,
 			fullPath, allowMissing: true, out var candidates);
-		JsonAssetPathMode mode = DetectPathMode(fullPath);
+		JsonAssetPathMode mode = DetectPathModeFromJson(json);
 		string directory = Path.GetDirectoryName(fullPath)!;
 		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
 			document, locateAsync, candidates,
@@ -1515,7 +1516,12 @@ public static class SongDocumentJson
 	public static JsonAssetPathMode DetectPathMode(string path)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
-		JsonNode? parsed = JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8));
+		return DetectPathModeFromJson(File.ReadAllText(path, Encoding.UTF8));
+	}
+
+	private static JsonAssetPathMode DetectPathModeFromJson(string json)
+	{
+		JsonNode? parsed = JsonNode.Parse(json);
 		if (parsed is not JsonObject root)
 			throw new InvalidDataException("The Heresy document root must be a JSON object.");
 

@@ -279,6 +279,108 @@ public sealed class SampleDocumentEditorTests
 		workspace.Document.AudioRevision.Should().Be(revision);
 	}
 
+	[Test]
+	public void LinkedRelinkOfIdenticalBytesIsAnOrdinaryUndoableEdit()
+	{
+		using TempProject project = new();
+		string first = project.WriteWave("first.wav", sample: 8192);
+		string second = project.WriteWave("second.wav", sample: 8192);
+		string manifest = project.GetPath("song.hm.json");
+		DocumentWorkspace workspace = new();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", first);
+		workspace.Document.Add(sample);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(manifest, JsonAssetPathMode.Absolute);
+		Assert.That(workspace.IsModified, Is.False);
+		SampleDocumentEditor.Relink(workspace, sample, second);
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(second));
+		Assert.That(sample.Asset.IsLinked, Is.True);
+		Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+		Assert.That(workspace.IsModified, Is.True);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset!.FullPath, Is.EqualTo(first));
+		Assert.That(restored.Asset.IsLinked, Is.True);
+		Assert.That(workspace.IsModified, Is.False);
+		Assert.That(workspace.TryRedoSong(), Is.True);
+		restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset!.FullPath, Is.EqualTo(second));
+		Assert.That(workspace.IsModified, Is.True);
+		workspace.Save();
+		Assert.That(workspace.IsModified, Is.False);
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset!.FullPath, Is.EqualTo(second));
+		Assert.That(File.ReadAllBytes(first), Is.EqualTo(File.ReadAllBytes(second)));
+	}
+
+	[Test]
+	public void LinkedRefreshChangesOnlySelectedSampleAndPreservesSource()
+	{
+		using TempProject project = new();
+		string path = project.WriteWave("tone.wav", sample: 8192);
+		DocumentWorkspace workspace = new();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", path);
+		workspace.Document.Add(sample);
+		var duplicate = SampleDefinition.CreateLinkedDuplicate(workspace.Document.AllocateObjectId(), sample);
+		workspace.Document.Add(duplicate);
+		var oldPcm = duplicate.PcmData;
+		var oldHash = duplicate.Asset!.Sha256;
+		project.WriteWaveAt(path, sample: -16384);
+		byte[] updated = File.ReadAllBytes(path);
+		SampleDocumentEditor.RefreshHash(workspace, sample);
+		Assert.That(sample.Asset!.IsLinked, Is.True);
+		Assert.That(sample.Asset.FullPath, Is.EqualTo(path));
+		Assert.That(sample.Asset.Sha256, Is.Not.EqualTo(oldHash));
+		Assert.That(sample.PcmData!.GetSample(0, 0), Is.EqualTo(-0.5f).Within(1e-6f));
+		Assert.That(duplicate.PcmData, Is.SameAs(oldPcm));
+		Assert.That(duplicate.Asset!.Sha256, Is.EqualTo(oldHash));
+		Assert.That(SampleDocumentEditor.CheckAsset(workspace, duplicate).Status, Is.EqualTo(ExternalAssetStatus.HashMismatch));
+		Assert.That(File.ReadAllBytes(path), Is.EqualTo(updated));
+	}
+
+	[Test]
+	public void SameSongDuplicationSharesLinkButCrossSongImportOwnsCopy()
+	{
+		using TempProject project = new();
+		string path = project.WriteWave("tone.wav", sample: 8192);
+		string manifest = project.GetPath("song.hm.json");
+		DocumentWorkspace workspace = new();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", path);
+		workspace.Document.Add(sample);
+		var draft = SongObjectDuplication.Prepare(workspace.Document, sample.Id);
+		var duplicate = (SampleDefinition)draft.Candidate;
+		Assert.That(duplicate.Asset, Is.EqualTo(sample.Asset));
+		Assert.That(duplicate.PcmData, Is.SameAs(sample.PcmData));
+		Assert.That(duplicate.PendingAsset, Is.Null);
+		SongObjectDuplication.Commit(draft);
+		workspace.SaveAs(manifest, JsonAssetPathMode.Absolute);
+		var importSource = SampleDocumentEditor.LoadImportSource(manifest);
+		var target = new DocumentWorkspace();
+		File.Delete(path);
+		var imported = SampleDocumentEditor.ImportFromSong(target, importSource, [sample.Id]).Single();
+		Assert.That(imported.Asset, Is.Null);
+		Assert.That(imported.PendingAsset, Is.Not.Null);
+		Assert.That(imported.PcmData!.GetSample(0, 0), Is.EqualTo(0.25f).Within(1e-6f));
+		Assert.That(File.Exists(path), Is.False);
+	}
+
+	[Test]
+	public void RelativeRelinkOutsideSubtreeRefusesWithoutChangingReference()
+	{
+		using TempProject project = new();
+		string first = project.WriteWave("song", "tone.wav", sample: 8192);
+		string second = project.WriteWave("replacement.wav", sample: 16384);
+		DocumentWorkspace workspace = new();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", first);
+		workspace.Document.Add(sample);
+		workspace.SaveAs(project.GetPath("song", "song.hm.json"), JsonAssetPathMode.Relative);
+		var asset = sample.Asset;
+		var pcm = sample.PcmData;
+		Assert.Throws<InvalidOperationException>(() => SampleDocumentEditor.Relink(workspace, sample, second));
+		Assert.That(sample.Asset, Is.SameAs(asset));
+		Assert.That(sample.PcmData, Is.SameAs(pcm));
+		Assert.That(workspace.IsModified, Is.False);
+	}
+
 	private sealed class TempProject : IDisposable
 	{
 		private readonly string _root =
