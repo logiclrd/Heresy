@@ -1323,6 +1323,23 @@ public static class SongDocumentJson
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
+	/// <summary>Pure lexical check used before an authoring operation
+	/// establishes a new external dependency. Does not acquire ownership,
+	/// probe the filesystem or authorize a save.</summary>
+	public static bool CanRepresentExternalAssetPath(string manifestPath, string fullAssetPath, JsonAssetPathMode mode)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
+		ArgumentException.ThrowIfNullOrWhiteSpace(fullAssetPath);
+		string path = Path.GetFullPath(fullAssetPath);
+		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
+		return mode switch
+		{
+			JsonAssetPathMode.Absolute => LooksAbsoluteStoredPath(path),
+			JsonAssetPathMode.Relative => TryGetPortableRelativePath(directory, path, out string relative) && relative != ".",
+			_ => throw new ArgumentOutOfRangeException(nameof(mode)),
+		};
+	}
+
 	internal static bool TryGetPortableRelativePath(
 		string jsonDirectory,
 		string fullAssetPath,

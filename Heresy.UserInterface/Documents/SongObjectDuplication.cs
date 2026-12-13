@@ -249,7 +249,7 @@ public static class SongObjectDuplication
                 $"The Sample #{sourceId.Value} being duplicated is unavailable.");
         (string _, byte[] encoded) = ReadVerifiedSampleEncoding(source);
         bool linked = source.Asset?.IsLinked == true;
-        PendingSampleAsset? prepared = linked ? candidate.RetainedEncoding : candidate.PendingAsset;
+        PendingSampleAsset? prepared = linked ? SampleHistoryPayload.Capture(candidate).Encoding : candidate.PendingAsset;
         if (prepared is null || !prepared.Bytes.Span.SequenceEqual(encoded)
             || (linked && (candidate.PendingAsset is not null || candidate.Asset != source.Asset))
             || (!linked && candidate.Asset is not null))
