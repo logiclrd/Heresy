@@ -118,6 +118,39 @@ public sealed class SampleRelocationTransactionTests
 
 	[TestCase(false)]
 	[TestCase(true)]
+	public void MultiplyLinkedOriginalMovesOnlyItsOwnedName(bool independent)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string alias = Path.Combine(song.Root, "alias.wav");
+		var identity = Identity(song.Source);
+		Assert.That(NativeStorageFile.TryCreateHardLink(song.Source, alias, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true }));
+		SongDocumentStorage.Save(Path.Combine(song.Root, "sibling.hm"), sibling);
+		var result = song.Move(
+			link: independent ? (_, _, _) => new(NativeStorageStatus.CrossDevice) : null,
+			beforeCommit: () =>
+			{
+				Assert.That(NativeStorageFile.Inspect(song.Source).Information!.Value.LinkCount,
+					Is.EqualTo(independent ? 2 : 3));
+			});
+		song.AssertCommitted();
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(Identity(alias), Is.EqualTo(identity));
+		Assert.That(File.ReadAllBytes(alias), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(NativeStorageFile.Inspect(alias).Information!.Value.LinkCount, Is.EqualTo(independent ? 1 : 2));
+		if (independent)
+			Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
+		else
+			Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
 	public void CleanLinkFailureFallsBackToIndependentExactBytes(bool crossDevice)
 	{
 		RequireNative();

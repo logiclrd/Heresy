@@ -100,7 +100,14 @@ but ignores their embedded entries. For source retirement only, a
 missing reference blocks eligibility when its filename including extension
 matches the original's filename (case-insensitively). A different missing
 filename does not block retirement. Existing references still require
-physical identity checks regardless of filename. A readable sibling
+physical identity checks regardless of filename. Retirement protects the
+original directory entry, not all names of its file object: proven distinct
+hard links may remain and same-filesystem Move preserves their shared
+identity when possible. The transaction records the original link count
+N and requires N (independent publication) or N+1 (its own hard link)
+at revalidation. Alternate spellings of the original entry and unresolved
+aliases still block retirement. Destination overwrite of a multiply-linked
+file remains forbidden. A readable sibling
 with invalid JSON syntax or corrupt ZIP data is ignored for retirement;
 the current manifest, unreadable files, syntactically valid but unsupported
 manifests, unsafe or inaccessible paths and other unknown statuses remain

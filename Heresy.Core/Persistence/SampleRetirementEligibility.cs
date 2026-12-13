@@ -27,7 +27,7 @@ internal enum SampleRetirementStatus
 /// </summary>
 internal readonly record struct SampleRetirementAssessment(
 	SampleRetirementStatus Status, string? PhysicalPath = null,
-	NativeFileIdentity? Identity = null, string? Diagnostic = null);
+	NativeFileIdentity? Identity = null, string? Diagnostic = null, uint InitialLinkCount = 0);
 
 internal static class SampleRetirementEligibility
 {
@@ -58,7 +58,7 @@ internal static class SampleRetirementEligibility
 	/// </summary>
 	public static SampleRetirementAssessment Reassess(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleRelocationIntent intent,
-		NativeDeletionReservation reservation, bool linked, bool committed,
+		NativeDeletionReservation reservation, uint initialLinkCount, bool linked, bool committed,
 		IEnumerable<string>? additionalKnownManifests, IReadOnlyList<SamplePlacement>? planned = null)
 	{
 		SongDocument referenceDocument = committed ? document : intent.SourceDocument;
@@ -71,14 +71,14 @@ internal static class SampleRetirementEligibility
 		if (intent.SourceAsset.IsLinked)
 			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, referenceDocument, expectedSample, intent.SourceAsset.FullPath,
-			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned);
+			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned, initialLinkCount);
 	}
 
 	private static SampleRetirementAssessment AssessCore(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
 		string source, IEnumerable<string>? additionalKnownManifests,
 		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed,
-		IReadOnlyList<SamplePlacement>? planned = null)
+		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0)
 	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
@@ -108,8 +108,9 @@ internal static class SampleRetirementEligibility
 			if (reservation is not null && (!string.Equals(physical, reservation.Path, StringComparison.Ordinal)
 				|| info.Identity != reservation.Identity))
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Original name or identity changed since reservation.");
-			if (info.LinkCount != (linked ? 2u : 1u))
-				return new(SampleRetirementStatus.Shared, Diagnostic: $"The original has {info.LinkCount} physical names; expected {(linked ? 2u : 1u)}.");
+			ulong expectedCount = (ulong)initialLinkCount + (linked ? 1u : 0u);
+			if (reservation is not null && info.LinkCount != expectedCount)
+				return new(SampleRetirementStatus.Shared, Diagnostic: $"The original has {info.LinkCount} physical names; expected {expectedCount}.");
 			if (linked)
 			{
 				NativeFileProbe targetProbe = NativeStorageFile.Inspect(publishedDestination!);
@@ -138,8 +139,13 @@ internal static class SampleRetirementEligibility
 				if (probe.Status != NativeStorageStatus.Success)
 					return new(SampleRetirementStatus.Uncertain,
 						Diagnostic: $"Cannot exclude alias or unresolved reference '{reference}' ({probe.Status}): {description}");
-				return probe.Information!.Value.Identity == info.Identity
-					? new(SampleRetirementStatus.Shared, Diagnostic: description) : null;
+				if (probe.Information!.Value.Identity != info.Identity)
+					return null;
+				// Retiring a directory entry cannot invalidate another
+				// genuine hard link. Protect alternate spellings of the
+				// very same entry and all unresolved aliases.
+				return info.LinkCount > 1 && NativeStorageFile.AreDistinctHardLinkNames(physical, Physical(reference))
+					? null : new(SampleRetirementStatus.Shared, Diagnostic: description);
 			}
 
 			foreach (SampleDefinition other in document.Objects.Values.OfType<SampleDefinition>())
@@ -207,7 +213,7 @@ internal static class SampleRetirementEligibility
 
 			if (committed && !foundCommittedReference)
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Committed moving Sample reference is missing.");
-			return new(SampleRetirementStatus.Eligible, physical, info.Identity);
+			return new(SampleRetirementStatus.Eligible, physical, info.Identity, InitialLinkCount: info.LinkCount);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
 			or JsonException or InvalidDataException or ArgumentException or InvalidOperationException or NotSupportedException or FormatException or OverflowException)

@@ -94,14 +94,16 @@ public sealed class SampleRetirementEligibilityTests
 	}
 
 	[Test]
-	public void AdditionalHardLinkMakesOwnershipUncertainEvenWithoutKnownReference()
+	public void AdditionalHardLinkDoesNotPreventRetirementOfOriginalName()
 	{
 		using var tree = new TemporarySong();
 		string alias = Path.Combine(tree.Root, "alias.wav");
 		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
 		var linked = NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity);
 		Assert.That(linked.Status, Is.EqualTo(NativeStorageStatus.Success), linked.ToString());
-		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Shared));
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Eligible), assessment.Diagnostic);
+		Assert.That(assessment.InitialLinkCount, Is.EqualTo(2));
 	}
 
 	[TestCase("pcm")]
@@ -189,7 +191,7 @@ public sealed class SampleRetirementEligibilityTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void ExistingDifferentLeafAliasStillPreventsRetirement(bool useSymbolicLink)
+	public void ExistingDifferentLeafHardLinkIsAllowedButSymbolicLinkIsUncertain(bool useSymbolicLink)
 	{
 		using var tree = new TemporarySong();
 		if (useSymbolicLink && !OperatingSystem.IsLinux())
@@ -206,7 +208,40 @@ public sealed class SampleRetirementEligibilityTests
 		tree.AddReference(alias);
 		var assessment = tree.Assess();
 		Assert.That(assessment.Status, Is.EqualTo(useSymbolicLink
-			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Shared), assessment.Diagnostic);
+			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Eligible), assessment.Diagnostic);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void OtherSavedHardLinkInSameOrDifferentDirectoryDoesNotProtectOriginalName(bool sameDirectory)
+	{
+		using var tree = new TemporarySong();
+		string alias = sameDirectory ? Path.Combine(tree.Layout.OwnedDirectory, "alias.wav")
+			: Path.Combine(tree.Root, Path.GetFileName(tree.Source));
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true }));
+		SongDocumentStorage.Save(Path.Combine(tree.Root, "sibling.hm"), sibling);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Eligible), assessment.Diagnostic);
+	}
+
+	[Test]
+	public void WindowsCaseAliasOfOriginalStillProtectsOriginalNameWithMultipleLinks()
+	{
+		if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows case alias fixture.");
+		using var tree = new TemporarySong();
+		string caseAlias = Path.Combine(tree.Layout.OwnedDirectory, "TONE.WAV");
+		if (!File.Exists(caseAlias)) Assert.Ignore("Case-sensitive directory.");
+		string other = Path.Combine(tree.Root, "alias.wav");
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, other, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		tree.AddReference(caseAlias);
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Shared));
 	}
 
 	private sealed class TemporarySong : IDisposable

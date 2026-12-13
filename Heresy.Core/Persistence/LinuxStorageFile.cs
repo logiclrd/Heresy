@@ -20,6 +20,7 @@ internal static class LinuxStorageFile
 	private const uint RequiredMask = StatxType | StatxNlink | StatxIno;
 	private const int SIfmt = 0xf000;
 	private const int SIfreg = 0x8000;
+	private const int SIfdir = 0x4000;
 
 	// Linux UAPI statx, fixed 256-byte layout, including x64 and ARM64.
 	// Do not marshal libc's architecture-dependent struct stat.
@@ -41,7 +42,10 @@ internal static class LinuxStorageFile
 	public static NativeFileProbe InspectFollowingAliases(string path)
 		=> InspectAt(AtFdcwd, path, AtNoAutomount);
 
-	private static NativeFileProbe InspectAt(int directory, string path, int flags)
+	internal static NativeFileProbe InspectDirectory(string path)
+		=> InspectAt(AtFdcwd, path, AtSymlinkNofollow | AtNoAutomount, SIfdir);
+
+	private static NativeFileProbe InspectAt(int directory, string path, int flags, int expectedType = SIfreg)
 	{
 		if (StatxNative(directory, path, flags, RequiredMask, out Statx info) != 0)
 		{
@@ -50,7 +54,7 @@ internal static class LinuxStorageFile
 		}
 		if ((info.Mask & RequiredMask) != RequiredMask)
 			return new(NativeStorageStatus.Unsupported, Diagnostic: "statx did not supply type, inode and link count.");
-		if ((info.Mode & SIfmt) != SIfreg)
+		if ((info.Mode & SIfmt) != expectedType)
 			return new(NativeStorageStatus.NotRegularFile);
 		if (info.Inode == 0 || info.LinkCount == 0)
 			return new(NativeStorageStatus.Unsupported, Diagnostic: "statx returned an unusable identity or link count.");

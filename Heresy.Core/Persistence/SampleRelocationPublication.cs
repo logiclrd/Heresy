@@ -88,7 +88,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 			|| probe.Information!.Value.Identity != _reservation.Identity)
 			throw new IOException($"Reserved original Sample '{source}' changed identity before publication.");
 
-		if (probe.Information.Value.LinkCount != 1
+		if (probe.Information.Value.LinkCount != _initialAssessment.InitialLinkCount
 			|| !SampleRelocationIntent.MatchesEncoding(source, _intent.Encoding))
 			return false;
 
@@ -193,7 +193,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 		if (_reservation is null)
 			return;
 		var assessment = SampleRetirementEligibility.Reassess(layout, document, _intent,
-			_reservation, CreatedLink, committed: false, _knownManifests, placements);
+			_reservation, _initialAssessment.InitialLinkCount, CreatedLink, committed: false, _knownManifests, placements);
 		if (assessment.Status == SampleRetirementStatus.Eligible)
 			return;
 		_blocked = assessment;
@@ -230,7 +230,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 					SampleRetirementStatus.Uncertain, "Committed manifest changed before retirement.");
 			VerifyPublished();
 			var assessment = SampleRetirementEligibility.Reassess(layout, document, _intent,
-				_reservation, CreatedLink, committed: true, _knownManifests);
+				_reservation, _initialAssessment.InitialLinkCount, CreatedLink, committed: true, _knownManifests);
 			if (assessment.Status != SampleRetirementStatus.Eligible)
 				return new(SampleRetirementOutcomeKind.RetainedWarning, original, assessment.Status, assessment.Diagnostic);
 
