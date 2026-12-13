@@ -228,6 +228,63 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(File.Exists(source), Is.False);
 	}
 
+	[TestCase("song.hm")]
+	[TestCase("song.hm.json")]
+	public void SongDestinationCannotReplaceExplicitLinkedFile(string name)
+	{
+		using var tree = new Tree();
+		string source = tree.PathOf(name);
+		byte[] bytes = WriteWave(source);
+		var document = new SongDocument();
+		var sample = AddLink(document, source);
+		var asset = sample.Asset;
+		Assert.Throws<IOException>(() => SongDocumentStorage.Save(source, document, JsonAssetPathMode.Absolute));
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
+		Assert.That(sample.Asset, Is.SameAs(asset));
+	}
+
+	[TestCase("song.hm")]
+	[TestCase("song.hm.json")]
+	public void SongDestinationCannotReplaceHardLinkAliasOfExplicitSource(string name)
+	{
+		if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+			Assert.Ignore("Native identity backend not implemented.");
+		using var tree = new Tree();
+		string source = tree.PathOf("tone.wav");
+		byte[] bytes = WriteWave(source);
+		string destination = tree.PathOf(name);
+		var probe = NativeStorageFile.Inspect(source);
+		Assert.That(probe.Status, Is.EqualTo(NativeStorageStatus.Success));
+		Assert.That(NativeStorageFile.TryCreateHardLink(source, destination, probe.Information!.Value.Identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		var document = new SongDocument();
+		var sample = AddLink(document, source);
+		var asset = sample.Asset;
+		Assert.Throws<IOException>(() => SongDocumentStorage.Save(destination, document, JsonAssetPathMode.Absolute));
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
+		Assert.That(File.ReadAllBytes(destination), Is.EqualTo(bytes));
+		Assert.That(sample.Asset, Is.SameAs(asset));
+	}
+
+	[TestCase("song.hm")]
+	[TestCase("song.hm.json")]
+	public void SongDestinationCannotReplaceLinkedSourceThroughParentAlias(string name)
+	{
+		if (!OperatingSystem.IsLinux())
+			Assert.Ignore("Requires unprivileged directory symlink creation.");
+		using var tree = new Tree();
+		string source = tree.PathOf("real/" + name);
+		byte[] bytes = WriteWave(source);
+		string alias = tree.PathOf("alias");
+		Directory.CreateSymbolicLink(alias, tree.PathOf("real"));
+		string destination = Path.Combine(alias, name);
+		var document = new SongDocument();
+		var sample = AddLink(document, source);
+		Assert.Throws<IOException>(() => SongDocumentStorage.Save(destination, document, JsonAssetPathMode.Absolute));
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
+		Assert.That(sample.Asset!.IsLinked, Is.True);
+	}
+
 	[Test]
 	public void MoveAwayFromLinkCopiesAndHistoryRestoresLinkWithoutRetiringSourceOrCopy()
 	{

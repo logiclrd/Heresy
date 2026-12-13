@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
@@ -379,6 +380,132 @@ public sealed class SampleDocumentEditorTests
 		Assert.That(sample.Asset, Is.SameAs(asset));
 		Assert.That(sample.PcmData, Is.SameAs(pcm));
 		Assert.That(workspace.IsModified, Is.False);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	public async Task HistoricalLinkWithDifferentAudioBecomesOwnedAfterIncompatibleSaveAs(bool packed)
+	{
+		using TempProject project = new();
+		string first = project.WriteWave("first.wav", sample: 8192);
+		string second = project.WriteWave("second.wav", sample: -16384);
+		var workspace = new DocumentWorkspace();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", first);
+		workspace.Document.Add(sample);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(project.GetPath("original.hm.json"), JsonAssetPathMode.Absolute);
+		SampleDocumentEditor.Relink(workspace, sample, second);
+		workspace.RecordSongCheckpoint();
+		string target = project.GetPath("target", packed ? "song.hm" : "song.hm.json");
+		int prompts = 0;
+		Assert.That(await workspace.SaveAsWithExternalCopyConfirmationAsync(target,
+			JsonAssetPathMode.Relative, count =>
+			{
+				prompts++;
+				Assert.That(count, Is.EqualTo(1));
+				return Task.FromResult(true);
+			}), Is.True);
+		Assert.That(prompts, Is.EqualTo(packed ? 0 : 1));
+		File.Delete(first);
+		File.Delete(second);
+		byte[] saved = File.ReadAllBytes(target);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset, Is.Null);
+		Assert.That(restored.PendingAsset, Is.Not.Null);
+		Assert.That(restored.PcmData!.GetSample(0, 0), Is.EqualTo(0.25f).Within(1e-6f));
+		Assert.That(workspace.IsModified, Is.True);
+		Assert.That(File.ReadAllBytes(target), Is.EqualTo(saved));
+		workspace.Save();
+		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.That(workspace.TryRedoSong(), Is.True);
+		restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset?.IsLinked ?? false, Is.False);
+		Assert.That(restored.PcmData!.GetSample(0, 0), Is.EqualTo(-0.5f).Within(1e-6f));
+		workspace.Save();
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(target).Objects[sample.Id]).Asset!.IsLinked, Is.False);
+		Assert.That(File.Exists(first), Is.False);
+		Assert.That(File.Exists(second), Is.False);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	public void DeletedHistoricalLinkRestoresOwnedBytesInCurrentStorage(bool packed)
+	{
+		using TempProject project = new();
+		string source = project.WriteWave("tone.wav", sample: 8192);
+		var workspace = new DocumentWorkspace();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", source);
+		workspace.Document.Add(sample);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(project.GetPath("original.hm.json"), JsonAssetPathMode.Absolute);
+		workspace.Document.Remove(sample.Id);
+		workspace.RecordSongCheckpoint();
+		string target = project.GetPath("target", packed ? "song.hm" : "song.hm.json");
+		workspace.SaveAs(target, JsonAssetPathMode.Relative);
+		File.Delete(source);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset, Is.Null);
+		Assert.That(restored.PendingAsset, Is.Not.Null);
+		Assert.That(restored.PcmData, Is.SameAs(sample.PcmData));
+		workspace.Save();
+		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.That(File.Exists(source), Is.False);
+	}
+
+	[Test]
+	public void RepresentableHistoricalLinkRemainsLinkedAfterRelativeSaveAs()
+	{
+		using TempProject project = new();
+		string first = project.WriteWave("song", "first.wav", sample: 8192);
+		string second = project.WriteWave("song", "second.wav", sample: -16384);
+		var workspace = new DocumentWorkspace();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", first);
+		workspace.Document.Add(sample);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(project.GetPath("original.hm.json"), JsonAssetPathMode.Absolute);
+		SampleDocumentEditor.Relink(workspace, sample, second);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(project.GetPath("song", "song.hm.json"), JsonAssetPathMode.Relative);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(first));
+		workspace.Save();
+		Assert.That(restored.Asset.IsLinked, Is.True);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	public async Task MoveHistoryFromIncompatibleLinkDoesNotNeedOriginalOrRetireCopy(bool packed)
+	{
+		using TempProject project = new();
+		string source = project.WriteWave("tone.wav", sample: 8192);
+		string original = project.GetPath("original.hm.json");
+		var workspace = new DocumentWorkspace();
+		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", source);
+		workspace.Document.Add(sample);
+		workspace.RecordSongCheckpoint();
+		workspace.SaveAs(original, JsonAssetPathMode.Absolute);
+		string moved = project.GetPath("original.hm.json.pcm", "moved.wav");
+		Assert.That(workspace.MoveSample(sample, moved), Is.True);
+		workspace.RecordSongCheckpoint();
+		string target = project.GetPath("target", packed ? "song.hm" : "song.hm.json");
+		Assert.That(await workspace.SaveAsWithExternalCopyConfirmationAsync(target,
+			JsonAssetPathMode.Relative, _ => Task.FromResult(true)), Is.True);
+		string materialized = sample.Asset!.FullPath;
+		byte[] oldManifest = File.ReadAllBytes(original);
+		File.Delete(source);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.That(workspace.IsModified, Is.False);
+		Assert.That(File.Exists(source), Is.False);
+		Assert.That(File.Exists(moved), Is.True);
+		if (!packed)
+			Assert.That(File.Exists(materialized), Is.True);
+		Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
 	}
 
 	private sealed class TempProject : IDisposable
