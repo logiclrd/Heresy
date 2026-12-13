@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -1428,7 +1429,20 @@ public static class SongDocumentJson
 	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath)
 	{
 		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
-		if (JsonNode.Parse(File.ReadAllText(manifestPath, Encoding.UTF8)) is not JsonObject root
+		bool packed = SongDocumentStorage.IsPackagePath(manifestPath);
+		string json;
+		if (packed)
+		{
+			using var archive = ZipFile.OpenRead(manifestPath);
+			var manifests = ManifestSampleLayout.FindManifests(archive);
+			if (manifests.Length != 1)
+				throw new InvalidDataException($"Unsupported packed manifest '{manifestPath}'.");
+			using var reader = new StreamReader(manifests[0].Open(), Encoding.UTF8);
+			json = reader.ReadToEnd();
+		}
+		else
+			json = File.ReadAllText(manifestPath, Encoding.UTF8);
+		if (JsonNode.Parse(json) is not JsonObject root
 			|| RequiredString(root, "format") != FormatName
 			|| RequiredInt32(root, "version") != SongDocument.FormatVersion)
 			throw new InvalidDataException($"Unsupported manifest '{manifestPath}'.");
@@ -1444,8 +1458,12 @@ public static class SongDocumentJson
 				throw new InvalidDataException("Sample ID may not be zero.");
 			JsonObject asset = RequiredObject(node, "asset");
 			string storedPath = RequiredString(asset, "path");
-			references.Add((id, IsLinkedAsset(asset) ? ResolveLinkedPath(storedPath)
-				: ResolveStoredPath(directory, storedPath, allowMissing: true)));
+			if (IsLinkedAsset(asset))
+				references.Add((id, ResolveLinkedPath(storedPath)));
+			else if (!packed)
+				references.Add((id, ResolveStoredPath(directory, storedPath, allowMissing: true)));
+			else
+				HeresyModulePath.ValidateEntryPath(storedPath); // Internal entry cannot alias a real source.
 		}
 		return references.AsReadOnly();
 	}

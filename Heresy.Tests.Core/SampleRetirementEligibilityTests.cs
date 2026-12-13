@@ -60,6 +60,28 @@ public sealed class SampleRetirementEligibilityTests
 			Is.EqualTo(SampleRetirementStatus.Shared));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PackedNeighbourOrKnownPackageLinkPreventsRetirement(bool elsewhere)
+	{
+		using var tree = new TemporarySong();
+		string directory = elsewhere ? Path.Combine(tree.Root, "elsewhere") : tree.Root;
+		string package = Path.Combine(directory, "neighbour.hm");
+		var other = new SongDocument();
+		other.Add(new SampleDefinition(other.AllocateObjectId(), "Shared",
+			ExternalAssetIntegrity.CreateReference(tree.Source) with { IsLinked = true }));
+		SongDocumentStorage.Save(package, other);
+		Assert.That(tree.Assess(elsewhere ? new[] { package } : null).Status,
+			Is.EqualTo(SampleRetirementStatus.Shared));
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		// Remove the current song's own reference to isolate packed discovery.
+		tree.Document.Remove(tree.Sample.Id);
+		SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+		Assert.Throws<IOException>(() => SampleOverwriteProtection.RequireUnreferenced(
+			tree.Layout, tree.Document, tree.Source, identity, elsewhere ? new[] { package } : null));
+		Assert.That(File.ReadAllBytes(tree.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+	}
+
 	[Test]
 	public void DistinctOwnedFileWithEqualBytesDoesNotBlockRetirement()
 	{

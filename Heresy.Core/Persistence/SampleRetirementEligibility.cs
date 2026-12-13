@@ -159,7 +159,7 @@ internal static class SampleRetirementEligibility
 			// other known manifests can be supplied explicitly.
 			var manifests = new HashSet<string>(StringComparer.Ordinal) { manifest };
 			foreach (string path in Directory.EnumerateFileSystemEntries(physicalDirectory))
-				if (SongDocumentStorage.IsJsonPath(path))
+				if (SongDocumentStorage.IsJsonPath(path) || SongDocumentStorage.IsPackagePath(path))
 					manifests.Add(path);
 			if (additionalKnownManifests is not null)
 				foreach (string path in additionalKnownManifests)

@@ -47,7 +47,7 @@ internal static class SampleOverwriteProtection
 		var manifests = new HashSet<string>(StringComparer.Ordinal) { Physical(layout.ManifestPath) };
 		foreach (string directory in new[] { physicalDirectory, Path.GetDirectoryName(physicalDestination)! }.Distinct())
 			foreach (string file in Directory.EnumerateFileSystemEntries(directory))
-				if (SongDocumentStorage.IsJsonPath(file))
+				if (SongDocumentStorage.IsJsonPath(file) || SongDocumentStorage.IsPackagePath(file))
 					manifests.Add(file);
 		if (knownManifests is not null)
 			foreach (string file in knownManifests)

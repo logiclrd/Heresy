@@ -66,8 +66,10 @@ ordinary authored edit independent of audio and Move history.
 Manifest/package replacement checks linked sources for path and physical
 aliases before writing and again before publication. Native identity
 checks are available on Windows/Linux; other platforms use resolved
-path checks. No global reference discovery or race-free directory
-reservation is implied. Linked paths must be absolute on the current host;
+path checks. The bounded retirement/overwrite discovery scope includes
+linked references in sibling packed manifests and explicitly known packages,
+but ignores their embedded entries. No global reference discovery or
+race-free directory reservation is implied. Linked paths must be absolute on the current host;
 foreign path conventions are not silently interpreted as relative paths.
 
  Since the tiered Undo/Redo work, an authoring Sample also retains the

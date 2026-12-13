@@ -44,6 +44,10 @@ internal static class LinkedSampleDestinationProtection
 				continue;
 
 			var sourceProbe = NativeStorageFile.Inspect(resolved);
+			// Absence cannot alias an existing inode. The integrity
+			// preflight will report the missing linked source itself.
+			if (sourceProbe.Status == NativeStorageStatus.Missing)
+				continue;
 			if (targetProbe.Status == NativeStorageStatus.Success && sourceProbe.Status == NativeStorageStatus.Success)
 			{
 				if (targetProbe.Information!.Value.Identity == sourceProbe.Information!.Value.Identity)

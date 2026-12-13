@@ -1,7 +1,7 @@
 using System;
+using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -114,6 +114,57 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(Directory.Exists(target + ".pcm"), Is.False);
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
 		Assert.That(((SampleDefinition)SongDocumentStorage.Load(target).Objects[sample.Id]).Asset, Is.EqualTo(sample.Asset));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ModeInferenceIgnoresLinksButNotOrdinaryAbsolutePaths(bool ordinaryAbsolute)
+	{
+		using var tree = new Tree();
+		string manifest = tree.PathOf("song.hm.json");
+		string source = tree.PathOf("tone.wav");
+		byte[] bytes = WriteWave(source);
+		var document = new SongDocument();
+		AddLink(document, source);
+		var copy = SampleDefinition.CreateImported(document.AllocateObjectId(), "Copy", "tone.wav", bytes);
+		document.Add(copy);
+		SongDocumentStorage.Save(manifest, document, JsonAssetPathMode.Relative);
+		var root = JsonNode.Parse(File.ReadAllText(manifest))!;
+		var asset = root["objects"]![copy.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)]!["asset"]!;
+		if (ordinaryAbsolute)
+			asset["path"] = copy.Asset!.FullPath;
+		root.AsObject().Remove("assetPathMode");
+		File.WriteAllText(manifest, root.ToJsonString());
+		Assert.That(SongDocumentJson.DetectPathMode(manifest), Is.EqualTo(
+			ordinaryAbsolute ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative));
+		root["assetPathMode"] = "relative";
+		File.WriteAllText(manifest, root.ToJsonString());
+		Assert.That(SongDocumentJson.DetectPathMode(manifest), Is.EqualTo(
+			ordinaryAbsolute ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative));
+	}
+
+	[Test]
+	public void RelativeCopyInventoryStillIncludesOrdinaryExternalReferences()
+	{
+		using var tree = new Tree();
+		string source = tree.PathOf("tone.wav");
+		byte[] bytes = WriteWave(source);
+		var document = new SongDocument();
+		var linked = AddLink(document, source);
+		var ordinary = new SampleDefinition(document.AllocateObjectId(), "Ordinary",
+			ExternalAssetIntegrity.CreateReference(source));
+		document.Add(ordinary);
+		string manifest = tree.PathOf("original.hm.json");
+		string target = tree.PathOf("target/track.hm.json");
+		SongDocumentStorage.Save(manifest, document, JsonAssetPathMode.Absolute);
+		Assert.That(SongDocumentStorage.GetExternalCopyCandidates(target, document, manifest),
+			Is.EqualTo(new[] { ordinary.Id }));
+		SongDocumentStorage.Save(target, document, JsonAssetPathMode.Relative, sourceManifestPath: manifest,
+			approvedExternalCopies: new System.Collections.Generic.HashSet<ObjectId> { ordinary.Id });
+		Assert.That(linked.Asset!.FullPath, Is.EqualTo(source));
+		Assert.That(linked.Asset.IsLinked, Is.True);
+		Assert.That(ordinary.Asset!.IsLinked, Is.False);
+		Assert.That(File.ReadAllBytes(ordinary.Asset.FullPath), Is.EqualTo(bytes));
 	}
 
 	[Test]
