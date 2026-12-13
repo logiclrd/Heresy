@@ -55,18 +55,6 @@ public sealed class MainWindow : Window
 			Patterns = new[] { "*.hm", "*.hm.json" },
 		};
 
-	private static readonly FilePickerFileType PackageFileType =
-		new("Heresy module")
-		{
-			Patterns = new[] { "*.hm" },
-		};
-
-	private static readonly FilePickerFileType JsonFileType =
-		new("Heresy JSON")
-		{
-			Patterns = new[] { "*.hm.json" },
-		};
-
 	private static readonly FilePickerFileType SampleFileType =
 		new("Audio sample")
 		{
@@ -1027,45 +1015,32 @@ public sealed class MainWindow : Window
 			return false;
 		}
 
-		SaveFilePickerResult result =
-			await StorageProvider.SaveFilePickerWithResultAsync(
-				new FilePickerSaveOptions
-				{
-					Title = "Save Heresy song",
-					// The picker strips one extension when changing its filter.
-					// Supply a single-extension suggestion for the default type.
-					SuggestedFileName = SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".hm",
-					DefaultExtension = "hm",
-					FileTypeChoices =
-						new[]
-						{
-							PackageFileType,
-							JsonFileType,
-						},
-				});
-
-		IStorageFile? file = result.File;
-		if (file is null)
-			return false;
-
-		string? path = file.TryGetLocalPath();
-		if (path is null)
-		{
-			SetStatus("The selected destination does not expose a local filesystem path.");
-			return false;
-		}
-
 		try
 		{
-			// Native providers can identify filters by their extension patterns.
-			// JSON path mode is independent of the filename and must be an
-			// explicit choice, never inferred from two identical patterns.
+			SaveFilePickerResult result = await StorageProvider.SaveFilePickerWithResultAsync(
+				SongSaveFilePicker.CreateOptions(_workspace.FilePath, _workspace.JsonPathMode));
+			IStorageFile? file = result.File;
+			if (file is null)
+				return false;
+			string? path = file.TryGetLocalPath();
+			if (path is null)
+				throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+
 			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
+			// Never infer the JSON mode from extension patterns: both filters
+			// deliberately have the same pattern. Keep the prompt only as a
+			// fallback for a provider that cannot identify the selected type.
+			JsonAssetPathMode? selectedMode = SongSaveFilePicker.GetSelectedJsonMode(path, result.SelectedFileType);
+			Console.Error.WriteLine($"Song Save As: path='{path}', selected filter='{result.SelectedFileType?.Name ?? "(unreported)"}'.");
 			if (SongDocumentStorage.IsJsonPath(path))
 			{
-				JsonAssetPathMode? choice = await new JsonPathModeDialog(
-					_workspace.JsonPathMode ?? JsonAssetPathMode.Relative)
-					.ShowDialog<JsonAssetPathMode?>(this);
+				JsonAssetPathMode? choice = selectedMode;
+				if (choice is null)
+				{
+					choice = await new JsonPathModeDialog(
+						_workspace.JsonPathMode ?? JsonAssetPathMode.Relative)
+						.ShowDialog<JsonAssetPathMode?>(this);
+				}
 				if (choice is null)
 					return false;
 				jsonPathMode = choice.Value;

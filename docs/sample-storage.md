@@ -284,10 +284,15 @@ inference: absolute if any stored Sample path is absolute, relative otherwise.
 Save normalizes both metadata and stored paths to the effective mode.
 This persistence metadata is not authored content, history, or package
 data and does not change the format version.
-Ordinary Save uses the workspace preference. For interim qualification Save As
-offers one native JSON file filter and asks for path mode explicitly after
-selecting a JSON destination; cancellation does not save. The final UI should
-avoid this extra step where the provider can reliably distinguish filters.
+Ordinary Save uses the workspace preference. Save As offers native filters
+for packed modules, relative JSON and absolute JSON. The current format
+and path mode are suggested and placed first, with the complete matching
+filename suffix. Use the provider's returned filter name (not glob) to
+distinguish JSON modes. Only if a JSON destination has no recognizable
+returned filter is an explicit path-mode prompt needed. Reject a known
+filter/extension mismatch; never silently rewrite the returned path after
+the overwrite prompt. Cancellation does not save. Native filter identity
+and compound-extension switching require physical platform qualification.
 Any actual absolute Sample path overrides a contradictory hand-edited
 relative preference; malformed relative path traversal remains invalid.
 For relative Save As, a read-only inventory identifies preserved references
