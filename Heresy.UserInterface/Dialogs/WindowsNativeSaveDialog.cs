@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Heresy.UserInterface.Dialogs;
 
@@ -11,8 +12,8 @@ namespace Heresy.UserInterface.Dialogs;
 /// A narrow Win32 Common Item Dialog adapter for callers that need to
 /// control overwrite confirmation and reject a destination without
 /// dismissing the picker. It knows nothing about song or asset models.
-/// Show runs on the calling STA (normally the owner UI thread); the
-/// native modal loop owns the window until acceptance or cancellation.
+/// Show runs on the calling STA; ShowAsync uses a dedicated STA for
+/// callers whose inspection is independent of the UI dispatcher.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static class WindowsNativeSaveDialog
@@ -48,6 +49,24 @@ internal static class WindowsNativeSaveDialog
 	public static NativeSaveDialogSelection? Show(IntPtr owner, Options options,
 		Func<string, NativeSaveDestinationDecision> inspect)
 		=> WithDialog(owner, options, inspect, show: true);
+
+	// Song Save As inspects only filesystem state, not UI-owned models.
+	// Keep Avalonia's dispatcher running while the shell owns the modal HWND,
+	// just as Avalonia's own Win32 picker does.
+	internal static Task<NativeSaveDialogSelection?> ShowAsync(IntPtr owner, Options options,
+		Func<string, NativeSaveDestinationDecision> inspect)
+	{
+		var completion = new TaskCompletionSource<NativeSaveDialogSelection?>(
+			TaskCreationOptions.RunContinuationsAsynchronously);
+		Thread thread = new(() =>
+		{
+			try { completion.SetResult(Show(owner, options, inspect)); }
+			catch (Exception error) { completion.SetException(error); }
+		}) { IsBackground = true, Name = "Heresy native save dialog" };
+		thread.SetApartmentState(ApartmentState.STA);
+		thread.Start();
+		return completion.Task;
+	}
 
 	// Real COM creation/configuration and event registration smoke test.
 	// No native window is displayed and no destination is inspected.
@@ -86,10 +105,10 @@ internal static class WindowsNativeSaveDialog
 			dialog.SetFileTypes((uint)options.FileTypes.Count,
 				options.FileTypes.Select(type => new FilterSpec(type.Name, type.Pattern)).ToArray());
 			dialog.SetFileTypeIndex((uint)options.SuggestedTypeIndex);
-			// Calling SetDefaultExtension before Show enables the shell's
-			// automatic extension rewriting on filter changes. For callers
-			// managing compound suffixes, set it in the initial OnTypeChange
-			// instead, and manage the full name on subsequent changes.
+			// Single-type callers rely on the shell's default extension.
+			// Compound-suffix callers must never opt into the shell's
+			// default-extension mechanism, even from OnTypeChange. The
+			// shell was observed rewriting .hm.json before our callback.
 			if (options.FileNameForTypeChange is null)
 				dialog.SetDefaultExtension(options.FileTypes[options.SuggestedTypeIndex - 1].DefaultExtension.TrimStart('.'));
 			dialog.SetFileName(options.SuggestedFileName);
@@ -114,7 +133,11 @@ internal static class WindowsNativeSaveDialog
 						throw new InvalidOperationException("The native file type index was not configured.");
 					return null;
 				}
+				if (options.FileNameForTypeChange is not null)
+					Console.Error.WriteLine($"Native Save As: showing, initial type={options.SuggestedTypeIndex}, name='{options.SuggestedFileName}'.");
 				int hr = dialog.Show(owner);
+				if (options.FileNameForTypeChange is not null)
+					Console.Error.WriteLine($"Native Save As: Show returned 0x{hr:X8}.");
 				if (hr == Cancelled)
 					return null;
 				Marshal.ThrowExceptionForHR(hr);
@@ -163,7 +186,7 @@ internal static class WindowsNativeSaveDialog
 		: IFileDialogEvents
 	{
 		private int _typeIndex = options.SuggestedTypeIndex;
-		private bool _extensionConfigured;
+		private bool _handlingTypeChange;
 
 		public int OnFileOk(IFileDialog dialog)
 		{
@@ -208,30 +231,30 @@ internal static class WindowsNativeSaveDialog
 		public int OnSelectionChange(IFileDialog dialog) { session.Reset(); return S_OK; }
 		public int OnTypeChange(IFileDialog dialog)
 		{
+			if (_handlingTypeChange)
+				return S_OK;
 			session.Reset();
 			if (options.FileNameForTypeChange is null)
 				return S_OK;
+			_handlingTypeChange = true;
 			try
 			{
 				dialog.GetFileTypeIndex(out uint rawIndex);
 				int index = checked((int)rawIndex);
 				if (index < 1 || index > options.FileTypes.Count)
 					throw new InvalidOperationException("Invalid native file type index.");
-				string extension = options.FileTypes[index - 1].DefaultExtension;
-				if (index != _typeIndex)
+				int previousIndex = _typeIndex;
+				_typeIndex = index; // Publish state before calling back into COM.
+				string oldName = FileName(dialog);
+				if (index != previousIndex)
 				{
-					string oldName = FileName(dialog);
 					string newName = options.FileNameForTypeChange(oldName, index);
 					if (!string.Equals(oldName, newName, StringComparison.Ordinal))
 						dialog.SetFileName(newName);
-					Console.Error.WriteLine($"Native Save As type change: {_typeIndex} -> {index}, '{oldName}' -> '{newName}'.");
+					Console.Error.WriteLine($"Native Save As type change: {previousIndex} -> {index}, '{oldName}' -> '{newName}', readback='{FileName(dialog)}'.");
 				}
-				if (!_extensionConfigured || extension != options.FileTypes[_typeIndex - 1].DefaultExtension)
-				{
-					dialog.SetDefaultExtension(extension.TrimStart('.'));
-					_extensionConfigured = true;
-				}
-				_typeIndex = index;
+				else
+					Console.Error.WriteLine($"Native Save As: type {index} unchanged, name='{oldName}'.");
 				return S_OK;
 			}
 			catch (Exception error)
@@ -239,6 +262,7 @@ internal static class WindowsNativeSaveDialog
 				Reject(dialog, error);
 				return S_FALSE;
 			}
+			finally { _handlingTypeChange = false; }
 		}
 		public int OnShareViolation(IFileDialog dialog, IShellItem item, out uint response)
 		{

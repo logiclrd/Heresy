@@ -70,7 +70,7 @@ internal static class SongSaveFilePicker
 			if (handle is not null && handle.Handle != IntPtr.Zero
 				&& string.Equals(handle.HandleDescriptor, "HWND", StringComparison.Ordinal))
 			{
-				var native = WindowsNativeSaveDialog.Show(handle.Handle,
+				var native = await WindowsNativeSaveDialog.ShowAsync(handle.Handle,
 					CreateWindowsOptions(currentPath, currentMode),
 					path => new NativeSaveDestinationDecision(File.Exists(path)));
 				if (native is null)

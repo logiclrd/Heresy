@@ -1042,13 +1042,22 @@ public sealed class MainWindow : Window
 				jsonPathMode = choice.Value;
 			}
 
+			Console.Error.WriteLine($"Song Save As: preparing save, mode={jsonPathMode}.");
 			if (!await _workspace.SaveAsWithExternalCopyConfirmationAsync(path, jsonPathMode,
-				count => MessageBox.AskYesNo(this,
+				count =>
+				{
+					Console.Error.WriteLine($"Song Save As: asking to copy {count} external Sample reference(s).");
+					return MessageBox.AskYesNo(this,
 					$"{count} Sample reference(s) cannot be stored as relative paths at the selected destination. "
 					+ "To save this song, the affected Sample files will be copied into the song's local PCM directory. "
 					+ "The original files will remain unchanged.\n\nProceed with Save As?",
-					"Copy Sample files?")))
+					"Copy Sample files?");
+				}))
+			{
+				Console.Error.WriteLine("Song Save As: copy declined.");
 				return false;
+			}
+			Console.Error.WriteLine("Song Save As: persistence completed.");
 			RefreshAfterPersistence($"Saved {_workspace.DisplayName}", _selectedItem?.Node);
 			return true;
 		}

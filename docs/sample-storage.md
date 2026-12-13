@@ -298,10 +298,13 @@ and qualified, KDE may select the wrong initial JSON filter; the user can
 choose the intended filter explicitly. No artificial glob difference is
 used. Verify default selection and returned filter identity after upgrading.
 On Windows, use the existing native Common Item Dialog adapter with
-multiple types and explicit initial index. Configure default extensions
-in OnTypeChange (not before Show) and replace the complete known Heresy
-suffix on type changes, avoiding the shell's ordinary single-component
-extension substitution. The final native index identifies the filter.
+multiple types and explicit initial index. For song saves, omit
+SetDefaultExtension altogether (including inside OnTypeChange) and replace
+the complete known Heresy suffix in the guarded type-change callback.
+Run the song picker on a dedicated STA so the Avalonia dispatcher remains
+available. Single-filter Sample Move retains its existing behaviour.
+The final native index identifies the filter. The shell may still perform
+its own rewriting based on filters; verify actual behaviour on Windows.
 Elsewhere use the provider's returned filter name (not glob) to distinguish
 JSON modes. Only if a JSON destination has no recognizable
 returned filter is an explicit path-mode prompt needed. Reject a known
