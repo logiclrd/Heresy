@@ -16,7 +16,7 @@ internal static class SampleImportFeedback
 		return failed == 0 ? success : success + $" {failed} file(s) could not be imported.";
 	}
 
-	internal static string? FailureMessage(int successfulFiles,
+	internal static string? FailureMessage(int successfulFiles, int samples,
 		IReadOnlyList<(string Path, string Diagnostic)> failures)
 	{
 		ArgumentNullException.ThrowIfNull(failures);
@@ -36,11 +36,16 @@ internal static class SampleImportFeedback
 					failures.Select(failure => $"{failure.Path}\n{failure.Diagnostic}"));
 		}
 
+		string sampleCountString =
+			samples == successfulFiles
+				? ""
+				: $" ({samples} sample{(samples == 1 ? "" : "s")})";
+
 		string success = successfulFiles switch
 		{
 			0 => "No files were successfully imported.",
-			1 => "One file was successfully imported.",
-			_ => $"{successfulFiles} files were successfully imported.",
+			1 => $"One file was successfully imported{sampleCountString}.",
+			_ => $"{successfulFiles} files were successfully imported{sampleCountString}.",
 		};
 
 		return summary + "\n\n" + success;

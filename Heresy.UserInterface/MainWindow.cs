@@ -2031,7 +2031,7 @@ public sealed class MainWindow : Window
 							RefreshDocumentView(error.Message, selectNode);
 						else
 							SetStatus(error.Message);
-						string? failure = SampleImportFeedback.FailureMessage(successfulFiles, failures);
+						string? failure = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
 						if (failure is not null)
 							await MessageBox.Show(this, failure, "Audio import results");
 						return;
@@ -2081,7 +2081,7 @@ public sealed class MainWindow : Window
 		else
 			RefreshDocumentView(status, selectNode);
 
-		string? failureMessage = SampleImportFeedback.FailureMessage(successfulFiles, failures);
+		string? failureMessage = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
 		var completionContext = SampleImportContext.Capture(_workspace);
 		if (failureMessage is not null)
 		{
