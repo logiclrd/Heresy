@@ -60,7 +60,15 @@ Save must verify the link. Explicit Move of a linked Sample in any saved
 song publishes the retained encoding at the chosen ordinary filesystem
 destination, retains linked provenance and implicitly saves the song.
 Relative JSON path restrictions do not apply to this destination. The
-original linked file is never retired. Existing destination reuse or
+original linked file is never retired, including files created by an
+earlier linked Move. No persistent creation-provenance marker is needed.
+The Sample editor displays "Move (make copy)..." whenever the existing
+read-only source assessment rules out retirement (including links, pending
+assets, shared sources and uncertainty). The advertised copy-only choice
+is captured when the picker opens and cannot gain retirement authority
+if circumstances change while the picker is open. An ordinary "Move..."
+remains subject to the existing reservation and revalidation checks.
+Existing destination reuse or
 replacement follows the existing identity, confirmation and protection
 rules (macOS supports new destinations and read-only reuse, not native
 destructive overwrite). Undo/Redo of Move saves the song and verifies

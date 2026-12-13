@@ -98,12 +98,16 @@ public sealed class DocumentWorkspace
 		|| (sample.Asset?.IsLinked == true && FilePath is not null
 			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath));
 
-	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false)
+	internal bool CanRetireMoveSource(SampleDefinition sample)
+		=> CanMoveSample(sample) && SampleHistoryPersistence.CanRetireMoveSource(FilePath!, Document, sample);
+
+	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false,
+		bool preserveSource = false)
 	{
 		if (!CanMoveSample(sample))
 			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		return SampleHistoryPersistence.PrepareMove(FilePath!, Document, sample, destination,
-			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite);
+			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite, preserveSource);
 	}
 
 	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)

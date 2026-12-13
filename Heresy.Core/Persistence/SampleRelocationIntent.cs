@@ -28,8 +28,10 @@ internal sealed class SampleRelocationIntent
 		SampleDefinition sample, JsonAssetPathMode mode, string physicalDirectory,
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
 		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity,
-		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite, bool overwriteExisting)
+		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite, bool overwriteExisting,
+		bool preserveSource)
 	{
+		PreserveSource = preserveSource;
 		AllowOverwrite = allowOverwrite;
 		OverwritesExisting = overwriteExisting;
 		AllowExisting = allowExisting;
@@ -67,6 +69,7 @@ internal sealed class SampleRelocationIntent
 	public string PhysicalDestination { get; }
 	public bool IsNoOp { get; }
 	public bool IsHistorical { get; }
+	public bool PreserveSource { get; }
 	private bool AllowExisting { get; }
 	private bool AllowOverwrite { get; }
 	public bool OverwritesExisting { get; }
@@ -91,13 +94,14 @@ internal sealed class SampleRelocationIntent
 
 	internal static SampleRelocationIntent PrepareInteractive(UnpackedSampleStorageLayout layout,
 		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination,
-		bool allowOverwrite = false)
+		bool allowOverwrite = false, bool preserveSource = false)
 		=> CreateCore(layout, document, sample, mode, destination, historical: false, document, sample,
-			allowExisting: true, allowOverwrite: allowOverwrite);
+			allowExisting: true, allowOverwrite: allowOverwrite, preserveSource: preserveSource);
 
 	private static SampleRelocationIntent CreateCore(UnpackedSampleStorageLayout layout,
 		SongDocument document, SampleDefinition sample, JsonAssetPathMode mode, string destination, bool historical,
-		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite)
+		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite,
+		bool preserveSource = false)
 	{
 		ArgumentNullException.ThrowIfNull(layout);
 		ArgumentNullException.ThrowIfNull(document);
@@ -212,14 +216,14 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting);
+			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource);
 	}
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
 	{
 		ValidateModel(layout, document, mode);
 
-		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample, AllowExisting, AllowOverwrite);
+		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample, AllowExisting, AllowOverwrite, PreserveSource);
 		if (refreshed.IsNoOp != IsNoOp || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
 			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal))

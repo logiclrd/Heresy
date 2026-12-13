@@ -41,6 +41,11 @@ internal sealed class SampleRelocationPublication : IDisposable
 		SongDocument document, SampleRelocationIntent intent, IEnumerable<string>? additionalKnownManifests)
 	{
 		string[]? known = additionalKnownManifests?.Select(Path.GetFullPath).ToArray();
+		// A copy-only action must not gain retirement authority even if
+		// a reference disappears while the destination picker is open.
+		if (intent.PreserveSource)
+			return new(intent, null, new(SampleRetirementStatus.NotOwned,
+				Diagnostic: "The selected Move action preserves the source."), known);
 		// Historical reuse of the current exact name is a successful save
 		// boundary, not authority to delete that name.
 		if (intent.SourceAsset is not null

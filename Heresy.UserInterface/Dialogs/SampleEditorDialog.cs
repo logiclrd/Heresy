@@ -54,6 +54,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
 	internal readonly Button _moveButton = new() { Content = "Move..." };
+	private bool _movePreservesSource;
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
@@ -220,7 +221,12 @@ public sealed class SampleEditorDialog : Window
 		RefreshWaveform();
 		RefreshDiagnostics();
 		// Recheck when returning from an external file editor.
-		Activated += (_, _) => { if (!_closed && IsFilesystemAsset) RefreshDiagnostics(); };
+		Activated += (_, _) =>
+		{
+			if (_closed) return;
+			if (IsFilesystemAsset) RefreshDiagnostics();
+			else RefreshMoveButton();
+		};
 	}
 
 	private void VerifyTarget()
@@ -749,6 +755,10 @@ public sealed class SampleEditorDialog : Window
 		Func<string, Task>? reportError = null)
 	{
 		if (_closed || !_workspace.CanMoveSample(_sample) || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		// Capture the promise conveyed by the visible caption before
+		// entering the picker. A later assessment may restrict retirement,
+		// but must never upgrade a copy-only action to a deletion.
+		bool preserveSource = _movePreservesSource;
 		_moveButton.IsEnabled = false;
 		try
 		{
@@ -779,7 +789,7 @@ public sealed class SampleEditorDialog : Window
 			{
 				latestPrepared = null;
 				VerifySelectionContext();
-				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite);
+				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite, preserveSource);
 			});
 			if (accepted is null || _closed) return false;
 			VerifySelectionContext();
@@ -802,7 +812,7 @@ public sealed class SampleEditorDialog : Window
 				await reportError(ex.Message);
 			return false;
 		}
-		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSample(_sample); }
+		finally { _moveButton.IsEnabled = true; RefreshMoveButton(); }
 	}
 
 	// Headless qualification uses the strict non-confirming entry point.
@@ -1098,9 +1108,18 @@ public sealed class SampleEditorDialog : Window
 	private bool IsFilesystemAsset => _sample.Asset is ExternalAssetReference asset
 		&& (asset.IsLinked || !HeresyModulePath.TrySplit(asset.FullPath, out _, out _));
 
-	internal void RefreshDiagnostics()
+	private void RefreshMoveButton()
 	{
 		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
+		if (!_moveButton.IsVisible)
+			return;
+		_movePreservesSource = !_workspace.CanRetireMoveSource(_sample);
+		_moveButton.Content = _movePreservesSource ? "Move (make copy)..." : "Move...";
+	}
+
+	internal void RefreshDiagnostics()
+	{
+		RefreshMoveButton();
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath

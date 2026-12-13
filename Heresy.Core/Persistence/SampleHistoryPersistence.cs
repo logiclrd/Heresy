@@ -31,12 +31,24 @@ public sealed class PreparedSampleMove
 
 public static class SampleHistoryPersistence
 {
+	/// <summary>Read-only source assessment for the Move caption. A
+	/// positive result is provisional; the transaction still needs all
+	/// existing reservation and revalidation checks.</summary>
+	public static bool CanRetireMoveSource(string manifestPath, SongDocument document, SampleDefinition sample)
+	{
+		if (sample.Asset?.IsLinked == true || !SongDocumentStorage.IsJsonPath(manifestPath))
+			return false;
+		return SampleRetirementEligibility.Assess(new(manifestPath), document, sample).Status
+			== SampleRetirementStatus.Eligible;
+	}
+
 	/// <summary>Nonmutating preview of a chosen destination. The capability
 	/// captures exact target identity; destructive replacement is opt-in.</summary>
 	public static PreparedSampleMove PrepareMove(string manifestPath, SongDocument document,
-		SampleDefinition sample, string destination, JsonAssetPathMode mode, bool allowOverwrite = false)
+		SampleDefinition sample, string destination, JsonAssetPathMode mode, bool allowOverwrite = false,
+		bool preserveSource = false)
 		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath, allowPackage: sample.Asset?.IsLinked == true),
-			document, sample, mode, destination, allowOverwrite));
+			document, sample, mode, destination, allowOverwrite, preserveSource));
 
 	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
 		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,

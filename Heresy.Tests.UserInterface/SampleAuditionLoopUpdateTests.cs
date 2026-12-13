@@ -900,6 +900,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
                 var dialog = new SampleEditorDialog(work, sample);
                 Assert.That(dialog._moveButton.IsVisible, Is.True);
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
                 var pcm = sample.PcmData;
                 Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
                 {
@@ -909,6 +910,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
                 Assert.That(sample.Asset!.IsLinked, Is.True);
                 Assert.That(sample.Asset.FullPath, Is.EqualTo(destination));
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
                 Assert.That(work.IsModified, Is.False);
                 Assert.That(dialog._undo.IsEnabled, Is.True);
                 dialog.ReplayHistory(false);
@@ -981,6 +983,7 @@ public sealed class SampleAuditionLoopUpdateTests
             byte[] before = File.ReadAllBytes(manifest);
             uint revision = work.Document.DocumentRevision;
             Assert.That(dialog._moveButton.IsVisible, Is.True);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
             Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
             {
                 Assert.That(start, Is.EqualTo(directory));
@@ -1024,6 +1027,44 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(work.IsModified, Is.False);
             Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task CopyCaptionCannotAuthorizeRetirementIfSiblingDisappearsDuringPicker()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-copy-caption-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            string siblingPath = Path.Combine(directory, "sibling.hm");
+            var sibling = new SongDocument();
+            sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Shared", original));
+            SongDocumentStorage.Save(siblingPath, sibling);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
+            {
+                File.Delete(siblingPath);
+                Assert.That(work.CanRetireMoveSource(sample), Is.True);
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.True);
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(File.ReadAllBytes(original)));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
