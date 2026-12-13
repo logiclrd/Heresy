@@ -154,6 +154,35 @@ public sealed class UnpackedSamplePlacementPlanTests
 		Assert.That(sample.Asset!.Sha256, Is.Null);
 	}
 
+	[TestCase(JsonAssetPathMode.Relative)]
+	[TestCase(JsonAssetPathMode.Absolute)]
+	public void SameOwnedRootThroughDifferentManifestDirectoryAliasesIsPreserved(JsonAssetPathMode mode)
+	{
+		if (!OperatingSystem.IsLinux())
+			Assert.Ignore("Requires unprivileged directory symlink creation.");
+		using var tree = new TemporaryTree();
+		string real = Path.Combine(tree.Root, "real");
+		string alias = Path.Combine(tree.Root, "alias");
+		Directory.CreateDirectory(real);
+		Directory.CreateSymbolicLink(alias, real);
+		var source = new UnpackedSampleStorageLayout(Path.Combine(real, "song.hm.json"));
+		var target = new UnpackedSampleStorageLayout(Path.Combine(alias, "song.hm.json"));
+		string original = tree.Write(Path.Combine(source.OwnedDirectory, "nested", "tone.wav"), 1);
+		var document = new SongDocument();
+		var sample = Persisted(document, original);
+		Assert.That(UnpackedSamplePlacementPlan.GetExternalCopyCandidates(target, document, source), Is.Empty);
+		var plan = UnpackedSamplePlacementPlan.Create(target, document, mode, source);
+		var placement = plan.Placements.Single();
+		string rebased = Path.Combine(target.OwnedDirectory, "nested", "tone.wav");
+		Assert.That(placement.Kind, Is.EqualTo(SamplePlacementKind.Preserve));
+		Assert.That(placement.TargetAsset.FullPath, Is.EqualTo(rebased));
+		Assert.That(placement.StoredPath, Is.EqualTo(mode == JsonAssetPathMode.Relative
+			? "song.hm.json.pcm/nested/tone.wav" : rebased));
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
+		Assert.That(Directory.GetFiles(source.OwnedDirectory, "*", SearchOption.AllDirectories),
+			Is.EqualTo(new[] { original }));
+	}
+
 	[Test]
 	public void RelativeExternalPathOutsideNewDirectoryIsRefusedButAbsoluteIsPreserved()
 	{

@@ -79,6 +79,13 @@ internal static class UnpackedSongSave
 		}
 		LinkedSampleDestinationProtection.RequireDistinct(manifest, document);
 		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations, approvedExternalCopies);
+		// Log only materialization decisions, not every preserved Sample.
+		// This distinguishes a pending payload from an owned-source copy
+		// when diagnosing unexpected collision suffixes on Save As.
+		if (sourceManifestPath is not null)
+			foreach (SamplePlacement placement in plan.Placements)
+				if (placement.Kind is SamplePlacementKind.WritePending or SamplePlacementKind.CopyPersisted)
+					Console.Error.WriteLine($"Sample save: {placement.SampleId} {placement.Kind}, source='{placement.SourceAsset?.FullPath ?? placement.PendingEncoding?.FileName}', target='{placement.TargetAsset.FullPath}', from='{sourceManifestPath}', to='{layout.ManifestPath}'.");
 		var explicitById = relocations.ToDictionary(intent => intent.Sample.Id);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
 		HashSet<ObjectId> retained = SongDocumentJson.GetRetainedTombstoneIds(document, analyzer);

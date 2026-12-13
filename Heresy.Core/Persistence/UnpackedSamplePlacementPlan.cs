@@ -128,14 +128,21 @@ internal sealed class UnpackedSamplePlacementPlan
 					$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
 			}
 
-			string? copyRelative = asset.IsLinked ? null : CopyRelativePath(target, source, asset.FullPath, archiveLayouts);
+			// The selected manifest directory may have a different logical
+			// spelling of the same physical base (e.g. a directory alias
+			// returned by a native picker). Rebase an established owned
+			// source rather than copying it onto itself. Explicit links
+			// retain their original path spelling.
+			string fullPath = asset.IsLinked ? asset.FullPath
+				: RebaseSameOwnedLocation(target, source, asset.FullPath, physicalManifestDirectory);
+			string? copyRelative = asset.IsLinked ? null : CopyRelativePath(target, source, fullPath, archiveLayouts);
 			if (copyRelative is not null)
 			{
 				deferred.Add((sample, asset, null, hash, copyRelative));
 				continue;
 			}
 
-			string fullPath = Path.GetFullPath(asset.FullPath);
+			fullPath = Path.GetFullPath(fullPath);
 			if (names.Equals(fullPath, target.ManifestPath))
 				throw new InvalidOperationException($"Sample '{sample.Name}' references the destination manifest.");
 			foreach (SampleRelocationIntent relocation in relocations)
@@ -190,10 +197,38 @@ internal sealed class UnpackedSamplePlacementPlan
 	{
 		var archiveLayouts = new ArchiveSampleLayouts();
 		return document.Objects.Values.OfType<SampleDefinition>()
-			.Where(sample => sample.PendingAsset is null && sample.Asset is not null
-				&& !sample.Asset.IsLinked && CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null
-				&& RequiresExternalCopy(target, sample.Asset.FullPath))
+			.Where(sample => sample.PendingAsset is null && sample.Asset is { IsLinked: false })
+			.Where(sample =>
+			{
+				string path = RebaseSameOwnedLocation(target, source, sample.Asset!.FullPath, null);
+				return CopyRelativePath(target, source, path, archiveLayouts) is null
+					&& RequiresExternalCopy(target, path);
+			})
 			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
+	}
+
+	// Only rebase an already established source-owned path when the
+	// destination identifies that very same physical owned root. Do not
+	// deduplicate equal bytes, follow descendant aliases, or treat a hard
+	// link in another song's PCM root as equivalent ownership.
+	private static string RebaseSameOwnedLocation(UnpackedSampleStorageLayout target,
+		UnpackedSampleStorageLayout? source, string path, string? physicalTargetDirectory)
+	{
+		if (source is null || target.Classify(path).Kind == SampleStorageLocationKind.OwnedDirectory
+			|| source.Classify(path) is not { Kind: SampleStorageLocationKind.OwnedDirectory, RelativePath: string relative })
+			return path;
+		string sourceDirectory = StorageDirectoryAnchor.Resolve(source.ManifestDirectory);
+		string targetDirectory = physicalTargetDirectory
+			?? StorageDirectoryAnchor.ResolveProspective(target.ManifestDirectory);
+		string sourceRoot = Path.Combine(sourceDirectory, Path.GetFileName(source.OwnedDirectory));
+		string targetRoot = Path.Combine(targetDirectory, Path.GetFileName(target.OwnedDirectory));
+		if (!string.Equals(sourceRoot, targetRoot, StringComparison.Ordinal))
+			return path;
+
+		string physical = Path.Combine(sourceRoot, relative);
+		if (StoragePathInspector.Inspect(physical).Status != StoragePathStatus.ExistingFileEntry)
+			return path;
+		return Path.Combine(target.OwnedDirectory, relative);
 	}
 
 	private static bool RequiresExternalCopy(UnpackedSampleStorageLayout target, string path)

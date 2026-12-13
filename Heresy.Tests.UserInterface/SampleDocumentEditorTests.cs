@@ -617,6 +617,47 @@ public sealed class SampleDocumentEditorTests
 		Assert.Throws<InvalidOperationException>(() => context.RequireCurrent(workspace));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task ImportedOwnedCopyKeepsExactFileWhenOnlyPathModeChanges(bool reopen)
+	{
+		using TempProject project = new();
+		string manifest = project.GetPath("song.hm.json");
+		string source = project.WriteWave("library", "tone.wav", sample: 8192);
+		var workspace = new DocumentWorkspace();
+		workspace.SaveAs(manifest, JsonAssetPathMode.Absolute);
+		var sample = SampleDocumentEditor.Import(workspace, source, mode: SampleImportMode.Copy);
+		workspace.RecordSongCheckpoint();
+		workspace.Save();
+		string owned = Path.Combine(manifest + ".pcm", "tone.wav");
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(owned));
+		Assert.That(sample.PendingAsset, Is.Null);
+		byte[] bytes = File.ReadAllBytes(owned);
+		File.SetLastWriteTimeUtc(owned, DateTime.UtcNow.AddDays(-2));
+		DateTime timestamp = File.GetLastWriteTimeUtc(owned);
+		if (reopen)
+			workspace.Open(manifest);
+		int prompts = 0;
+		foreach (var mode in new[] { JsonAssetPathMode.Relative, JsonAssetPathMode.Absolute, JsonAssetPathMode.Relative })
+		{
+			Assert.That(await workspace.SaveAsWithExternalCopyConfirmationAsync(manifest, mode, _ =>
+			{
+				prompts++;
+				return Task.FromResult(true);
+			}), Is.True);
+			var current = (SampleDefinition)workspace.Document.Objects[sample.Id];
+			Assert.That(current.Asset!.FullPath, Is.EqualTo(owned));
+			Assert.That(current.PendingAsset, Is.Null);
+			Assert.That(Directory.GetFiles(manifest + ".pcm"), Is.EqualTo(new[] { owned }));
+			Assert.That(File.GetLastWriteTimeUtc(owned), Is.EqualTo(timestamp));
+			Assert.That(File.ReadAllBytes(owned), Is.EqualTo(bytes));
+			Assert.That(SongDocumentStorage.DetectJsonPathMode(manifest), Is.EqualTo(mode));
+			workspace.Save();
+		}
+		Assert.That(prompts, Is.Zero);
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
+	}
+
 	private sealed class TempProject : IDisposable
 	{
 		private readonly string _root =
