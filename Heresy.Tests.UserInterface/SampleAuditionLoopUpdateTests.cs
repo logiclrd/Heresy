@@ -1033,9 +1033,18 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public async Task MoveIntoOwnedDirectoryAliasInformsBeforeCommitAndReturnMoveCopies()
+    public Task MoveIntoOwnedDirectoryAliasInformsBeforeCommitAndReturnMoveCopies()
+        => QualifyOwnedDirectoryAliasAsync(junction: false);
+
+    [AvaloniaTest]
+    public Task MoveIntoOwnedJunctionInformsBeforeCommitAndReturnMoveCopies()
+        => QualifyOwnedDirectoryAliasAsync(junction: true);
+
+    private async Task QualifyOwnedDirectoryAliasAsync(bool junction)
     {
-        if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
         string directory = Path.Combine(Path.GetTempPath(), "heresy-move-alias-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
@@ -1047,7 +1056,7 @@ public sealed class SampleAuditionLoopUpdateTests
             string shared = Path.Combine(directory, "shared");
             Directory.CreateDirectory(shared);
             string alias = Path.Combine(manifest + ".pcm", "alias");
-            Directory.CreateSymbolicLink(alias, shared);
+            CreateDirectoryAlias(alias, shared, junction);
             string destination = Path.Combine(alias, "moved.wav");
             var dialog = new SampleEditorDialog(work, sample);
             int notices = 0;
@@ -1074,6 +1083,29 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void CreateDirectoryAlias(string alias, string target, bool junction)
+    {
+        if (junction)
+        {
+            // mklink is a cmd.exe built-in. The fixture paths are temporary
+            // directories, not user-selected paths.
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "cmd.exe", $"/d /c mklink /J \"{alias}\" \"{target}\"")
+                { UseShellExecute = false, CreateNoWindow = true })
+                ?? throw new InvalidOperationException("Cannot start junction fixture command.");
+            process.WaitForExit();
+            Assert.That(process.ExitCode, Is.Zero, "mklink /J failed.");
+            return;
+        }
+        try { Directory.CreateSymbolicLink(alias, target); }
+        catch (Exception ex) when (OperatingSystem.IsWindows()
+            && (ex is UnauthorizedAccessException
+                || (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+        {
+            Assert.Ignore("Windows symbolic-link privilege unavailable: " + ex.Message);
+        }
     }
 
     [AvaloniaTest]

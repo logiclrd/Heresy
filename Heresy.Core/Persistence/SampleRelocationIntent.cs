@@ -235,9 +235,13 @@ internal sealed class SampleRelocationIntent
 			? StorageDirectoryAnchor.ResolveProspective(parent) : parent;
 		// The manifest-directory alias itself is already resolved. Any
 		// further alias under the owned root defeats retirement ownership.
-		throughOwnedAlias = layout.Classify(destination).Kind == SampleStorageLocationKind.OwnedDirectory
+		var location = layout.Classify(destination).Kind;
+		throughOwnedAlias = location == SampleStorageLocationKind.OwnedDirectory
 			&& parentInspection.Status == StoragePathStatus.LinkOrReparsePoint;
-		return Path.Combine(resolved, Path.GetFileName(anchored));
+		string physical = Path.Combine(resolved, Path.GetFileName(anchored));
+		if (OperatingSystem.IsWindows())
+			Console.Error.WriteLine($"Sample Move mapping: logical='{destination}', ownedRoot='{layout.OwnedDirectory}', anchored='{anchored}', location={location}, parentStatus={parentInspection.Status}, component='{parentInspection.Component}', physical='{physical}', sharedAlias={throughOwnedAlias}.");
+		return physical;
 	}
 
 	internal void ValidateDestinationMapping()

@@ -684,7 +684,10 @@ public sealed class SampleEditorDialog : Window
 	}
 
 	private Task ShowMoveSharedDestinationAsync(string message)
-		=> MessageBox.Show(this, message, "Shared Sample destination");
+	{
+		if (OperatingSystem.IsWindows()) Console.Error.WriteLine("Sample Move: displaying shared-destination notice.");
+		return MessageBox.Show(this, message, "Shared Sample destination");
+	}
 
 	private Task ShowMoveErrorAsync(string message)
 		=> MessageBox.Show(this, message, "Cannot move Sample");
@@ -716,7 +719,8 @@ public sealed class SampleEditorDialog : Window
 			throw new InvalidOperationException("The Sample editor has no native owner window.");
 		string extension = Path.GetExtension(fileName);
 		var result = WindowsNativeSaveDialog.Show(owner.Handle,
-			new("Move sample asset", directory, fileName, extension, "Current encoded format", "*" + extension, "Move"),
+			new WindowsNativeSaveDialog.Options("Move sample asset", directory, fileName, extension,
+				"Current encoded format", "*" + extension, "Move") { PreserveShellLinks = true },
 			path => WindowsMoveDecision(prepare(path, true)));
 		return Task.FromResult(result is null ? null
 			: result.Decision.Token as PreparedSampleMove
@@ -799,9 +803,12 @@ public sealed class SampleEditorDialog : Window
 			VerifySelectionContext();
 			if (!ReferenceEquals(accepted, latestPrepared))
 				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
+			if (OperatingSystem.IsWindows())
+				Console.Error.WriteLine($"Sample Move: accepted='{accepted.Destination}', sharedAlias={accepted.DestinationThroughOwnedAlias}, noOp={accepted.IsNoOp}, noticeCallback={informSharedDestination is not null}.");
 			if (!accepted.IsNoOp && accepted.DestinationThroughOwnedAlias && informSharedDestination is not null)
 			{
 				await informSharedDestination($"The selected destination '{accepted.Destination}' passes through a symbolic link or reparse point inside the song's PCM directory. It will be treated as shared rather than exclusively owned by the song. A subsequent Move from this location will preserve the original file while that alias remains.");
+				if (OperatingSystem.IsWindows()) Console.Error.WriteLine("Sample Move: shared-destination notice completed.");
 				VerifySelectionContext();
 			}
 			SampleMoveOutcome outcome = default;

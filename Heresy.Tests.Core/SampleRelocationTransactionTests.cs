@@ -116,15 +116,18 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
 	}
 
-	[Test]
-	public void DirectoryAliasMoveCommitsLogicalPathAndReturnMovePreservesSharedFile()
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DirectoryAliasMoveCommitsLogicalPathAndReturnMovePreservesSharedFile(bool junction)
 	{
-		if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+		RequireNative();
+		if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
 		using var song = new TemporarySong();
 		string actual = Path.Combine(song.Root, "shared");
 		Directory.CreateDirectory(actual);
 		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
-		Directory.CreateSymbolicLink(alias, actual);
+		CreateDirectoryAlias(alias, actual, junction);
+		Assert.That(StoragePathInspector.Inspect(alias).Status, Is.EqualTo(StoragePathStatus.LinkOrReparsePoint));
 		string destination = Path.Combine(alias, "new.wav");
 		string realFile = Path.Combine(actual, "new.wav");
 		var identity = Identity(song.Source);
@@ -152,17 +155,19 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(Identity(song.Source), Is.Not.EqualTo(identity));
 	}
 
-	[Test]
-	public void DirectoryAliasRetargetedBeforeCommitDoesNotRetireOriginalOrPublishManifest()
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DirectoryAliasRetargetedBeforeCommitDoesNotRetireOriginalOrPublishManifest(bool junction)
 	{
-		if (!OperatingSystem.IsLinux()) Assert.Ignore("Linux symbolic link fixture.");
+		RequireNative();
+		if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
 		using var song = new TemporarySong();
 		string first = Path.Combine(song.Root, "first");
 		string second = Path.Combine(song.Root, "second");
 		Directory.CreateDirectory(first);
 		Directory.CreateDirectory(second);
 		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
-		Directory.CreateSymbolicLink(alias, first);
+		CreateDirectoryAlias(alias, first, junction);
 		var originalManifest = File.ReadAllBytes(song.Layout.ManifestPath);
 		var intent = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
 			JsonAssetPathMode.Relative, Path.Combine(alias, "new.wav"));
@@ -171,7 +176,7 @@ public sealed class SampleRelocationTransactionTests
 			beforeManifestCommitForTesting: () =>
 			{
 				Directory.Delete(alias);
-				Directory.CreateSymbolicLink(alias, second);
+				CreateDirectoryAlias(alias, second, junction);
 			}, relocation: intent));
 		Assert.That(File.Exists(song.Source), Is.True);
 		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(originalManifest));
@@ -992,6 +997,29 @@ public sealed class SampleRelocationTransactionTests
 		using var bytes = new MemoryStream();
 		stream.CopyTo(bytes);
 		return bytes.ToArray();
+	}
+
+	private static void CreateDirectoryAlias(string alias, string target, bool junction)
+	{
+		if (junction)
+		{
+			// mklink is a cmd.exe built-in. The fixture paths are temporary
+			// directories, not user-selected paths.
+			using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+				"cmd.exe", $"/d /c mklink /J \"{alias}\" \"{target}\"")
+				{ UseShellExecute = false, CreateNoWindow = true })
+				?? throw new InvalidOperationException("Cannot start junction fixture command.");
+			process.WaitForExit();
+			Assert.That(process.ExitCode, Is.Zero, "mklink /J failed.");
+			return;
+		}
+		try { Directory.CreateSymbolicLink(alias, target); }
+		catch (Exception ex) when (OperatingSystem.IsWindows()
+			&& (ex is UnauthorizedAccessException
+				|| (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+		{
+			Assert.Ignore("Windows symbolic-link privilege unavailable: " + ex.Message);
+		}
 	}
 
 	private static void RequireNative()

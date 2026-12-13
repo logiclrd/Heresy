@@ -658,7 +658,11 @@ public sealed class MainWindow : Window
 		saveItem.Click += async (_, _) => await SaveDocumentAsync();
 
 		MenuItem saveAsItem = new() { Header = "Save _As..." };
-		saveAsItem.Click += async (_, _) => await SaveDocumentAsAsync();
+		saveAsItem.Click += async (_, _) =>
+		{
+			Console.Error.WriteLine("Song Save As: menu Click.");
+			await SaveDocumentAsAsync();
+		};
 
 		MenuItem renderItem = new() { Header = "_Render Audio..." };
 		renderItem.Click += async (_, _) => await RenderAudioAsync();
@@ -1003,23 +1007,41 @@ public sealed class MainWindow : Window
 
 	private async Task<bool> SaveDocumentAsAsync()
 	{
-		CommitPendingPatternVolume();
-		if (!TrySaveCurrentScriptSource())
-			return false;
-		if (!TryCommitPendingEnvelopeFields()
-			|| !TryLeaveSynthEditor())
-			return false;
-		if (!StorageProvider.CanSave)
-		{
-			SetStatus("This platform does not provide a save-file picker.");
-			return false;
-		}
-
+		Console.Error.WriteLine("Song Save As: entered.");
 		try
 		{
+			CommitPendingPatternVolume();
+			Console.Error.WriteLine("Song Save As: pattern volume committed; checking script source.");
+			if (!TrySaveCurrentScriptSource())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by script source.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: checking Envelope fields.");
+			if (!TryCommitPendingEnvelopeFields())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by Envelope fields.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: checking active editor.");
+			if (!TryLeaveSynthEditor())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by active editor.");
+				return false;
+			}
+			if (!StorageProvider.CanSave)
+			{
+				Console.Error.WriteLine("Song Save As: storage provider cannot save.");
+				SetStatus("This platform does not provide a save-file picker.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: invoking picker.");
 			var result = await SongSaveFilePicker.PickAsync(this, _workspace.FilePath, _workspace.JsonPathMode);
 			if (result is null)
+			{
+				Console.Error.WriteLine("Song Save As: picker cancelled.");
 				return false;
+			}
 			string path = result.Path;
 
 			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
@@ -1064,6 +1086,7 @@ public sealed class MainWindow : Window
 		catch (Exception ex)
 		{
 			// TODO: navigate directly to the offending Sample when applicable.
+			Console.Error.WriteLine($"Song Save As: exception: {ex}");
 			SetStatus($"Save failed: {ex.Message}");
 			await MessageBox.Show(this, ex.Message, "Save failed");
 			return false;

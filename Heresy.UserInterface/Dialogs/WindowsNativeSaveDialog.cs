@@ -26,6 +26,7 @@ internal static class WindowsNativeSaveDialog
 	private const uint ForceFileSystem = 0x40;
 	private const uint PathMustExist = 0x800;
 	private const uint NoTestFileCreate = 0x10000;
+	private const uint NoDereferenceLinks = 0x100000;
 	private const uint FileSystemPath = 0x80058000;
 	private static readonly Guid SaveDialogClass = new("C0B4E2F3-BA21-4773-8DBA-335EC946EB8B");
 	private static readonly Guid ShellItemId = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
@@ -36,6 +37,10 @@ internal static class WindowsNativeSaveDialog
 		IReadOnlyList<TypeChoice> FileTypes, int SuggestedTypeIndex = 1, string AcceptLabel = "Save",
 		Func<string, int, string>? FileNameForTypeChange = null)
 	{
+		// Experimental: documented for Shell shortcuts, not a guarantee
+		// that directory symbolic-link navigation preserves its spelling.
+		internal bool PreserveShellLinks { get; init; }
+
 		// The single-type callers (Sample Move) retain their existing API
 		// and native default-extension behaviour.
 		public Options(string Title, string InitialDirectory, string SuggestedFileName,
@@ -85,6 +90,7 @@ internal static class WindowsNativeSaveDialog
 		if (show && owner == IntPtr.Zero)
 			throw new ArgumentException("The native save dialog requires a parent HWND.", nameof(owner));
 
+		if (show) Console.Error.WriteLine($"Native save dialog '{options.Title}': creating, owner=0x{owner.ToInt64():X}, thread={Environment.CurrentManagedThreadId}, initial='{options.InitialDirectory}'.");
 		Type type = Type.GetTypeFromCLSID(SaveDialogClass, throwOnError: true)!;
 		object instance = Activator.CreateInstance(type)
 			?? throw new InvalidOperationException("Cannot create the Windows file save dialog.");
@@ -96,8 +102,14 @@ internal static class WindowsNativeSaveDialog
 			// sink can bypass it only for an explicitly validated choice.
 			// Suppress the shell's speculative writable-file test: the
 			// caller, not the picker, owns any destination creation.
-			dialog.SetOptions(flags | OverwritePrompt | NoChangeDirectory
-				| ForceFileSystem | PathMustExist | NoTestFileCreate);
+			uint requestedFlags = flags | OverwritePrompt | NoChangeDirectory
+				| ForceFileSystem | PathMustExist | NoTestFileCreate;
+			if (options.PreserveShellLinks) requestedFlags |= NoDereferenceLinks;
+			dialog.SetOptions(requestedFlags);
+			dialog.GetOptions(out uint actualFlags);
+			if (show) Console.Error.WriteLine($"Native save dialog '{options.Title}': options requested=0x{requestedFlags:X8}, actual=0x{actualFlags:X8}.");
+			if (!show && options.PreserveShellLinks && (actualFlags & NoDereferenceLinks) == 0)
+				throw new InvalidOperationException("The native no-dereference-links option was not configured.");
 			dialog.SetTitle(options.Title);
 			dialog.SetOkButtonLabel(options.AcceptLabel);
 			if (options.SuggestedTypeIndex < 1 || options.SuggestedTypeIndex > options.FileTypes.Count)
@@ -135,22 +147,31 @@ internal static class WindowsNativeSaveDialog
 				}
 				if (options.FileNameForTypeChange is not null)
 					Console.Error.WriteLine($"Native Save As: showing, initial type={options.SuggestedTypeIndex}, name='{options.SuggestedFileName}'.");
+				Console.Error.WriteLine($"Native save dialog '{options.Title}': entering Show.");
 				int hr = dialog.Show(owner);
+				Console.Error.WriteLine($"Native save dialog '{options.Title}': Show returned 0x{hr:X8}.");
 				if (options.FileNameForTypeChange is not null)
 					Console.Error.WriteLine($"Native Save As: Show returned 0x{hr:X8}.");
 				if (hr == Cancelled)
 					return null;
 				Marshal.ThrowExceptionForHR(hr);
 				dialog.GetFileTypeIndex(out uint selectedIndex);
-				return session.Complete(ResultPath(dialog)) with { FileTypeIndex = checked((int)selectedIndex) };
+				string path = ResultPath(dialog);
+				Console.Error.WriteLine($"Native save dialog '{options.Title}': final result='{path}', type={selectedIndex}.");
+				return session.Complete(path) with { FileTypeIndex = checked((int)selectedIndex) };
 			}
 			finally
 			{
+				if (show) Console.Error.WriteLine($"Native save dialog '{options.Title}': unadvising.");
 				dialog.Unadvise(cookie);
 				GC.KeepAlive(events);
 			}
 		}
-		finally { Marshal.ReleaseComObject(instance); }
+		finally
+		{
+			Marshal.ReleaseComObject(instance);
+			if (show) Console.Error.WriteLine($"Native save dialog '{options.Title}': released.");
+		}
 	}
 
 	private static string ResultPath(IFileDialog dialog)
@@ -192,7 +213,9 @@ internal static class WindowsNativeSaveDialog
 		{
 			try
 			{
-				session.OnFileOk(ResultPath(dialog));
+				string path = ResultPath(dialog);
+				Console.Error.WriteLine($"Native save dialog '{options.Title}': OnFileOk result='{path}'.");
+				session.OnFileOk(path);
 				return S_OK;
 			}
 			catch (Exception error)
@@ -205,7 +228,12 @@ internal static class WindowsNativeSaveDialog
 		public int OnOverwrite(IFileDialog dialog, IShellItem item, out NativeSaveOverwriteResponse response)
 		{
 			response = NativeSaveOverwriteResponse.Refuse;
-			try { response = session.OnOverwrite(ItemPath(item)); }
+			try
+			{
+				string path = ItemPath(item);
+				Console.Error.WriteLine($"Native save dialog '{options.Title}': OnOverwrite item='{path}'.");
+				response = session.OnOverwrite(path);
+			}
 			catch (Exception error) { Reject(dialog, error); }
 			return S_OK;
 		}
@@ -223,7 +251,9 @@ internal static class WindowsNativeSaveDialog
 					parent = hwnd;
 			}
 			catch (Exception) { /* Parent fallback still displays the diagnostic. */ }
-			MessageBox.TryShowWindows(parent, error.Message, options.Title);
+			Console.Error.WriteLine($"Native save dialog '{options.Title}': rejecting, parent=0x{parent.ToInt64():X}: {error}");
+			bool shown = MessageBox.TryShowWindows(parent, error.Message, options.Title);
+			Console.Error.WriteLine($"Native save dialog '{options.Title}': rejection message returned, shown={shown}.");
 		}
 
 		public int OnFolderChanging(IFileDialog dialog, IShellItem folder) { session.Reset(); return S_OK; }
