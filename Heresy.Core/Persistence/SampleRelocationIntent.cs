@@ -240,7 +240,7 @@ internal sealed class SampleRelocationIntent
 			&& parentInspection.Status == StoragePathStatus.LinkOrReparsePoint;
 		string physical = Path.Combine(resolved, Path.GetFileName(anchored));
 		if (OperatingSystem.IsWindows())
-			Console.Error.WriteLine($"Sample Move mapping: logical='{destination}', ownedRoot='{layout.OwnedDirectory}', anchored='{anchored}', location={location}, parentStatus={parentInspection.Status}, component='{parentInspection.Component}', physical='{physical}', sharedAlias={throughOwnedAlias}.");
+			Console.WriteLine($"Sample Move mapping: logical='{destination}', ownedRoot='{layout.OwnedDirectory}', anchored='{anchored}', location={location}, parentStatus={parentInspection.Status}, component='{parentInspection.Component}', physical='{physical}', sharedAlias={throughOwnedAlias}.");
 		return physical;
 	}
 

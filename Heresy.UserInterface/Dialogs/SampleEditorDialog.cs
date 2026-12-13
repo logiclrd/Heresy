@@ -685,7 +685,7 @@ public sealed class SampleEditorDialog : Window
 
 	private Task ShowMoveSharedDestinationAsync(string message)
 	{
-		if (OperatingSystem.IsWindows()) Console.Error.WriteLine("Sample Move: displaying shared-destination notice.");
+		if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: displaying shared-destination notice.");
 		return MessageBox.Show(this, message, "Shared Sample destination");
 	}
 
@@ -804,11 +804,11 @@ public sealed class SampleEditorDialog : Window
 			if (!ReferenceEquals(accepted, latestPrepared))
 				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
 			if (OperatingSystem.IsWindows())
-				Console.Error.WriteLine($"Sample Move: accepted='{accepted.Destination}', sharedAlias={accepted.DestinationThroughOwnedAlias}, noOp={accepted.IsNoOp}, noticeCallback={informSharedDestination is not null}.");
+				Console.WriteLine($"Sample Move: accepted='{accepted.Destination}', sharedAlias={accepted.DestinationThroughOwnedAlias}, noOp={accepted.IsNoOp}, noticeCallback={informSharedDestination is not null}.");
 			if (!accepted.IsNoOp && accepted.DestinationThroughOwnedAlias && informSharedDestination is not null)
 			{
 				await informSharedDestination($"The selected destination '{accepted.Destination}' passes through a symbolic link or reparse point inside the song's PCM directory. It will be treated as shared rather than exclusively owned by the song. A subsequent Move from this location will preserve the original file while that alias remains.");
-				if (OperatingSystem.IsWindows()) Console.Error.WriteLine("Sample Move: shared-destination notice completed.");
+				if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: shared-destination notice completed.");
 				VerifySelectionContext();
 			}
 			SampleMoveOutcome outcome = default;

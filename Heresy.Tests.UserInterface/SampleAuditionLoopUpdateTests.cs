@@ -1047,15 +1047,15 @@ public sealed class SampleAuditionLoopUpdateTests
         if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
         string directory = Path.Combine(Path.GetTempPath(), "heresy-move-alias-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
+        string manifest = Path.Combine(directory, "song.hm.json");
+        string alias = Path.Combine(manifest + ".pcm", "alias");
         try
         {
             var (_, sample, _, _, work) = Setup();
-            string manifest = Path.Combine(directory, "song.hm.json");
             work.SaveAs(manifest, JsonAssetPathMode.Relative);
             string original = sample.Asset!.FullPath;
             string shared = Path.Combine(directory, "shared");
             Directory.CreateDirectory(shared);
-            string alias = Path.Combine(manifest + ".pcm", "alias");
             CreateDirectoryAlias(alias, shared, junction);
             string destination = Path.Combine(alias, "moved.wav");
             var dialog = new SampleEditorDialog(work, sample);
@@ -1082,7 +1082,13 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(File.ReadAllBytes(original), Is.EqualTo(File.ReadAllBytes(destination)));
             Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
         }
-        finally { Directory.Delete(directory, recursive: true); }
+        finally
+        {
+            // Unlink the junction/symlink before recursive fixture cleanup.
+            try { Directory.Delete(alias, recursive: false); }
+            catch (DirectoryNotFoundException) { } // Creation may have failed or been skipped.
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static void CreateDirectoryAlias(string alias, string target, bool junction)
