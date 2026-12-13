@@ -1998,12 +1998,9 @@ public sealed class MainWindow : Window
 		int imported = 0;
 		SongTreeNode? selectNode = null;
 		SampleDefinition? firstSample = null;
-		foreach (IStorageFile file in selection.Files)
+		foreach (string path in selection.Paths)
 		{
-			string? path = file.TryGetLocalPath();
-			if (path is null)
-				continue;
-
+			string fileName = Path.GetFileName(path);
 			try
 			{
 				if (SongDocumentStorage.IsPackagePath(path)
@@ -2014,7 +2011,7 @@ public sealed class MainWindow : Window
 					if (source.Samples.Count == 0)
 					{
 						SetStatus(
-							$"{file.Name} contains no samples to import.");
+							$"{fileName} contains no samples to import.");
 						continue;
 					}
 
@@ -2023,7 +2020,17 @@ public sealed class MainWindow : Window
 					var songSelectionContext = SampleImportContext.Capture(_workspace);
 					ObjectId[]? selected =
 						await dialog.ShowDialog<ObjectId[]?>(this);
-					songSelectionContext.RequireCurrent(_workspace);
+					try { songSelectionContext.RequireCurrent(_workspace); }
+					catch (InvalidOperationException error)
+					{
+						// Stop the entire remaining selection if a modal
+						// await invalidated its destination.
+						if (imported != 0 && ReferenceEquals(_workspace.Document, context.Document))
+							RefreshDocumentView(error.Message, selectNode);
+						else
+							SetStatus(error.Message);
+						return;
+					}
 					if (selected is null || selected.Length == 0)
 						continue;
 
@@ -2056,7 +2063,7 @@ public sealed class MainWindow : Window
 			}
 			catch (Exception ex)
 			{
-				SetStatus($"Import failed for {file.Name}: {ex.Message}");
+				SetStatus($"Import failed for {fileName}: {ex.Message}");
 			}
 		}
 

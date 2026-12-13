@@ -11,7 +11,7 @@ using Heresy.UserInterface.Documents;
 
 namespace Heresy.UserInterface.Dialogs;
 
-internal sealed record SampleImportSelection(IReadOnlyList<IStorageFile> Files, SampleImportMode Mode);
+internal sealed record SampleImportSelection(IReadOnlyList<string> Paths, SampleImportMode Mode);
 
 /// <summary>Common selection boundary. Native adapters can supply a mode
 /// directly in future slices; the portable provider asks only after a
@@ -22,10 +22,12 @@ internal static class SampleImportPicker
 		SampleImportContext context, FilePickerOpenOptions options)
 	{
 		var files = await owner.StorageProvider.OpenFilePickerAsync(options);
-		var mode = await ChooseModeAsync(context.CanLink,
-			files.Select(file => file.TryGetLocalPath()).ToArray(),
+		string[] paths = files.Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
+		if (files.Count != 0 && paths.Length == 0)
+			throw new InvalidOperationException("The selected files do not expose local filesystem paths.");
+		var mode = await ChooseModeAsync(context.CanLink, paths,
 			() => new SampleImportModeDialog().ShowDialog<SampleImportMode?>(owner));
-		return mode is SampleImportMode selected ? new(files, selected) : null;
+		return mode is SampleImportMode selected ? new(paths, selected) : null;
 	}
 
 	internal static async Task<SampleImportMode?> ChooseModeAsync(bool canLink,

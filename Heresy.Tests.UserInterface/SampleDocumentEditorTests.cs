@@ -508,6 +508,115 @@ public sealed class SampleDocumentEditorTests
 		Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
 	}
 
+	[TestCase("unsaved", false)]
+	[TestCase("relative", false)]
+	[TestCase("packed", false)]
+	[TestCase("absolute", true)]
+	[TestCase("missing", false)]
+	public void LinkEligibilityRequiresExistingAbsoluteJson(string kind, bool expected)
+	{
+		using TempProject project = new();
+		var workspace = new DocumentWorkspace();
+		string manifest = project.GetPath(kind == "packed" ? "song.hm" : "song.hm.json");
+		if (kind != "unsaved")
+			workspace.SaveAs(manifest, kind == "relative" ? JsonAssetPathMode.Relative : JsonAssetPathMode.Absolute);
+		if (kind == "missing")
+			File.Delete(manifest);
+		Assert.That(workspace.CanImportLinkedSamples, Is.EqualTo(expected));
+		if (!expected)
+		{
+			string path = project.WriteWave("tone.wav", sample: 8192);
+			var next = workspace.Document.NextUnallocatedObjectId;
+			var revision = workspace.Document.DocumentRevision;
+			Assert.Throws<InvalidOperationException>(() => SampleDocumentEditor.Import(workspace, path, mode: SampleImportMode.Link));
+			Assert.That(workspace.Document.NextUnallocatedObjectId, Is.EqualTo(next));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
+		}
+	}
+
+	[TestCase(SampleImportMode.Copy)]
+	[TestCase(SampleImportMode.Link)]
+	public void FailedAudioDecodeDoesNotConsumeIdentityOrPublishObject(SampleImportMode mode)
+	{
+		using TempProject project = new();
+		var workspace = new DocumentWorkspace();
+		workspace.SaveAs(project.GetPath("song.hm.json"), JsonAssetPathMode.Absolute);
+		string invalid = project.GetPath("bad.wav");
+		File.WriteAllBytes(invalid, [1, 2, 3]);
+		var document = workspace.Document;
+		var next = document.NextUnallocatedObjectId;
+		uint revision = document.DocumentRevision;
+		uint audioRevision = document.AudioRevision;
+		string before = SongDocumentJson.SerializeAuthoringSnapshot(document);
+		Assert.Throws<NotSupportedException>(() => SampleDocumentEditor.Import(workspace, invalid, mode: mode));
+		Assert.That(document.NextUnallocatedObjectId, Is.EqualTo(next));
+		Assert.That(document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(document.AudioRevision, Is.EqualTo(audioRevision));
+		Assert.That(SongDocumentJson.SerializeAuthoringSnapshot(document), Is.EqualTo(before));
+		Assert.That(workspace.IsModified, Is.False);
+	}
+
+	[Test]
+	public void CopyAndLinkImportHaveDistinctPersistenceAndOneHistoryBoundary()
+	{
+		using TempProject project = new();
+		var workspace = new DocumentWorkspace();
+		string manifest = project.GetPath("song.hm.json");
+		string path = project.WriteWave("tone.wav", sample: 8192);
+		byte[] source = File.ReadAllBytes(path);
+		workspace.SaveAs(manifest, JsonAssetPathMode.Absolute);
+		byte[] before = File.ReadAllBytes(manifest);
+		var root = workspace.Document.GetSectionRoot(SongTreeSection.Samples);
+		var folder = SongTreeEditor.CreateFolder(workspace.Document, root, "Imported");
+		workspace.RecordSongCheckpoint();
+		var next = workspace.Document.NextUnallocatedObjectId;
+		uint revision = workspace.Document.DocumentRevision;
+		var link = SampleDocumentEditor.Import(workspace, path, destinationFolder: folder, mode: SampleImportMode.Link);
+		Assert.That(link.Id, Is.EqualTo(next));
+		Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision + 1));
+		Assert.That(link.Asset!.IsLinked, Is.True);
+		Assert.That(link.Asset.FullPath, Is.EqualTo(path));
+		Assert.That(link.PendingAsset, Is.Null);
+		Assert.That(link.PcmData!.GetSample(0, 0), Is.EqualTo(0.25f).Within(1e-6f));
+		var copy = SampleDocumentEditor.Import(workspace, path, destinationFolder: folder);
+		Assert.That(copy.Asset, Is.Null);
+		Assert.That(copy.PendingAsset, Is.Not.Null);
+		Assert.That(copy.SourceChannelPositions, Is.EqualTo(link.SourceChannelPositions));
+		Assert.That(folder.Children.OfType<SongTreeObject>().Select(node => node.ObjectId), Is.EqualTo(new[] { link.Id, copy.Id }));
+		Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+		Assert.That(Directory.Exists(manifest + ".pcm"), Is.False);
+		Assert.That(workspace.RecordSongCheckpoint(), Is.True);
+		Assert.That(workspace.TryUndoSong(), Is.True);
+		Assert.That(workspace.Document.Objects.ContainsKey(link.Id), Is.False);
+		Assert.That(workspace.Document.Objects.ContainsKey(copy.Id), Is.False);
+		Assert.That(workspace.TryRedoSong(), Is.True);
+		var restoredLink = (SampleDefinition)workspace.Document.Objects[link.Id];
+		var restoredCopy = (SampleDefinition)workspace.Document.Objects[copy.Id];
+		Assert.That(restoredLink.Asset!.IsLinked, Is.True);
+		Assert.That(restoredCopy.PendingAsset, Is.Not.Null);
+		workspace.Save();
+		Assert.That(restoredLink.Asset.FullPath, Is.EqualTo(path));
+		Assert.That(restoredCopy.Asset!.FullPath, Is.Not.EqualTo(path));
+		Assert.That(File.ReadAllBytes(restoredCopy.Asset.FullPath), Is.EqualTo(source));
+		Assert.That(File.ReadAllBytes(path), Is.EqualTo(source));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PickerContextRejectsChangedWorkspace(bool replace)
+	{
+		using TempProject project = new();
+		var workspace = new DocumentWorkspace();
+		workspace.SaveAs(project.GetPath("song.hm.json"), JsonAssetPathMode.Absolute);
+		var context = SampleImportContext.Capture(workspace);
+		context.RequireCurrent(workspace);
+		if (replace)
+			workspace.New();
+		else
+			workspace.SaveAs(project.GetPath("other.hm.json"), JsonAssetPathMode.Relative);
+		Assert.Throws<InvalidOperationException>(() => context.RequireCurrent(workspace));
+	}
+
 	private sealed class TempProject : IDisposable
 	{
 		private readonly string _root =
