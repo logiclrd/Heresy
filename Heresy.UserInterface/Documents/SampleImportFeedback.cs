@@ -16,16 +16,33 @@ internal static class SampleImportFeedback
 		return failed == 0 ? success : success + $" {failed} file(s) could not be imported.";
 	}
 
-	internal static string? FailureMessage(int successfulFiles, int importedSamples,
+	internal static string? FailureMessage(int successfulFiles,
 		IReadOnlyList<(string Path, string Diagnostic)> failures)
 	{
 		ArgumentNullException.ThrowIfNull(failures);
 		if (failures.Count == 0)
 			return null;
-		string summary = $"Successfully imported {successfulFiles} file{(successfulFiles == 1 ? "" : "s")} "
-			+ $"({importedSamples} sample{(importedSamples == 1 ? "" : "s")}).\n"
-			+ $"{failures.Count} selected file{(failures.Count == 1 ? "" : "s")} could not be imported.";
-		return failures.Count > 5 ? summary : summary + "\n\n" + string.Join("\n\n",
-			failures.Select(failure => $"{failure.Path}\n{failure.Diagnostic}"));
+
+		string summary = $"{failures.Count} selected file{(failures.Count == 1 ? "" : "s")} could not be imported";
+
+		if (failures.Count > 5)
+			summary += ".";
+		else
+		{
+			summary +=
+				":\n\n" +
+				string.Join(
+					"\n\n",
+					failures.Select(failure => $"{failure.Path}\n{failure.Diagnostic}"));
+		}
+
+		string success = successfulFiles switch
+		{
+			0 => "No files were successfully imported.",
+			1 => "One file was successfully imported.",
+			_ => $"{successfulFiles} files were successfully imported.",
+		};
+
+		return summary + "\n\n" + success;
 	}
 }

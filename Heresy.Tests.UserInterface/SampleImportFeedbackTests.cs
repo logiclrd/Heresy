@@ -9,30 +9,34 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SampleImportFeedbackTests
 {
-	[TestCase(0, 0, 1)]
-	[TestCase(0, 0, 5)]
-	[TestCase(0, 0, 6)]
-	[TestCase(1, 1, 1)]
-	[TestCase(2, 2, 5)]
-	[TestCase(2, 4, 6)]
-	public void FailureDiagnosticAlwaysIncludesSuccessCountAndBoundsDetails(int successfulFiles, int samples, int count)
+	[TestCase(0, 1)]
+	[TestCase(0, 5)]
+	[TestCase(0, 6)]
+	[TestCase(1, 1)]
+	[TestCase(2, 5)]
+	[TestCase(2, 6)]
+	public void FailureDiagnosticLeadsWithFailuresAndEndsWithSuccessCount(int successfulFiles, int count)
 	{
 		var failures = Enumerable.Range(1, count)
 			.Select(i => (Path: $"file-{i}.wav", Diagnostic: "Invalid audio format")).ToArray();
-		string message = SampleImportFeedback.FailureMessage(successfulFiles, samples, failures)!;
-		Assert.That(message, Does.Contain($"Successfully imported {successfulFiles} file"));
-		Assert.That(message, Does.Contain($"({samples} sample"));
-		Assert.That(message, Does.Contain($"{count} selected file"));
-		foreach (var failure in failures)
-			Assert.That(message.Contains(failure.Path), Is.EqualTo(count <= 5));
-		Assert.That(message.Contains("Invalid audio format"), Is.EqualTo(count <= 5));
+		string message = SampleImportFeedback.FailureMessage(successfulFiles, failures)!;
+		string expected = $"{count} selected file{(count == 1 ? "" : "s")} could not be imported";
+		expected += count > 5 ? "." : ":\n\n" + string.Join("\n\n",
+			failures.Select(failure => $"{failure.Path}\n{failure.Diagnostic}"));
+		expected += "\n\n" + (successfulFiles switch
+		{
+			0 => "No files were successfully imported.",
+			1 => "One file was successfully imported.",
+			_ => $"{successfulFiles} files were successfully imported.",
+		});
+		Assert.That(message, Is.EqualTo(expected));
 	}
 
 	[Test]
 	public void NoFailuresProducesNoMessageBox()
 	{
-		Assert.That(SampleImportFeedback.FailureMessage(0, 0, []), Is.Null);
-		Assert.That(SampleImportFeedback.FailureMessage(2, 4, []), Is.Null);
+		Assert.That(SampleImportFeedback.FailureMessage(0, []), Is.Null);
+		Assert.That(SampleImportFeedback.FailureMessage(2, []), Is.Null);
 	}
 
 	[Test]
