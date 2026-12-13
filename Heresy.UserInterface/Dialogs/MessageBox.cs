@@ -8,8 +8,15 @@ using Avalonia.Threading;
 
 namespace Heresy.UserInterface.Dialogs;
 
+public enum MessageBoxIcon
+{
+	Error,
+	Warning,
+	Information,
+}
+
 /// <summary>
-/// Owned error acknowledgement and Yes/No confirmation. The public call shape is independent
+/// Owned acknowledgement and Yes/No confirmation. The public call shape is independent
 /// of platform presentation. Keep the Avalonia owner on platforms without a
 /// suitable native HWND message box; do not create a second windowing backend
 /// or pass a foreign window handle to an SDL_Window API.
@@ -18,6 +25,9 @@ public static class MessageBox
 {
 	/// <summary>Show on the owner's UI thread and complete when dismissed.</summary>
 	public static Task Show(Window owner, string message, string caption)
+		=> Show(owner, message, caption, MessageBoxIcon.Error);
+
+	public static Task Show(Window owner, string message, string caption, MessageBoxIcon icon)
 	{
 		ArgumentNullException.ThrowIfNull(owner);
 		ArgumentNullException.ThrowIfNull(message);
@@ -29,7 +39,7 @@ public static class MessageBox
 			var platform = owner.TryGetPlatformHandle();
 			if (platform is not null && platform.Handle != IntPtr.Zero
 				&& string.Equals(platform.HandleDescriptor, "HWND", StringComparison.Ordinal)
-				&& TryShowWindows(platform.Handle, message, caption))
+				&& TryShowWindows(platform.Handle, message, caption, icon))
 				return Task.CompletedTask;
 		}
 
@@ -61,8 +71,18 @@ public static class MessageBox
 	// Also used by native Common Item Dialog callbacks, whose owner is the
 	// actual shell dialog HWND rather than an Avalonia Window.
 	[SupportedOSPlatform("windows")]
-	internal static bool TryShowWindows(IntPtr owner, string message, string caption)
-		=> MessageBoxW(owner, message, caption, 0x10) != 0; // MB_OK | MB_ICONERROR
+	internal static bool TryShowWindows(IntPtr owner, string message, string caption,
+		MessageBoxIcon icon = MessageBoxIcon.Error)
+		=> MessageBoxW(owner, message, caption, WindowsAcknowledgementFlags(icon)) != 0;
+
+	// MB_OK is zero; only the icon bits differ for acknowledgements.
+	internal static uint WindowsAcknowledgementFlags(MessageBoxIcon icon) => icon switch
+	{
+		MessageBoxIcon.Error => 0x10,
+		MessageBoxIcon.Warning => 0x30,
+		MessageBoxIcon.Information => 0x40,
+		_ => throw new ArgumentOutOfRangeException(nameof(icon)),
+	};
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
 	private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);

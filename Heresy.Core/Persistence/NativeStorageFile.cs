@@ -49,9 +49,11 @@ internal readonly record struct NativeHardLinkResult(
 /// </summary>
 internal static class NativeStorageFile
 {
-	public static NativeFileProbe Inspect(string path)
+	public static NativeFileProbe Inspect(string path) => Inspect(path, out _);
+
+	internal static NativeFileProbe Inspect(string path, out StoragePathInspection inspection)
 	{
-		StoragePathInspection inspection = StoragePathInspector.Inspect(path);
+		inspection = StoragePathInspector.Inspect(path);
 		if (inspection.Status != StoragePathStatus.ExistingFileEntry)
 			return new(inspection.Status switch
 			{

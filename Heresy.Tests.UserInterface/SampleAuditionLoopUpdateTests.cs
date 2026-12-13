@@ -1076,6 +1076,8 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
             Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(ToolTip.GetTip(dialog._moveButton), Is.EqualTo(
+                "The path is inside the song's PCM directory, but subsequently passes through a symbolic link, junction or other special filesystem entry. As such, it is treated as potentially shared and not owned by the song, and a Move will perform a copy and leave the original file untouched."));
             Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(original),
                 _ => throw new InvalidOperationException("New destination needs no confirmation."),
                 informSharedDestination: _ => throw new InvalidOperationException("Ordinary destination needs no notice.")), Is.True);

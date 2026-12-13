@@ -102,9 +102,18 @@ internal static class SampleRetirementEligibility
 					: path;
 
 			string physical = Physical(source);
-			NativeFileProbe sourceProbe = NativeStorageFile.Inspect(physical);
+			NativeFileProbe sourceProbe = NativeStorageFile.Inspect(physical, out var inspection);
 			if (sourceProbe.Status != NativeStorageStatus.Success)
+			{
+				if (inspection.Status == StoragePathStatus.LinkOrReparsePoint)
+				{
+					string diagnostic = string.Equals(inspection.Component, physical, StringComparison.Ordinal)
+						? "The Sample file itself is a symbolic link or other special filesystem entry. It is treated as potentially shared and not owned by the song, and a Move will perform a copy and leave the original file untouched."
+						: "The path is inside the song's PCM directory, but subsequently passes through a symbolic link, junction or other special filesystem entry. As such, it is treated as potentially shared and not owned by the song, and a Move will perform a copy and leave the original file untouched.";
+					return new(SampleRetirementStatus.Uncertain, Diagnostic: diagnostic);
+				}
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: $"Source inspection: {sourceProbe.Status}. {sourceProbe.Diagnostic}");
+			}
 			NativeFileInformation info = sourceProbe.Information!.Value;
 			if (reservation is not null && (!string.Equals(physical, reservation.Path, StringComparison.Ordinal)
 				|| info.Identity != reservation.Identity))

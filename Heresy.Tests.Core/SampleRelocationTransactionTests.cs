@@ -147,6 +147,7 @@ public sealed class SampleRelocationTransactionTests
 
 			var assessment = SampleRetirementEligibility.Assess(song.Layout, song.Document, song.Sample);
 			Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+			Assert.That(assessment.Diagnostic, Does.Contain("potentially shared").And.Contain("leave the original file untouched"));
 			var reverse = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
 				JsonAssetPathMode.Relative, song.Source);
 			var reversed = UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,

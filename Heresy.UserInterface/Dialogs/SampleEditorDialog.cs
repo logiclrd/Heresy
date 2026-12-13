@@ -686,7 +686,7 @@ public sealed class SampleEditorDialog : Window
 	private Task ShowMoveSharedDestinationAsync(string message)
 	{
 		if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: displaying shared-destination notice.");
-		return MessageBox.Show(this, message, "Shared Sample destination");
+		return MessageBox.Show(this, message, "Shared Sample destination", MessageBoxIcon.Information);
 	}
 
 	private Task ShowMoveErrorAsync(string message)

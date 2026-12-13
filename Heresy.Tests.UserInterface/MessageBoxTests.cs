@@ -12,6 +12,12 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class MessageBoxTests
 {
+	[TestCase(MessageBoxIcon.Error, 0x10u)]
+	[TestCase(MessageBoxIcon.Warning, 0x30u)]
+	[TestCase(MessageBoxIcon.Information, 0x40u)]
+	public void WindowsAcknowledgementsUseRequestedIcon(MessageBoxIcon icon, uint expected)
+		=> Assert.That(MessageBox.WindowsAcknowledgementFlags(icon), Is.EqualTo(expected));
+
 	[AvaloniaTest]
 	public void ManagedConfirmationDefaultsToNoAndUsesCompactLayout()
 	{
