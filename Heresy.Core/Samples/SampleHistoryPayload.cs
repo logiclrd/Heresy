@@ -128,8 +128,7 @@ public sealed class SampleHistoryPayload
     /// external path/archive entry may no longer contain this encoding.
     /// This never overwrites the filesystem or the checkpoint's buffers.
     /// </summary>
-    public void RestoreInto(SampleDefinition target, string? manifestPath = null,
-        JsonAssetPathMode? mode = null)
+    public void RestoreInto(SampleDefinition target)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.Id != Id)
@@ -145,22 +144,5 @@ public sealed class SampleHistoryPayload
             target.SetImportedData(Pcm, Encoding);
         target.AuthoredPlacement = AuthoredPlacement;
         target.LinkedSourceEditId = LinkedSourceEditId;
-        ConstrainToStorage(target, manifestPath, mode);
-    }
-
-    /// <summary>Historical audio is always restorable without I/O. A
-    /// historical link that cannot be expressed in the current storage
-    /// form becomes pending owned bytes, not a revived external dependency.
-    /// Null context preserves the original detached/history API.</summary>
-    internal static void ConstrainToStorage(SampleDefinition target, string? manifestPath,
-        JsonAssetPathMode? mode)
-    {
-        if (manifestPath is null || target.Asset is not { IsLinked: true } linked)
-            return;
-        if (SongDocumentStorage.IsJsonPath(manifestPath)
-            && SongDocumentJson.CanRepresentExternalAssetPath(manifestPath, linked.FullPath,
-                mode ?? JsonAssetPathMode.Relative))
-            return;
-        target.SetImportedData(target.PcmData!, target.RetainedEncoding!);
     }
 }

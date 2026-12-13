@@ -280,7 +280,8 @@ public static class SongDocumentJson
 	internal static SongDocument DeserializeWithAssetPaths(
 		string json,
 		Func<ObjectId, string, string> assetPathResolver,
-		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter = null)
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter = null,
+		Func<string, string>? linkedPathResolver = null)
 	{
 		ArgumentNullException.ThrowIfNull(json);
 		ArgumentNullException.ThrowIfNull(assetPathResolver);
@@ -335,7 +336,7 @@ public static class SongDocumentJson
 				throw new InvalidDataException($"Object {key} must be a JSON object.");
 
 			SongObject restored =
-				ReadSongObject(id, objectNode, assetPathResolver, document, restoreHistoryFilter);
+				ReadSongObject(id, objectNode, assetPathResolver, document, restoreHistoryFilter, linkedPathResolver);
 			if (objectNode["sourceColourArgb"] is JsonNode storedColour)
 			{
 				try
@@ -436,12 +437,7 @@ public static class SongDocumentJson
 		string json = File.ReadAllText(fullPath, Encoding.UTF8);
 		SongDocument document = ReadWithLoadPaths(json,
 			fullPath, allowMissing: true, out var candidates);
-		JsonAssetPathMode mode = DetectPathModeFromJson(json);
-		string directory = Path.GetDirectoryName(fullPath)!;
-		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
-			document, locateAsync, candidates,
-			canRetainLink: replacement => mode == JsonAssetPathMode.Absolute
-				|| (TryGetPortableRelativePath(directory, replacement, out string relative) && relative != "."));
+		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(document, locateAsync, candidates);
 		return document;
 	}
 
@@ -684,7 +680,8 @@ public static class SongDocumentJson
 		JsonObject node,
 		Func<ObjectId, string, string> assetPathResolver,
 		SongDocument document,
-		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter)
+		Func<JsonObject, SongDocument, FilterInstance>? restoreHistoryFilter,
+		Func<string, string>? linkedPathResolver)
 	{
 		string type = RequiredString(node, "type");
 		string name = RequiredString(node, "name");
@@ -702,13 +699,11 @@ public static class SongDocumentJson
 						assetNode["sha256"] is JsonNode shaNode
 							? shaNode.GetValue<string>()
 							: null;
-					ExternalAssetReference asset =
-						new(
-							assetPathResolver(id, storedPath),
-							sha256)
-						{
-							IsLinked = assetNode["linked"] is JsonNode linkedNode && linkedNode.GetValue<bool>(),
-						};
+					bool linked = IsLinkedAsset(assetNode);
+					ExternalAssetReference asset = new(
+						linked && linkedPathResolver is not null
+							? linkedPathResolver(storedPath) : assetPathResolver(id, storedPath), sha256)
+						{ IsLinked = linked };
 					SampleDefinition sample =
 						new(id, name, asset)
 						{
@@ -1297,6 +1292,8 @@ public static class SongDocumentJson
 		SampleDefinition sample,
 		JsonAssetPathMode pathMode)
 	{
+		if (RequireAsset(sample).IsLinked)
+			return ResolveLinkedPath(RequireAsset(sample).FullPath);
 		if (pathMode == JsonAssetPathMode.Absolute)
 		{
 			string fullPath = Path.GetFullPath(RequireAsset(sample).FullPath);
@@ -1323,22 +1320,21 @@ public static class SongDocumentJson
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
-	/// <summary>Pure lexical check used before an authoring operation
-	/// establishes a new external dependency. Does not acquire ownership,
-	/// probe the filesystem or authorize a save.</summary>
-	public static bool CanRepresentExternalAssetPath(string manifestPath, string fullAssetPath, JsonAssetPathMode mode)
+	// Linked paths belong to the real host filesystem, not either the
+	// portable relative JSON namespace or the archive entry namespace.
+	internal static string ResolveLinkedPath(string storedPath)
 	{
-		ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
-		ArgumentException.ThrowIfNullOrWhiteSpace(fullAssetPath);
-		string path = Path.GetFullPath(fullAssetPath);
-		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
-		return mode switch
+		if (string.IsNullOrWhiteSpace(storedPath) || !Path.IsPathFullyQualified(storedPath))
+			throw new InvalidDataException($"Linked Sample path '{storedPath}' must be an absolute filesystem path on this host.");
+		try { return Path.GetFullPath(storedPath); }
+		catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
 		{
-			JsonAssetPathMode.Absolute => LooksAbsoluteStoredPath(path),
-			JsonAssetPathMode.Relative => TryGetPortableRelativePath(directory, path, out string relative) && relative != ".",
-			_ => throw new ArgumentOutOfRangeException(nameof(mode)),
-		};
+			throw new InvalidDataException($"Invalid linked Sample path '{storedPath}'.", error);
+		}
 	}
+
+	private static bool IsLinkedAsset(JsonObject asset)
+		=> asset["linked"] is JsonNode linked && linked.GetValue<bool>();
 
 	internal static bool TryGetPortableRelativePath(
 		string jsonDirectory,
@@ -1423,7 +1419,7 @@ public static class SongDocumentJson
 				}
 			}
 			return ResolveStoredPath(directory, storedPath, allowMissing);
-		});
+		}, linkedPathResolver: ResolveLinkedPath);
 	}
 
 	/// <summary>Read saved Sample references without constructing objects,
@@ -1446,8 +1442,10 @@ public static class SongDocumentJson
 			ObjectId id = ParseObjectIdKey(key);
 			if (id.IsNone)
 				throw new InvalidDataException("Sample ID may not be zero.");
-			string storedPath = RequiredString(RequiredObject(node, "asset"), "path");
-			references.Add((id, ResolveStoredPath(directory, storedPath, allowMissing: true)));
+			JsonObject asset = RequiredObject(node, "asset");
+			string storedPath = RequiredString(asset, "path");
+			references.Add((id, IsLinkedAsset(asset) ? ResolveLinkedPath(storedPath)
+				: ResolveStoredPath(directory, storedPath, allowMissing: true)));
 		}
 		return references.AsReadOnly();
 	}
@@ -1555,9 +1553,9 @@ public static class SongDocumentJson
 			}
 
 			JsonObject asset = RequiredObject(songObject, "asset");
-			// The actual path wins over a hand-edited relative preference.
-			// Do not relax the separate validation of malformed relative paths.
-			if (LooksAbsoluteStoredPath(RequiredString(asset, "path")))
+			// Explicit links have their own absolute namespace; only ordinary
+			// assets participate in owned-path mode inference.
+			if (!IsLinkedAsset(asset) && LooksAbsoluteStoredPath(RequiredString(asset, "path")))
 				return JsonAssetPathMode.Absolute;
 		}
 

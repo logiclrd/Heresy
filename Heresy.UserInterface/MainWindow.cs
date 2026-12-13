@@ -1978,7 +1978,7 @@ public sealed class MainWindow : Window
 		SampleImportSelection? selection;
 		try
 		{
-			selection = await SampleImportPicker.PickAsync(this, context,
+			selection = await SampleImportPicker.PickAsync(this,
 				new FilePickerOpenOptions
 				{
 					Title = "Import samples",

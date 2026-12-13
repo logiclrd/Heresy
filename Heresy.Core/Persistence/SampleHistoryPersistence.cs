@@ -95,9 +95,9 @@ public static class SampleHistoryPersistence
 			&& sample.RetainedEncoding?.Sha256 == payload.Encoding.Sha256;
 		bool affectsAudio = !sameAudio || sample.Loop != loop;
 
-		var detached = SongHistorySnapshot.Capture(document, analyzer, manifestPath).Materialize(document, manifestPath, mode);
+		var detached = SongHistorySnapshot.Capture(document, analyzer, manifestPath).Materialize(document);
 		var target = (SampleDefinition)detached.Objects[sample.Id];
-		payload.RestoreInto(target, manifestPath, mode);
+		payload.RestoreInto(target);
 		target.Name = name;
 		target.Loop = loop;
 		var targetPlacements = TreePlacements(detached.Root, sample.Id).ToArray();
@@ -203,14 +203,10 @@ public static class SampleHistoryPersistence
 			}
 		}
 
-		// Defend the persistence boundary even for direct Core callers
-		// that materialized a snapshot without workspace context.
-		foreach (SampleDefinition sample in restored.Objects.Values.OfType<SampleDefinition>())
-			SampleHistoryPayload.ConstrainToStorage(sample, manifestPath, mode);
-
 		// Packed storage cannot materialize a filesystem placement. Restore
 		// the authored result and commit the ordinary package representation.
-		// No historical unpacked pathname is read, written or retired.
+		// Owned historical paths are not materialized; explicit linked
+		// sources are verified but never written or retired.
 		if (packed)
 		{
 			beforeManifestCommitForTesting?.Invoke();
@@ -240,8 +236,8 @@ public static class SampleHistoryPersistence
 			// Undoing a Move away from a link reinstates the reference,
 			// never writes the historical source or retires the moved copy.
 			// The ordinary planner must verify the linked source first.
-			if (destination.Asset?.IsLinked == true || payload.ObservedAsset?.IsLinked == true)
-				continue; // Incompatible historical links are ordinary pending copies; no retirement.
+			if (destination.Asset?.IsLinked == true)
+				continue;
 			if (payload.ObservedPlacement is SampleStoragePlacement location)
 				intents.Add(SampleRelocationIntent.CreateHistorical(layout, restored, destination,
 					mode, location.Resolve(layout.ManifestPath), sourceDocument, source));

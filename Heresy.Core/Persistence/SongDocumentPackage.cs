@@ -57,14 +57,17 @@ public static class SongDocumentPackage
 					writer.Write(
 						SongDocumentJson.Serialize(
 							document,
-							sample => entries[sample.Id],
-							scriptReferenceAnalyzer, assetLinkSelector: _ => false));
+							sample => sample.Asset is { IsLinked: true } linked
+								? SongDocumentJson.ResolveLinkedPath(linked.FullPath) : entries[sample.Id],
+							scriptReferenceAnalyzer));
 				}
 
 				Dictionary<string, string> writtenSources =
 					new(StringComparer.Ordinal);
 				foreach (SampleDefinition sample in Samples(document))
 				{
+					if (sample.Asset?.IsLinked == true)
+						continue;
 					string entryName = entries[sample.Id];
 
 					if (sample.PendingAsset is PendingSampleAsset pending)
@@ -108,6 +111,12 @@ public static class SongDocumentPackage
 				}
 			}
 
+			// Links are not archive entries. Verify their actual bytes again
+			// before publishing the manifest, as the unpacked writer does.
+			foreach (SampleDefinition sample in Samples(document))
+				if (sample.Asset is { IsLinked: true } linked
+					&& !string.Equals(ExternalAssetIntegrity.ComputeSha256(linked), linked.Sha256, StringComparison.OrdinalIgnoreCase))
+					throw new IOException($"Linked Sample asset '{linked.FullPath}' changed during package save.");
 			LinkedSampleDestinationProtection.RequireDistinct(packagePath, document);
 			File.Move(temporaryPath, packagePath, overwrite: true);
 		}
@@ -119,6 +128,8 @@ public static class SongDocumentPackage
 
 		foreach (SampleDefinition sample in Samples(document))
 		{
+			if (sample.Asset?.IsLinked == true)
+				continue;
 			string hash =
 				sample.PendingAsset?.Sha256
 					?? sample.Asset?.Sha256
@@ -195,9 +206,7 @@ public static class SongDocumentPackage
 					}
 
 					return HeresyModulePath.MakeSyntheticPath(packagePath, storedPath);
-				});
-		if (Samples(document).Any(sample => sample.Asset?.IsLinked == true))
-			throw new InvalidDataException("Packed songs cannot contain linked Sample references.");
+				}, linkedPathResolver: SongDocumentJson.ResolveLinkedPath);
 		if (!allowMissingEntries)
 			SampleAssetPersistence.HydratePersistedSamples(document, paths);
 		return document;
@@ -215,6 +224,8 @@ public static class SongDocumentPackage
 
 		foreach (SampleDefinition sample in Samples(document))
 		{
+			if (sample.Asset?.IsLinked == true)
+				continue;
 			if (sample.PendingAsset is PendingSampleAsset pending)
 			{
 				string pendingPreferred =

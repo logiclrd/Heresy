@@ -39,8 +39,6 @@ public static class SampleDocumentEditor
 		ArgumentException.ThrowIfNullOrWhiteSpace(assetPath);
 		if (mode is not (SampleImportMode.Copy or SampleImportMode.Link))
 			throw new ArgumentOutOfRangeException(nameof(mode));
-		if (mode == SampleImportMode.Link && !workspace.CanImportLinkedSamples)
-			throw new InvalidOperationException("Add As Link requires a saved absolute-path Heresy JSON song.");
 		SongDocument document = workspace.Document;
 		string? manifestPath = workspace.FilePath;
 		uint revision = document.DocumentRevision;
@@ -59,8 +57,7 @@ public static class SampleDocumentEditor
 			SongTreeSection.Samples, destinationFolder);
 		if (mode == SampleImportMode.Link
 			&& (SongDocumentStorage.IsPackagePath(fullAssetPath)
-				|| SongDocumentStorage.IsJsonPath(fullAssetPath)
-				|| !SongDocumentJson.CanRepresentExternalAssetPath(manifestPath!, fullAssetPath, JsonAssetPathMode.Absolute)))
+				|| SongDocumentStorage.IsJsonPath(fullAssetPath)))
 			throw new InvalidOperationException("Add As Link requires a local audio file, not a Heresy song.");
 
 		// Decode before publishing or advancing the ID cursor. The existing
@@ -78,8 +75,7 @@ public static class SampleDocumentEditor
 		document.CommitImportedObjects([sample], id, current =>
 			ReferenceEquals(workspace.Document, current)
 			&& current.DocumentRevision == revision
-			&& workspace.FilePath == manifestPath
-			&& (mode != SampleImportMode.Link || workspace.CanImportLinkedSamples),
+			&& workspace.FilePath == manifestPath,
 			[new SongImportTreePlacement(folder)]);
 		return sample;
 	}
@@ -267,13 +263,7 @@ public static class SampleDocumentEditor
 
 		byte[] encoded = File.ReadAllBytes(fullAssetPath);
 		if (sample.Asset?.IsLinked == true)
-		{
-			if (workspace.FilePath is null || !SongDocumentStorage.IsJsonPath(workspace.FilePath)
-				|| !SongDocumentJson.CanRepresentExternalAssetPath(workspace.FilePath, fullAssetPath,
-					workspace.JsonPathMode ?? JsonAssetPathMode.Relative))
-				throw new InvalidOperationException("The replacement link cannot be represented in this song's path mode. Save As absolute JSON first.");
 			sample.RelinkExternalEncoding(fullAssetPath, encoded);
-		}
 		else
 			sample.ReplaceImportedEncoding(Path.GetFileName(fullAssetPath), encoded);
 		workspace.Document.MarkChanged(affectsAudio: true);

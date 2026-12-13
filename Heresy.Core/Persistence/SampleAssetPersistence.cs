@@ -41,13 +41,12 @@ internal static class SampleAssetPersistence
 	/// encoded asset is missing, unreadable or fails its integrity check.
 	/// Replacements must pass the original SHA-256 (if present) and decode
 	/// successfully. Ordinary references become song-owned pending bytes;
-	/// explicit links retain a representable selected replacement.
+	/// explicit links retain the selected external replacement.
 	/// </summary>
 	public static async Task HydratePersistedSamplesWithRecoveryAsync(
 		SongDocument document,
 		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync,
-		IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null,
-		Func<string, bool>? canRetainLink = null)
+		IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(locateAsync);
@@ -101,7 +100,7 @@ internal static class SampleAssetPersistence
 					// Decode before publishing any replacement to this sample.
 					// Imported encoding is retained for a later package/JSON
 					// save regardless of whether the selected file disappears.
-					if (asset.IsLinked && canRetainLink?.Invoke(fullPath) == true)
+					if (asset.IsLinked)
 				{
 					sample.RelinkExternalEncoding(fullPath, bytes);
 					document.RequiresManifestRepair = true;

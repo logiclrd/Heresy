@@ -71,7 +71,7 @@ public sealed class SampleAssetRecoveryDialog : Window
 		details.Children.Add(new TextBlock
 		{
 			Text = "Choose the original encoded audio file or search a folder for the same filename and SHA-256. The replacement must decode successfully. "
-				+ (request.IsLinked ? "A representable replacement remains linked; otherwise a copy will be saved with the song. " : "")
+				+ (request.IsLinked ? "The replacement remains an external linked file. " : "")
 				+ "Cancel keeps your current song unchanged.",
 			TextWrapping = TextWrapping.Wrap,
 		});

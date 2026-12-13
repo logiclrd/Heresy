@@ -143,7 +143,7 @@ internal sealed class UnpackedSamplePlacementPlan
 					|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
 					|| IsChild(relocation.TargetAsset.FullPath, fullPath, names))
 					throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
-			if (pathMode == JsonAssetPathMode.Relative
+			if (!asset.IsLinked && pathMode == JsonAssetPathMode.Relative
 				&& RequiresExternalCopy(target, fullPath)
 				&& approvedExternalCopies?.Contains(sample.Id) == true)
 			{
@@ -154,7 +154,8 @@ internal sealed class UnpackedSamplePlacementPlan
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
 				new ExternalAssetReference(fullPath, hash) { IsLinked = asset.IsLinked },
-				StoredPath(target, sample, fullPath, pathMode)));
+				asset.IsLinked ? SongDocumentJson.ResolveLinkedPath(fullPath)
+					: StoredPath(target, sample, fullPath, pathMode)));
 		}
 
 		foreach (var item in deferred)
@@ -190,7 +191,7 @@ internal sealed class UnpackedSamplePlacementPlan
 		var archiveLayouts = new ArchiveSampleLayouts();
 		return document.Objects.Values.OfType<SampleDefinition>()
 			.Where(sample => sample.PendingAsset is null && sample.Asset is not null
-				&& (sample.Asset.IsLinked || CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null)
+				&& !sample.Asset.IsLinked && CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null
 				&& RequiresExternalCopy(target, sample.Asset.FullPath))
 			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
 	}
