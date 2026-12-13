@@ -134,7 +134,11 @@ internal sealed class SampleRelocationIntent
 			StringComparison.OrdinalIgnoreCase))
 			throw new InvalidOperationException("Sample relocation must preserve the encoded file extension.");
 
-		string storedPath = UnpackedSamplePlacementPlan.StoredPath(layout, sample, destination, mode);
+		bool linked = sample.Asset?.IsLinked == true;
+		if (SongDocumentStorage.IsPackagePath(layout.ManifestPath) && !linked)
+			throw new InvalidOperationException("Only explicit linked Samples can move in a packed song.");
+		string storedPath = linked ? SongDocumentJson.ResolveLinkedPath(destination)
+			: UnpackedSamplePlacementPlan.StoredPath(layout, sample, destination, mode);
 		string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
 		string prefix = Path.EndsInDirectorySeparator(layout.ManifestDirectory)
 			? layout.ManifestDirectory : layout.ManifestDirectory + Path.DirectorySeparatorChar;
@@ -142,7 +146,7 @@ internal sealed class SampleRelocationIntent
 		// Relative serialization must reconstruct the same logical path,
 		// including on a case-sensitive Windows directory. Do not infer
 		// that differently spelled directory prefixes are interchangeable.
-		if (mode == JsonAssetPathMode.Relative && !beneathExactBase)
+		if (!linked && mode == JsonAssetPathMode.Relative && !beneathExactBase)
 			throw new InvalidOperationException("The relative destination must use the selected manifest directory spelling.");
 		string physical = beneathExactBase
 			? Path.Combine(physicalDirectory, destination[prefix.Length..]) : destination;
@@ -158,7 +162,7 @@ internal sealed class SampleRelocationIntent
 			// An absent or changed original at the same name is not a
 			// no-op and must not be repaired by overwriting it.
 			if (inspection.Status != StoragePathStatus.ExistingFileEntry
-				|| NativeStorageFile.Inspect(physical).Status != NativeStorageStatus.Success
+				|| InspectDestination(physical, linked).Status != NativeStorageStatus.Success
 				|| (!string.IsNullOrWhiteSpace(sample.Asset!.Sha256)
 					&& !string.Equals(sample.Asset.Sha256, encoding.Sha256, StringComparison.OrdinalIgnoreCase))
 				|| !MatchesEncoding(physical, encoding))
@@ -167,7 +171,7 @@ internal sealed class SampleRelocationIntent
 		}
 		else if (allowExisting && inspection.Status == StoragePathStatus.ExistingFileEntry)
 		{
-			var probe = NativeStorageFile.Inspect(physical);
+			var probe = InspectDestination(physical, linked);
 			if (probe.Status != NativeStorageStatus.Success)
 				throw new IOException($"Destination '{destination}' is not a verifiable ordinary file.");
 			bool matches = MatchesEncoding(physical, encoding);
@@ -180,7 +184,8 @@ internal sealed class SampleRelocationIntent
 				string originalPath = sample.Asset.FullPath;
 				string physicalOriginal = originalPath.StartsWith(prefix, StringComparison.Ordinal)
 					? Path.Combine(physicalDirectory, originalPath[prefix.Length..]) : originalPath;
-				var originalProbe = NativeStorageFile.Inspect(physicalOriginal);
+				var originalProbe = linked ? NativeStorageFile.InspectFollowingAliases(physicalOriginal)
+					: NativeStorageFile.Inspect(physicalOriginal);
 				// A verified alias of the same file is not a relocation.
 				if (originalProbe.Status == NativeStorageStatus.Success
 					&& originalProbe.Information!.Value.Identity == existingIdentity)
@@ -192,6 +197,8 @@ internal sealed class SampleRelocationIntent
 			}
 			if (overwriteExisting)
 			{
+				if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+					throw new PlatformNotSupportedException("Authorized replacement requires native destination acquisition.");
 				if (probe.Information!.Value.LinkCount != 1)
 					throw new IOException($"Destination '{destination}' has multiple physical names.");
 				SampleOverwriteProtection.RequireUnreferenced(layout, document, physical, existingIdentity.Value);
@@ -205,7 +212,7 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256), storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting);
+			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting);
 	}
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
@@ -233,6 +240,12 @@ internal sealed class SampleRelocationIntent
 			|| !ReferenceEquals(Sample.RetainedEncoding, Encoding) || !ReferenceEquals(Sample.PcmData, _pcm))
 			throw new InvalidOperationException("The Sample relocation intent is no longer current.");
 	}
+
+	// The caller has already required an ordinary destination entry.
+	// macOS supports observation/reuse, not native overwrite acquisition.
+	internal static NativeFileProbe InspectDestination(string path, bool linked)
+		=> linked && OperatingSystem.IsMacOS() ? NativeStorageFile.InspectFollowingAliases(path)
+			: NativeStorageFile.Inspect(path);
 
 	internal static bool MatchesEncoding(string path, PendingSampleAsset encoding)
 	{

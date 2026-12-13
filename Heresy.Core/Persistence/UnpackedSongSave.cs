@@ -227,7 +227,7 @@ internal static class UnpackedSongSave
 		}
 	}
 
-	private static void EnsureDirectory(string directory)
+	internal static void EnsureDirectory(string directory)
 	{
 		for (int attempt = 0; attempt < 1024; attempt++)
 		{

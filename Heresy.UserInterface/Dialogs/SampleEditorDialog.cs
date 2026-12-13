@@ -451,7 +451,7 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Full path", _relativePath);
 		AddField(form, ref row, "Storage", _resolvedPath);
 		_relinkButton.Click += async (_, _) => await RelinkAsync();
-		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
 		_moveButton.Click += async (_, _) => await MoveAsync();
 		_refreshHashButton.Click += (_, _) => RefreshHash();
 		StackPanel storageButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -748,7 +748,7 @@ public sealed class SampleEditorDialog : Window
 		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick,
 		Func<string, Task>? reportError = null)
 	{
-		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		if (_closed || !_workspace.CanMoveSample(_sample) || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
 		_moveButton.IsEnabled = false;
 		try
 		{
@@ -802,7 +802,7 @@ public sealed class SampleEditorDialog : Window
 				await reportError(ex.Message);
 			return false;
 		}
-		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSamples; }
+		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSample(_sample); }
 	}
 
 	// Headless qualification uses the strict non-confirming entry point.
@@ -1100,7 +1100,7 @@ public sealed class SampleEditorDialog : Window
 
 	internal void RefreshDiagnostics()
 	{
-		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath

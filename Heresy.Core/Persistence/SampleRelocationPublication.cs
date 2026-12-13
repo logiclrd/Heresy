@@ -142,7 +142,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 		if (StoragePathInspector.Inspect(destination).Status != StoragePathStatus.ExistingFileEntry)
 			throw new IOException($"Relocated Sample '{destination}' is not an ordinary file entry.");
 
-		var probe = NativeStorageFile.Inspect(destination);
+		var probe = SampleRelocationIntent.InspectDestination(destination, _intent.TargetAsset.IsLinked);
 		if (probe.Status != NativeStorageStatus.Success && probe.Status != NativeStorageStatus.Unsupported)
 			throw new IOException($"Cannot verify relocated Sample '{destination}': {probe.Status}.");
 

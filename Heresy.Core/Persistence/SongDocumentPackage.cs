@@ -20,6 +20,11 @@ public static class SongDocumentPackage
 		SongDocument document,
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
 		string? sourceManifestPath = null)
+		=> SaveCore(path, document, scriptReferenceAnalyzer, sourceManifestPath);
+
+	internal static void SaveCore(string path, SongDocument document,
+		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer, string? sourceManifestPath,
+		Action? beforePublish = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
@@ -118,6 +123,7 @@ public static class SongDocumentPackage
 					&& !string.Equals(ExternalAssetIntegrity.ComputeSha256(linked), linked.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Linked Sample asset '{linked.FullPath}' changed during package save.");
 			LinkedSampleDestinationProtection.RequireDistinct(packagePath, document);
+			beforePublish?.Invoke();
 			File.Move(temporaryPath, packagePath, overwrite: true);
 		}
 		finally

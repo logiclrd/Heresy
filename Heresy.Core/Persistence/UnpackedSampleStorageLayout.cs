@@ -24,17 +24,21 @@ internal readonly record struct SampleStorageLocation(
 /// </summary>
 internal sealed class UnpackedSampleStorageLayout
 {
-	public UnpackedSampleStorageLayout(string manifestPath)
+	public UnpackedSampleStorageLayout(string manifestPath, bool allowPackage = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(manifestPath);
 		ManifestPath = Path.GetFullPath(manifestPath);
-		if (!SongDocumentStorage.IsJsonPath(ManifestPath))
+		bool packed = SongDocumentStorage.IsPackagePath(ManifestPath);
+		if (!SongDocumentStorage.IsJsonPath(ManifestPath) && !(allowPackage && packed))
 			throw new ArgumentException(
-				"The manifest must have the .hm.json extension.", nameof(manifestPath));
+				"The manifest must have the .hm.json extension (or .hm for a linked relocation).", nameof(manifestPath));
 
 		ManifestDirectory = Path.GetDirectoryName(ManifestPath)
 			?? throw new ArgumentException("The manifest path must identify a file.", nameof(manifestPath));
-		OwnedDirectory = Path.Combine(ManifestDirectory, ManifestSampleLayout.OwnedRootName(Path.GetFileName(ManifestPath)));
+		// Packed callers use only the selected manifest and physical base
+		// for external relocation; no filesystem PCM root is owned.
+		OwnedDirectory = Path.Combine(ManifestDirectory, ManifestSampleLayout.OwnedRootName(
+			Path.GetFileName(ManifestPath) + (packed ? ".json" : "")));
 		LegacyDirectory = Path.Combine(ManifestDirectory, ManifestSampleLayout.LegacyRootName);
 	}
 
@@ -62,6 +66,8 @@ internal sealed class UnpackedSampleStorageLayout
 			return new(SampleStorageLocationKind.ArchiveOrAmbiguous);
 		}
 
+		if (SongDocumentStorage.IsPackagePath(ManifestPath))
+			return new(SampleStorageLocationKind.External);
 		if (TryGetStrictDescendant(OwnedDirectory, fullPath, out string ownedRelative))
 			return new(SampleStorageLocationKind.OwnedDirectory, ownedRelative);
 		if (TryGetStrictDescendant(LegacyDirectory, fullPath, out string legacyRelative))

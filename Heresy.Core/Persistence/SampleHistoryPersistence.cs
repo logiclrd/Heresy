@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
+using Heresy.Core.Assets;
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 using Heresy.Core.Scripting;
@@ -21,6 +22,7 @@ public sealed class PreparedSampleMove
 	internal PreparedSampleMove(SampleRelocationIntent intent) => Intent = intent;
 	internal SampleRelocationIntent Intent { get; }
 	public string Destination => Intent.TargetAsset.FullPath;
+	public bool IsLinked => Intent.TargetAsset.IsLinked;
 	public bool IsNoOp => Intent.IsNoOp;
 	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp;
 	public bool RequiresOverwriteConfirmation => Intent.OverwritesExisting;
@@ -33,7 +35,8 @@ public static class SampleHistoryPersistence
 	/// captures exact target identity; destructive replacement is opt-in.</summary>
 	public static PreparedSampleMove PrepareMove(string manifestPath, SongDocument document,
 		SampleDefinition sample, string destination, JsonAssetPathMode mode, bool allowOverwrite = false)
-		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath), document, sample, mode, destination, allowOverwrite));
+		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath, allowPackage: sample.Asset?.IsLinked == true),
+			document, sample, mode, destination, allowOverwrite));
 
 	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
 		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
@@ -42,7 +45,7 @@ public static class SampleHistoryPersistence
 		ArgumentNullException.ThrowIfNull(prepared);
 		if (prepared.RequiresDestinationConfirmation && !reuseConfirmed)
 			throw new InvalidOperationException("Existing destination reuse or replacement has not been confirmed.");
-		return CommitMoveCore(new(manifestPath), document, prepared.Intent, mode, out warnings, analyzer);
+		return CommitMoveCore(new(manifestPath, allowPackage: prepared.IsLinked), document, prepared.Intent, mode, out warnings, analyzer);
 	}
 
 	/// <summary>Establish one explicit location and the full resulting
@@ -52,7 +55,7 @@ public static class SampleHistoryPersistence
 		string destination, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
 		IScriptObjectReferenceAnalyzer? analyzer = null)
 	{
-		var layout = new UnpackedSampleStorageLayout(manifestPath);
+		var layout = new UnpackedSampleStorageLayout(manifestPath, allowPackage: sample.Asset?.IsLinked == true);
 		var intent = SampleRelocationIntent.Create(layout, document, sample, mode, destination);
 		return CommitMoveCore(layout, document, intent, mode, out warnings, analyzer);
 	}
@@ -61,9 +64,13 @@ public static class SampleHistoryPersistence
 		SampleRelocationIntent intent, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
 		IScriptObjectReferenceAnalyzer? analyzer)
 	{
-		var placement = SampleStoragePlacement.FromPath(layout.ManifestPath, intent.TargetAsset.FullPath);
-		var result = UnpackedSongSave.Execute(layout.ManifestPath, document, mode, analyzer,
-			layout.ManifestPath, relocation: intent);
+		var placement = intent.TargetAsset.IsLinked
+			? SampleStoragePlacement.FromLinkedPath(intent.TargetAsset.FullPath)
+			: SampleStoragePlacement.FromPath(layout.ManifestPath, intent.TargetAsset.FullPath);
+		var result = SongDocumentStorage.IsPackagePath(layout.ManifestPath)
+			? CommitPackedLinkedMove(layout, document, intent, mode, analyzer)
+			: UnpackedSongSave.Execute(layout.ManifestPath, document, mode, analyzer,
+				layout.ManifestPath, relocation: intent);
 		if (!result.Committed)
 		{
 			warnings = Array.Empty<SamplePlacementWarning>();
@@ -73,6 +80,78 @@ public static class SampleHistoryPersistence
 		warnings = Warnings(result);
 		document.MarkChanged(affectsAudio: false);
 		return true;
+	}
+
+	// A packed Move uses the same detached intent and destination
+	// publication capability. No source deletion is ever authorized for
+	// a linked reference. Commit the detached package before publishing
+	// any live asset or history state.
+	private static UnpackedSaveResult CommitPackedLinkedMove(UnpackedSampleStorageLayout layout,
+		SongDocument document, SampleRelocationIntent intent, JsonAssetPathMode mode,
+		IScriptObjectReferenceAnalyzer? analyzer)
+	{
+		if (!intent.TargetAsset.IsLinked || !File.Exists(layout.ManifestPath))
+			throw new InvalidOperationException("Packed Move requires an existing song and explicit link.");
+		intent.ValidateCurrent(layout, document, mode);
+		if (intent.IsNoOp)
+			return new(Committed: false);
+		string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
+		string manifest = Path.Combine(physicalDirectory, Path.GetFileName(layout.ManifestPath));
+		if (StoragePathInspector.Inspect(manifest).Status != StoragePathStatus.ExistingFileEntry)
+			throw new IOException("The current package is not an ordinary file.");
+		string oldHash = ExternalAssetIntegrity.ComputeSha256(manifest);
+		var detached = SongHistorySnapshot.Capture(document, analyzer, layout.ManifestPath).Materialize(document);
+		var target = (SampleDefinition)detached.Objects[intent.Sample.Id];
+		target.MarkAssetPersisted(intent.TargetAsset);
+		NativeFileIdentity? destinationIdentity = null;
+		using (var publication = SampleRelocationPublication.Prepare(layout, document, intent, null))
+		{
+			try
+			{
+				if (!intent.ReusesExisting)
+				{
+					UnpackedSongSave.EnsureDirectory(Path.GetDirectoryName(intent.PhysicalDestination)!);
+					if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+						publication.WriteAcquired(layout, document, null);
+					else
+						StagedStorageFile.Create(intent.PhysicalDestination,
+							stream => stream.Write(intent.Encoding.Bytes.Span), intent.Encoding.Sha256).PublishNew();
+				}
+				publication.VerifyPublished();
+				var probe = SampleRelocationIntent.InspectDestination(intent.PhysicalDestination, linked: true);
+				if (probe.Status == NativeStorageStatus.Success)
+					destinationIdentity = probe.Information!.Value.Identity;
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				string? cleanup = publication.AbortDestination();
+				throw new IOException($"Linked Move destination publication failed: {ex.Message} {cleanup}", ex);
+			}
+		}
+		// Release the verified acquisition before the normal package writer
+		// opens the link for integrity checking (Windows sharing rules).
+		// On a later failure the verified destination is retained, as for
+		// unpacked Move; no old source is ever retired.
+		SongDocumentPackage.SaveCore(layout.ManifestPath, detached, analyzer, layout.ManifestPath,
+			beforePublish: () =>
+			{
+				intent.ValidateModel(layout, document, mode);
+				if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory, StringComparison.Ordinal)
+					|| StoragePathInspector.Inspect(manifest).Status != StoragePathStatus.ExistingFileEntry
+					|| !string.Equals(ExternalAssetIntegrity.ComputeSha256(manifest), oldHash, StringComparison.OrdinalIgnoreCase))
+					throw new IOException("The current package changed during Move.");
+				var probe = SampleRelocationIntent.InspectDestination(intent.PhysicalDestination, linked: true);
+				if (StoragePathInspector.Inspect(intent.PhysicalDestination).Status != StoragePathStatus.ExistingFileEntry
+					|| (destinationIdentity.HasValue && (probe.Status != NativeStorageStatus.Success
+						|| probe.Information!.Value.Identity != destinationIdentity.Value))
+					|| !SampleRelocationIntent.MatchesEncoding(intent.PhysicalDestination, intent.Encoding))
+					throw new IOException("The linked Move destination changed before package commitment.");
+			});
+		foreach (SampleDefinition sample in document.Objects.Values.OfType<SampleDefinition>())
+			sample.MarkAssetPersisted(((SampleDefinition)detached.Objects[sample.Id]).Asset!);
+		document.PruneTombstones(detached.Tombstones.Keys.ToHashSet());
+		document.RequiresManifestRepair = false;
+		return new(Committed: true);
 	}
 
 	/// <summary>Replay one local editor checkpoint without replacing the

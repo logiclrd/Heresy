@@ -94,18 +94,23 @@ public sealed class DocumentWorkspace
 	internal bool CanMoveSamples => FilePath is not null && SongDocumentStorage.IsJsonPath(FilePath)
 		&& File.Exists(FilePath);
 
+	internal bool CanMoveSample(SampleDefinition sample) => CanMoveSamples
+		|| (sample.Asset?.IsLinked == true && FilePath is not null
+			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath));
+
 	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false)
 	{
-		if (!CanMoveSamples)
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!CanMoveSample(sample))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		return SampleHistoryPersistence.PrepareMove(FilePath!, Document, sample, destination,
 			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite);
 	}
 
 	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)
 	{
-		if (!CanMoveSamples)
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!CanMoveSamples && !(prepared.IsLinked && FilePath is not null
+			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath)))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		if (!SampleHistoryPersistence.CommitMove(FilePath!, Document, prepared,
 			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
@@ -117,9 +122,9 @@ public sealed class DocumentWorkspace
 
 	internal bool MoveSample(SampleDefinition sample, string destination)
 	{
-		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
-		if (!SampleHistoryPersistence.Move(FilePath, Document, sample, destination,
+		if (!CanMoveSample(sample))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
+		if (!SampleHistoryPersistence.Move(FilePath!, Document, sample, destination,
 			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;

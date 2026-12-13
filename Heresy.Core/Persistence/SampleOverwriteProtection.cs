@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
+using Heresy.Core.Assets;
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 
@@ -41,8 +42,17 @@ internal static class SampleOverwriteProtection
 		}
 
 		foreach (var sample in document.Objects.Values.OfType<SampleDefinition>())
-			if (sample.Asset is not null)
-				Check(sample.Asset.FullPath, $"Sample '{sample.Name}' ({sample.Id}) in the current song references it");
+			if (sample.Asset is ExternalAssetReference asset)
+			{
+				// A synthetic entry in the current package is not a real
+				// filesystem name. The package itself is checked below.
+				if (!asset.IsLinked && SongDocumentStorage.IsPackagePath(layout.ManifestPath)
+					&& !File.Exists(asset.FullPath)
+					&& HeresyModulePath.TrySplit(asset.FullPath, out string archive, out _)
+					&& string.Equals(archive, layout.ManifestPath, StringComparison.Ordinal))
+					continue;
+				Check(asset.FullPath, $"Sample '{sample.Name}' ({sample.Id}) in the current song references it");
+			}
 
 		var manifests = new HashSet<string>(StringComparer.Ordinal) { Physical(layout.ManifestPath) };
 		foreach (string directory in new[] { physicalDirectory, Path.GetDirectoryName(physicalDestination)! }.Distinct())
