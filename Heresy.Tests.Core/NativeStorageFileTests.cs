@@ -12,6 +12,73 @@ namespace Heresy.Tests.Core;
 public sealed class NativeStorageFileTests
 {
 	[Test]
+	public void ReadOnlyIdentityFollowsRelativeAndNoncanonicalPaths()
+	{
+		RequireFollowingPlatform();
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source-é.wav");
+		string other = tree.Write("other.wav");
+		string directory = Path.Combine(tree.Root, "subdir");
+		Directory.CreateDirectory(directory);
+		var identity = RequireFollowingIdentity(source);
+		Assert.That(RequireFollowingIdentity(Path.Combine(directory, "..", "source-é.wav")), Is.EqualTo(identity));
+		Assert.That(RequireFollowingIdentity(Path.GetRelativePath(Directory.GetCurrentDirectory(), source)), Is.EqualTo(identity));
+		Assert.That(RequireFollowingIdentity(other), Is.Not.EqualTo(identity));
+		Assert.That(NativeStorageFile.InspectFollowingAliases(Path.Combine(tree.Root, "missing.wav")).Status,
+			Is.EqualTo(NativeStorageStatus.Missing));
+		Assert.That(NativeStorageFile.InspectFollowingAliases(directory).Status, Is.Not.EqualTo(NativeStorageStatus.Success));
+	}
+
+	[Test]
+	public void ReadOnlyIdentityFollowsSymbolicLinksWithoutRelaxingStrictInspection()
+	{
+		RequireFollowingPlatform();
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string link = Path.Combine(tree.Root, "alias.wav");
+		try { File.CreateSymbolicLink(link, source); }
+		catch (Exception ex) when (OperatingSystem.IsWindows()
+			&& (ex is UnauthorizedAccessException || (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+		{
+			Assert.Ignore("Windows symbolic link privilege unavailable.");
+		}
+		try
+		{
+			Assert.That(RequireFollowingIdentity(link), Is.EqualTo(RequireFollowingIdentity(source)));
+			Assert.That(NativeStorageFile.Inspect(link).Status, Is.EqualTo(NativeStorageStatus.UnsafePath));
+			File.Delete(source);
+			Assert.That(NativeStorageFile.InspectFollowingAliases(link).Status, Is.EqualTo(NativeStorageStatus.Missing));
+		}
+		finally { File.Delete(link); }
+	}
+
+	[Test]
+	public void ReadOnlyIdentityRecognizesHardLinks()
+	{
+		if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+			Assert.Ignore("Fixture uses the existing Windows/Linux hard-link backend.");
+		using var tree = new TemporaryTree();
+		string source = tree.Write("source.wav");
+		string target = Path.Combine(tree.Root, "alias.wav");
+		var identity = RequireFollowingIdentity(source);
+		Assert.That(NativeStorageFile.TryCreateHardLink(source, target, identity).Status, Is.EqualTo(NativeStorageStatus.Success));
+		Assert.That(RequireFollowingIdentity(target), Is.EqualTo(identity));
+	}
+
+	private static void RequireFollowingPlatform()
+	{
+		if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+			Assert.Ignore("Read-only identity backend unavailable.");
+	}
+
+	private static NativeFileIdentity RequireFollowingIdentity(string path)
+	{
+		var probe = NativeStorageFile.InspectFollowingAliases(path);
+		Assert.That(probe.Status, Is.EqualTo(NativeStorageStatus.Success), probe.ToString());
+		return probe.Information!.Value.Identity;
+	}
+
+	[Test]
 	public void EqualBytesDoNotEstablishEqualPhysicalIdentity()
 	{
 		using var tree = new TemporaryTree();

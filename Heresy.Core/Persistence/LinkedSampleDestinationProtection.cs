@@ -33,7 +33,7 @@ internal static class LinkedSampleDestinationProtection
 		var targetInspection = StoragePathInspector.Inspect(target);
 		if (targetInspection.Status is not (StoragePathStatus.Missing or StoragePathStatus.ExistingFileEntry))
 			throw new IOException($"Cannot safely replace song destination '{destination}': {targetInspection.Status}.");
-		var targetProbe = NativeStorageFile.Inspect(target);
+		var targetProbe = NativeStorageFile.InspectFollowingAliases(target);
 		foreach (SampleDefinition sample in links)
 		{
 			string source = sample.Asset!.FullPath;
@@ -43,7 +43,7 @@ internal static class LinkedSampleDestinationProtection
 			if (targetInspection.Status == StoragePathStatus.Missing)
 				continue;
 
-			var sourceProbe = NativeStorageFile.Inspect(resolved);
+			var sourceProbe = NativeStorageFile.InspectFollowingAliases(source);
 			// Absence cannot alias an existing inode. The integrity
 			// preflight will report the missing linked source itself.
 			if (sourceProbe.Status == NativeStorageStatus.Missing)
@@ -53,7 +53,7 @@ internal static class LinkedSampleDestinationProtection
 				if (targetProbe.Information!.Value.Identity == sourceProbe.Information!.Value.Identity)
 					throw new IOException($"Song destination '{destination}' aliases linked Sample source '{source}'.");
 			}
-			else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+			else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
 				throw new IOException($"Cannot exclude a physical alias between song destination '{destination}' and linked Sample source '{source}'.");
 			// Platforms without native identity support still use resolved
 			// path comparison. Replacing a separate hard-link name does not

@@ -22,6 +22,7 @@ internal enum NativeStoragePlatform
 {
 	Linux,
 	Windows,
+	MacOS,
 }
 
 /// <summary>Identity of a file object, not a pathname or byte hash.</summary>
@@ -64,6 +65,28 @@ internal static class NativeStorageFile
 		{
 			if (OperatingSystem.IsWindows()) return WindowsStorageFile.Inspect(path);
 			if (OperatingSystem.IsLinux()) return LinuxStorageFile.Inspect(path);
+			return new(NativeStorageStatus.Unsupported, Diagnostic: "Native file identity is unavailable on this platform.");
+		}
+		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+		{
+			return new(NativeStorageStatus.Unsupported, Diagnostic: ex.Message);
+		}
+	}
+
+	/// <summary>
+	/// Observe the regular file reached by normal OS pathname resolution.
+	/// Accepts relative paths and follows aliases. Unlike Inspect, this
+	/// does not validate the directory entries for destructive operations.
+	/// A failed probe is unknown, not evidence that two paths differ.
+	/// </summary>
+	public static NativeFileProbe InspectFollowingAliases(string path)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(path);
+		try
+		{
+			if (OperatingSystem.IsWindows()) return WindowsStorageFile.InspectFollowingAliases(path);
+			if (OperatingSystem.IsLinux()) return LinuxStorageFile.InspectFollowingAliases(path);
+			if (OperatingSystem.IsMacOS()) return MacOSStorageIdentity.Inspect(path);
 			return new(NativeStorageStatus.Unsupported, Diagnostic: "Native file identity is unavailable on this platform.");
 		}
 		catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)

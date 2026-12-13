@@ -38,6 +38,9 @@ internal static class LinuxStorageFile
 	public static NativeFileProbe Inspect(string path)
 		=> InspectAt(AtFdcwd, path, AtSymlinkNofollow | AtNoAutomount);
 
+	public static NativeFileProbe InspectFollowingAliases(string path)
+		=> InspectAt(AtFdcwd, path, AtNoAutomount);
+
 	private static NativeFileProbe InspectAt(int directory, string path, int flags)
 	{
 		if (StatxNative(directory, path, flags, RequiredMask, out Statx info) != 0)

@@ -183,6 +183,35 @@ public sealed class UnpackedSamplePlacementPlanTests
 			Is.EqualTo(new[] { original }));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ExistingIntendedDestinationReusedOnlyForSamePhysicalFile(bool hardLink)
+	{
+		if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+			Assert.Ignore("Fixture uses native hard-link support.");
+		using var tree = new TemporaryTree();
+		var source = tree.Layout("original.hm.json");
+		var target = tree.Layout("target.hm.json");
+		string original = tree.Write(Path.Combine(source.OwnedDirectory, "tone.wav"), 7);
+		string intended = Path.Combine(target.OwnedDirectory, "tone.wav");
+		Directory.CreateDirectory(target.OwnedDirectory);
+		if (hardLink)
+		{
+			var probe = NativeStorageFile.Inspect(original);
+			Assert.That(probe.Status, Is.EqualTo(NativeStorageStatus.Success));
+			Assert.That(NativeStorageFile.TryCreateHardLink(original, intended, probe.Information!.Value.Identity).Status,
+				Is.EqualTo(NativeStorageStatus.Success));
+		}
+		else
+			File.Copy(original, intended);
+		var document = new SongDocument();
+		Persisted(document, original);
+		var placement = UnpackedSamplePlacementPlan.Create(target, document, JsonAssetPathMode.Relative, source).Placements.Single();
+		Assert.That(placement.Kind, Is.EqualTo(hardLink ? SamplePlacementKind.Preserve : SamplePlacementKind.CopyPersisted));
+		Assert.That(placement.TargetAsset.FullPath, Is.EqualTo(hardLink ? intended : Path.Combine(target.OwnedDirectory, "tone-2.wav")));
+		Assert.That(Directory.GetFiles(target.OwnedDirectory), Is.EqualTo(new[] { intended }));
+	}
+
 	[Test]
 	public void RelativeExternalPathOutsideNewDirectoryIsRefusedButAbsoluteIsPreserved()
 	{

@@ -64,9 +64,12 @@ materialize historical owned paths. Explicit same-byte Relink is an
 ordinary authored edit independent of audio and Move history.
 
 Manifest/package replacement checks linked sources for path and physical
-aliases before writing and again before publication. Native identity
-checks are available on Windows/Linux; other platforms use resolved
-path checks. The bounded retirement/overwrite discovery scope includes
+aliases before writing and again before publication. Read-only native identity
+checks follow ordinary pathname resolution on Windows, Linux and macOS.
+The stricter non-aliasing inspection and destructive file capabilities
+remain Windows/Linux only. Owned Save As can preserve the intended
+existing ordinary destination when physical identity matches the source;
+equal bytes alone never authorize implicit reuse. The bounded retirement/overwrite discovery scope includes
 linked references in sibling packed manifests and explicitly known packages,
 but ignores their embedded entries. No global reference discovery or
 race-free directory reservation is implied. Linked paths must be absolute on the current host;

@@ -207,26 +207,26 @@ internal sealed class UnpackedSamplePlacementPlan
 			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
 	}
 
-	// Only rebase an already established source-owned path when the
-	// destination identifies that very same physical owned root. Do not
-	// deduplicate equal bytes, follow descendant aliases, or treat a hard
-	// link in another song's PCM root as equivalent ownership.
+	// Only reuse an already existing ordinary destination at the intended
+	// owned relative name when native identity establishes that it is
+	// the actual source file. No new hard link, byte-based deduplication,
+	// descendant destination aliases or retirement authority is implied.
 	private static string RebaseSameOwnedLocation(UnpackedSampleStorageLayout target,
 		UnpackedSampleStorageLayout? source, string path, string? physicalTargetDirectory)
 	{
 		if (source is null || target.Classify(path).Kind == SampleStorageLocationKind.OwnedDirectory
 			|| source.Classify(path) is not { Kind: SampleStorageLocationKind.OwnedDirectory, RelativePath: string relative })
 			return path;
-		string sourceDirectory = StorageDirectoryAnchor.Resolve(source.ManifestDirectory);
 		string targetDirectory = physicalTargetDirectory
 			?? StorageDirectoryAnchor.ResolveProspective(target.ManifestDirectory);
-		string sourceRoot = Path.Combine(sourceDirectory, Path.GetFileName(source.OwnedDirectory));
 		string targetRoot = Path.Combine(targetDirectory, Path.GetFileName(target.OwnedDirectory));
-		if (!string.Equals(sourceRoot, targetRoot, StringComparison.Ordinal))
-			return path;
-
-		string physical = Path.Combine(sourceRoot, relative);
+		string physical = Path.Combine(targetRoot, relative);
 		if (StoragePathInspector.Inspect(physical).Status != StoragePathStatus.ExistingFileEntry)
+			return path;
+		var original = NativeStorageFile.InspectFollowingAliases(path);
+		var candidate = NativeStorageFile.InspectFollowingAliases(physical);
+		if (original.Status != NativeStorageStatus.Success || candidate.Status != NativeStorageStatus.Success
+			|| original.Information!.Value.Identity != candidate.Information!.Value.Identity)
 			return path;
 		return Path.Combine(target.OwnedDirectory, relative);
 	}

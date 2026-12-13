@@ -48,9 +48,15 @@ internal static class WindowsStorageFile
 	}
 
 	public static NativeFileProbe Inspect(string path)
+		=> InspectPath(path, OpenReparsePoint);
+
+	public static NativeFileProbe InspectFollowingAliases(string path)
+		=> InspectPath(path, 0);
+
+	private static NativeFileProbe InspectPath(string path, uint flags)
 	{
 		using SafeFileHandle handle = CreateFileNative(path, FileReadAttributes,
-			ShareAll, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero);
+			ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
 		if (handle.IsInvalid)
 			return ProbeError("CreateFileW");
 		return InspectHandle(handle);
