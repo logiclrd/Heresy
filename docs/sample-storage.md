@@ -107,7 +107,14 @@ identity when possible. The transaction records the original link count
 N and requires N (independent publication) or N+1 (its own hard link)
 at revalidation. Alternate spellings of the original entry and unresolved
 aliases still block retirement. Destination overwrite of a multiply-linked
-file remains forbidden. A readable sibling
+file remains forbidden. Explicit Move may resolve a selected destination
+directory alias, while retaining the logical path in the manifest and
+rechecking the resolved destination before publication and commitment.
+A symbolic link or reparse point below the owned PCM root prompts an
+informational notice: that location is shared for source retirement, so
+a later Move from it copies without deleting the original. Final file
+symlinks and implicit automatic allocation through descendant aliases
+remain disallowed. A readable sibling
 with invalid JSON syntax or corrupt ZIP data is ignored for retirement;
 the current manifest, unreadable files, syntactically valid but unsupported
 manifests, unsafe or inaccessible paths and other unknown statuses remain

@@ -79,6 +79,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 	public bool TryPublishHardLink(
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting)
 	{
+		_intent.ValidateDestinationMapping();
 		if (_reservation is null)
 			return false;
 
@@ -117,6 +118,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 	public void WriteAcquired(UnpackedSampleStorageLayout layout, SongDocument document,
 		Action? afterTruncateForTesting)
 	{
+		_intent.ValidateDestinationMapping();
 		_destination = AcquiredSampleDestination.Acquire(_intent.PhysicalDestination,
 			create: !_intent.OverwritesExisting, expectedExisting: _intent.OverwritesExisting ? _intent.ExistingIdentity : null);
 		if (_intent.OverwritesExisting)
@@ -143,6 +145,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 
 	public void VerifyPublished()
 	{
+		_intent.ValidateDestinationMapping();
 		string destination = _intent.PhysicalDestination;
 		if (StoragePathInspector.Inspect(destination).Status != StoragePathStatus.ExistingFileEntry)
 			throw new IOException($"Relocated Sample '{destination}' is not an ordinary file entry.");

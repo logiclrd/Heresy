@@ -29,8 +29,9 @@ internal sealed class SampleRelocationIntent
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
 		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity,
 		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite, bool overwriteExisting,
-		bool preserveSource)
+		bool preserveSource, bool destinationThroughOwnedAlias)
 	{
+		DestinationThroughOwnedAlias = destinationThroughOwnedAlias;
 		PreserveSource = preserveSource;
 		AllowOverwrite = allowOverwrite;
 		OverwritesExisting = overwriteExisting;
@@ -67,6 +68,7 @@ internal sealed class SampleRelocationIntent
 	public ExternalAssetReference TargetAsset { get; }
 	public string StoredPath { get; }
 	public string PhysicalDestination { get; }
+	public bool DestinationThroughOwnedAlias { get; }
 	public bool IsNoOp { get; }
 	public bool IsHistorical { get; }
 	public bool PreserveSource { get; }
@@ -123,9 +125,9 @@ internal sealed class SampleRelocationIntent
 		if (sample.PcmData is null || !ReferenceEquals(sample.RetainedEncoding, encoding))
 			throw new InvalidOperationException($"Sample '{sample.Name}' has no matching decoded payload.");
 
-		// Do not normalize away traversal or platform aliases supplied as
-		// the chosen destination. The selected manifest base alone may
-		// be explicitly anchored; descendants must pass physical inspection.
+		// Do not normalize away traversal supplied as the chosen destination.
+		// Explicitly selected directory aliases may be anchored below, but
+		// the final file entry itself must remain ordinary.
 		if (!Path.IsPathFullyQualified(destination)
 			|| !string.Equals(destination, Path.GetFullPath(destination), StringComparison.Ordinal)
 			|| Path.EndsInDirectorySeparator(destination)
@@ -152,8 +154,8 @@ internal sealed class SampleRelocationIntent
 		// that differently spelled directory prefixes are interchangeable.
 		if (!linked && mode == JsonAssetPathMode.Relative && !beneathExactBase)
 			throw new InvalidOperationException("The relative destination must use the selected manifest directory spelling.");
-		string physical = beneathExactBase
-			? Path.Combine(physicalDirectory, destination[prefix.Length..]) : destination;
+		string physical = ResolveDestination(layout, physicalDirectory, destination,
+			out bool destinationThroughOwnedAlias);
 		StoragePathInspection inspection = StoragePathInspector.Inspect(physical);
 
 		bool samePath = sample.PendingAsset is null && sample.Asset is not null
@@ -188,8 +190,7 @@ internal sealed class SampleRelocationIntent
 				string originalPath = sample.Asset.FullPath;
 				string physicalOriginal = originalPath.StartsWith(prefix, StringComparison.Ordinal)
 					? Path.Combine(physicalDirectory, originalPath[prefix.Length..]) : originalPath;
-				var originalProbe = linked ? NativeStorageFile.InspectFollowingAliases(physicalOriginal)
-					: NativeStorageFile.Inspect(physicalOriginal);
+				var originalProbe = NativeStorageFile.InspectFollowingAliases(physicalOriginal);
 				// A verified alias of the same file is not a relocation.
 				if (originalProbe.Status == NativeStorageStatus.Success
 					&& originalProbe.Information!.Value.Identity == existingIdentity)
@@ -216,7 +217,38 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource);
+			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource, destinationThroughOwnedAlias);
+	}
+
+	// Resolve only the parent selected by the user, not a final file
+	// symlink. Keep the logical path in the manifest, even in relative mode.
+	private static string ResolveDestination(UnpackedSampleStorageLayout layout,
+		string physicalDirectory, string destination, out bool throughOwnedAlias)
+	{
+		string prefix = Path.EndsInDirectorySeparator(layout.ManifestDirectory)
+			? layout.ManifestDirectory : layout.ManifestDirectory + Path.DirectorySeparatorChar;
+		string anchored = destination.StartsWith(prefix, StringComparison.Ordinal)
+			? Path.Combine(physicalDirectory, destination[prefix.Length..]) : destination;
+		string parent = Path.GetDirectoryName(anchored)!;
+		var parentInspection = StoragePathInspector.Inspect(parent);
+		string resolved = parentInspection.Status == StoragePathStatus.LinkOrReparsePoint
+			? StorageDirectoryAnchor.ResolveProspective(parent) : parent;
+		// The manifest-directory alias itself is already resolved. Any
+		// further alias under the owned root defeats retirement ownership.
+		throughOwnedAlias = layout.Classify(destination).Kind == SampleStorageLocationKind.OwnedDirectory
+			&& parentInspection.Status == StoragePathStatus.LinkOrReparsePoint;
+		return Path.Combine(resolved, Path.GetFileName(anchored));
+	}
+
+	internal void ValidateDestinationMapping()
+	{
+		var layout = new UnpackedSampleStorageLayout(_manifestPath, allowPackage: TargetAsset.IsLinked);
+		string directory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
+		string physical = ResolveDestination(layout, directory, TargetAsset.FullPath, out bool throughOwnedAlias);
+		if (!string.Equals(directory, _physicalDirectory, StringComparison.Ordinal)
+			|| !string.Equals(physical, PhysicalDestination, StringComparison.Ordinal)
+			|| throughOwnedAlias != DestinationThroughOwnedAlias)
+			throw new IOException("The Sample relocation destination directory changed during Move.");
 	}
 
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
@@ -226,7 +258,8 @@ internal sealed class SampleRelocationIntent
 		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample, AllowExisting, AllowOverwrite, PreserveSource);
 		if (refreshed.IsNoOp != IsNoOp || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
-			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal))
+			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal)
+			|| refreshed.DestinationThroughOwnedAlias != DestinationThroughOwnedAlias)
 			throw new IOException("The Sample relocation destination changed during planning.");
 	}
 

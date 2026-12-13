@@ -71,14 +71,15 @@ internal static class SampleRetirementEligibility
 		if (intent.SourceAsset.IsLinked)
 			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, referenceDocument, expectedSample, intent.SourceAsset.FullPath,
-			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned, initialLinkCount);
+			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned, initialLinkCount,
+			intent.TargetAsset.FullPath);
 	}
 
 	private static SampleRetirementAssessment AssessCore(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
 		string source, IEnumerable<string>? additionalKnownManifests,
 		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed,
-		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0)
+		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0, string? logicalDestination = null)
 	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
@@ -200,7 +201,7 @@ internal static class SampleRetirementEligibility
 						if (committed)
 						{
 							if (foundCommittedReference || !string.Equals(Physical(reference.Path),
-								publishedDestination, StringComparison.Ordinal))
+								Physical(logicalDestination!), StringComparison.Ordinal))
 								return new(SampleRetirementStatus.Uncertain, Diagnostic: "Committed manifest does not name the intended destination.");
 							foundCommittedReference = true;
 						}

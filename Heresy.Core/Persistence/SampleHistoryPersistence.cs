@@ -27,6 +27,7 @@ public sealed class PreparedSampleMove
 	internal PreparedSampleMove(SampleRelocationIntent intent) => Intent = intent;
 	internal SampleRelocationIntent Intent { get; }
 	public string Destination => Intent.TargetAsset.FullPath;
+	public bool DestinationThroughOwnedAlias => Intent.DestinationThroughOwnedAlias;
 	public bool IsLinked => Intent.TargetAsset.IsLinked;
 	public bool IsNoOp => Intent.IsNoOp;
 	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp;
@@ -184,6 +185,7 @@ public static class SampleHistoryPersistence
 			beforePublish: () =>
 			{
 				intent.ValidateModel(layout, document, mode);
+				intent.ValidateDestinationMapping();
 				if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory, StringComparison.Ordinal)
 					|| StoragePathInspector.Inspect(manifest).Status != StoragePathStatus.ExistingFileEntry
 					|| !string.Equals(ExternalAssetIntegrity.ComputeSha256(manifest), oldHash, StringComparison.OrdinalIgnoreCase))

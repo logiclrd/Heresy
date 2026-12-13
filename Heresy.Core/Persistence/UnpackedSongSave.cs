@@ -114,6 +114,7 @@ internal static class UnpackedSongSave
 				string destination = intent is not null ? intent.PhysicalDestination : Physical(placement.TargetAsset.FullPath);
 				if (intent?.ReusesExisting == true)
 					continue;
+				intent?.ValidateDestinationMapping();
 				EnsureDirectory(Path.GetDirectoryName(destination)!);
 				if (intent is not null)
 				{
