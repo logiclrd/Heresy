@@ -910,6 +910,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
                 Assert.That(sample.Asset!.IsLinked, Is.True);
                 Assert.That(sample.Asset.FullPath, Is.EqualTo(destination));
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
                 Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
                 Assert.That(work.IsModified, Is.False);
                 Assert.That(dialog._undo.IsEnabled, Is.True);
@@ -1027,6 +1028,38 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(work.IsModified, Is.False);
             Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task OrdinaryMoveReportsCopyWhenNewSiblingReferenceAppearsDuringPicker()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-outcome-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
+            {
+                var sibling = new SongDocument();
+                sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Shared", original));
+                SongDocumentStorage.Save(Path.Combine(directory, "sibling.hm"), sibling);
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.True);
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(File.ReadAllBytes(original)));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
+            Assert.That(work.IsModified, Is.False);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

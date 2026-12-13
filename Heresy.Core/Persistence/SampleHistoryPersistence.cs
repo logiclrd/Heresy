@@ -14,6 +14,11 @@ namespace Heresy.Core.Persistence;
 /// failure to restore the requested authored state.</summary>
 public sealed record SamplePlacementWarning(ObjectId SampleId, string? OriginalPath, string Diagnostic);
 
+/// <summary>Actual disposition after a committed Move, not the preflight
+/// prediction. Retained means no confirmed retirement, not proof that
+/// the source still exists. Existing destination reuse is not a new copy.</summary>
+public readonly record struct SampleMoveOutcome(bool SourceRemoved, bool RetirementDeferred, bool ReusedExisting);
+
 /// <summary>Authoring-thread boundary for a full-song save of historical
 /// placement transitions. The caller owns publication of the detached
 /// document and history cursor after this returns successfully.</summary>
@@ -53,11 +58,16 @@ public static class SampleHistoryPersistence
 	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
 		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
 		IScriptObjectReferenceAnalyzer? analyzer = null)
+		=> CommitMove(manifestPath, document, prepared, mode, reuseConfirmed, out warnings, out _, analyzer);
+
+	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
+		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
+		out SampleMoveOutcome outcome, IScriptObjectReferenceAnalyzer? analyzer = null)
 	{
 		ArgumentNullException.ThrowIfNull(prepared);
 		if (prepared.RequiresDestinationConfirmation && !reuseConfirmed)
 			throw new InvalidOperationException("Existing destination reuse or replacement has not been confirmed.");
-		return CommitMoveCore(new(manifestPath, allowPackage: prepared.IsLinked), document, prepared.Intent, mode, out warnings, analyzer);
+		return CommitMoveCore(new(manifestPath, allowPackage: prepared.IsLinked), document, prepared.Intent, mode, out warnings, out outcome, analyzer);
 	}
 
 	/// <summary>Establish one explicit location and the full resulting
@@ -66,15 +76,20 @@ public static class SampleHistoryPersistence
 	public static bool Move(string manifestPath, SongDocument document, SampleDefinition sample,
 		string destination, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
 		IScriptObjectReferenceAnalyzer? analyzer = null)
+		=> Move(manifestPath, document, sample, destination, mode, out warnings, out _, analyzer);
+
+	public static bool Move(string manifestPath, SongDocument document, SampleDefinition sample,
+		string destination, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
+		out SampleMoveOutcome outcome, IScriptObjectReferenceAnalyzer? analyzer = null)
 	{
 		var layout = new UnpackedSampleStorageLayout(manifestPath, allowPackage: sample.Asset?.IsLinked == true);
 		var intent = SampleRelocationIntent.Create(layout, document, sample, mode, destination);
-		return CommitMoveCore(layout, document, intent, mode, out warnings, analyzer);
+		return CommitMoveCore(layout, document, intent, mode, out warnings, out outcome, analyzer);
 	}
 
 	private static bool CommitMoveCore(UnpackedSampleStorageLayout layout, SongDocument document,
 		SampleRelocationIntent intent, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
-		IScriptObjectReferenceAnalyzer? analyzer)
+		out SampleMoveOutcome outcome, IScriptObjectReferenceAnalyzer? analyzer)
 	{
 		var placement = intent.TargetAsset.IsLinked
 			? SampleStoragePlacement.FromLinkedPath(intent.TargetAsset.FullPath)
@@ -83,6 +98,7 @@ public static class SampleHistoryPersistence
 			? CommitPackedLinkedMove(layout, document, intent, mode, analyzer)
 			: UnpackedSongSave.Execute(layout.ManifestPath, document, mode, analyzer,
 				layout.ManifestPath, relocation: intent);
+		outcome = default;
 		if (!result.Committed)
 		{
 			warnings = Array.Empty<SamplePlacementWarning>();
@@ -90,6 +106,10 @@ public static class SampleHistoryPersistence
 		}
 		intent.Sample.RecordAuthoredPlacement(placement);
 		warnings = Warnings(result);
+		outcome = new(
+			SourceRemoved: result.Retirement?.Kind == SampleRetirementOutcomeKind.Removed,
+			RetirementDeferred: result.Retirement?.Kind == SampleRetirementOutcomeKind.DeferredWarning,
+			ReusedExisting: intent.ReusesExisting);
 		document.MarkChanged(affectsAudio: false);
 		return true;
 	}

@@ -68,6 +68,12 @@ assets, shared sources and uncertainty). The advertised copy-only choice
 is captured when the picker opens and cannot gain retirement authority
 if circumstances change while the picker is open. An ordinary "Move..."
 remains subject to the existing reservation and revalidation checks.
+The completion status is based on the committed retirement outcome,
+not the caption: a copy-only result reports that a copy was made,
+an unchanged existing destination reports reuse, and deferred retirement
+and retention warnings remain visible. Move currently handles a single
+Sample; ordinary multi-file imports are explicitly Copy or Link, not
+retirement transactions.
 Existing destination reuse or
 replacement follows the existing identity, confirmation and protection
 rules (macOS supports new destinations and read-only reuse, not native

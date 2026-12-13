@@ -795,14 +795,14 @@ public sealed class SampleEditorDialog : Window
 			VerifySelectionContext();
 			if (!ReferenceEquals(accepted, latestPrepared))
 				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
-			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true)))
+			SampleMoveOutcome outcome = default;
+			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome)))
 			{
 				_message.Text = "Sample is already at the selected location.";
 				return false;
 			}
 			RefreshDiagnostics();
-			_message.Text = "Sample moved and song saved.";
-			AppendPlacementWarnings();
+			ShowMoveOutcome(outcome);
 			return true;
 		}
 		catch (Exception ex)
@@ -820,12 +820,26 @@ public sealed class SampleEditorDialog : Window
 	{
 		if (_closed || !CommitPendingFields()) return false;
 		VerifyTarget();
-		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path)))
+		SampleMoveOutcome outcome = default;
+		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path, out outcome)))
 			return false;
 		RefreshDiagnostics();
-		_message.Text = "Sample moved and song saved.";
-		AppendPlacementWarnings();
+		ShowMoveOutcome(outcome);
 		return true;
+	}
+
+	internal string? MoveStatusForTesting => _message.Text;
+
+	private void ShowMoveOutcome(SampleMoveOutcome outcome)
+	{
+		_message.Text = outcome.SourceRemoved
+			? "Sample moved and song saved."
+			: outcome.RetirementDeferred
+				? "Sample placed and song saved. Original removal may be deferred."
+				: outcome.ReusedExisting
+					? "Existing Sample file reused and song saved. Original not retired."
+					: "A copy was made of the sample. Song saved.";
+		AppendPlacementWarnings();
 	}
 
 	private void AppendPlacementWarnings()

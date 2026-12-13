@@ -111,12 +111,15 @@ public sealed class DocumentWorkspace
 	}
 
 	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)
+		=> MoveSample(prepared, reuseConfirmed, out _);
+
+	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed, out SampleMoveOutcome outcome)
 	{
 		if (!CanMoveSamples && !(prepared.IsLinked && FilePath is not null
 			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath)))
 			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		if (!SampleHistoryPersistence.CommitMove(FilePath!, Document, prepared,
-			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings,
+			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings, out outcome,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
@@ -125,11 +128,14 @@ public sealed class DocumentWorkspace
 	}
 
 	internal bool MoveSample(SampleDefinition sample, string destination)
+		=> MoveSample(sample, destination, out _);
+
+	internal bool MoveSample(SampleDefinition sample, string destination, out SampleMoveOutcome outcome)
 	{
 		if (!CanMoveSample(sample))
 			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		if (!SampleHistoryPersistence.Move(FilePath!, Document, sample, destination,
-			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings,
+			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings, out outcome,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
