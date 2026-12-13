@@ -285,10 +285,18 @@ Save normalizes both metadata and stored paths to the effective mode.
 This persistence metadata is not authored content, history, or package
 data and does not change the format version.
 Ordinary Save uses the workspace preference. Save As offers native filters
-for packed modules, relative JSON and absolute JSON. The current format
-and path mode are suggested and placed first, with the complete matching
-filename suffix. Use the provider's returned filter name (not glob) to
-distinguish JSON modes. Only if a JSON destination has no recognizable
+for packed modules, relative JSON and absolute JSON, in that stable order.
+The current format and path mode are suggested with the complete matching
+filename suffix. On Linux, KDE compares glob lists rather than labels when
+selecting a default; add the redundant subset `?*.hm.json` to the absolute
+filter after the canonical glob. Both filters accept the same filenames.
+On Windows, use the existing native Common Item Dialog adapter with
+multiple types and explicit initial index. Configure default extensions
+in OnTypeChange (not before Show) and replace the complete known Heresy
+suffix on type changes, avoiding the shell's ordinary single-component
+extension substitution. The final native index identifies the filter.
+Elsewhere use the provider's returned filter name (not glob) to distinguish
+JSON modes. Only if a JSON destination has no recognizable
 returned filter is an explicit path-mode prompt needed. Reject a known
 filter/extension mismatch; never silently rewrite the returned path after
 the overwrite prompt. Cancellation does not save. Native filter identity

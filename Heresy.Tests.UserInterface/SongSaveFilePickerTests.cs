@@ -26,8 +26,8 @@ public sealed class SongSaveFilePickerTests
 		Assert.That(options.SuggestedFileName, Is.EqualTo(fileName));
 		Assert.That(options.DefaultExtension, Is.EqualTo(extension));
 		Assert.That(options.SuggestedFileType!.Name, Is.EqualTo(filterName));
-		Assert.That(options.FileTypeChoices![0], Is.SameAs(options.SuggestedFileType));
-		Assert.That(options.FileTypeChoices!.Select(type => type.Name), Is.EquivalentTo(new[]
+		Assert.That(options.FileTypeChoices!.Single(type => type.Name == filterName), Is.SameAs(options.SuggestedFileType));
+		Assert.That(options.FileTypeChoices!.Select(type => type.Name), Is.EqualTo(new[]
 		{
 			SongSaveFilePicker.PackageName, SongSaveFilePicker.RelativeName, SongSaveFilePicker.AbsoluteName,
 		}));
@@ -36,6 +36,36 @@ public sealed class SongSaveFilePickerTests
 		Assert.That(options.FileTypeChoices!.Where(type => type.Name != SongSaveFilePicker.PackageName)
 			.All(type => type.Patterns!.SequenceEqual(new[] { "*.hm.json" })), Is.True);
 		Assert.That(options.ShowOverwritePrompt, Is.True);
+	}
+
+	[TestCase(JsonAssetPathMode.Relative, 1)]
+	[TestCase(JsonAssetPathMode.Absolute, 2)]
+	public void LinuxJsonFiltersHaveDistinctGlobListsAndStableOrder(JsonAssetPathMode mode, int index)
+	{
+		var options = SongSaveFilePicker.CreateOptions("song.hm.json", mode, distinguishLinuxFilters: true);
+		var filters = options.FileTypeChoices!;
+		Assert.That(filters.Select(type => type.Name), Is.EqualTo(new[]
+		{
+			SongSaveFilePicker.PackageName, SongSaveFilePicker.RelativeName, SongSaveFilePicker.AbsoluteName,
+		}));
+		Assert.That(options.SuggestedFileType, Is.SameAs(filters[index]));
+		Assert.That(filters[1].Patterns, Is.EqualTo(new[] { "*.hm.json" }));
+		Assert.That(filters[2].Patterns, Is.EqualTo(new[] { "*.hm.json", "?*.hm.json" }));
+	}
+
+	[TestCase("song.hm.json", 2, "song.hm.json")]
+	[TestCase("song.hm.json", 3, "song.hm.json")]
+	[TestCase("song.hm.json", 1, "song.hm")]
+	[TestCase("song.hm", 2, "song.hm.json")]
+	[TestCase("song.hm", 3, "song.hm.json")]
+	[TestCase("mix.v2.hm.json", 1, "mix.v2.hm")]
+	[TestCase("mix.v2.hm", 3, "mix.v2.hm.json")]
+	[TestCase("song.hm.hm.json", 2, "song.hm.hm.json")]
+	[TestCase("mix.v2", 3, "mix.v2.hm.json")]
+	[TestCase("", 1, "")]
+	public void TypeChangeReplacesCompleteSuffixWithoutDamagingBasename(string name, int index, string expected)
+	{
+		Assert.That(SongSaveFilePicker.FileNameForTypeChange(name, index), Is.EqualTo(expected));
 	}
 
 	[TestCase(SongSaveFilePicker.RelativeName, JsonAssetPathMode.Relative)]

@@ -1,5 +1,10 @@
 using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.Versioning;
+using System.Threading.Tasks;
 
+using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 
 using Heresy.Core.Persistence;
@@ -29,19 +34,24 @@ internal static class SongSaveFilePicker
 		Patterns = new[] { "*.hm.json" },
 	};
 
-	internal static FilePickerSaveOptions CreateOptions(string? currentPath, JsonAssetPathMode? currentMode)
+	// KFileFilter equality ignores its label. Add a redundant subset of
+	// the normal glob on Linux: the union matches exactly the same files,
+	// but KDE can distinguish the two filters when selecting a default.
+	// Keep the canonical glob first for automatic suffix selection.
+	private static readonly FilePickerFileType LinuxAbsolute = new(AbsoluteName)
+	{
+		Patterns = new[] { "*.hm.json", "?*.hm.json" },
+	};
+
+	internal static FilePickerSaveOptions CreateOptions(string? currentPath, JsonAssetPathMode? currentMode,
+		bool distinguishLinuxFilters = false)
 	{
 		bool json = currentPath is not null && SongDocumentStorage.IsJsonPath(currentPath);
+		FilePickerFileType absolute = distinguishLinuxFilters ? LinuxAbsolute : Absolute;
 		FilePickerFileType preferred = !json ? Package
-			: currentMode == JsonAssetPathMode.Absolute ? Absolute : Relative;
+			: currentMode == JsonAssetPathMode.Absolute ? absolute : Relative;
 		string extension = json ? "hm.json" : "hm";
-
-		// Put the preferred type first as well as explicitly requesting it:
-		// some native dialogs initialize to the first filter before applying
-		// the suggestion, potentially rewriting a compound filename suffix.
-		FilePickerFileType[] choices = preferred == Absolute ? new[] { Absolute, Package, Relative }
-			: preferred == Relative ? new[] { Relative, Package, Absolute }
-			: new[] { Package, Relative, Absolute };
+		FilePickerFileType[] choices = [Package, Relative, absolute];
 
 		return new FilePickerSaveOptions
 		{
@@ -52,6 +62,71 @@ internal static class SongSaveFilePicker
 			FileTypeChoices = choices,
 			ShowOverwritePrompt = true,
 		};
+	}
+
+	internal sealed record Selection(string Path, FilePickerFileType? SelectedFileType);
+
+	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
+	{
+		var options = CreateOptions(currentPath, currentMode, OperatingSystem.IsLinux());
+		if (OperatingSystem.IsWindows())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "HWND", StringComparison.Ordinal))
+			{
+				var native = WindowsNativeSaveDialog.Show(handle.Handle,
+					CreateWindowsOptions(currentPath, currentMode),
+					path => new NativeSaveDestinationDecision(File.Exists(path)));
+				if (native is null)
+					return null; // Native cancellation is final.
+				int index = native.FileTypeIndex;
+				var filters = options.FileTypeChoices!;
+				if (index < 1 || index > filters.Count)
+					throw new InvalidOperationException("The native dialog returned an invalid file type index.");
+				return new(native.Path, filters[index - 1]);
+			}
+		}
+
+		SaveFilePickerResult result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
+		if (result.File is null)
+			return null;
+		string path = result.File.TryGetLocalPath()
+			?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+		return new(path, result.SelectedFileType);
+	}
+
+	[SupportedOSPlatform("windows")]
+	internal static WindowsNativeSaveDialog.Options CreateWindowsOptions(string? currentPath, JsonAssetPathMode? currentMode)
+	{
+		var options = CreateOptions(currentPath, currentMode);
+		var filters = options.FileTypeChoices!;
+		int selected = Array.IndexOf(filters.ToArray(), options.SuggestedFileType!) + 1;
+		return new WindowsNativeSaveDialog.Options(options.Title!,
+			currentPath is null ? null : Path.GetDirectoryName(currentPath),
+			options.SuggestedFileName!,
+			filters.Select(type => new WindowsNativeSaveDialog.TypeChoice(type.Name,
+				type.Patterns![0], type == Package ? "hm" : "hm.json")).ToArray(),
+			selected, FileNameForTypeChange: FileNameForTypeChange);
+	}
+
+	/// <summary>Change the entire Heresy suffix, not just the final dot
+	/// component. Other dots are part of the user's logical basename.</summary>
+	internal static string FileNameForTypeChange(string name, int newTypeIndex)
+	{
+		string suffix = newTypeIndex switch
+		{
+			1 => ".hm",
+			2 or 3 => ".hm.json",
+			_ => throw new ArgumentOutOfRangeException(nameof(newTypeIndex)),
+		};
+		if (string.IsNullOrWhiteSpace(name))
+			return name;
+		if (SongDocumentStorage.IsJsonPath(name))
+			name = name[..^".hm.json".Length];
+		else if (SongDocumentStorage.IsPackagePath(name))
+			name = name[..^".hm".Length];
+		return name + suffix;
 	}
 
 	/// <summary>Validate the actual path returned by the picker. An unknown

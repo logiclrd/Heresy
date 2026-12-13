@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
 using System.Threading;
 
+using Heresy.Core.Persistence;
 using Heresy.UserInterface.Dialogs;
 
 using NUnit.Framework;
@@ -116,6 +117,11 @@ public sealed class NativeSaveDialogTests
 			{
 				WindowsNativeSaveDialog.VerifyRegistrationForTesting(new("Test save dialog",
 					Path.GetTempPath(), "tone.wav", "wav", "Wave audio", "*.wav", "Move"));
+				// Exercise real COM multi-filter configuration with a non-first
+				// initial index as well as the existing single-filter Move.
+				WindowsNativeSaveDialog.VerifyRegistrationForTesting(
+					SongSaveFilePicker.CreateWindowsOptions(
+						Path.Combine(Path.GetTempPath(), "song.hm.json"), JsonAssetPathMode.Absolute));
 			}
 			catch (Exception error) { failure = error; }
 		});

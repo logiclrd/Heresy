@@ -1017,19 +1017,15 @@ public sealed class MainWindow : Window
 
 		try
 		{
-			SaveFilePickerResult result = await StorageProvider.SaveFilePickerWithResultAsync(
-				SongSaveFilePicker.CreateOptions(_workspace.FilePath, _workspace.JsonPathMode));
-			IStorageFile? file = result.File;
-			if (file is null)
+			var result = await SongSaveFilePicker.PickAsync(this, _workspace.FilePath, _workspace.JsonPathMode);
+			if (result is null)
 				return false;
-			string? path = file.TryGetLocalPath();
-			if (path is null)
-				throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+			string path = result.Path;
 
 			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
-			// Never infer the JSON mode from extension patterns: both filters
-			// deliberately have the same pattern. Keep the prompt only as a
-			// fallback for a provider that cannot identify the selected type.
+			// Both JSON filters match the same set of names. Use the actual
+			// selected filter identity, never infer mode from an extension.
+			// Prompt only if the platform did not identify it.
 			JsonAssetPathMode? selectedMode = SongSaveFilePicker.GetSelectedJsonMode(path, result.SelectedFileType);
 			Console.Error.WriteLine($"Song Save As: path='{path}', selected filter='{result.SelectedFileType?.Name ?? "(unreported)"}'.");
 			if (SongDocumentStorage.IsJsonPath(path))
