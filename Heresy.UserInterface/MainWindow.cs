@@ -1996,6 +1996,7 @@ public sealed class MainWindow : Window
 		}
 
 		int imported = 0;
+		var failures = new List<(string Path, string Diagnostic)>();
 		SongTreeNode? selectNode = null;
 		SampleDefinition? firstSample = null;
 		foreach (string path in selection.Paths)
@@ -2063,22 +2064,27 @@ public sealed class MainWindow : Window
 			}
 			catch (Exception ex)
 			{
-				SetStatus($"Import failed for {fileName}: {ex.Message}");
+				failures.Add((path, ex.Message));
 			}
 		}
 
+		string status = SampleImportFeedback.Status(imported, failures.Count);
 		if (imported == 0)
 		{
-			SetStatus("No sample files were imported.");
+			SetStatus(status);
+			if (failures.Count != 0)
+				await MessageBox.Show(this, SampleImportFeedback.AllFailedMessage(failures), "Cannot import audio");
 			return;
 		}
 
-		RefreshDocumentView(
-			imported == 1 ? "Imported 1 sample" : $"Imported {imported} samples",
-			selectNode);
+		RefreshDocumentView(status, selectNode);
 
 		if (imported == 1 && firstSample is not null)
+		{
 			await ShowSampleEditorAsync(firstSample, selectNode, initialImport: true);
+			if (failures.Count != 0 && ReferenceEquals(_workspace.Document, context.Document))
+				SetStatus(status);
+		}
 	}
 
 	private async Task CreateFolderAsync(SongTreeSection section)
