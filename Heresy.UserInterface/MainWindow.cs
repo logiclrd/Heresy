@@ -1996,6 +1996,7 @@ public sealed class MainWindow : Window
 		}
 
 		int imported = 0;
+		int successfulFiles = 0;
 		var failures = new List<(string Path, string Diagnostic)>();
 		SongTreeNode? selectNode = null;
 		SampleDefinition? firstSample = null;
@@ -2030,6 +2031,9 @@ public sealed class MainWindow : Window
 							RefreshDocumentView(error.Message, selectNode);
 						else
 							SetStatus(error.Message);
+						string? failure = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
+						if (failure is not null)
+							await MessageBox.Show(this, failure, "Audio import results");
 						return;
 					}
 					if (selected is null || selected.Length == 0)
@@ -2041,6 +2045,8 @@ public sealed class MainWindow : Window
 							source,
 							selected,
 							destinationFolder);
+					if (songSamples.Count != 0)
+						successfulFiles++;
 					foreach (SampleDefinition songSample in songSamples)
 					{
 						firstSample ??= songSample;
@@ -2061,6 +2067,7 @@ public sealed class MainWindow : Window
 					_workspace.Document.GetSectionRoot(SongTreeSection.Samples),
 					sample.Id);
 				imported++;
+				successfulFiles++;
 			}
 			catch (Exception ex)
 			{
@@ -2070,14 +2077,20 @@ public sealed class MainWindow : Window
 
 		string status = SampleImportFeedback.Status(imported, failures.Count);
 		if (imported == 0)
-		{
 			SetStatus(status);
-			if (failures.Count != 0)
-				await MessageBox.Show(this, SampleImportFeedback.AllFailedMessage(failures), "Cannot import audio");
-			return;
-		}
+		else
+			RefreshDocumentView(status, selectNode);
 
-		RefreshDocumentView(status, selectNode);
+		string? failureMessage = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
+		var completionContext = SampleImportContext.Capture(_workspace);
+		if (failureMessage is not null)
+		{
+			await MessageBox.Show(this, failureMessage, "Audio import results");
+			if (_windowClosed)
+				return;
+			try { completionContext.RequireCurrent(_workspace); }
+			catch (InvalidOperationException) { return; }
+		}
 
 		if (imported == 1 && firstSample is not null)
 		{

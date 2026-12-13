@@ -4,9 +4,9 @@ using System.Linq;
 
 namespace Heresy.UserInterface.Documents;
 
-/// <summary>One bounded diagnostic for a wholly failed import, and a
-/// concise success/failure count for partial success. Cancellation and
-/// an empty source song are not import failures.</summary>
+/// <summary>One bounded diagnostic whenever any selected file fails,
+/// including partial success. Cancellation and an empty source song
+/// are not import failures.</summary>
 internal static class SampleImportFeedback
 {
 	internal static string Status(int imported, int failed)
@@ -16,10 +16,15 @@ internal static class SampleImportFeedback
 		return failed == 0 ? success : success + $" {failed} file(s) could not be imported.";
 	}
 
-	internal static string AllFailedMessage(IReadOnlyList<(string Path, string Diagnostic)> failures)
+	internal static string? FailureMessage(int successfulFiles, int importedSamples,
+		IReadOnlyList<(string Path, string Diagnostic)> failures)
 	{
 		ArgumentNullException.ThrowIfNull(failures);
-		string summary = $"{failures.Count} selected file(s) could not be imported. The files may be invalid, unsupported, or unreadable.";
+		if (failures.Count == 0)
+			return null;
+		string summary = $"Successfully imported {successfulFiles} file{(successfulFiles == 1 ? "" : "s")} "
+			+ $"({importedSamples} sample{(importedSamples == 1 ? "" : "s")}).\n"
+			+ $"{failures.Count} selected file{(failures.Count == 1 ? "" : "s")} could not be imported.";
 		return failures.Count > 5 ? summary : summary + "\n\n" + string.Join("\n\n",
 			failures.Select(failure => $"{failure.Path}\n{failure.Diagnostic}"));
 	}
