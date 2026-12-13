@@ -136,7 +136,8 @@ internal static class UnpackedSongSave
 						stream.Write(pending.Bytes.Span);
 					else
 					{
-						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!);
+						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!,
+							FileShare.Read | FileShare.Delete);
 						input.CopyTo(stream);
 					}
 				}, placement.TargetAsset.Sha256));
@@ -154,7 +155,7 @@ internal static class UnpackedSongSave
 			beforeManifestCommitForTesting?.Invoke();
 			foreach (ExternalAssetReference asset in plan.Placements
 				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).Select(p => p.TargetAsset).Distinct())
-				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset),
+				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset, FileShare.Read | FileShare.Delete),
 					asset.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
 			foreach (SampleRelocationIntent intent in relocations)

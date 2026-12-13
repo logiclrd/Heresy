@@ -130,6 +130,12 @@ public sealed class SampleRelocationTransactionTests
 		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Alias",
 			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true }));
 		SongDocumentStorage.Save(Path.Combine(song.Root, "sibling.hm"), sibling);
+		// Also preserve a live reference to the other name. Its final
+		// hash check must be compatible with the Windows DELETE reservation.
+		var liveAlias = new SampleDefinition(song.Document.AllocateObjectId(), "Live alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true });
+		song.Document.Add(liveAlias);
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
 		var result = song.Move(
 			link: independent ? (_, _, _) => new(NativeStorageStatus.CrossDevice) : null,
 			beforeCommit: () =>
@@ -142,6 +148,7 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.Exists(song.Source), Is.False);
 		Assert.That(Identity(alias), Is.EqualTo(identity));
 		Assert.That(File.ReadAllBytes(alias), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(liveAlias.Asset!.FullPath, Is.EqualTo(alias));
 		Assert.That(NativeStorageFile.Inspect(alias).Information!.Value.LinkCount, Is.EqualTo(independent ? 1 : 2));
 		if (independent)
 			Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));

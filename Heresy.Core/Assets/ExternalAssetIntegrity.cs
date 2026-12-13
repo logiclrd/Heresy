@@ -148,11 +148,13 @@ public static class ExternalAssetIntegrity
 		}
 	}
 
-	public static Stream OpenRead(string fullPath)
+	public static Stream OpenRead(string fullPath) => OpenRead(fullPath, FileShare.Read);
+
+	private static Stream OpenRead(string fullPath, FileShare share)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(fullPath);
 		if (File.Exists(fullPath))
-			return File.OpenRead(fullPath);
+			return new FileStream(fullPath, FileMode.Open, FileAccess.Read, share);
 
 		if (!HeresyModulePath.TrySplit(fullPath, out string archivePath, out string entryPath)
 			|| !File.Exists(archivePath))
@@ -160,7 +162,7 @@ public static class ExternalAssetIntegrity
 			throw new FileNotFoundException("The external asset could not be found.", fullPath);
 		}
 
-		FileStream file = File.OpenRead(archivePath);
+		FileStream file = new(archivePath, FileMode.Open, FileAccess.Read, share);
 		ZipArchive archive = new(file, ZipArchiveMode.Read, leaveOpen: false);
 		ZipArchiveEntry? entry = archive.GetEntry(entryPath);
 		if (entry is null)
@@ -177,14 +179,22 @@ public static class ExternalAssetIntegrity
 	// A deliberate filesystem link must not silently resolve to an archive
 	// entry if the original file disappears.
 	public static Stream OpenRead(ExternalAssetReference reference)
+		=> OpenRead(reference, FileShare.Read);
+
+	internal static Stream OpenRead(ExternalAssetReference reference, FileShare share)
 	{
 		ArgumentNullException.ThrowIfNull(reference);
-		return reference.IsLinked ? File.OpenRead(reference.FullPath) : OpenRead(reference.FullPath);
+		return reference.IsLinked
+			? new FileStream(reference.FullPath, FileMode.Open, FileAccess.Read, share)
+			: OpenRead(reference.FullPath, share);
 	}
 
 	public static string ComputeSha256(ExternalAssetReference reference)
+		=> ComputeSha256(reference, FileShare.Read);
+
+	internal static string ComputeSha256(ExternalAssetReference reference, FileShare share)
 	{
-		using Stream stream = OpenRead(reference);
+		using Stream stream = OpenRead(reference, share);
 		return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
 	}
 
