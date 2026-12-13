@@ -46,7 +46,8 @@ internal static class SampleAssetPersistence
 	public static async Task HydratePersistedSamplesWithRecoveryAsync(
 		SongDocument document,
 		Func<SampleAssetRecoveryRequest, Task<string?>> locateAsync,
-		IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null)
+		IReadOnlyDictionary<ObjectId, string>? renamedCandidates = null,
+		Func<string, bool>? canRetainLink = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(locateAsync);
@@ -81,14 +82,14 @@ internal static class SampleAssetPersistence
 						sample.Name,
 						asset.FullPath,
 						asset.Sha256,
-						failure.Message));
+						failure.Message) { IsLinked = asset.IsLinked });
 				if (string.IsNullOrWhiteSpace(selected))
 					throw new OperationCanceledException("Sample asset recovery was canceled.");
 
 				try
 				{
 					string fullPath = Path.GetFullPath(selected);
-					byte[] bytes = ReadAllBytes(fullPath);
+					byte[] bytes = asset.IsLinked ? File.ReadAllBytes(fullPath) : ReadAllBytes(fullPath);
 					string hash = Hash(bytes);
 					if (!string.IsNullOrWhiteSpace(asset.Sha256)
 						&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
@@ -100,6 +101,12 @@ internal static class SampleAssetPersistence
 					// Decode before publishing any replacement to this sample.
 					// Imported encoding is retained for a later package/JSON
 					// save regardless of whether the selected file disappears.
+					if (asset.IsLinked && canRetainLink?.Invoke(fullPath) == true)
+				{
+					sample.RelinkExternalEncoding(fullPath, bytes);
+					document.RequiresManifestRepair = true;
+				}
+				else
 					sample.ReplaceImportedEncoding(Path.GetFileName(fullPath), bytes);
 					recovered = true;
 					break;

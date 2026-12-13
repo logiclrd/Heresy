@@ -16,7 +16,7 @@ public sealed class SampleHistoryPayload
 {
     private SampleHistoryPayload(ObjectId id, SamplePcmData pcm, PendingSampleAsset encoding,
         SamplePlacementEdit? authoredPlacement, ExternalAssetReference? observedAsset,
-        SampleStoragePlacement? observedPlacement)
+        SampleStoragePlacement? observedPlacement, Guid? linkedSourceEditId)
     {
         Id = id;
         Pcm = pcm;
@@ -24,6 +24,7 @@ public sealed class SampleHistoryPayload
         AuthoredPlacement = authoredPlacement;
         ObservedAsset = observedAsset;
         ObservedPlacement = observedPlacement;
+        LinkedSourceEditId = linkedSourceEditId;
     }
 
     public ObjectId Id { get; }
@@ -41,6 +42,11 @@ public sealed class SampleHistoryPayload
     /// <summary>Workspace-relative owned location or absolute external
     /// location, when capture knows the unpacked workspace context.</summary>
     public SampleStoragePlacement? ObservedPlacement { get; }
+
+    internal Guid? LinkedSourceEditId { get; }
+
+    public bool HasSameLinkedSourceEdit(SampleHistoryPayload other)
+        => LinkedSourceEditId == other.LinkedSourceEditId;
 
     public bool CrossesPlacementBoundary(SampleHistoryPayload other)
     {
@@ -62,7 +68,7 @@ public sealed class SampleHistoryPayload
         ExternalAssetReference? observed = sample.PendingAsset is null ? sample.Asset : null;
         SampleStoragePlacement? location = ObserveLocation(observed, manifestPath);
         return new SampleHistoryPayload(sample.Id, pcm, encoding,
-            sample.AuthoredPlacement, observed, location);
+            sample.AuthoredPlacement, observed, location, sample.LinkedSourceEditId);
     }
 
     private static SampleStoragePlacement? ObserveLocation(ExternalAssetReference? asset, string? manifestPath)
@@ -83,6 +89,7 @@ public sealed class SampleHistoryPayload
 
     private bool HasCompatibleCurrentAsset(SampleDefinition current)
         => current.Id == Id && current.AuthoredPlacement == AuthoredPlacement
+            && current.LinkedSourceEditId == LinkedSourceEditId
             && current.PendingAsset is null && current.Asset is not null
             && current.RetainedEncoding is PendingSampleAsset retained
             && string.Equals(retained.Sha256, Encoding.Sha256, StringComparison.OrdinalIgnoreCase)
@@ -101,7 +108,7 @@ public sealed class SampleHistoryPayload
             ? ObservedPlacement : ObserveLocation(current.Asset, manifestPath);
         if (ObservedAsset == current.Asset && ObservedPlacement == location)
             return this;
-        return new(Id, Pcm, Encoding, AuthoredPlacement, current.Asset, location);
+        return new(Id, Pcm, Encoding, AuthoredPlacement, current.Asset, location, LinkedSourceEditId);
     }
 
     /// <summary>Only carry the current live reference, never a historical
@@ -136,5 +143,6 @@ public sealed class SampleHistoryPayload
         else
             target.SetImportedData(Pcm, Encoding);
         target.AuthoredPlacement = AuthoredPlacement;
+        target.LinkedSourceEditId = LinkedSourceEditId;
     }
 }

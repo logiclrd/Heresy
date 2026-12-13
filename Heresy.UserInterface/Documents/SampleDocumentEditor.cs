@@ -125,8 +125,12 @@ public static class SampleDocumentEditor
 			sample.Asset
 				?? throw new InvalidOperationException(
 					$"Sample '{sample.Name}' ({sample.Id}) has no encoded representation to import.");
+		// Cross-song imports always copy the already hydrated snapshot;
+		// never attach the importing song to the source song's link.
+		if (asset.IsLinked && sample.RetainedEncoding is PendingSampleAsset linkedEncoding)
+			return (linkedEncoding.Bytes.ToArray(), linkedEncoding.FileName);
 		using Stream source =
-			ExternalAssetIntegrity.OpenRead(asset.FullPath);
+			ExternalAssetIntegrity.OpenRead(asset);
 		using MemoryStream destination = new();
 		source.CopyTo(destination);
 		string fileName = Path.GetFileName(asset.FullPath);
@@ -198,7 +202,7 @@ public static class SampleDocumentEditor
 
 		byte[] encoded;
 		using (Stream source =
-			ExternalAssetIntegrity.OpenRead(asset.FullPath))
+			ExternalAssetIntegrity.OpenRead(asset))
 		using (MemoryStream destination = new())
 		{
 			source.CopyTo(destination);
@@ -231,9 +235,17 @@ public static class SampleDocumentEditor
 			throw new FileNotFoundException("The sample asset does not exist.", fullAssetPath);
 
 		byte[] encoded = File.ReadAllBytes(fullAssetPath);
-		sample.ReplaceImportedEncoding(
-			Path.GetFileName(fullAssetPath),
-			encoded);
+		if (sample.Asset?.IsLinked == true)
+		{
+			if (workspace.FilePath is null || !SongDocumentStorage.IsJsonPath(workspace.FilePath)
+				|| (workspace.JsonPathMode != JsonAssetPathMode.Absolute
+					&& (!SongDocumentJson.TryGetPortableRelativePath(Path.GetDirectoryName(workspace.FilePath)!, fullAssetPath, out string relative)
+						|| relative == ".")))
+				throw new InvalidOperationException("The replacement link cannot be represented in this song's path mode. Save As absolute JSON first.");
+			sample.RelinkExternalEncoding(fullAssetPath, encoded);
+		}
+		else
+			sample.ReplaceImportedEncoding(Path.GetFileName(fullAssetPath), encoded);
 		workspace.Document.MarkChanged(affectsAudio: true);
 	}
 

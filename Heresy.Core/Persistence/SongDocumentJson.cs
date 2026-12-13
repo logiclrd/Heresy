@@ -435,8 +435,12 @@ public static class SongDocumentJson
 		string fullPath = Path.GetFullPath(path);
 		SongDocument document = ReadWithLoadPaths(File.ReadAllText(fullPath, Encoding.UTF8),
 			fullPath, allowMissing: true, out var candidates);
+		JsonAssetPathMode mode = DetectPathMode(fullPath);
+		string directory = Path.GetDirectoryName(fullPath)!;
 		await SampleAssetPersistence.HydratePersistedSamplesWithRecoveryAsync(
-			document, locateAsync, candidates);
+			document, locateAsync, candidates,
+			canRetainLink: replacement => mode == JsonAssetPathMode.Absolute
+				|| (TryGetPortableRelativePath(directory, replacement, out string relative) && relative != "."));
 		return document;
 	}
 

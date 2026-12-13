@@ -82,6 +82,7 @@ public sealed class SampleEditorDialog : Window
 				&& a.Name == b.Name && a.Loop == b.Loop
 				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
 				&& !a.Audio.CrossesPlacementBoundary(b.Audio)
+				&& a.Audio.HasSameLinkedSourceEdit(b.Audio)
 				&& SameAudio(a.Audio, b.Audio));
 		public int GetHashCode(SampleHistoryState state) => state.Name.GetHashCode();
 	}
@@ -264,7 +265,8 @@ public sealed class SampleEditorDialog : Window
 		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
-		if (audioChanged) state.Audio.RestoreInto(_sample);
+		if (audioChanged || !current.HasSameLinkedSourceEdit(state.Audio))
+			state.Audio.RestoreInto(_sample);
 		_sample.Name = state.Name;
 		_sample.Loop = state.Loop;
 		for (int i = 0; i < placements.Length; i++) placements[i].Name = state.PlacementNames[i];
@@ -791,7 +793,9 @@ public sealed class SampleEditorDialog : Window
 		if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Relink(_workspace, _sample, path))) return;
 		RefreshWaveform();
 		RefreshDiagnostics();
-		_message.Text = "Replacement sample imported into the song and decoded.";
+		_message.Text = _sample.Asset?.IsLinked == true
+			? "Replacement external Sample linked and decoded."
+			: "Replacement sample imported into the song and decoded.";
 		_ = RestartOngoingNotesAsync();
 	}
 
@@ -1054,7 +1058,7 @@ public sealed class SampleEditorDialog : Window
 	}
 
 	private bool IsFilesystemAsset => _sample.Asset is ExternalAssetReference asset
-		&& !HeresyModulePath.TrySplit(asset.FullPath, out _, out _);
+		&& (asset.IsLinked || !HeresyModulePath.TrySplit(asset.FullPath, out _, out _));
 
 	internal void RefreshDiagnostics()
 	{
@@ -1072,7 +1076,11 @@ public sealed class SampleEditorDialog : Window
 		{
 			ExternalAssetCheck check =
 				SampleDocumentEditor.CheckAsset(_workspace, _sample);
-			if (_sample.Asset is ExternalAssetReference asset
+			if (_sample.Asset?.IsLinked == true)
+			{
+				_resolvedPath.Text = "Linked external file";
+			}
+			else if (_sample.Asset is ExternalAssetReference asset
 				&& HeresyModulePath.TrySplit(
 					asset.FullPath,
 					out string archivePath,

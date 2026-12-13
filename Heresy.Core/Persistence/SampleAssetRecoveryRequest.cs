@@ -12,4 +12,7 @@ public sealed record SampleAssetRecoveryRequest(
 	string SampleName,
 	string OriginalFullPath,
 	string? ExpectedSha256,
-	string FailureMessage);
+	string FailureMessage)
+{
+	public bool IsLinked { get; init; }
+}

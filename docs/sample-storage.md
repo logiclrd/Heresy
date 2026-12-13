@@ -44,10 +44,21 @@ Explicit Move from a link materializes a copy, retaining the original.
 Undo of such a Move reinstates the verified link without writing its source
 or retiring the copied destination. Ordinary history restores the link
 and immutable buffers without I/O; later persistence verifies the source.
-An explicit recovery replacement currently follows the established pending
-copy contract; automatic owned-directory rename inference is not used for
-links. Link-aware Relink/recovery UX, duplicate and import transactions,
-workspace eligibility and native picker integration are subsequent slices.
+Same-song duplication of a linked Sample shares the external source and
+immutable PCM/encoding; each object has independent authoring metadata.
+Cross-song import always copies the hydrated encoding. Check & Accept
+Updated File redecodes the real linked file without changing provenance.
+Relink on a linked Sample selects a new real file and retains the link
+when the current manifest mode can represent it; an incompatible relative
+destination requires Save As absolute first. Relink on an owned Sample
+continues to import a copy. An explicit linked-source change is an ordinary
+history edit even for identical bytes, tracked separately from Move.
+Recovery of a linked reference retains a representable replacement link
+after matching the hash and decoding, marking the manifest for repair.
+An unrepresentable replacement follows the established pending-copy contract.
+Automatic owned-directory rename inference is not used for links.
+Import transactions, workspace eligibility and native picker integration
+are subsequent slices.
 No Add As Link UI is exposed by this foundational slice.
 
  Since the tiered Undo/Redo work, an authoring Sample also retains the
