@@ -1065,7 +1065,7 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public async Task CopyCaptionExplainsMatchingMissingAndMalformedSiblingReferences()
+    public async Task CopyCaptionExplainsMatchingMissingReferencesButIgnoresUnparseableSiblings()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
             Assert.Ignore("Native source retirement unavailable.");
@@ -1117,10 +1117,17 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
 
             File.WriteAllText(siblingPath, "not a package");
+            string brokenJson = Path.Combine(directory, "broken.hm.json");
+            File.WriteAllText(brokenJson, "not JSON");
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            File.WriteAllText(brokenJson, "{}");
             dialog.RefreshDiagnostics();
             Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
-            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(siblingPath));
+            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(brokenJson));
 
+            File.Delete(brokenJson);
             File.Delete(siblingPath);
             dialog.RefreshDiagnostics();
             Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));

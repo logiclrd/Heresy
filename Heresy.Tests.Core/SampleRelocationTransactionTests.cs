@@ -91,13 +91,29 @@ public sealed class SampleRelocationTransactionTests
 				ExternalAssetIntegrity.CreateReference(source)));
 			SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
 		}
-		else File.WriteAllText(Path.Combine(song.Root, "broken.hm.json"), "not JSON");
+		else Directory.CreateDirectory(Path.Combine(song.Root, "blocked.hm.json"));
 		var identity = Identity(source);
 		var result = song.Move();
 		song.AssertCommitted();
 		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.CopyOnly));
 		Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+	}
+
+	[TestCase("broken.hm.json")]
+	[TestCase("broken.hm")]
+	public void UnparseableNeighbourDoesNotPreventOrdinaryMove(string name)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string broken = Path.Combine(song.Root, name);
+		File.WriteAllText(broken, "not a song");
+		var result = song.Move();
+		song.AssertCommitted();
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed),
+			result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
 	}
 
 	[TestCase(false)]

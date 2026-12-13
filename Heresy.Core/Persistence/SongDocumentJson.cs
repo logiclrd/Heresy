@@ -1424,25 +1424,46 @@ public static class SongDocumentJson
 	}
 
 	/// <summary>Read saved Sample references without constructing objects,
-	/// decoding PCM, or repairing paths. Used only for conservative retirement
-	/// eligibility; an unreadable or unsupported manifest denies retirement.</summary>
-	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath)
+	/// decoding PCM, or repairing paths. Source retirement may ignore a
+	/// sibling whose contents cannot be parsed at all. Read failures and
+	/// errors interpreting a syntactically valid manifest remain conservative;
+	/// overwrite protection and the current manifest always use strict reads.</summary>
+	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath,
+		bool ignoreUnparseable = false)
 	{
 		string directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath))!;
 		bool packed = SongDocumentStorage.IsPackagePath(manifestPath);
-		string json;
+		string? json = null;
 		if (packed)
 		{
-			using var archive = ZipFile.OpenRead(manifestPath);
-			var manifests = ManifestSampleLayout.FindManifests(archive);
-			if (manifests.Length != 1)
+			try
+			{
+				using var archive = ZipFile.OpenRead(manifestPath);
+				var manifests = ManifestSampleLayout.FindManifests(archive);
+				if (manifests.Length == 1)
+				{
+					using var reader = new StreamReader(manifests[0].Open(), Encoding.UTF8);
+					json = reader.ReadToEnd();
+				}
+			}
+			catch (InvalidDataException) when (ignoreUnparseable)
+			{
+				// Invalid ZIP data, not a filesystem access failure.
+				return Array.Empty<(ObjectId Id, string Path)>();
+			}
+			if (json is null)
 				throw new InvalidDataException($"Unsupported packed manifest '{manifestPath}'.");
-			using var reader = new StreamReader(manifests[0].Open(), Encoding.UTF8);
-			json = reader.ReadToEnd();
 		}
 		else
 			json = File.ReadAllText(manifestPath, Encoding.UTF8);
-		if (JsonNode.Parse(json) is not JsonObject root
+
+		JsonNode? parsed;
+		try { parsed = JsonNode.Parse(json); }
+		catch (JsonException) when (ignoreUnparseable)
+		{
+			return Array.Empty<(ObjectId Id, string Path)>();
+		}
+		if (parsed is not JsonObject root
 			|| RequiredString(root, "format") != FormatName
 			|| RequiredInt32(root, "version") != SongDocument.FormatVersion)
 			throw new InvalidDataException($"Unsupported manifest '{manifestPath}'.");

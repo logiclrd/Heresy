@@ -187,7 +187,7 @@ internal static class SampleRetirementEligibility
 					return new(SampleRetirementStatus.Uncertain,
 						Diagnostic: $"Cannot inspect manifest '{path}': {manifestProbe.Status}.");
 				bool ownManifest = string.Equals(path, manifest, StringComparison.Ordinal);
-				foreach (var reference in SongDocumentJson.ReadAssetReferences(path))
+				foreach (var reference in SongDocumentJson.ReadAssetReferences(path, ignoreUnparseable: !ownManifest))
 				{
 					if (ownManifest && reference.Id == sample.Id)
 					{

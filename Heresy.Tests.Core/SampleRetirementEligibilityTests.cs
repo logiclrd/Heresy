@@ -124,22 +124,48 @@ public sealed class SampleRetirementEligibilityTests
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
 	}
 
-	[Test]
-	public void UnreadableOrMalformedNeighbourManifestDeniesRetirement()
+	[TestCase("broken.hm.json")]
+	[TestCase("broken.hm")]
+	public void UnparseableNeighbourIsIgnoredForRetirementButNotOverwrite(string name)
 	{
 		using var tree = new TemporarySong();
-		File.WriteAllText(Path.Combine(tree.Root, "broken.hm.json"), "not JSON");
+		string broken = Path.Combine(tree.Root, name);
+		File.WriteAllText(broken, "not a song");
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Eligible));
+		Assert.Throws<IOException>(() => SampleOverwriteProtection.RequireUnreferenced(
+			tree.Layout, tree.Document, tree.Source,
+			NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity));
+		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
+	}
+
+	[Test]
+	public void UnparseableCurrentManifestStillDeniesRetirement()
+	{
+		using var tree = new TemporarySong();
+		File.WriteAllText(tree.Layout.ManifestPath, "not JSON");
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
 	}
 
-	[TestCase("tone.wav", false, SampleRetirementStatus.Uncertain)]
-	[TestCase("tone.wav", true, SampleRetirementStatus.Uncertain)]
-	[TestCase("TONE.WAV", false, SampleRetirementStatus.Uncertain)]
-	[TestCase("other.wav", false, SampleRetirementStatus.Eligible)]
-	[TestCase("other.wav", true, SampleRetirementStatus.Eligible)]
-	[TestCase("tone.mp3", false, SampleRetirementStatus.Eligible)]
+	[Test]
+	public void UninspectableOrUnsupportedNeighbourStillDeniesRetirement()
+	{
+		using var tree = new TemporarySong();
+		string path = Path.Combine(tree.Root, "blocked.hm.json");
+		Directory.CreateDirectory(path);
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+		Directory.Delete(path);
+		File.WriteAllText(path, "{}");
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+	}
+
+	[TestCase("tone.wav", false, true)]
+	[TestCase("tone.wav", true, true)]
+	[TestCase("TONE.WAV", false, true)]
+	[TestCase("other.wav", false, false)]
+	[TestCase("other.wav", true, false)]
+	[TestCase("tone.mp3", false, false)]
 	public void MissingReferenceBlocksRetirementOnlyForMatchingLeafName(
-		string fileName, bool savedOnly, SampleRetirementStatus expected)
+		string fileName, bool savedOnly, bool blocked)
 	{
 		using var tree = new TemporarySong();
 		string missing = Path.Combine(tree.Root, fileName);
@@ -150,7 +176,8 @@ public sealed class SampleRetirementEligibilityTests
 		if (savedOnly)
 			tree.Document.Remove(reference.Id);
 		var assessment = tree.Assess();
-		Assert.That(assessment.Status, Is.EqualTo(expected), assessment.Diagnostic);
+		Assert.That(assessment.Status, Is.EqualTo(blocked
+			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Eligible), assessment.Diagnostic);
 		Assert.That(File.Exists(tree.Source), Is.True);
 	}
 
