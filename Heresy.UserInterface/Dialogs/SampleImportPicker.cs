@@ -18,6 +18,25 @@ internal sealed record SampleImportSelection(IReadOnlyList<string> Paths, Sample
 /// successful audio selection in any workspace.</summary>
 internal static class SampleImportPicker
 {
+	// Derive the combined filter from the individual supported types,
+	// so adding an audio or song extension cannot leave it out of sync.
+	// Keep the first choice combined for native and portable pickers.
+	internal static FilePickerOpenOptions CreateOptions(FilePickerFileType audio, FilePickerFileType song)
+	{
+		var allSupported = new FilePickerFileType("All supported")
+		{
+			Patterns = (audio.Patterns ?? Array.Empty<string>())
+				.Concat(song.Patterns ?? Array.Empty<string>())
+				.Distinct(StringComparer.Ordinal).ToArray(),
+		};
+		return new FilePickerOpenOptions
+		{
+			Title = "Import samples",
+			AllowMultiple = true,
+			FileTypeFilter = new[] { allSupported, audio, song, FilePickerFileTypes.All },
+		};
+	}
+
 	internal static async Task<SampleImportSelection?> PickAsync(Window owner,
 		FilePickerOpenOptions options)
 	{

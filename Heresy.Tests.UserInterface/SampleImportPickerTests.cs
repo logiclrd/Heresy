@@ -1,4 +1,7 @@
+using System.Linq;
 using System.Threading.Tasks;
+
+using Avalonia.Platform.Storage;
 
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
@@ -10,6 +13,29 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SampleImportPickerTests
 {
+	[Test]
+	public void CombinedSupportedFilterIsFirstAndDerivedFromBothTypes()
+	{
+		var audio = new FilePickerFileType("Audio sample")
+		{
+			Patterns = new[] { "*.wav", "*.flac", "*.mp3", "*.ogg", "*.aif", "*.aiff" },
+		};
+		var song = new FilePickerFileType("Heresy song")
+		{
+			Patterns = new[] { "*.hm", "*.hm.json" },
+		};
+
+		var options = SampleImportPicker.CreateOptions(audio, song);
+		Assert.That(options.AllowMultiple, Is.True);
+		var filters = options.FileTypeFilter!;
+		Assert.That(filters.Count, Is.EqualTo(4));
+		Assert.That(filters[0].Name, Is.EqualTo("All supported"));
+		Assert.That(filters[0].Patterns, Is.EqualTo(audio.Patterns!.Concat(song.Patterns!)));
+		Assert.That(filters[1], Is.SameAs(audio));
+		Assert.That(filters[2], Is.SameAs(song));
+		Assert.That(filters[3], Is.SameAs(FilePickerFileTypes.All));
+	}
+
 	[TestCase("song.hm")]
 	[TestCase("song.hm.json")]
 	public async Task SongOnlySelectionDoesNotPrompt(string path)

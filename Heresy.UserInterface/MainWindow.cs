@@ -1979,12 +1979,7 @@ public sealed class MainWindow : Window
 		try
 		{
 			selection = await SampleImportPicker.PickAsync(this,
-				new FilePickerOpenOptions
-				{
-					Title = "Import samples",
-					AllowMultiple = true,
-					FileTypeFilter = new[] { SampleFileType, SongFileType, FilePickerFileTypes.All },
-				});
+				SampleImportPicker.CreateOptions(SampleFileType, SongFileType));
 			if (selection is null)
 				return;
 			context.RequireCurrent(_workspace);
