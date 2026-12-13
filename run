@@ -35,7 +35,7 @@ set -e
 
 HeresyProjectFile=$(resolve_project Heresy)
 
-HeresyProgramFilePath=$(dotnet msbuild "$HeresyProjectFile" -getProperty:TargetPath)
+HeresyProgramFilePath=$(dotnet msbuild "$HeresyProjectFile" -p:Configuration=Release -getProperty:TargetPath)
 HeresyProgramFilePath="${HeresyProgramFilePath%.dll}"
 
 dotnet build "$HeresyProjectFile" --configuration=Release

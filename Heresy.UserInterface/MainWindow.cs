@@ -55,24 +55,6 @@ public sealed class MainWindow : Window
 			Patterns = new[] { "*.hm", "*.hm.json" },
 		};
 
-	private static readonly FilePickerFileType PackageFileType =
-		new("Heresy module")
-		{
-			Patterns = new[] { "*.hm" },
-		};
-
-	private static readonly FilePickerFileType JsonFileType =
-		new("Heresy JSON")
-		{
-			Patterns = new[] { "*.hm.json" },
-		};
-
-	private static readonly FilePickerFileType AbsoluteJsonFileType =
-		new("Heresy JSON (absolute paths)")
-		{
-			Patterns = new[] { "*.hm.json" },
-		};
-
 	private static readonly FilePickerFileType SampleFileType =
 		new("Audio sample")
 		{
@@ -1033,54 +1015,57 @@ public sealed class MainWindow : Window
 			return false;
 		}
 
-		SaveFilePickerResult result =
-			await StorageProvider.SaveFilePickerWithResultAsync(
-				new FilePickerSaveOptions
-				{
-					Title = "Save Heresy song",
-					// The picker strips one extension when changing its filter.
-					// Supply a single-extension suggestion for the default type.
-					SuggestedFileName = SongDocumentStorage.GetSongBaseName(_workspace.FilePath) + ".hm",
-					DefaultExtension = "hm",
-					FileTypeChoices =
-						new[]
-						{
-							PackageFileType,
-							JsonFileType,
-							AbsoluteJsonFileType,
-						},
-				});
-
-		IStorageFile? file = result.File;
-		if (file is null)
-			return false;
-
-		string? path = file.TryGetLocalPath();
-		if (path is null)
-		{
-			SetStatus("The selected destination does not expose a local filesystem path.");
-			return false;
-		}
-
 		try
 		{
-			JsonAssetPathMode jsonPathMode =
-				string.Equals(
-					result.SelectedFileType?.Name,
-					AbsoluteJsonFileType.Name,
-					StringComparison.Ordinal)
-					? JsonAssetPathMode.Absolute
-					: JsonAssetPathMode.Relative;
+			var result = await SongSaveFilePicker.PickAsync(this, _workspace.FilePath, _workspace.JsonPathMode);
+			if (result is null)
+				return false;
+			string path = result.Path;
 
-			_workspace.SaveAs(path, jsonPathMode);
+			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
+			// Both JSON filters match the same set of names. Use the actual
+			// selected filter identity, never infer mode from an extension.
+			// Prompt only if the platform did not identify it.
+			JsonAssetPathMode? selectedMode = SongSaveFilePicker.GetSelectedJsonMode(path, result.SelectedFileType);
+			Console.Error.WriteLine($"Song Save As: path='{path}', selected filter='{result.SelectedFileType?.Name ?? "(unreported)"}'.");
+			if (SongDocumentStorage.IsJsonPath(path))
+			{
+				JsonAssetPathMode? choice = selectedMode;
+				if (choice is null)
+				{
+					choice = await new JsonPathModeDialog(
+						_workspace.JsonPathMode ?? JsonAssetPathMode.Relative)
+						.ShowDialog<JsonAssetPathMode?>(this);
+				}
+				if (choice is null)
+					return false;
+				jsonPathMode = choice.Value;
+			}
+
+			Console.Error.WriteLine($"Song Save As: preparing save, mode={jsonPathMode}.");
+			if (!await _workspace.SaveAsWithExternalCopyConfirmationAsync(path, jsonPathMode,
+				count =>
+				{
+					Console.Error.WriteLine($"Song Save As: asking to copy {count} external Sample reference(s).");
+					return MessageBox.AskYesNo(this,
+					$"{count} Sample reference(s) cannot be stored as relative paths at the selected destination. "
+					+ "To save this song, the affected Sample files will be copied into the song's local PCM directory. "
+					+ "The original files will remain unchanged.\n\nProceed with Save As?",
+					"Copy Sample files?");
+				}))
+			{
+				Console.Error.WriteLine("Song Save As: copy declined.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: persistence completed.");
 			RefreshAfterPersistence($"Saved {_workspace.DisplayName}", _selectedItem?.Node);
 			return true;
 		}
 		catch (Exception ex)
 		{
-			// TODO: when a relative JSON save identifies an offending asset,
-			// navigate directly to that sample before presenting the error.
+			// TODO: navigate directly to the offending Sample when applicable.
 			SetStatus($"Save failed: {ex.Message}");
+			await MessageBox.Show(this, ex.Message, "Save failed");
 			return false;
 		}
 	}

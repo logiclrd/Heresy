@@ -13,6 +13,23 @@ namespace Heresy.Tests.UserInterface;
 public sealed class MessageBoxTests
 {
 	[AvaloniaTest]
+	public void ManagedConfirmationDefaultsToNoAndUsesCompactLayout()
+	{
+		var dialog = new ErrorMessageDialog("Copy Sample files?", "Proceed?", confirm: true);
+		Assert.That(dialog.SizeToContent, Is.EqualTo(SizeToContent.WidthAndHeight));
+		Assert.That(dialog.WindowStartupLocation, Is.EqualTo(WindowStartupLocation.CenterOwner));
+		var root = (Grid)dialog.Content!;
+		var buttons = (StackPanel)root.Children[1];
+		var yes = (Button)buttons.Children[0];
+		var no = (Button)buttons.Children[1];
+		Assert.That(yes.Content, Is.EqualTo("_Yes"));
+		Assert.That(yes.IsDefault, Is.False);
+		Assert.That(no.Content, Is.EqualTo("_No"));
+		Assert.That(no.IsDefault, Is.True);
+		Assert.That(no.IsCancel, Is.True);
+	}
+
+	[AvaloniaTest]
 	public void ManagedAcknowledgementSizesToContentAndIsNotResizable()
 	{
 		var dialog = new ErrorMessageDialog("Cannot move Sample", "File belongs to another Sample.");

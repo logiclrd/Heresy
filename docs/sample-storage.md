@@ -275,12 +275,53 @@ no leading zeros), skipping occupied file/directory entries. Never overwrite
 an ordinary Sample destination.
 
 Relative JSON paths must remain beneath the manifest directory. Absolute
-JSON uses full host paths. Open infers mode from any absolute Sample asset
-path; ordinary Save uses the workspace preference, Save As requests the mode
-from its picker filter. Core rejects unrepresentable relative references.
-A reported picker conversion defect and explicit preference question remain
-separate TODO work, not a silent fallback in the Core contract. The logical
-basename strips the complete `.hm.json` or `.hm` suffix.
+JSON uses full host paths. Every newly written unpacked manifest includes
+root `"assetPathMode": "relative"` or `"assetPathMode": "absolute"`.
+Open honors the explicit absolute preference, even if all stored Sample
+paths are relative. An actual absolute Sample path overrides a conflicting
+relative preference. Missing or unrecognized metadata retains legacy
+inference: absolute if any stored Sample path is absolute, relative otherwise.
+Save normalizes both metadata and stored paths to the effective mode.
+This persistence metadata is not authored content, history, or package
+data and does not change the format version.
+Ordinary Save uses the workspace preference. Save As offers native filters
+for packed modules, relative JSON and absolute JSON, in that stable order.
+The current format and path mode are suggested with the complete matching
+filename suffix. The JSON filters both use `*.hm.json`, with MIME types
+`application/heresy+json;assetPathMode=relative` and
+`application/heresy+json;assetPathMode=absolute` respectively. KDE compares
+glob and MIME lists rather than labels when selecting a default. Avalonia
+12.1.5's XDG portal backend omits MIME types when globs are also supplied;
+[upstream PR #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205)
+addresses this limitation. Until a suitable upstream version is adopted
+and qualified, KDE may select the wrong initial JSON filter; the user can
+choose the intended filter explicitly. No artificial glob difference is
+used. Verify default selection and returned filter identity after upgrading.
+On Windows, use the existing native Common Item Dialog adapter with
+multiple types and explicit initial index. For song saves, omit
+SetDefaultExtension altogether (including inside OnTypeChange) and replace
+the complete known Heresy suffix in the guarded type-change callback.
+Run the song picker on a dedicated STA so the Avalonia dispatcher remains
+available. Single-filter Sample Move retains its existing behaviour.
+The final native index identifies the filter. The shell may still perform
+its own rewriting based on filters; verify actual behaviour on Windows.
+Elsewhere use the provider's returned filter name (not glob) to distinguish
+JSON modes. Only if a JSON destination has no recognizable
+returned filter is an explicit path-mode prompt needed. Reject a known
+filter/extension mismatch; never silently rewrite the returned path after
+the overwrite prompt. Cancellation does not save. Native filter identity
+and compound-extension switching require physical platform qualification.
+Any actual absolute Sample path overrides a contradictory hand-edited
+relative preference; malformed relative path traversal remains invalid.
+For relative Save As, a read-only inventory identifies preserved references
+that cannot be represented. Ask Yes/No (default No) before saving. Yes
+authorizes copy-only placement of those Sample IDs into the destination
+owned PCM root using the existing collision and shared-copy rules; No
+does not attempt a save. Recheck the workspace after confirmation.
+Originals are retained; no authored Move marker or retirement authority
+is created. Without this explicit authorization Core still refuses
+unrepresentable relative references.
+The logical basename strips the complete `.hm.json` or `.hm` suffix.
 
 `UnpackedSongSave` serializes the detached plan before writing. Ordinary
 new assets use exclusive same-directory staging, flush, hash verification

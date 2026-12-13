@@ -7,7 +7,10 @@ namespace Heresy.UserInterface.Dialogs;
 /// Native acceptance does not itself perform any filesystem operation.</summary>
 internal sealed record NativeSaveDestinationDecision(bool RequiresOverwritePrompt, object? Token = null);
 
-internal sealed record NativeSaveDialogSelection(string Path, NativeSaveDestinationDecision Decision);
+internal sealed record NativeSaveDialogSelection(string Path, NativeSaveDestinationDecision Decision)
+{
+	public int FileTypeIndex { get; init; } = 1;
+}
 
 internal enum NativeSaveOverwriteResponse
 {

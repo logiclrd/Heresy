@@ -160,7 +160,7 @@ public static class SongDocumentJson
 		return Serialize(
 			document,
 			sample => ToStoredPath(directory, sample, pathMode),
-			scriptReferenceAnalyzer);
+			scriptReferenceAnalyzer, pathModePreference: pathMode);
 	}
 
 	/// <summary>
@@ -187,7 +187,8 @@ public static class SongDocumentJson
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
 		bool pruneUnreferencedTombstones = true,
 		Func<SampleDefinition, string?>? assetHashSelector = null,
-		IReadOnlySet<ObjectId>? retainedTombstones = null)
+		IReadOnlySet<ObjectId>? retainedTombstones = null,
+		JsonAssetPathMode? pathModePreference = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(assetPathSelector);
@@ -202,6 +203,16 @@ public static class SongDocumentJson
 				["version"] = SongDocument.FormatVersion,
 				["nextObjectId"] = document.NextObjectIdForPersistence,
 				["rootSequenceId"] = document.RootSequenceId.Value,
+			};
+
+		// Every unpacked manifest records its effective path mode explicitly.
+		// Keep this persistence metadata out of authored snapshots/packages.
+		if (pathModePreference is JsonAssetPathMode mode)
+			root["assetPathMode"] = mode switch
+			{
+				JsonAssetPathMode.Relative => "relative",
+				JsonAssetPathMode.Absolute => "absolute",
+				_ => throw new ArgumentOutOfRangeException(nameof(pathModePreference)),
 			};
 
 		JsonObject objects = new();
@@ -393,8 +404,10 @@ public static class SongDocumentJson
 		SongDocument document,
 		JsonAssetPathMode pathMode = JsonAssetPathMode.Relative,
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
-		string? sourceManifestPath = null)
-		=> UnpackedSongSave.Execute(path, document, pathMode, scriptReferenceAnalyzer, sourceManifestPath);
+		string? sourceManifestPath = null,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+		=> UnpackedSongSave.Execute(path, document, pathMode, scriptReferenceAnalyzer, sourceManifestPath,
+			approvedExternalCopies: approvedExternalCopies);
 
 	public static SongDocument Load(string path)
 	{
@@ -1294,7 +1307,7 @@ public static class SongDocumentJson
 		throw new InvalidOperationException(
 			$"Sample '{sample.Name}' ({sample.Id}) uses asset '{RequireAsset(sample).FullPath}', " +
 			"which is outside the .hm.json directory subtree. " +
-			"Choose the '.hm.json (absolute paths)' save type or move the asset beneath the JSON file's directory. " +
+			"Choose absolute paths or move the asset beneath the JSON file's directory. " +
 			"TODO: navigate the editor directly to the offending sample.");
 	}
 
@@ -1508,9 +1521,19 @@ public static class SongDocumentJson
 			}
 
 			JsonObject asset = RequiredObject(songObject, "asset");
+			// The actual path wins over a hand-edited relative preference.
+			// Do not relax the separate validation of malformed relative paths.
 			if (LooksAbsoluteStoredPath(RequiredString(asset, "path")))
 				return JsonAssetPathMode.Absolute;
 		}
+
+		// An explicit absolute preference is valid even with relative stored
+		// paths; the next save normalizes them. Missing/unknown metadata
+		// retains the legacy path-based inference (relative by default).
+		if (root["assetPathMode"] is JsonValue preference
+			&& preference.TryGetValue<string>(out string? value)
+			&& string.Equals(value, "absolute", StringComparison.Ordinal))
+			return JsonAssetPathMode.Absolute;
 
 		return JsonAssetPathMode.Relative;
 	}

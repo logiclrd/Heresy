@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 
@@ -17,7 +18,8 @@ public static class SongDocumentStorage
 		SongDocument document,
 		JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative,
 		IScriptObjectReferenceAnalyzer? scriptReferenceAnalyzer = null,
-		string? sourceManifestPath = null)
+		string? sourceManifestPath = null,
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		ArgumentNullException.ThrowIfNull(document);
@@ -29,12 +31,26 @@ public static class SongDocumentStorage
 		}
 		if (IsJsonPath(path))
 		{
-			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer, sourceManifestPath);
+			SongDocumentJson.Save(path, document, jsonPathMode, scriptReferenceAnalyzer, sourceManifestPath, approvedExternalCopies);
 			return;
 		}
 
 		throw new NotSupportedException(
 			"Heresy songs must use the .hm or .hm.json extension.");
+	}
+
+	/// <summary>Read-only inventory of additional copies requiring consent
+	/// for a relative JSON Save As. No files or live references are changed.</summary>
+	public static IReadOnlyList<ObjectId> GetExternalCopyCandidates(
+		string path, SongDocument document, string? sourceManifestPath = null)
+	{
+		ArgumentNullException.ThrowIfNull(document);
+		if (!IsJsonPath(path))
+			throw new ArgumentException("Expected an unpacked JSON destination.", nameof(path));
+		return UnpackedSamplePlacementPlan.GetExternalCopyCandidates(
+			new UnpackedSampleStorageLayout(path), document,
+			sourceManifestPath is not null && IsJsonPath(sourceManifestPath)
+				? new UnpackedSampleStorageLayout(sourceManifestPath) : null);
 	}
 
 	public static SongDocument Load(string path)
