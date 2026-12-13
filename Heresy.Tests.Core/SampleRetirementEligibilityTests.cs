@@ -132,16 +132,48 @@ public sealed class SampleRetirementEligibilityTests
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
 	}
 
-	[Test]
-	public void UnresolvedSavedReferenceDeniesRetirementRatherThanGuessing()
+	[TestCase("tone.wav", false, SampleRetirementStatus.Uncertain)]
+	[TestCase("tone.wav", true, SampleRetirementStatus.Uncertain)]
+	[TestCase("TONE.WAV", false, SampleRetirementStatus.Uncertain)]
+	[TestCase("other.wav", false, SampleRetirementStatus.Eligible)]
+	[TestCase("other.wav", true, SampleRetirementStatus.Eligible)]
+	[TestCase("tone.mp3", false, SampleRetirementStatus.Eligible)]
+	public void MissingReferenceBlocksRetirementOnlyForMatchingLeafName(
+		string fileName, bool savedOnly, SampleRetirementStatus expected)
 	{
 		using var tree = new TemporarySong();
-		string missing = Path.Combine(tree.Root, "missing.wav");
+		string missing = Path.Combine(tree.Root, fileName);
 		File.WriteAllBytes(missing, [4]);
-		tree.AddReference(missing);
+		var reference = tree.AddReference(missing);
 		SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
 		File.Delete(missing);
-		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+		if (savedOnly)
+			tree.Document.Remove(reference.Id);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(expected), assessment.Diagnostic);
+		Assert.That(File.Exists(tree.Source), Is.True);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ExistingDifferentLeafAliasStillPreventsRetirement(bool useSymbolicLink)
+	{
+		using var tree = new TemporarySong();
+		if (useSymbolicLink && !OperatingSystem.IsLinux())
+			Assert.Ignore("Symlink creation is not always authorized on Windows.");
+		string alias = Path.Combine(tree.Root, "different.wav");
+		if (useSymbolicLink)
+			File.CreateSymbolicLink(alias, tree.Source);
+		else
+		{
+			var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+			Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity).Status,
+				Is.EqualTo(NativeStorageStatus.Success));
+		}
+		tree.AddReference(alias);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(useSymbolicLink
+			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Shared), assessment.Diagnostic);
 	}
 
 	private sealed class TemporarySong : IDisposable

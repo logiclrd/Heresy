@@ -1065,7 +1065,7 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void CopyCaptionExplainsUnresolvedAndMalformedSiblingReferences()
+    public async Task CopyCaptionExplainsMatchingMissingAndMalformedSiblingReferences()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
             Assert.Ignore("Native source retirement unavailable.");
@@ -1081,19 +1081,44 @@ public sealed class SampleAuditionLoopUpdateTests
 
             string siblingPath = Path.Combine(directory, "sibling.hm");
             string otherPath = Path.Combine(directory, "unrelated.wav");
+            string original = sample.Asset!.FullPath;
+            string matchingPath = Path.Combine(directory, Path.GetFileName(original));
             File.WriteAllBytes(otherPath, Wave());
+            File.WriteAllBytes(matchingPath, Wave());
             var sibling = new SongDocument();
             sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Unrelated", otherPath));
+            var matching = SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Matching", matchingPath);
+            sibling.Add(matching);
             SongDocumentStorage.Save(siblingPath, sibling);
             File.Delete(otherPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            File.Delete(matchingPath);
             dialog.RefreshDiagnostics();
             Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
             Assert.That(ToolTip.GetTip(dialog._moveButton), Is.TypeOf<string>());
             Assert.That((string)ToolTip.GetTip(dialog._moveButton)!,
-                Does.Contain(siblingPath).And.Contain(otherPath).And.Contain("Missing"));
+                Does.Contain(siblingPath).And.Contain(matchingPath).And.Contain("Missing"));
+
+            // Save a sibling containing only an unrelated reference while
+            // its file exists; remove that file again before the Move.
+            sibling.Remove(matching.Id);
+            File.WriteAllBytes(otherPath, Wave());
+            SongDocumentStorage.Save(siblingPath, sibling);
+            File.Delete(otherPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(File.Exists(destination), Is.True);
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
 
             File.WriteAllText(siblingPath, "not a package");
             dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
             Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(siblingPath));
 
             File.Delete(siblingPath);

@@ -96,7 +96,14 @@ remain Windows/Linux only. Owned Save As can preserve the intended
 existing ordinary destination when physical identity matches the source;
 equal bytes alone never authorize implicit reuse. The bounded retirement/overwrite discovery scope includes
 linked references in sibling packed manifests and explicitly known packages,
-but ignores their embedded entries. No global reference discovery or
+but ignores their embedded entries. For source retirement only, a
+missing reference blocks eligibility when its filename including extension
+matches the original's filename (case-insensitively). A different missing
+filename does not block retirement. Existing references still require
+physical identity checks regardless of filename; unreadable manifests,
+unsafe or inaccessible paths, and other unknown statuses remain
+conservative. This rule does not relax destination overwrite protection
+or strict asset verification on Save. No global reference discovery or
 race-free directory reservation is implied. Linked paths must be absolute on the current host;
 foreign path conventions are not silently interpreted as relative paths.
 

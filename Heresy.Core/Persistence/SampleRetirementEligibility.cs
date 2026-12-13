@@ -126,6 +126,15 @@ internal static class SampleRetirementEligibility
 					|| string.Equals(Physical(reference), physical, StringComparison.Ordinal))
 					return new(SampleRetirementStatus.Shared, Diagnostic: description);
 				NativeFileProbe probe = NativeStorageFile.Inspect(Physical(reference));
+				// A missing reference is only a plausible candidate for
+				// recovery to this source if its full leaf name matches.
+				// Compare conservatively across case-insensitive volumes.
+				// Existing references still require physical identity checks
+				// regardless of spelling; all other unknown statuses block.
+				if (probe.Status == NativeStorageStatus.Missing
+					&& !string.Equals(Path.GetFileName(reference), Path.GetFileName(source),
+						StringComparison.OrdinalIgnoreCase))
+					return null;
 				if (probe.Status != NativeStorageStatus.Success)
 					return new(SampleRetirementStatus.Uncertain,
 						Diagnostic: $"Cannot exclude alias or unresolved reference '{reference}' ({probe.Status}): {description}");
