@@ -20,7 +20,8 @@ internal static class SampleImportPicker
 {
 	// Derive the combined filter from the individual supported types,
 	// so adding an audio or song extension cannot leave it out of sync.
-	// Keep the first choice combined for native and portable pickers.
+	// Present filters in order of specificity; independently suggest
+	// the combined filter as the initial selection.
 	internal static FilePickerOpenOptions CreateOptions(FilePickerFileType audio, FilePickerFileType song)
 	{
 		var allSupported = new FilePickerFileType("All supported")
@@ -33,7 +34,8 @@ internal static class SampleImportPicker
 		{
 			Title = "Import samples",
 			AllowMultiple = true,
-			FileTypeFilter = new[] { allSupported, audio, song, FilePickerFileTypes.All },
+			FileTypeFilter = new[] { audio, song, allSupported, FilePickerFileTypes.All },
+			SuggestedFileType = allSupported,
 		};
 	}
 

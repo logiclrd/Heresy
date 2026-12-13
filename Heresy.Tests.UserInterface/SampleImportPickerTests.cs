@@ -14,7 +14,7 @@ namespace Heresy.Tests.UserInterface;
 public sealed class SampleImportPickerTests
 {
 	[Test]
-	public void CombinedSupportedFilterIsFirstAndDerivedFromBothTypes()
+	public void CombinedSupportedFilterIsThirdAndSuggestedAndDerivedFromBothTypes()
 	{
 		var audio = new FilePickerFileType("Audio sample")
 		{
@@ -29,11 +29,12 @@ public sealed class SampleImportPickerTests
 		Assert.That(options.AllowMultiple, Is.True);
 		var filters = options.FileTypeFilter!;
 		Assert.That(filters.Count, Is.EqualTo(4));
-		Assert.That(filters[0].Name, Is.EqualTo("All supported"));
-		Assert.That(filters[0].Patterns, Is.EqualTo(audio.Patterns!.Concat(song.Patterns!)));
-		Assert.That(filters[1], Is.SameAs(audio));
-		Assert.That(filters[2], Is.SameAs(song));
+		Assert.That(filters[0], Is.SameAs(audio));
+		Assert.That(filters[1], Is.SameAs(song));
+		Assert.That(filters[2].Name, Is.EqualTo("All supported"));
+		Assert.That(filters[2].Patterns, Is.EqualTo(audio.Patterns!.Concat(song.Patterns!)));
 		Assert.That(filters[3], Is.SameAs(FilePickerFileTypes.All));
+		Assert.That(options.SuggestedFileType, Is.SameAs(filters[2]));
 	}
 
 	[TestCase("song.hm")]
