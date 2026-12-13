@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
 
 using Heresy.Core.Assets;
@@ -37,6 +38,19 @@ public sealed class SampleDefinition : SongObject
 			PendingAsset = pending,
 			RetainedEncoding = pending,
 		};
+	}
+
+	/// <summary>Read a local audio file once, retaining its exact encoding
+	/// and decoded PCM. No filesystem link or owned copy is created.
+	/// Workspace eligibility and publication belong to the import caller.</summary>
+	public static SampleDefinition CreateLinked(ObjectId id, string name, string filePath)
+	{
+		string fullPath = Path.GetFullPath(filePath);
+		PendingSampleAsset encoding = new(fullPath, File.ReadAllBytes(fullPath));
+		var asset = new ExternalAssetReference(fullPath, encoding.Sha256) { IsLinked = true };
+		var sample = new SampleDefinition(id, name, asset);
+		sample.SetLoadedPcm(SampleAudioCodec.Decode(encoding.Bytes.Span, fullPath), asset, encoding);
+		return sample;
 	}
 
 	public static SampleDefinition CreateImportedCopy(

@@ -188,7 +188,8 @@ public static class SongDocumentJson
 		bool pruneUnreferencedTombstones = true,
 		Func<SampleDefinition, string?>? assetHashSelector = null,
 		IReadOnlySet<ObjectId>? retainedTombstones = null,
-		JsonAssetPathMode? pathModePreference = null)
+		JsonAssetPathMode? pathModePreference = null,
+		Func<SampleDefinition, bool>? assetLinkSelector = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(assetPathSelector);
@@ -220,7 +221,7 @@ public static class SongDocumentJson
 			document.Objects.OrderBy(pair => pair.Key.Value))
 		{
 			objects[id.Value.ToString(CultureInfo.InvariantCulture)] =
-				WriteSongObject(songObject, assetPathSelector, assetHashSelector);
+				WriteSongObject(songObject, assetPathSelector, assetHashSelector, assetLinkSelector);
 		}
 		root["objects"] = objects;
 
@@ -495,7 +496,8 @@ public static class SongDocumentJson
 	private static JsonObject WriteSongObject(
 		SongObject songObject,
 		Func<SampleDefinition, string> assetPathSelector,
-		Func<SampleDefinition, string?>? assetHashSelector)
+		Func<SampleDefinition, string?>? assetHashSelector,
+		Func<SampleDefinition, bool>? assetLinkSelector)
 	{
 		JsonObject result =
 			new()
@@ -523,6 +525,8 @@ public static class SongDocumentJson
 							assetHashSelector is not null ? assetHashSelector(sample)
 								: sample.Asset?.Sha256 ?? sample.PendingAsset?.Sha256,
 					};
+				if (assetLinkSelector?.Invoke(sample) ?? sample.Asset?.IsLinked == true)
+					result["asset"]!["linked"] = true;
 				result["loop"] =
 					JsonSerializer.SerializeToNode(sample.Loop, JsonOptions);
 
@@ -696,7 +700,10 @@ public static class SongDocumentJson
 					ExternalAssetReference asset =
 						new(
 							assetPathResolver(id, storedPath),
-							sha256);
+							sha256)
+						{
+							IsLinked = assetNode["linked"] is JsonNode linkedNode && linkedNode.GetValue<bool>(),
+						};
 					SampleDefinition sample =
 						new(id, name, asset)
 						{

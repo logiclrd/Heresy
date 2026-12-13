@@ -132,7 +132,7 @@ internal static class SampleAssetPersistence
 			HydrateVerified(sample, asset);
 		}
 		catch (Exception original) when ((original is FileNotFoundException or DirectoryNotFoundException)
-			&& renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
+			&& !asset.IsLinked && renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
 		{
 			string candidate = renamedCandidates![sample.Id];
 			if (string.IsNullOrWhiteSpace(asset.Sha256))
@@ -154,7 +154,8 @@ internal static class SampleAssetPersistence
 
 	private static void HydrateVerified(SampleDefinition sample, ExternalAssetReference asset)
 	{
-		PendingSampleAsset encoding = new(asset.FullPath, ReadAllBytes(asset.FullPath));
+		PendingSampleAsset encoding = new(asset.FullPath,
+			asset.IsLinked ? File.ReadAllBytes(asset.FullPath) : ReadAllBytes(asset.FullPath));
 		string hash = encoding.Sha256;
 		if (!string.IsNullOrWhiteSpace(asset.Sha256)
 			&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
@@ -187,7 +188,7 @@ internal static class SampleAssetPersistence
 
 			string actualHash =
 				ExternalAssetIntegrity.ComputeSha256(
-					asset.FullPath);
+					asset);
 			if (!string.IsNullOrWhiteSpace(asset.Sha256)
 				&& !string.Equals(
 					asset.Sha256,

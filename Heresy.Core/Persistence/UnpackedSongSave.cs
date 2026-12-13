@@ -85,7 +85,8 @@ internal static class UnpackedSongSave
 			sample => placements[sample.Id].StoredPath, analyzer,
 			pruneUnreferencedTombstones: false,
 			assetHashSelector: sample => placements[sample.Id].TargetAsset.Sha256,
-			retainedTombstones: retained, pathModePreference: mode);
+			retainedTombstones: retained, pathModePreference: mode,
+			assetLinkSelector: sample => placements[sample.Id].TargetAsset.IsLinked);
 
 		// All planning, source verification and serialization precede writes.
 		// An eligible original is reserved before any output is created.
@@ -127,7 +128,7 @@ internal static class UnpackedSongSave
 						stream.Write(pending.Bytes.Span);
 					else
 					{
-						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!.FullPath);
+						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!);
 						input.CopyTo(stream);
 					}
 				}, placement.TargetAsset.Sha256));
@@ -145,7 +146,7 @@ internal static class UnpackedSongSave
 			beforeManifestCommitForTesting?.Invoke();
 			foreach (ExternalAssetReference asset in plan.Placements
 				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).Select(p => p.TargetAsset).Distinct())
-				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset.FullPath),
+				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset),
 					asset.Sha256, StringComparison.OrdinalIgnoreCase))
 					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
 			foreach (SampleRelocationIntent intent in relocations)

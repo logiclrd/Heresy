@@ -55,7 +55,7 @@ public static class SongDocumentPackage
 						SongDocumentJson.Serialize(
 							document,
 							sample => entries[sample.Id],
-							scriptReferenceAnalyzer));
+							scriptReferenceAnalyzer, assetLinkSelector: _ => false));
 				}
 
 				Dictionary<string, string> writtenSources =
@@ -87,7 +87,7 @@ public static class SongDocumentPackage
 					ZipArchiveEntry entry = archive.CreateEntry(
 						entryName,
 						CompressionLevel.Optimal);
-					using Stream source = ExternalAssetIntegrity.OpenRead(asset.FullPath);
+					using Stream source = ExternalAssetIntegrity.OpenRead(asset);
 					using Stream destination = entry.Open();
 					source.CopyTo(destination);
 					writtenSources[asset.FullPath] = entryName;
@@ -181,6 +181,8 @@ public static class SongDocumentPackage
 
 					return HeresyModulePath.MakeSyntheticPath(packagePath, storedPath);
 				});
+		if (Samples(document).Any(sample => sample.Asset?.IsLinked == true))
+			throw new InvalidDataException("Packed songs cannot contain linked Sample references.");
 		if (!allowMissingEntries)
 			SampleAssetPersistence.HydratePersistedSamples(document, paths);
 		return document;

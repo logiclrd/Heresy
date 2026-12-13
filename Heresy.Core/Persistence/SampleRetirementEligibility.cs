@@ -44,6 +44,8 @@ internal static class SampleRetirementEligibility
 		if (sample.PendingAsset is not null || sample.Asset is null)
 			return new(SampleRetirementStatus.NotPersisted);
 
+		if (sample.Asset.IsLinked)
+			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, document, sample, sample.Asset.FullPath, additionalKnownManifests,
 			reservation: null, publishedDestination: null, linked: false, committed: false);
 	}
@@ -66,6 +68,8 @@ internal static class SampleRetirementEligibility
 			|| expectedSample.PendingAsset is not null
 			|| !ReferenceEquals(expectedSample.Asset, committed ? intent.TargetAsset : intent.SourceAsset))
 			return new(SampleRetirementStatus.Uncertain, Diagnostic: "Moving Sample state no longer matches the transaction.");
+		if (intent.SourceAsset.IsLinked)
+			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, referenceDocument, expectedSample, intent.SourceAsset.FullPath,
 			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned);
 	}

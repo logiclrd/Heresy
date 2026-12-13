@@ -51,7 +51,7 @@ public static class ExternalAssetIntegrity
 		ArgumentNullException.ThrowIfNull(reference);
 		return reference with
 		{
-			Sha256 = ComputeSha256(reference.FullPath),
+			Sha256 = ComputeSha256(reference),
 		};
 	}
 
@@ -59,7 +59,7 @@ public static class ExternalAssetIntegrity
 	{
 		ArgumentNullException.ThrowIfNull(reference);
 
-		if (!Exists(reference.FullPath))
+		if (!(reference.IsLinked ? File.Exists(reference.FullPath) : Exists(reference.FullPath)))
 		{
 			return new ExternalAssetCheck(
 				ExternalAssetStatus.Missing,
@@ -68,7 +68,7 @@ public static class ExternalAssetIntegrity
 				null);
 		}
 
-		string actualHash = ComputeSha256(reference.FullPath);
+		string actualHash = ComputeSha256(reference);
 		if (string.IsNullOrWhiteSpace(reference.Sha256))
 		{
 			return new ExternalAssetCheck(
@@ -172,6 +172,20 @@ public static class ExternalAssetIntegrity
 		}
 
 		return new OwnedArchiveEntryStream(archive, entry.Open());
+	}
+
+	// A deliberate filesystem link must not silently resolve to an archive
+	// entry if the original file disappears.
+	public static Stream OpenRead(ExternalAssetReference reference)
+	{
+		ArgumentNullException.ThrowIfNull(reference);
+		return reference.IsLinked ? File.OpenRead(reference.FullPath) : OpenRead(reference.FullPath);
+	}
+
+	public static string ComputeSha256(ExternalAssetReference reference)
+	{
+		using Stream stream = OpenRead(reference);
+		return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
 	}
 
 	public static string ComputeSha256(string fullPath)

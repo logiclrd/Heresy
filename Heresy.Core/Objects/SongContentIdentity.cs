@@ -44,6 +44,10 @@ public sealed record SongContentIdentity
         foreach (SampleDefinition sample in document.Objects.Values.OfType<SampleDefinition>())
         {
             JsonObject asset = objects[sample.Id.Value.ToString(CultureInfo.InvariantCulture)]!["asset"]!.AsObject();
+            // Link provenance, like incidental materialization, can change
+            // during Save As without creating an audio/content history edit.
+            // Explicit placement edits are tracked separately.
+            asset.Remove("linked");
             string? hash = sample.RetainedEncoding?.Sha256
                 ?? sample.PendingAsset?.Sha256 ?? sample.Asset?.Sha256;
             if (!string.IsNullOrWhiteSpace(hash))

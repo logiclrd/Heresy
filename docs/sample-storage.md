@@ -23,7 +23,34 @@ A sample may also have one of two encoded-source states:
    sample.
 
 These persistence states are mutually exclusive. Decoded PCM is present in
-both. Since the tiered Undo/Redo work, an authoring Sample also retains the
+both.
+
+### Explicit linked asset provenance
+
+An explicit Add As Link retains a real local audio file as a dependency
+rather than acquiring a song-owned copy. The asset carries an optional
+`"linked": true` field beside its path and SHA-256 in an unpacked manifest;
+missing/false keeps existing layout-based rules. A link is not a filesystem
+symlink or hard link. Its decoded PCM and exact immutable encoded bytes are
+retained exactly as for other samples. The link marker denies retirement
+authority even inside the current PCM root or a legacy sample directory.
+
+Absolute Save and Save As preserve the linked source; relative Save As
+preserves a representable linked source and requires the existing copy
+consent if outside the destination subtree. A committed copy or package
+entry drops link provenance; package manifests never declare links.
+Ordinary save checks current source bytes and never writes the source.
+Explicit Move from a link materializes a copy, retaining the original.
+Undo of such a Move reinstates the verified link without writing its source
+or retiring the copied destination. Ordinary history restores the link
+and immutable buffers without I/O; later persistence verifies the source.
+An explicit recovery replacement currently follows the established pending
+copy contract; automatic owned-directory rename inference is not used for
+links. Link-aware Relink/recovery UX, duplicate and import transactions,
+workspace eligibility and native picker integration are subsequent slices.
+No Add As Link UI is exposed by this foundational slice.
+
+ Since the tiered Undo/Redo work, an authoring Sample also retains the
 immutable original encoding paired with its decoded PCM after load and save.
 History shares these buffers without rereading mutable files or decoding again.
 The retained encoding is not itself a pending save request. Playback snapshots

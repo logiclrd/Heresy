@@ -72,6 +72,9 @@ public sealed class SampleHistoryPayload
         // Synthetic archive paths or noncanonical legacy spellings may not
         // admit a normalized unpacked location. Keep the raw historical
         // reference without turning a metadata capture into a load failure.
+        // An explicit link is never a workspace-relative owned location.
+        if (asset.IsLinked)
+            return null;
         try { return SampleStoragePlacement.FromPath(manifestPath, asset.FullPath); }
         catch (ArgumentException) { return null; }
         catch (NotSupportedException) { return null; }
@@ -125,7 +128,13 @@ public sealed class SampleHistoryPayload
             throw new ArgumentException(
                 "Cannot restore a Sample payload into a different object identity.",
                 nameof(target));
-        target.SetImportedData(Pcm, Encoding);
+        // Linked checkpoints retain the declared external dependency.
+        // No file is read or recreated by ordinary history replay; the next
+        // save must verify the actual file against the retained encoding.
+        if (ObservedAsset is { IsLinked: true } linked)
+            target.SetLoadedPcm(Pcm, linked, Encoding);
+        else
+            target.SetImportedData(Pcm, Encoding);
         target.AuthoredPlacement = AuthoredPlacement;
     }
 }

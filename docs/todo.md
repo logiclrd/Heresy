@@ -86,26 +86,10 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage
 
-- [ ] **Unpacked JSON path-mode conversion and optional linked Sample import.**
-  Owner reported after #110 desktop acceptance that a song saved with absolute
-  asset paths could not be converted back by Save As using the ordinary
-  Heresy JSON filter. Reproduction clarification: at least one Sample was
-  outside the manifest subtree. Owner expected a deliberate copy/relocation
-  into the owned PCM root or a clear refusal; instead an absolute-path
-  manifest was silently written. Verify actual selected mode, resulting
-  on-disk paths and error visibility. Investigate the selected filter returned by each native
-  provider/Avalonia: both JSON filters have the same `*.hm.json` pattern,
-  and the UI chooses mode using the returned filter name. The Core writer
-  already accepts an explicit mode and can emit relative paths for assets
-  beneath the target manifest directory; out-of-tree assets must be rejected
-  or deliberately relocated/copied, never silently converted to absolute
-  paths. Verify conversion in both directions, including same-name Save As,
-  reopen and subsequent ordinary Save, on Windows and Linux. Currently the
-  mode is inferred on load from any absolute Sample asset path; an empty
-  or Sample-free song loses its absolute-mode preference on reopen. Consider
-  explicit backward-compatible persistence of the path-mode preference
-  separately from the selected path representation; do not assume a schema
-  change is required until the design is agreed.
+- [ ] **Optional linked Sample import (Add As Link).**
+  Path-mode conversion and explicit metadata completed in #113. The KDE
+  initial-filter issue is deferred to [Avalonia #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205);
+  requalify after a compatible upstream release is adopted.
 
   In absolute-path unpacked songs, offer **Add As Copy** (current behavior,
   default) and **Add As Link** (retain the selected local source file as the

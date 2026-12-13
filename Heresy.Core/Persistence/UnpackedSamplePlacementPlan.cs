@@ -118,7 +118,7 @@ internal sealed class UnpackedSamplePlacementPlan
 
 			ExternalAssetReference asset = sample.Asset
 				?? throw new InvalidOperationException($"Sample '{sample.Name}' has no encoded asset.");
-			string hash = ExternalAssetIntegrity.ComputeSha256(asset.FullPath);
+			string hash = ExternalAssetIntegrity.ComputeSha256(asset);
 			if ((!string.IsNullOrWhiteSpace(asset.Sha256)
 					&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
 				|| (sample.RetainedEncoding is PendingSampleAsset retained
@@ -128,7 +128,7 @@ internal sealed class UnpackedSamplePlacementPlan
 					$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
 			}
 
-			string? copyRelative = CopyRelativePath(target, source, asset.FullPath, archiveLayouts);
+			string? copyRelative = asset.IsLinked ? null : CopyRelativePath(target, source, asset.FullPath, archiveLayouts);
 			if (copyRelative is not null)
 			{
 				deferred.Add((sample, asset, null, hash, copyRelative));
@@ -153,7 +153,8 @@ internal sealed class UnpackedSamplePlacementPlan
 			}
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
-				new ExternalAssetReference(fullPath, hash), StoredPath(target, sample, fullPath, pathMode)));
+				new ExternalAssetReference(fullPath, hash) { IsLinked = asset.IsLinked },
+				StoredPath(target, sample, fullPath, pathMode)));
 		}
 
 		foreach (var item in deferred)
@@ -189,7 +190,7 @@ internal sealed class UnpackedSamplePlacementPlan
 		var archiveLayouts = new ArchiveSampleLayouts();
 		return document.Objects.Values.OfType<SampleDefinition>()
 			.Where(sample => sample.PendingAsset is null && sample.Asset is not null
-				&& CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null
+				&& (sample.Asset.IsLinked || CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null)
 				&& RequiresExternalCopy(target, sample.Asset.FullPath))
 			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
 	}

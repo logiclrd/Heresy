@@ -231,6 +231,11 @@ public static class SampleHistoryPersistence
 			// The observed location is the actual historical result. The
 			// marker identifies the boundary, not a permanent constraint on
 			// subsequent incidental allocations or encoding replacements.
+			// Undoing a Move away from a link reinstates the reference,
+			// never writes the historical source or retires the moved copy.
+			// The ordinary planner must verify the linked source first.
+			if (destination.Asset?.IsLinked == true)
+				continue;
 			if (payload.ObservedPlacement is SampleStoragePlacement location)
 				intents.Add(SampleRelocationIntent.CreateHistorical(layout, restored, destination,
 					mode, location.Resolve(layout.ManifestPath), sourceDocument, source));
