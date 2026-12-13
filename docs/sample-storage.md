@@ -56,12 +56,23 @@ linked provenance in every format. Recovery verifies hash and decoding,
 then marks the manifest for repair. Check & Accept Updated File updates
 only the selected Sample. Ordinary history restores linked provenance and
 retained bytes without file or codec I/O, even for missing files; subsequent
-Save must verify the link. Explicit Move in an unpacked workspace can
-materialize a copy without retiring its linked source. Undo Move restores
-the verified link without writing it or retiring the intermediate copy.
-Packed Move history likewise restores linked references, but does not
-materialize historical owned paths. Explicit same-byte Relink is an
-ordinary authored edit independent of audio and Move history.
+Save must verify the link. Explicit Move of a linked Sample in any saved
+song publishes the retained encoding at the chosen ordinary filesystem
+destination, retains linked provenance and implicitly saves the song.
+Relative JSON path restrictions do not apply to this destination. The
+original linked file is never retired. Existing destination reuse or
+replacement follows the existing identity, confirmation and protection
+rules (macOS supports new destinations and read-only reuse, not native
+destructive overwrite). Undo/Redo of Move saves the song and verifies
+the historical linked reference, without rewriting or retiring either
+file. A missing or changed historical link blocks that placement replay.
+Packed Move uses the same destination intent/publication machinery and
+commits a detached package before publishing live state. If package
+commitment fails after verified destination publication, the destination
+is retained but the live graph and original song remain unchanged.
+Ordinary owned Move remains available in saved unpacked songs only.
+Unsaved songs must first be saved to enable Move. Explicit same-byte
+Relink is an ordinary authored edit independent of audio and Move history.
 
 Manifest/package replacement checks linked sources for path and physical
 aliases before writing and again before publication. Read-only native identity

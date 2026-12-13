@@ -879,6 +879,57 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task LinkedMoveInEverySavedFormatPreservesLinkAndLocalHistory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-linked-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "relative", "absolute", "packed" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                string destination = Path.Combine(root, "moved.wav");
+                File.WriteAllBytes(source, Wave());
+                var work = new DocumentWorkspace();
+                var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                work.Document.Add(sample);
+                Assert.That(new SampleEditorDialog(work, sample)._moveButton.IsVisible, Is.False);
+                string manifest = Path.Combine(root, "song", kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
+                var dialog = new SampleEditorDialog(work, sample);
+                Assert.That(dialog._moveButton.IsVisible, Is.True);
+                var pcm = sample.PcmData;
+                Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+                {
+                    Assert.That(start, Is.EqualTo(root));
+                    Assert.That(name, Is.EqualTo("tone.wav"));
+                    return Task.FromResult<string?>(destination);
+                }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+                Assert.That(sample.Asset!.IsLinked, Is.True);
+                Assert.That(sample.Asset.FullPath, Is.EqualTo(destination));
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(dialog._undo.IsEnabled, Is.True);
+                dialog.ReplayHistory(false);
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+                Assert.That(sample.Asset.IsLinked, Is.True);
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(dialog._redo.IsEnabled, Is.True);
+                dialog.ReplayHistory(true);
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+                Assert.That(sample.Asset.IsLinked, Is.True);
+                Assert.That(sample.PcmData, Is.SameAs(pcm));
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(File.ReadAllBytes(destination)));
+                Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset,
+                    Is.EqualTo(sample.Asset));
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task ExternalAssetPickersStartAtCurrentSourceDirectory()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-picker-start-" + Guid.NewGuid().ToString("N"));

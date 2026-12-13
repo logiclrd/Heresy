@@ -492,11 +492,12 @@ public sealed class SampleDocumentEditorTests
 		workspace.SaveAs(original, JsonAssetPathMode.Absolute);
 		string moved = project.GetPath("original.hm.json.pcm", "moved.wav");
 		Assert.That(workspace.MoveSample(sample, moved), Is.True);
+		Assert.That(sample.Asset!.IsLinked, Is.True);
 		workspace.RecordSongCheckpoint();
 		string target = project.GetPath("target", packed ? "song.hm" : "song.hm.json");
 		Assert.That(await workspace.SaveAsWithExternalCopyConfirmationAsync(target,
 			JsonAssetPathMode.Relative, _ => Task.FromResult(true)), Is.True);
-		string materialized = sample.Asset!.FullPath;
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(moved));
 		byte[] oldManifest = File.ReadAllBytes(original);
 		byte[] sourceBytes = File.ReadAllBytes(source);
 		Assert.That(workspace.TryUndoSong(), Is.True);
@@ -506,8 +507,11 @@ public sealed class SampleDocumentEditorTests
 		Assert.That(workspace.IsModified, Is.False);
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(sourceBytes));
 		Assert.That(File.Exists(moved), Is.True);
-		if (!packed)
-			Assert.That(File.Exists(materialized), Is.True);
+		Assert.That(workspace.TryRedoSong(), Is.True);
+		restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(moved));
+		Assert.That(workspace.IsModified, Is.False);
 		Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
 	}
 
