@@ -27,62 +27,48 @@ both.
 
 ### Explicit linked asset provenance
 
-An explicit Add As Link retains a real local audio file as a dependency
-rather than acquiring a song-owned copy. The asset carries an optional
-`"linked": true` field beside its path and SHA-256 in an unpacked manifest;
-missing/false keeps existing layout-based rules. A link is not a filesystem
-symlink or hard link. Its decoded PCM and exact immutable encoded bytes are
-retained exactly as for other samples. The link marker denies retirement
-authority even inside the current PCM root or a legacy sample directory.
+Add As Copy (default) acquires song-owned encoded bytes; Add As Link
+retains a real local audio file as an explicit dependency. Both decode
+once and retain immutable PCM and exact encoded bytes for playback and
+history. A link is not a filesystem symlink or hard link. Its optional
+`"linked": true` manifest field selects an absolute host filesystem path,
+regardless of container or owned-asset path mode. A missing/false marker
+retains existing ordinary asset rules. Explicit links never participate in
+owned-path mode inference, archive entry naming, PCM directory allocation,
+or relative conversion copy confirmation. In a packed song, ordinary
+assets are archive entries and links remain external files. Links inside
+the song's PCM directory are still external dependencies. Save and Save As
+preserve links, verify their hashes and never write their source. A song
+with links is not self-contained, even if packed.
 
-Absolute Save and Save As preserve the linked source; relative Save As
-preserves a representable linked source and requires the existing copy
-consent if outside the destination subtree. A committed copy or package
-entry drops link provenance; package manifests never declare links.
-Ordinary save checks current source bytes and never writes the source.
-Explicit Move from a link materializes a copy, retaining the original.
-Undo of such a Move reinstates the verified link without writing its source
-or retiring the copied destination. Ordinary history restores the link
-and immutable buffers without I/O; later persistence verifies the source.
-Same-song duplication of a linked Sample shares the external source and
-immutable PCM/encoding; each object has independent authoring metadata.
-Cross-song import always copies the hydrated encoding. Check & Accept
-Updated File redecodes the real linked file without changing provenance.
-Relink on a linked Sample selects a new real file and retains the link
-when the current manifest mode can represent it; an incompatible relative
-destination requires Save As absolute first. Relink on an owned Sample
-continues to import a copy. An explicit linked-source change is an ordinary
-history edit even for identical bytes, tracked separately from Move.
-Recovery of a linked reference retains a representable replacement link
-after matching the hash and decoding, marking the manifest for repair.
-An unrepresentable replacement follows the established pending-copy contract.
-Automatic owned-directory rename inference is not used for links.
-Audio import offers Copy (default) or Link only when the current workspace
-is a saved absolute-path JSON song. In other storage modes the existing
-single-step Copy workflow is unchanged. The portable picker asks once
-after local audio selection, before any objects are published; Cancel
-leaves the workspace unchanged. Mixed selections apply the choice only
-to audio; importing from another song always copies. Each direct audio
-import decodes before acquiring an object ID and commits atomically via
-the existing object-import transaction. Multi-file import retains the
-existing per-file success/failure policy and common song history boundary.
-Both modes retain existing implicit channel-position defaults. Native
-picker integration will replace the extra prompt where supported.
-History replay is constrained by the current workspace storage form: a
-historical link which cannot be represented (packed storage, or an
-out-of-tree path in relative JSON) becomes pending owned bytes from the
-checkpoint, even if the original has vanished or changed. No file or codec
-access occurs. Representable historical links may be restored; compatible
-current materializations take precedence. This is not an authored edit or
-a new Move boundary. For an incompatible link at an explicit Move history
-boundary, ordinary copy placement is used without retiring either original.
-Manifest/package replacement checks explicit linked sources for path and
-physical aliases before writing and again before publication. Native file
-identity checks are available on Windows/Linux; other platforms use
-resolved path checks. No global reference discovery or race-free directory
-reservation is implied.
-The portable Add As Link UI is available; platform-native controls are
-subsequent slices.
+Add As Link is offered for local audio in every workspace, including
+unsaved songs. The portable Open picker asks once after selection;
+native controls will replace the extra prompt where supported. Cancel
+does not publish objects. Mixed selections apply the choice to audio
+only; cross-song Sample import always copies the hydrated encoding.
+Direct audio import decodes before acquiring an object ID and commits
+atomically, retaining the established per-file success/failure policy and
+common history boundary. Both modes use the same implicit channel defaults.
+
+Same-song duplication shares explicit references and immutable PCM/encoding
+with independent authoring metadata. Relink and missing-file recovery keep
+linked provenance in every format. Recovery verifies hash and decoding,
+then marks the manifest for repair. Check & Accept Updated File updates
+only the selected Sample. Ordinary history restores linked provenance and
+retained bytes without file or codec I/O, even for missing files; subsequent
+Save must verify the link. Explicit Move in an unpacked workspace can
+materialize a copy without retiring its linked source. Undo Move restores
+the verified link without writing it or retiring the intermediate copy.
+Packed Move history likewise restores linked references, but does not
+materialize historical owned paths. Explicit same-byte Relink is an
+ordinary authored edit independent of audio and Move history.
+
+Manifest/package replacement checks linked sources for path and physical
+aliases before writing and again before publication. Native identity
+checks are available on Windows/Linux; other platforms use resolved
+path checks. No global reference discovery or race-free directory
+reservation is implied. Linked paths must be absolute on the current host;
+foreign path conventions are not silently interpreted as relative paths.
 
  Since the tiered Undo/Redo work, an authoring Sample also retains the
 immutable original encoding paired with its decoded PCM after load and save.

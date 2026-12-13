@@ -1,5 +1,6 @@
 using System;
-using System.Collections.Generic;
+using System.IO.Compression;
+using System.Linq;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -91,7 +92,7 @@ public sealed class LinkedSampleStorageTests
 	}
 
 	[Test]
-	public void RelativeConversionCopiesOnlyAfterConsentAndClearsLinkProvenance()
+	public void RelativeConversionPreservesOutOfTreeLinksWithoutConsent()
 	{
 		using var tree = new Tree();
 		string original = tree.PathOf("song.hm.json");
@@ -102,21 +103,17 @@ public sealed class LinkedSampleStorageTests
 		var sample = AddLink(document, source);
 		var second = AddLink(document, source);
 		SongDocumentStorage.Save(original, document, JsonAssetPathMode.Absolute);
-		Assert.That(SongDocumentStorage.GetExternalCopyCandidates(target, document, original),
-			Is.EqualTo(new[] { sample.Id, second.Id }));
-		Assert.Throws<InvalidOperationException>(() => SongDocumentStorage.Save(target, document,
-			JsonAssetPathMode.Relative, sourceManifestPath: original));
-		Assert.That(File.Exists(target), Is.False);
+		Assert.That(SongDocumentStorage.GetExternalCopyCandidates(target, document, original), Is.Empty);
+		SongDocumentStorage.Save(target, document, JsonAssetPathMode.Relative, sourceManifestPath: original);
 		Assert.That(sample.Asset!.IsLinked, Is.True);
-		SongDocumentStorage.Save(target, document, JsonAssetPathMode.Relative, sourceManifestPath: original,
-			approvedExternalCopies: new HashSet<ObjectId> { sample.Id, second.Id });
-		Assert.That(sample.Asset!.IsLinked, Is.False);
-		Assert.That(sample.Asset.FullPath, Is.EqualTo(Path.Combine(target + ".pcm", "tone.wav")));
+		Assert.That(sample.Asset.FullPath, Is.EqualTo(source));
 		Assert.That(second.Asset, Is.EqualTo(sample.Asset));
-		Assert.That(ManifestAsset(target, sample.Id)["linked"], Is.Null);
-		Assert.That(File.ReadAllBytes(sample.Asset.FullPath), Is.EqualTo(bytes));
+		Assert.That(ManifestAsset(target, sample.Id)["linked"]!.GetValue<bool>(), Is.True);
+		Assert.That(ManifestAsset(target, sample.Id)["path"]!.GetValue<string>(), Is.EqualTo(source));
+		Assert.That(SongDocumentJson.DetectPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
+		Assert.That(Directory.Exists(target + ".pcm"), Is.False);
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
-		Assert.That(ManifestAsset(original, sample.Id)["linked"]!.GetValue<bool>(), Is.True);
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(target).Objects[sample.Id]).Asset, Is.EqualTo(sample.Asset));
 	}
 
 	[Test]
@@ -132,28 +129,74 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(SongDocumentStorage.GetExternalCopyCandidates(manifest, document, manifest), Is.Empty);
 		SongDocumentStorage.Save(manifest, document, JsonAssetPathMode.Relative, sourceManifestPath: manifest);
 		Assert.That(sample.Asset!.IsLinked, Is.True);
-		Assert.That(ManifestAsset(manifest, sample.Id)["path"]!.GetValue<string>(), Is.EqualTo("song.hm.json.pcm/tone.wav"));
+		Assert.That(ManifestAsset(manifest, sample.Id)["path"]!.GetValue<string>(), Is.EqualTo(source));
 		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset!.IsLinked, Is.True);
 	}
 
 	[Test]
-	public void PackageConversionEmbedsExactBytesAndDropsLink()
+	public void PackageRoundTripEmbedsOwnedCopyButPreservesLink()
 	{
 		using var tree = new Tree();
 		string manifest = tree.PathOf("song.hm.json");
 		string package = tree.PathOf("song.hm");
+		string target = tree.PathOf("target/track.hm.json");
 		string source = tree.PathOf("library/tone.wav");
 		byte[] bytes = WriteWave(source);
 		var document = new SongDocument();
 		var sample = AddLink(document, source);
+		var copy = SampleDefinition.CreateImported(document.AllocateObjectId(), "Copy", "tone.wav", bytes);
+		document.Add(copy);
 		SongDocumentStorage.Save(manifest, document, JsonAssetPathMode.Absolute);
 		SongDocumentStorage.Save(package, document, sourceManifestPath: manifest);
-		Assert.That(sample.Asset!.IsLinked, Is.False);
-		var loaded = (SampleDefinition)SongDocumentStorage.Load(package).Objects[sample.Id];
-		Assert.That(loaded.Asset!.IsLinked, Is.False);
-		Assert.That(loaded.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(bytes));
+		Assert.That(sample.Asset!.IsLinked, Is.True);
+		Assert.That(sample.Asset.FullPath, Is.EqualTo(source));
+		using (var archive = ZipFile.OpenRead(package))
+		{
+			Assert.That(archive.Entries.Count, Is.EqualTo(2));
+			using var reader = new StreamReader(archive.Entries.Single(e => e.FullName.EndsWith(".hm.json", StringComparison.Ordinal)).Open());
+			var assets = JsonNode.Parse(reader.ReadToEnd())!["objects"]!;
+			var linked = assets[sample.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)]!["asset"]!;
+			Assert.That(linked["path"]!.GetValue<string>(), Is.EqualTo(source));
+			Assert.That(linked["linked"]!.GetValue<bool>(), Is.True);
+		}
+		var loaded = SongDocumentStorage.Load(package);
+		var linkedSample = (SampleDefinition)loaded.Objects[sample.Id];
+		var ownedSample = (SampleDefinition)loaded.Objects[copy.Id];
+		Assert.That(linkedSample.Asset, Is.EqualTo(sample.Asset));
+		Assert.That(ownedSample.Asset!.IsLinked, Is.False);
+		Assert.That(ownedSample.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(bytes));
+		SongDocumentStorage.Save(target, loaded, JsonAssetPathMode.Relative, sourceManifestPath: package);
+		Assert.That(linkedSample.Asset, Is.EqualTo(sample.Asset));
+		Assert.That(ownedSample.Asset!.FullPath, Is.EqualTo(Path.Combine(target + ".pcm", "tone.wav")));
+		Assert.That(SongDocumentJson.DetectPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(bytes));
-		Assert.That(ManifestAsset(manifest, sample.Id)["linked"]!.GetValue<bool>(), Is.True);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void LinkedPathMustBeAbsoluteInBothManifestKinds(bool packed)
+	{
+		using var tree = new Tree();
+		string source = tree.PathOf("tone.wav");
+		WriteWave(source);
+		var document = new SongDocument();
+		var sample = AddLink(document, source);
+		string manifest = tree.PathOf("song.hm.json");
+		SongDocumentStorage.Save(manifest, document, JsonAssetPathMode.Relative);
+		var root = JsonNode.Parse(File.ReadAllText(manifest))!;
+		root["objects"]![sample.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)]!["asset"]!["path"] = "tone.wav";
+		string json = root.ToJsonString();
+		string path = manifest;
+		if (packed)
+		{
+			path = tree.PathOf("song.hm");
+			using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
+			using var writer = new StreamWriter(archive.CreateEntry("song.hm.json").Open());
+			writer.Write(json);
+		}
+		else
+			File.WriteAllText(path, json);
+		Assert.Throws<InvalidDataException>(() => SongDocumentStorage.Load(path));
 	}
 
 	[Test]
@@ -183,15 +226,18 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(ExternalAssetIntegrity.Check(restored.Asset!).Status, Is.EqualTo(ExternalAssetStatus.Missing));
 	}
 
-	[TestCase(JsonAssetPathMode.Absolute, false, true)]
-	[TestCase(JsonAssetPathMode.Relative, false, true)]
+	[TestCase(JsonAssetPathMode.Absolute, false, false)]
+	[TestCase(JsonAssetPathMode.Relative, false, false)]
 	[TestCase(JsonAssetPathMode.Relative, true, false)]
-	public async Task RecoveryRetainsRepresentableLinkOtherwiseCopies(JsonAssetPathMode mode,
-		bool outside, bool remainsLinked)
+	[TestCase(JsonAssetPathMode.Relative, true, true)]
+	public async Task RecoveryAlwaysRetainsLink(JsonAssetPathMode mode,
+		bool outside, bool packed)
 	{
 		using var tree = new Tree();
 		string manifest = tree.PathOf("song/song.hm.json");
 		string source = tree.PathOf("song/tone.wav");
+		if (packed)
+			manifest = tree.PathOf("song/song.hm");
 		string replacement = tree.PathOf(outside ? "replacement.wav" : "song/replacement.wav");
 		byte[] bytes = WriteWave(source);
 		File.WriteAllBytes(replacement, bytes);
@@ -210,20 +256,13 @@ public sealed class LinkedSampleStorageTests
 		Assert.That(requests, Is.EqualTo(1));
 		var restored = (SampleDefinition)recovered.Objects[sample.Id];
 		Assert.That(restored.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(bytes));
-		if (remainsLinked)
-		{
-			Assert.That(restored.Asset!.IsLinked, Is.True);
-			Assert.That(restored.Asset.FullPath, Is.EqualTo(replacement));
-			Assert.That(restored.PendingAsset, Is.Null);
-			Assert.That(recovered.RequiresManifestRepair, Is.True);
-		}
-		else
-		{
-			Assert.That(restored.Asset, Is.Null);
-			Assert.That(restored.PendingAsset, Is.Not.Null);
-		}
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(replacement));
+		Assert.That(restored.PendingAsset, Is.Null);
+		Assert.That(recovered.RequiresManifestRepair, Is.True);
 		SongDocumentStorage.Save(manifest, recovered, mode, sourceManifestPath: manifest);
-		Assert.That(restored.Asset!.IsLinked, Is.EqualTo(remainsLinked));
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset, Is.EqualTo(restored.Asset));
 		Assert.That(File.ReadAllBytes(replacement), Is.EqualTo(bytes));
 		Assert.That(File.Exists(source), Is.False);
 	}

@@ -91,12 +91,11 @@ Do not reintroduce completed-task checklists here.
   initial-filter issue is deferred to [Avalonia #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205);
   requalify after a compatible upstream release is adopted.
 
-  In absolute-path unpacked songs, offer **Add As Copy** (current behavior,
-  default) and **Add As Link** (retain the selected local source file as the
-  persisted external asset reference; do not create an OS symlink/hard link).
-  Both choices still decode PCM and retain immutable exact encoded bytes for
-  playback/history. Preserve the normal single-step import workflow for
-  relative-path/packed/unsaved songs unless a broader design is agreed.
+  In every workspace, offer **Add As Copy** (default) and **Add As Link**
+  (retain an absolute local source reference; not an OS symlink/hard link).
+  Links are independent of container and owned-asset path mode; Save As
+  preserves them, including in packed and relative JSON songs. Both choices
+  decode PCM and retain immutable exact encoded bytes for playback/history.
   Prefer direct platform interop for native picker affordances (owner
   confirmed Visual Studio's split Add button with Add and Add As Link
   menu entries in a screenshot):
@@ -112,8 +111,8 @@ Do not reintroduce completed-task checklists here.
   - macOS: investigate NSOpenPanel accessory views.
   If native integration is unavailable or fails (including future API/backend
   changes), fall back to Avalonia's Open picker and a small owned
-  post-selection Add As Copy / Add As Link / Cancel dialog, only for
-  absolute-path unpacked songs. Native cancellation is cancellation, not
+  post-selection Add As Copy / Add As Link / Cancel dialog. Native
+  cancellation is cancellation, not
   a reason to reopen a fallback picker. Keep interop behind a common adapter.
   Define explicit link ownership/provenance and semantics for duplicate,
   shared references, Save As to relative JSON or packed storage, Move,

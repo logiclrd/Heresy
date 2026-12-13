@@ -364,8 +364,10 @@ public sealed class SampleDocumentEditorTests
 		Assert.That(File.Exists(path), Is.False);
 	}
 
-	[Test]
-	public void RelativeRelinkOutsideSubtreeRefusesWithoutChangingReference()
+	[TestCase("unsaved")]
+	[TestCase("relative")]
+	[TestCase("packed")]
+	public void RelinkOutsideSubtreePreservesExternalReference(string kind)
 	{
 		using TempProject project = new();
 		string first = project.WriteWave("song", "tone.wav", sample: 8192);
@@ -373,18 +375,18 @@ public sealed class SampleDocumentEditorTests
 		DocumentWorkspace workspace = new();
 		var sample = SampleDefinition.CreateLinked(workspace.Document.AllocateObjectId(), "Tone", first);
 		workspace.Document.Add(sample);
-		workspace.SaveAs(project.GetPath("song", "song.hm.json"), JsonAssetPathMode.Relative);
-		var asset = sample.Asset;
-		var pcm = sample.PcmData;
-		Assert.Throws<InvalidOperationException>(() => SampleDocumentEditor.Relink(workspace, sample, second));
-		Assert.That(sample.Asset, Is.SameAs(asset));
-		Assert.That(sample.PcmData, Is.SameAs(pcm));
-		Assert.That(workspace.IsModified, Is.False);
+		if (kind != "unsaved")
+			workspace.SaveAs(project.GetPath("song", kind == "packed" ? "song.hm" : "song.hm.json"), JsonAssetPathMode.Relative);
+		SampleDocumentEditor.Relink(workspace, sample, second);
+		Assert.That(sample.Asset!.FullPath, Is.EqualTo(second));
+		Assert.That(sample.Asset.IsLinked, Is.True);
+		Assert.That(sample.PendingAsset, Is.Null);
+		Assert.That(workspace.IsModified, Is.True);
 	}
 
 	[TestCase(true)]
 	[TestCase(false)]
-	public async Task HistoricalLinkWithDifferentAudioBecomesOwnedAfterIncompatibleSaveAs(bool packed)
+	public async Task HistoricalLinkWithDifferentAudioSurvivesSaveAs(bool packed)
 	{
 		using TempProject project = new();
 		string first = project.WriteWave("first.wav", sample: 8192);
@@ -402,35 +404,35 @@ public sealed class SampleDocumentEditorTests
 			JsonAssetPathMode.Relative, count =>
 			{
 				prompts++;
-				Assert.That(count, Is.EqualTo(1));
 				return Task.FromResult(true);
 			}), Is.True);
-		Assert.That(prompts, Is.EqualTo(packed ? 0 : 1));
+		Assert.That(prompts, Is.Zero);
 		File.Delete(first);
 		File.Delete(second);
 		byte[] saved = File.ReadAllBytes(target);
 		Assert.That(workspace.TryUndoSong(), Is.True);
 		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
-		Assert.That(restored.Asset, Is.Null);
-		Assert.That(restored.PendingAsset, Is.Not.Null);
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(first));
+		Assert.That(restored.PendingAsset, Is.Null);
 		Assert.That(restored.PcmData!.GetSample(0, 0), Is.EqualTo(0.25f).Within(1e-6f));
 		Assert.That(workspace.IsModified, Is.True);
 		Assert.That(File.ReadAllBytes(target), Is.EqualTo(saved));
-		workspace.Save();
-		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.Throws<FileNotFoundException>(() => workspace.Save());
 		Assert.That(workspace.TryRedoSong(), Is.True);
 		restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
-		Assert.That(restored.Asset?.IsLinked ?? false, Is.False);
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(second));
 		Assert.That(restored.PcmData!.GetSample(0, 0), Is.EqualTo(-0.5f).Within(1e-6f));
-		workspace.Save();
-		Assert.That(((SampleDefinition)SongDocumentStorage.Load(target).Objects[sample.Id]).Asset!.IsLinked, Is.False);
+		Assert.Throws<FileNotFoundException>(() => workspace.Save());
+		Assert.That(File.ReadAllBytes(target), Is.EqualTo(saved));
 		Assert.That(File.Exists(first), Is.False);
 		Assert.That(File.Exists(second), Is.False);
 	}
 
 	[TestCase(true)]
 	[TestCase(false)]
-	public void DeletedHistoricalLinkRestoresOwnedBytesInCurrentStorage(bool packed)
+	public void DeletedHistoricalLinkRestoresReferenceInCurrentStorage(bool packed)
 	{
 		using TempProject project = new();
 		string source = project.WriteWave("tone.wav", sample: 8192);
@@ -446,11 +448,11 @@ public sealed class SampleDocumentEditorTests
 		File.Delete(source);
 		Assert.That(workspace.TryUndoSong(), Is.True);
 		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
-		Assert.That(restored.Asset, Is.Null);
-		Assert.That(restored.PendingAsset, Is.Not.Null);
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(source));
+		Assert.That(restored.PendingAsset, Is.Null);
 		Assert.That(restored.PcmData, Is.SameAs(sample.PcmData));
-		workspace.Save();
-		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.Throws<FileNotFoundException>(() => workspace.Save());
 		Assert.That(File.Exists(source), Is.False);
 	}
 
@@ -478,7 +480,7 @@ public sealed class SampleDocumentEditorTests
 
 	[TestCase(true)]
 	[TestCase(false)]
-	public async Task MoveHistoryFromIncompatibleLinkDoesNotNeedOriginalOrRetireCopy(bool packed)
+	public async Task MoveHistoryRestoresLinkAcrossFormatsWithoutRetiringCopy(bool packed)
 	{
 		using TempProject project = new();
 		string source = project.WriteWave("tone.wav", sample: 8192);
@@ -496,24 +498,25 @@ public sealed class SampleDocumentEditorTests
 			JsonAssetPathMode.Relative, _ => Task.FromResult(true)), Is.True);
 		string materialized = sample.Asset!.FullPath;
 		byte[] oldManifest = File.ReadAllBytes(original);
-		File.Delete(source);
+		byte[] sourceBytes = File.ReadAllBytes(source);
 		Assert.That(workspace.TryUndoSong(), Is.True);
 		var restored = (SampleDefinition)workspace.Document.Objects[sample.Id];
-		Assert.That(restored.Asset!.IsLinked, Is.False);
+		Assert.That(restored.Asset!.IsLinked, Is.True);
+		Assert.That(restored.Asset.FullPath, Is.EqualTo(source));
 		Assert.That(workspace.IsModified, Is.False);
-		Assert.That(File.Exists(source), Is.False);
+		Assert.That(File.ReadAllBytes(source), Is.EqualTo(sourceBytes));
 		Assert.That(File.Exists(moved), Is.True);
 		if (!packed)
 			Assert.That(File.Exists(materialized), Is.True);
 		Assert.That(File.ReadAllBytes(original), Is.EqualTo(oldManifest));
 	}
 
-	[TestCase("unsaved", false)]
-	[TestCase("relative", false)]
-	[TestCase("packed", false)]
-	[TestCase("absolute", true)]
-	[TestCase("missing", false)]
-	public void LinkEligibilityRequiresExistingAbsoluteJson(string kind, bool expected)
+	[TestCase("unsaved")]
+	[TestCase("relative")]
+	[TestCase("packed")]
+	[TestCase("absolute")]
+	[TestCase("missing")]
+	public void LinkImportIsAvailableInEveryWorkspace(string kind)
 	{
 		using TempProject project = new();
 		var workspace = new DocumentWorkspace();
@@ -522,16 +525,13 @@ public sealed class SampleDocumentEditorTests
 			workspace.SaveAs(manifest, kind == "relative" ? JsonAssetPathMode.Relative : JsonAssetPathMode.Absolute);
 		if (kind == "missing")
 			File.Delete(manifest);
-		Assert.That(workspace.CanImportLinkedSamples, Is.EqualTo(expected));
-		if (!expected)
-		{
-			string path = project.WriteWave("tone.wav", sample: 8192);
-			var next = workspace.Document.NextUnallocatedObjectId;
-			var revision = workspace.Document.DocumentRevision;
-			Assert.Throws<InvalidOperationException>(() => SampleDocumentEditor.Import(workspace, path, mode: SampleImportMode.Link));
-			Assert.That(workspace.Document.NextUnallocatedObjectId, Is.EqualTo(next));
-			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
-		}
+		string path = project.WriteWave("tone.wav", sample: 8192);
+		var sample = SampleDocumentEditor.Import(workspace, path, mode: SampleImportMode.Link);
+		Assert.That(sample.Asset!.IsLinked, Is.True);
+		Assert.That(sample.Asset.FullPath, Is.EqualTo(path));
+		Assert.That(sample.PendingAsset, Is.Null);
+		workspace.SaveAs(manifest, kind == "relative" ? JsonAssetPathMode.Relative : JsonAssetPathMode.Absolute);
+		Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset, Is.EqualTo(sample.Asset));
 	}
 
 	[TestCase(SampleImportMode.Copy)]

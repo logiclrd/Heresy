@@ -195,11 +195,10 @@ internal static class SampleAssetPersistence
 			string actualHash =
 				ExternalAssetIntegrity.ComputeSha256(
 					asset);
-			if (!string.IsNullOrWhiteSpace(asset.Sha256)
-				&& !string.Equals(
-					asset.Sha256,
-					actualHash,
-					StringComparison.OrdinalIgnoreCase))
+			if ((!string.IsNullOrWhiteSpace(asset.Sha256)
+				&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+				|| (asset.IsLinked && sample.RetainedEncoding is PendingSampleAsset retained
+					&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
 			{
 				throw new InvalidOperationException(
 					$"Sample asset '{asset.FullPath}' changed since it was loaded or saved. The persisted encoding will not be reused.");

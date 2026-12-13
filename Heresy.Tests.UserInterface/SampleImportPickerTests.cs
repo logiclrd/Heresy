@@ -10,13 +10,12 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SampleImportPickerTests
 {
-	[TestCase(false, "tone.wav")]
-	[TestCase(true, "song.hm")]
-	[TestCase(true, "song.hm.json")]
-	public async Task IneligibleOrSongOnlySelectionDoesNotPrompt(bool canLink, string path)
+	[TestCase("song.hm")]
+	[TestCase("song.hm.json")]
+	public async Task SongOnlySelectionDoesNotPrompt(string path)
 	{
 		int prompts = 0;
-		var result = await SampleImportPicker.ChooseModeAsync(canLink, [path], () =>
+		var result = await SampleImportPicker.ChooseModeAsync([path], () =>
 		{
 			prompts++;
 			return Task.FromResult<SampleImportMode?>(SampleImportMode.Link);
@@ -29,7 +28,7 @@ public sealed class SampleImportPickerTests
 	public async Task EmptyPickerSelectionNeverPrompts()
 	{
 		int prompts = 0;
-		var result = await SampleImportPicker.ChooseModeAsync(true, [], () =>
+		var result = await SampleImportPicker.ChooseModeAsync([], () =>
 		{
 			prompts++;
 			return Task.FromResult<SampleImportMode?>(SampleImportMode.Link);
@@ -44,7 +43,7 @@ public sealed class SampleImportPickerTests
 	public async Task MixedSelectionUsesOneExplicitChoiceIncludingCancel(SampleImportMode? choice)
 	{
 		int prompts = 0;
-		var result = await SampleImportPicker.ChooseModeAsync(true, ["tone.wav", "song.hm", "bell.flac"], () =>
+		var result = await SampleImportPicker.ChooseModeAsync(["tone.wav", "song.hm", "bell.flac"], () =>
 		{
 			prompts++;
 			return Task.FromResult(choice);
