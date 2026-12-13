@@ -42,7 +42,7 @@ internal static class SampleRetirementEligibility
 			|| !ReferenceEquals(current, sample))
 			throw new ArgumentException("Sample must belong to the current document.", nameof(sample));
 		if (sample.PendingAsset is not null || sample.Asset is null)
-			return new(SampleRetirementStatus.NotPersisted);
+			return new(SampleRetirementStatus.NotPersisted, Diagnostic: "The Sample has no persisted source file yet.");
 
 		if (sample.Asset.IsLinked)
 			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
@@ -86,8 +86,10 @@ internal static class SampleRetirementEligibility
 		if (layout.Classify(source).Kind != SampleStorageLocationKind.OwnedDirectory
 			|| !source.StartsWith(ownedPrefix, StringComparison.Ordinal)
 			|| SongDocumentStorage.IsJsonPath(source) || SongDocumentStorage.IsPackagePath(source))
-			return new(SampleRetirementStatus.NotOwned);
+			return new(SampleRetirementStatus.NotOwned,
+				Diagnostic: $"The source '{source}' is not an ordinary asset in the song's owned directory '{layout.OwnedDirectory}'.");
 
+		string? manifestBeingInspected = null;
 		try
 		{
 			string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
@@ -107,7 +109,7 @@ internal static class SampleRetirementEligibility
 				|| info.Identity != reservation.Identity))
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Original name or identity changed since reservation.");
 			if (info.LinkCount != (linked ? 2u : 1u))
-				return new(SampleRetirementStatus.Shared, Diagnostic: "Unexpected number of physical names for the original.");
+				return new(SampleRetirementStatus.Shared, Diagnostic: $"The original has {info.LinkCount} physical names; expected {(linked ? 2u : 1u)}.");
 			if (linked)
 			{
 				NativeFileProbe targetProbe = NativeStorageFile.Inspect(publishedDestination!);
@@ -168,6 +170,7 @@ internal static class SampleRetirementEligibility
 			bool foundCommittedReference = false;
 			foreach (string path in manifests)
 			{
+				manifestBeingInspected = path;
 				// No alias traversal for manifests. A manifest we cannot
 				// safely inspect is not proof that the source is unused.
 				NativeFileProbe manifestProbe = NativeStorageFile.Inspect(path);
@@ -200,7 +203,8 @@ internal static class SampleRetirementEligibility
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
 			or JsonException or InvalidDataException or ArgumentException or InvalidOperationException or NotSupportedException or FormatException or OverflowException)
 		{
-			return new(SampleRetirementStatus.Uncertain, Diagnostic: ex.Message);
+			return new(SampleRetirementStatus.Uncertain, Diagnostic: manifestBeingInspected is null
+				? ex.Message : $"Cannot inspect manifest '{manifestBeingInspected}': {ex.Message}");
 		}
 	}
 }

@@ -40,11 +40,27 @@ public static class SampleHistoryPersistence
 	/// positive result is provisional; the transaction still needs all
 	/// existing reservation and revalidation checks.</summary>
 	public static bool CanRetireMoveSource(string manifestPath, SongDocument document, SampleDefinition sample)
+		=> CanRetireMoveSource(manifestPath, document, sample, out _);
+
+	public static bool CanRetireMoveSource(string manifestPath, SongDocument document, SampleDefinition sample,
+		out string diagnostic)
 	{
-		if (sample.Asset?.IsLinked == true || !SongDocumentStorage.IsJsonPath(manifestPath))
+		if (sample.Asset?.IsLinked == true)
+		{
+			diagnostic = "Explicit linked Sample sources are never retired.";
 			return false;
-		return SampleRetirementEligibility.Assess(new(manifestPath), document, sample).Status
-			== SampleRetirementStatus.Eligible;
+		}
+		if (!SongDocumentStorage.IsJsonPath(manifestPath))
+		{
+			diagnostic = "Only an ordinary asset in an unpacked song can be retired.";
+			return false;
+		}
+		var assessment = SampleRetirementEligibility.Assess(new(manifestPath), document, sample);
+		bool eligible = assessment.Status == SampleRetirementStatus.Eligible;
+		diagnostic = eligible
+			? "The original is currently eligible for retirement, subject to the final safety checks."
+			: assessment.Diagnostic ?? $"Source retirement is not available: {assessment.Status}.";
+		return eligible;
 	}
 
 	/// <summary>Nonmutating preview of a chosen destination. The capability

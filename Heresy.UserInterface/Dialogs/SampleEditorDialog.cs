@@ -1127,8 +1127,9 @@ public sealed class SampleEditorDialog : Window
 		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
 		if (!_moveButton.IsVisible)
 			return;
-		_movePreservesSource = !_workspace.CanRetireMoveSource(_sample);
+		_movePreservesSource = !_workspace.CanRetireMoveSource(_sample, out string diagnostic);
 		_moveButton.Content = _movePreservesSource ? "Move (make copy)..." : "Move...";
+		ToolTip.SetTip(_moveButton, diagnostic);
 	}
 
 	internal void RefreshDiagnostics()

@@ -99,7 +99,17 @@ public sealed class DocumentWorkspace
 			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath));
 
 	internal bool CanRetireMoveSource(SampleDefinition sample)
-		=> CanMoveSample(sample) && SampleHistoryPersistence.CanRetireMoveSource(FilePath!, Document, sample);
+		=> CanRetireMoveSource(sample, out _);
+
+	internal bool CanRetireMoveSource(SampleDefinition sample, out string diagnostic)
+	{
+		if (!CanMoveSample(sample))
+		{
+			diagnostic = "Move requires a current saved song and an eligible Sample.";
+			return false;
+		}
+		return SampleHistoryPersistence.CanRetireMoveSource(FilePath!, Document, sample, out diagnostic);
+	}
 
 	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false,
 		bool preserveSource = false)

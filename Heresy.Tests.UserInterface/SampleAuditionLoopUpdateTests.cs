@@ -1065,6 +1065,45 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public void CopyCaptionExplainsUnresolvedAndMalformedSiblingReferences()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-copy-reason-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            string siblingPath = Path.Combine(directory, "sibling.hm");
+            string otherPath = Path.Combine(directory, "unrelated.wav");
+            File.WriteAllBytes(otherPath, Wave());
+            var sibling = new SongDocument();
+            sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Unrelated", otherPath));
+            SongDocumentStorage.Save(siblingPath, sibling);
+            File.Delete(otherPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(ToolTip.GetTip(dialog._moveButton), Is.TypeOf<string>());
+            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!,
+                Does.Contain(siblingPath).And.Contain(otherPath).And.Contain("Missing"));
+
+            File.WriteAllText(siblingPath, "not a package");
+            dialog.RefreshDiagnostics();
+            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(siblingPath));
+
+            File.Delete(siblingPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task CopyCaptionCannotAuthorizeRetirementIfSiblingDisappearsDuringPicker()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
