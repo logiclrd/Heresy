@@ -275,12 +275,15 @@ no leading zeros), skipping occupied file/directory entries. Never overwrite
 an ordinary Sample destination.
 
 Relative JSON paths must remain beneath the manifest directory. Absolute
-JSON uses full host paths. Open infers mode from any absolute Sample asset
-path; when no Samples exist, the optional root field `"assetPathMode": "absolute"`
-preserves the otherwise unobservable absolute preference. Old manifests
-without Samples and without this field default to relative. Actual asset
-paths take precedence when Samples exist. This optional metadata is not
-authored content, history, or package data and does not change the format version.
+JSON uses full host paths. Every newly written unpacked manifest includes
+root `"assetPathMode": "relative"` or `"assetPathMode": "absolute"`.
+Open honors the explicit absolute preference, even if all stored Sample
+paths are relative. An actual absolute Sample path overrides a conflicting
+relative preference. Missing or unrecognized metadata retains legacy
+inference: absolute if any stored Sample path is absolute, relative otherwise.
+Save normalizes both metadata and stored paths to the effective mode.
+This persistence metadata is not authored content, history, or package
+data and does not change the format version.
 Ordinary Save uses the workspace preference. For interim qualification Save As
 offers one native JSON file filter and asks for path mode explicitly after
 selecting a JSON destination; cancellation does not save. The final UI should

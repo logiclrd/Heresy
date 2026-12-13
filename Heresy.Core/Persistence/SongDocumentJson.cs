@@ -205,12 +205,15 @@ public static class SongDocumentJson
 				["rootSequenceId"] = document.RootSequenceId.Value,
 			};
 
-		// Actual Sample paths determine mode when present. Only an empty
-		// absolute-path song needs an otherwise unobservable preference.
+		// Every unpacked manifest records its effective path mode explicitly.
 		// Keep this persistence metadata out of authored snapshots/packages.
-		if (pathModePreference == JsonAssetPathMode.Absolute
-			&& !document.Objects.Values.Any(obj => obj is SampleDefinition))
-			root["assetPathMode"] = "absolute";
+		if (pathModePreference is JsonAssetPathMode mode)
+			root["assetPathMode"] = mode switch
+			{
+				JsonAssetPathMode.Relative => "relative",
+				JsonAssetPathMode.Absolute => "absolute",
+				_ => throw new ArgumentOutOfRangeException(nameof(pathModePreference)),
+			};
 
 		JsonObject objects = new();
 		foreach ((ObjectId id, SongObject songObject) in
@@ -1506,7 +1509,6 @@ public static class SongDocumentJson
 			throw new InvalidDataException("The Heresy document root must be a JSON object.");
 
 		JsonObject objects = RequiredObject(root, "objects");
-		bool hasSamples = false;
 		foreach ((_, JsonNode? node) in objects)
 		{
 			if (node is not JsonObject songObject
@@ -1518,7 +1520,6 @@ public static class SongDocumentJson
 				continue;
 			}
 
-			hasSamples = true;
 			JsonObject asset = RequiredObject(songObject, "asset");
 			// The actual path wins over a hand-edited relative preference.
 			// Do not relax the separate validation of malformed relative paths.
@@ -1526,7 +1527,10 @@ public static class SongDocumentJson
 				return JsonAssetPathMode.Absolute;
 		}
 
-		if (!hasSamples && root["assetPathMode"] is JsonValue preference
+		// An explicit absolute preference is valid even with relative stored
+		// paths; the next save normalizes them. Missing/unknown metadata
+		// retains the legacy path-based inference (relative by default).
+		if (root["assetPathMode"] is JsonValue preference
 			&& preference.TryGetValue<string>(out string? value)
 			&& string.Equals(value, "absolute", StringComparison.Ordinal))
 			return JsonAssetPathMode.Absolute;

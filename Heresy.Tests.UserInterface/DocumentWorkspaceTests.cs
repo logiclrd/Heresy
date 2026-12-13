@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using AwesomeAssertions;
@@ -273,16 +274,20 @@ public sealed class DocumentWorkspaceTests
 			source.Add(new SampleDefinition(id, "Tone",
 				ExternalAssetIntegrity.CreateReference(assetPath)));
 			SongDocumentStorage.Save(original, source);
+			Assert.That(ReadManifestPathMode(original), Is.EqualTo("relative"));
 			DocumentWorkspace workspace = new();
 			workspace.Open(original);
 
 			workspace.SaveAs(original, JsonAssetPathMode.Absolute);
+			Assert.That(ReadManifestPathMode(original), Is.EqualTo("absolute"));
 			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
 			workspace.Open(original);
 			workspace.Save();
+			Assert.That(ReadManifestPathMode(original), Is.EqualTo("absolute"));
 			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
 
 			workspace.SaveAs(target, JsonAssetPathMode.Relative);
+			Assert.That(ReadManifestPathMode(target), Is.EqualTo("relative"));
 			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
 			Assert.That(workspace.IsModified, Is.False);
 			Assert.That(SongDocumentStorage.DetectJsonPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
@@ -290,6 +295,7 @@ public sealed class DocumentWorkspaceTests
 			workspace.Save();
 			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
 			Assert.That(SongDocumentStorage.DetectJsonPathMode(target), Is.EqualTo(JsonAssetPathMode.Relative));
+			Assert.That(ReadManifestPathMode(target), Is.EqualTo("relative"));
 			var sample = (SampleDefinition)workspace.Document.Objects[id];
 			Assert.That(sample.Asset!.FullPath, Is.EqualTo(Path.Combine(target + ".pcm", "tone.wav")));
 			Assert.That(File.ReadAllBytes(sample.Asset!.FullPath), Is.EqualTo(bytes));
@@ -366,12 +372,15 @@ public sealed class DocumentWorkspaceTests
 			if (hasOtherObject)
 				workspace.Document.Add(new DataPatternDefinition(workspace.Document.AllocateObjectId(), "Pattern"));
 			workspace.SaveAs(path, JsonAssetPathMode.Absolute);
+			Assert.That(ReadManifestPathMode(path), Is.EqualTo("absolute"));
 			workspace.Open(path);
 			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
 			workspace.Save();
+			Assert.That(ReadManifestPathMode(path), Is.EqualTo("absolute"));
 			workspace.Open(path);
 			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
 			workspace.SaveAs(path, JsonAssetPathMode.Relative);
+			Assert.That(ReadManifestPathMode(path), Is.EqualTo("relative"));
 			workspace.Open(path);
 			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Relative));
 			Assert.That(workspace.IsModified, Is.False);
@@ -478,7 +487,8 @@ public sealed class DocumentWorkspaceTests
 			ObjectId id = source.AllocateObjectId();
 			source.Add(new SampleDefinition(id, "Tone", ExternalAssetIntegrity.CreateReference(assetPath)));
 			SongDocumentStorage.Save(original, source, JsonAssetPathMode.Absolute);
-			var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(original))!.AsObject();
+			var json = JsonNode.Parse(File.ReadAllText(original))!.AsObject();
+			Assert.That(json["assetPathMode"]!.GetValue<string>(), Is.EqualTo("absolute"));
 			json["assetPathMode"] = "relative";
 			File.WriteAllText(original, json.ToJsonString());
 			DocumentWorkspace workspace = new();
@@ -490,7 +500,11 @@ public sealed class DocumentWorkspaceTests
 			Assert.That(workspace.IsModified, Is.False);
 			workspace.Save();
 			Assert.That(SongDocumentStorage.DetectJsonPathMode(original), Is.EqualTo(JsonAssetPathMode.Absolute));
+			Assert.That(ReadManifestPathMode(original), Is.EqualTo("absolute"));
 			Assert.That(((SampleDefinition)workspace.Document.Objects[id]).Asset!.FullPath, Is.EqualTo(assetPath));
+			var saved = JsonNode.Parse(File.ReadAllText(original))!.AsObject();
+			Assert.That(saved["objects"]![id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)]!["asset"]!["path"]!.GetValue<string>(),
+				Is.EqualTo(assetPath));
 		}
 		finally
 		{
@@ -498,6 +512,78 @@ public sealed class DocumentWorkspaceTests
 				Directory.Delete(root, recursive: true);
 		}
 	}
+
+	// This opposite-direction edit proves that explicit metadata is read,
+	// rather than merely rewriting a value inferred solely from Sample paths.
+	[Test]
+	public void ExplicitAbsolutePreferenceWithRelativeAssetPathsIsHonored()
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-explicit-mode-{Guid.NewGuid():N}");
+		string manifest = Path.Combine(root, "track.hm.json");
+		string assetPath = Path.Combine(root, "tone.wav");
+		try
+		{
+			WritePcm16MonoWave(assetPath);
+			SongDocument source = new();
+			ObjectId id = source.AllocateObjectId();
+			source.Add(new SampleDefinition(id, "Tone", ExternalAssetIntegrity.CreateReference(assetPath)));
+			SongDocumentStorage.Save(manifest, source, JsonAssetPathMode.Relative);
+			var json = JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+			Assert.That(json["assetPathMode"]!.GetValue<string>(), Is.EqualTo("relative"));
+			json["assetPathMode"] = "absolute";
+			File.WriteAllText(manifest, json.ToJsonString());
+			DocumentWorkspace workspace = new();
+			workspace.Open(manifest);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(JsonAssetPathMode.Absolute));
+			workspace.Save();
+			Assert.That(ReadManifestPathMode(manifest), Is.EqualTo("absolute"));
+			var saved = JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+			Assert.That(saved["objects"]![id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)]!["asset"]!["path"]!.GetValue<string>(),
+				Is.EqualTo(assetPath));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	[TestCase(false, JsonAssetPathMode.Relative)]
+	[TestCase(true, JsonAssetPathMode.Relative)]
+	[TestCase(true, JsonAssetPathMode.Absolute)]
+	public void LegacyManifestWithoutModeUsesPathInference(bool hasSample, JsonAssetPathMode mode)
+	{
+		string root = Path.Combine(Path.GetTempPath(), $"heresy-ui-legacy-mode-{Guid.NewGuid():N}");
+		string manifest = Path.Combine(root, "track.hm.json");
+		try
+		{
+			SongDocument source = new();
+			if (hasSample)
+			{
+				string assetPath = Path.Combine(root, "tone.wav");
+				WritePcm16MonoWave(assetPath);
+				source.Add(new SampleDefinition(source.AllocateObjectId(), "Tone", ExternalAssetIntegrity.CreateReference(assetPath)));
+			}
+			SongDocumentStorage.Save(manifest, source, mode);
+			var json = JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+			Assert.That(json.Remove("assetPathMode"), Is.True);
+			File.WriteAllText(manifest, json.ToJsonString());
+			DocumentWorkspace workspace = new();
+			workspace.Open(manifest);
+			Assert.That(workspace.JsonPathMode, Is.EqualTo(mode));
+			workspace.Save();
+			Assert.That(ReadManifestPathMode(manifest),
+				Is.EqualTo(mode == JsonAssetPathMode.Absolute ? "absolute" : "relative"));
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+				Directory.Delete(root, recursive: true);
+		}
+	}
+
+	private static string ReadManifestPathMode(string path)
+		=> JsonNode.Parse(File.ReadAllText(path))!["assetPathMode"]!.GetValue<string>();
 
 	[Test]
 	public async Task RelativeSaveAsWithoutExternalReferencesDoesNotPrompt()
