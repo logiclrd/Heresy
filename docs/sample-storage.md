@@ -57,8 +57,17 @@ Recovery of a linked reference retains a representable replacement link
 after matching the hash and decoding, marking the manifest for repair.
 An unrepresentable replacement follows the established pending-copy contract.
 Automatic owned-directory rename inference is not used for links.
-Import transactions, workspace eligibility and native picker integration
-are subsequent slices.
+Audio import offers Copy (default) or Link only when the current workspace
+is a saved absolute-path JSON song. In other storage modes the existing
+single-step Copy workflow is unchanged. The portable picker asks once
+after local audio selection, before any objects are published; Cancel
+leaves the workspace unchanged. Mixed selections apply the choice only
+to audio; importing from another song always copies. Each direct audio
+import decodes before acquiring an object ID and commits atomically via
+the existing object-import transaction. Multi-file import retains the
+existing per-file success/failure policy and common song history boundary.
+Both modes retain existing implicit channel-position defaults. Native
+picker integration will replace the extra prompt where supported.
 History replay is constrained by the current workspace storage form: a
 historical link which cannot be represented (packed storage, or an
 out-of-tree path in relative JSON) becomes pending owned bytes from the
@@ -72,7 +81,8 @@ physical aliases before writing and again before publication. Native file
 identity checks are available on Windows/Linux; other platforms use
 resolved path checks. No global reference discovery or race-free directory
 reservation is implied.
-No Add As Link UI is exposed by this foundational slice.
+The portable Add As Link UI is available; platform-native controls are
+subsequent slices.
 
  Since the tiered Undo/Redo work, an authoring Sample also retains the
 immutable original encoding paired with its decoded PCM after load and save.

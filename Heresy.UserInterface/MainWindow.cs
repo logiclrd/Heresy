@@ -1974,27 +1974,31 @@ public sealed class MainWindow : Window
 			return;
 		}
 
-		IReadOnlyList<IStorageFile> files =
-			await StorageProvider.OpenFilePickerAsync(
+		var context = SampleImportContext.Capture(_workspace);
+		SampleImportSelection? selection;
+		try
+		{
+			selection = await SampleImportPicker.PickAsync(this, context,
 				new FilePickerOpenOptions
 				{
 					Title = "Import samples",
 					AllowMultiple = true,
-					FileTypeFilter =
-						new[]
-						{
-							SampleFileType,
-							SongFileType,
-							FilePickerFileTypes.All,
-						},
+					FileTypeFilter = new[] { SampleFileType, SongFileType, FilePickerFileTypes.All },
 				});
-		if (files.Count == 0)
+			if (selection is null)
+				return;
+			context.RequireCurrent(_workspace);
+		}
+		catch (Exception error)
+		{
+			SetStatus($"Cannot import audio: {error.Message}");
 			return;
+		}
 
 		int imported = 0;
 		SongTreeNode? selectNode = null;
 		SampleDefinition? firstSample = null;
-		foreach (IStorageFile file in files)
+		foreach (IStorageFile file in selection.Files)
 		{
 			string? path = file.TryGetLocalPath();
 			if (path is null)
@@ -2016,8 +2020,10 @@ public sealed class MainWindow : Window
 
 					SampleImportSelectionDialog dialog =
 						new(source);
+					var songSelectionContext = SampleImportContext.Capture(_workspace);
 					ObjectId[]? selected =
 						await dialog.ShowDialog<ObjectId[]?>(this);
+					songSelectionContext.RequireCurrent(_workspace);
 					if (selected is null || selected.Length == 0)
 						continue;
 
@@ -2041,7 +2047,7 @@ public sealed class MainWindow : Window
 
 				SampleDefinition sample =
 					SampleDocumentEditor.Import(_workspace, path,
-						destinationFolder: destinationFolder);
+						destinationFolder: destinationFolder, mode: selection.Mode);
 				firstSample ??= sample;
 				selectNode ??= FindTreeObject(
 					_workspace.Document.GetSectionRoot(SongTreeSection.Samples),

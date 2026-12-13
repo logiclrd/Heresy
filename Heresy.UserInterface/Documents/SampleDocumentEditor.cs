@@ -10,6 +10,12 @@ using Heresy.Core.Samples;
 
 namespace Heresy.UserInterface.Documents;
 
+public enum SampleImportMode
+{
+	Copy,
+	Link,
+}
+
 public sealed record SongSampleImportSource(
 	string Path,
 	SongDocument Document,
@@ -17,8 +23,8 @@ public sealed record SongSampleImportSource(
 
 /// <summary>
 /// Framework-independent sample authoring operations used by the Avalonia UI.
-/// Imported encoded assets are copied into memory immediately and decoded to
-/// PCM. The original source path is not retained as a live song dependency.
+/// Both import modes decode and retain immutable encoded bytes. Copy is
+/// the default; Link explicitly retains a local external dependency.
 /// </summary>
 public static class SampleDocumentEditor
 {
@@ -26,10 +32,18 @@ public static class SampleDocumentEditor
 		DocumentWorkspace workspace,
 		string assetPath,
 		string? name = null,
-		SongTreeFolder? destinationFolder = null)
+		SongTreeFolder? destinationFolder = null,
+		SampleImportMode mode = SampleImportMode.Copy)
 	{
 		ArgumentNullException.ThrowIfNull(workspace);
 		ArgumentException.ThrowIfNullOrWhiteSpace(assetPath);
+		if (mode is not (SampleImportMode.Copy or SampleImportMode.Link))
+			throw new ArgumentOutOfRangeException(nameof(mode));
+		if (mode == SampleImportMode.Link && !workspace.CanImportLinkedSamples)
+			throw new InvalidOperationException("Add As Link requires a saved absolute-path Heresy JSON song.");
+		SongDocument document = workspace.Document;
+		string? manifestPath = workspace.FilePath;
+		uint revision = document.DocumentRevision;
 
 		string fullAssetPath = Path.GetFullPath(assetPath);
 		if (!File.Exists(fullAssetPath))
@@ -41,18 +55,32 @@ public static class SampleDocumentEditor
 		if (string.IsNullOrWhiteSpace(sampleName))
 			sampleName = Path.GetFileName(fullAssetPath);
 
-		workspace.Document.ResolveObjectDestination(
+		SongTreeFolder folder = document.ResolveObjectDestination(
 			SongTreeSection.Samples, destinationFolder);
-		byte[] encoded = File.ReadAllBytes(fullAssetPath);
-		ObjectId id = workspace.Document.AllocateObjectId();
-		SampleDefinition sample =
-			SampleDefinition.CreateImported(
-				id,
-				sampleName,
-				Path.GetFileName(fullAssetPath),
-				encoded);
-		workspace.Document.Add(sample, affectsAudio: true,
-			destinationFolder: destinationFolder);
+		if (mode == SampleImportMode.Link
+			&& (SongDocumentStorage.IsPackagePath(fullAssetPath)
+				|| SongDocumentStorage.IsJsonPath(fullAssetPath)
+				|| !SongDocumentJson.CanRepresentExternalAssetPath(manifestPath!, fullAssetPath, JsonAssetPathMode.Absolute)))
+			throw new InvalidOperationException("Add As Link requires a local audio file, not a Heresy song.");
+
+		// Decode before publishing or advancing the ID cursor. The existing
+		// object-import transaction validates placement and rolls back on
+		// failure, and emits one authoring/audio revision on success.
+		ObjectId id = document.NextUnallocatedObjectId;
+		if (id.IsNone)
+			throw new InvalidOperationException("Object IDs are exhausted.");
+		SampleDefinition sample = mode == SampleImportMode.Link
+			? SampleDefinition.CreateLinked(id, sampleName, fullAssetPath)
+			: SampleDefinition.CreateImported(id, sampleName,
+				Path.GetFileName(fullAssetPath), File.ReadAllBytes(fullAssetPath));
+		// Keep the same implicit source-channel positions for both modes;
+		// the playback layer supplies the established channel defaults.
+		document.CommitImportedObjects([sample], id, current =>
+			ReferenceEquals(workspace.Document, current)
+			&& current.DocumentRevision == revision
+			&& workspace.FilePath == manifestPath
+			&& (mode != SampleImportMode.Link || workspace.CanImportLinkedSamples),
+			[new SongImportTreePlacement(folder)]);
 		return sample;
 	}
 

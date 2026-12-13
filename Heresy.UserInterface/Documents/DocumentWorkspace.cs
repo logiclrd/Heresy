@@ -91,6 +91,10 @@ public sealed class DocumentWorkspace
 
 	/// <summary>Domain entry point; the Sample editor owns its local
 	/// checkpoint and the usual song-session boundary.</summary>
+	public bool CanImportLinkedSamples => FilePath is not null
+		&& SongDocumentStorage.IsJsonPath(FilePath)
+		&& JsonPathMode == JsonAssetPathMode.Absolute && File.Exists(FilePath);
+
 	internal bool CanMoveSamples => FilePath is not null && SongDocumentStorage.IsJsonPath(FilePath)
 		&& File.Exists(FilePath);
 
