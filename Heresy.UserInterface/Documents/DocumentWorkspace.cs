@@ -215,7 +215,7 @@ public sealed class DocumentWorkspace
 	{
 		// Stage the complete detached replacement before changing the live
 		// workspace. Do not publish events from inside the history callback.
-		SongDocument restored = entry.Snapshot.Materialize(Document);
+		SongDocument restored = entry.Snapshot.Materialize(Document, FilePath, JsonPathMode);
 		var transitions = placementEdits ?? Array.Empty<ObjectId>();
 		if (transitions.Count != 0)
 		{

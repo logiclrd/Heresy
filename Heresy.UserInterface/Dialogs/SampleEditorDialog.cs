@@ -266,7 +266,7 @@ public sealed class SampleEditorDialog : Window
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
 		if (audioChanged || !current.HasSameLinkedSourceEdit(state.Audio))
-			state.Audio.RestoreInto(_sample);
+			state.Audio.RestoreInto(_sample, _workspace.FilePath, _workspace.JsonPathMode);
 		_sample.Name = state.Name;
 		_sample.Loop = state.Loop;
 		for (int i = 0; i < placements.Length; i++) placements[i].Name = state.PlacementNames[i];

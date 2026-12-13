@@ -25,11 +25,9 @@ public static class SongDocumentPackage
 		ArgumentNullException.ThrowIfNull(document);
 
 		string packagePath = Path.GetFullPath(path);
-		StringComparison pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-			? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-		if (Samples(document).Any(sample => sample.Asset is { IsLinked: true } linked
-			&& string.Equals(linked.FullPath, packagePath, pathComparison)))
-			throw new InvalidOperationException("The package destination is a linked Sample source.");
+		LinkedSampleDestinationProtection.RequireDistinct(packagePath, document);
+		var linkedSources = Samples(document).Where(sample => sample.Asset?.IsLinked == true)
+			.Select(sample => sample.Asset!.FullPath).ToHashSet(StringComparer.Ordinal);
 		SampleAssetPersistence.VerifyPersistedAssetsForSave(document);
 		string packageDirectory = Path.GetDirectoryName(packagePath)
 			?? throw new ArgumentException("The package path must identify a file.", nameof(path));
@@ -93,7 +91,7 @@ public static class SongDocumentPackage
 						entryName,
 						CompressionLevel.Optimal);
 					using Stream destination = entry.Open();
-					if (asset.IsLinked)
+					if (linkedSources.Contains(asset.FullPath))
 					{
 						// Verify the actual bytes about to be embedded.
 						byte[] bytes = File.ReadAllBytes(asset.FullPath);
@@ -110,6 +108,7 @@ public static class SongDocumentPackage
 				}
 			}
 
+			LinkedSampleDestinationProtection.RequireDistinct(packagePath, document);
 			File.Move(temporaryPath, packagePath, overwrite: true);
 		}
 		finally

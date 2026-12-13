@@ -77,6 +77,7 @@ internal static class UnpackedSongSave
 			relocations[0].ValidateCurrent(layout, document, mode);
 			return new(Committed: false);
 		}
+		LinkedSampleDestinationProtection.RequireDistinct(manifest, document);
 		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations, approvedExternalCopies);
 		var explicitById = relocations.ToDictionary(intent => intent.Sample.Id);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
@@ -160,6 +161,7 @@ internal static class UnpackedSongSave
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
 				throw new IOException("Manifest directory changed during save.");
+			LinkedSampleDestinationProtection.RequireDistinct(manifest, document);
 			committedHash = manifestStage.Sha256;
 			if (oldHash is null) manifestStage.PublishNew();
 			else manifestStage.PublishReplacement(oldHash);

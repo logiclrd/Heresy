@@ -35,8 +35,8 @@ public sealed class SampleHistoryPayload
     /// of the incidental path and encoding currently materialized.</summary>
     public SamplePlacementEdit? AuthoredPlacement { get; }
 
-    /// <summary>Historical persisted reference, if any. Not verified or
-    /// installed during materialization.</summary>
+    /// <summary>Historical persisted reference, if any. Only explicit
+    /// links may be restored without a compatible live reference.</summary>
     public ExternalAssetReference? ObservedAsset { get; }
 
     /// <summary>Workspace-relative owned location or absolute external
@@ -128,7 +128,8 @@ public sealed class SampleHistoryPayload
     /// external path/archive entry may no longer contain this encoding.
     /// This never overwrites the filesystem or the checkpoint's buffers.
     /// </summary>
-    public void RestoreInto(SampleDefinition target)
+    public void RestoreInto(SampleDefinition target, string? manifestPath = null,
+        JsonAssetPathMode? mode = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.Id != Id)
@@ -144,5 +145,22 @@ public sealed class SampleHistoryPayload
             target.SetImportedData(Pcm, Encoding);
         target.AuthoredPlacement = AuthoredPlacement;
         target.LinkedSourceEditId = LinkedSourceEditId;
+        ConstrainToStorage(target, manifestPath, mode);
+    }
+
+    /// <summary>Historical audio is always restorable without I/O. A
+    /// historical link that cannot be expressed in the current storage
+    /// form becomes pending owned bytes, not a revived external dependency.
+    /// Null context preserves the original detached/history API.</summary>
+    internal static void ConstrainToStorage(SampleDefinition target, string? manifestPath,
+        JsonAssetPathMode? mode)
+    {
+        if (manifestPath is null || target.Asset is not { IsLinked: true } linked)
+            return;
+        if (SongDocumentStorage.IsJsonPath(manifestPath)
+            && SongDocumentJson.CanRepresentExternalAssetPath(manifestPath, linked.FullPath,
+                mode ?? JsonAssetPathMode.Relative))
+            return;
+        target.SetImportedData(target.PcmData!, target.RetainedEncoding!);
     }
 }

@@ -182,7 +182,8 @@ public sealed class SongHistorySnapshot
     /// </summary>
     public SongDocument Materialize() => Materialize(null);
 
-    public SongDocument Materialize(SongDocument? current)
+    public SongDocument Materialize(SongDocument? current, string? manifestPath = null,
+        JsonAssetPathMode? mode = null)
     {
         Dictionary<FilterDefinition, FilterDefinition> detachedDefinitions =
             new(ReferenceEqualityComparer.Instance);
@@ -218,10 +219,11 @@ public sealed class SongHistorySnapshot
         foreach ((ObjectId id, SampleHistoryPayload sample) in _samples)
         {
             SampleDefinition target = (SampleDefinition)restored.Objects[id];
-            sample.RestoreInto(target);
+            sample.RestoreInto(target, manifestPath, mode);
             if (current is not null && current.Objects.TryGetValue(id, out SongObject? obj)
                 && obj is SampleDefinition live)
                 sample.ReconcileCurrentAsset(target, live);
+            SampleHistoryPayload.ConstrainToStorage(target, manifestPath, mode);
         }
         return restored;
     }

@@ -59,6 +59,19 @@ An unrepresentable replacement follows the established pending-copy contract.
 Automatic owned-directory rename inference is not used for links.
 Import transactions, workspace eligibility and native picker integration
 are subsequent slices.
+History replay is constrained by the current workspace storage form: a
+historical link which cannot be represented (packed storage, or an
+out-of-tree path in relative JSON) becomes pending owned bytes from the
+checkpoint, even if the original has vanished or changed. No file or codec
+access occurs. Representable historical links may be restored; compatible
+current materializations take precedence. This is not an authored edit or
+a new Move boundary. For an incompatible link at an explicit Move history
+boundary, ordinary copy placement is used without retiring either original.
+Manifest/package replacement checks explicit linked sources for path and
+physical aliases before writing and again before publication. Native file
+identity checks are available on Windows/Linux; other platforms use
+resolved path checks. No global reference discovery or race-free directory
+reservation is implied.
 No Add As Link UI is exposed by this foundational slice.
 
  Since the tiered Undo/Redo work, an authoring Sample also retains the
