@@ -879,6 +879,42 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task ExternalAssetPickersStartAtCurrentSourceDirectory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-picker-start-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string library = Path.Combine(directory, "library");
+            string nested = Path.Combine(library, "nested");
+            Directory.CreateDirectory(nested);
+            string source = Path.Combine(nested, "tone.wav");
+            File.WriteAllBytes(source, Wave());
+            var work = new DocumentWorkspace();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+            work.Document.Add(sample);
+            work.SaveAs(manifest, JsonAssetPathMode.Absolute);
+            Directory.CreateDirectory(manifest + ".pcm");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(nested));
+            Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+            {
+                Assert.That(start, Is.EqualTo(nested));
+                Assert.That(name, Is.EqualTo("tone.wav"));
+                return Task.FromResult<string?>(null);
+            }, _ => throw new InvalidOperationException("No confirmation on cancel.")), Is.False);
+            File.Delete(source);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(nested));
+            Directory.Delete(nested);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(library));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+            Assert.That(sample.Asset.IsLinked, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task MovePickerCancelDoesNotCreateOwnedRootOrHistory()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));

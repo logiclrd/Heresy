@@ -577,6 +577,31 @@ public sealed class SampleEditorDialog : Window
 		return nameOk && loopOk;
 	}
 
+	/// <summary>Start from the actual external asset directory, even if
+	/// the file itself is missing. Walk up to an existing ancestor. For
+	/// pending/embedded assets use the existing song storage directory.
+	/// No directories are created merely to open a picker.</summary>
+	internal string? GetAssetPickerStartDirectory()
+	{
+		if (_sample.Asset is ExternalAssetReference asset
+			&& (asset.IsLinked || File.Exists(asset.FullPath)
+				|| !HeresyModulePath.TrySplit(asset.FullPath, out _, out _)))
+		{
+			string? directory = Path.GetDirectoryName(asset.FullPath);
+			while (!string.IsNullOrEmpty(directory))
+			{
+				if (Directory.Exists(directory))
+					return directory;
+				directory = Path.GetDirectoryName(directory);
+			}
+		}
+		if (_workspace.FilePath is not string manifest)
+			return null;
+		string ownedDirectory = manifest + ".pcm";
+		return SongDocumentStorage.IsJsonPath(manifest) && Directory.Exists(ownedDirectory)
+			? ownedDirectory : Path.GetDirectoryName(manifest);
+	}
+
 	private async Task RelinkAsync()
 	{
 		if (!_relinkButton.IsEnabled || !CommitPendingFields()) return;
@@ -586,14 +611,27 @@ public sealed class SampleEditorDialog : Window
 			return;
 		}
 
-		IReadOnlyList<IStorageFile> files =
-			await StorageProvider.OpenFilePickerAsync(
+		IReadOnlyList<IStorageFile> files;
+		try
+		{
+			string? directory = GetAssetPickerStartDirectory();
+			IStorageFolder? folder = directory is not null
+				? await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory)) : null;
+			if (_closed) return;
+			files = await StorageProvider.OpenFilePickerAsync(
 				new FilePickerOpenOptions
 				{
 					Title = "Relink sample asset",
+					SuggestedStartLocation = folder,
 					AllowMultiple = false,
 					FileTypeFilter = new[] { SampleFileType, FilePickerFileTypes.All },
 				});
+		}
+		catch (Exception ex)
+		{
+			_message.Text = ex.Message;
+			return;
+		}
 		if (files.Count == 0)
 			return;
 
@@ -734,7 +772,7 @@ public sealed class SampleEditorDialog : Window
 					throw new InvalidOperationException("The Sample or workspace changed while choosing or confirming a Move destination.");
 			}
 
-			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
+			string directory = GetAssetPickerStartDirectory() ?? Path.GetDirectoryName(manifest)!;
 			string name = Path.GetFileName(asset?.FullPath ?? encoding.FileName);
 			PreparedSampleMove? latestPrepared = null;
 			var accepted = await pick(directory, name, (destination, allowOverwrite) =>

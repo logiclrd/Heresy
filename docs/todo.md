@@ -114,6 +114,16 @@ Do not reintroduce completed-task checklists here.
   post-selection Add As Copy / Add As Link / Cancel dialog. Native
   cancellation is cancellation, not
   a reason to reopen a fallback picker. Keep interop behind a common adapter.
+  Follow-up: make Move available for explicit linked Samples in every
+  saved storage form (including packed and relative JSON). This requires
+  a format-independent linked-file Move transaction, not merely enabling
+  the button; preserve external-reference semantics, verify destination
+  bytes, never retire the original linked source, preserve implicit
+  full-song Save and placement history. Existing relative JSON Move of
+  ordinary assets remains restricted to representable destinations.
+  Relink and Move pickers start in the current external asset's directory,
+  with existing-ancestor fallback if the path is missing.
+
   Define explicit link ownership/provenance and semantics for duplicate,
   shared references, Save As to relative JSON or packed storage, Move,
   Relink, missing/changed linked file recovery, waveform edits, Undo/Redo
