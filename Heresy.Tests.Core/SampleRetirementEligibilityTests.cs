@@ -132,9 +132,15 @@ public sealed class SampleRetirementEligibilityTests
 		string broken = Path.Combine(tree.Root, name);
 		File.WriteAllText(broken, "not a song");
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Eligible));
-		Assert.Throws<IOException>(() => SampleOverwriteProtection.RequireUnreferenced(
-			tree.Layout, tree.Document, tree.Source,
-			NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity));
+		string destination = Path.Combine(tree.Root, "unreferenced.wav");
+		File.WriteAllBytes(destination, [9]);
+		var identity = NativeStorageFile.Inspect(destination).Information!.Value.Identity;
+		void CheckOverwrite() => SampleOverwriteProtection.RequireUnreferenced(
+			tree.Layout, tree.Document, destination, identity);
+		if (SongDocumentStorage.IsJsonPath(broken))
+			Assert.Catch<System.Text.Json.JsonException>(CheckOverwrite);
+		else
+			Assert.Catch<InvalidDataException>(CheckOverwrite);
 		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
 	}
 
