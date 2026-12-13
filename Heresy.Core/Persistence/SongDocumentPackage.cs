@@ -25,6 +25,11 @@ public static class SongDocumentPackage
 		ArgumentNullException.ThrowIfNull(document);
 
 		string packagePath = Path.GetFullPath(path);
+		StringComparison pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+			? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+		if (Samples(document).Any(sample => sample.Asset is { IsLinked: true } linked
+			&& string.Equals(linked.FullPath, packagePath, pathComparison)))
+			throw new InvalidOperationException("The package destination is a linked Sample source.");
 		SampleAssetPersistence.VerifyPersistedAssetsForSave(document);
 		string packageDirectory = Path.GetDirectoryName(packagePath)
 			?? throw new ArgumentException("The package path must identify a file.", nameof(path));
@@ -87,9 +92,20 @@ public static class SongDocumentPackage
 					ZipArchiveEntry entry = archive.CreateEntry(
 						entryName,
 						CompressionLevel.Optimal);
-					using Stream source = ExternalAssetIntegrity.OpenRead(asset);
 					using Stream destination = entry.Open();
-					source.CopyTo(destination);
+					if (asset.IsLinked)
+					{
+						// Verify the actual bytes about to be embedded.
+						byte[] bytes = File.ReadAllBytes(asset.FullPath);
+						if (!string.Equals(SampleAssetPersistence.Hash(bytes), asset.Sha256, StringComparison.OrdinalIgnoreCase))
+							throw new IOException($"Linked Sample asset '{asset.FullPath}' changed during package save.");
+						destination.Write(bytes);
+					}
+					else
+					{
+						using Stream source = ExternalAssetIntegrity.OpenRead(asset);
+						source.CopyTo(destination);
+					}
 					writtenSources[asset.FullPath] = entryName;
 				}
 			}
