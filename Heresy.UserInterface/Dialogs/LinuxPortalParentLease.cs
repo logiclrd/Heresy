@@ -35,7 +35,10 @@ internal sealed class LinuxPortalParentLease : IAsyncDisposable
 			? $"x11:{handle.Handle.ToInt64():X}" : null;
 
 	private static bool IsWaylandBackend(object? backend)
-		=> backend?.GetType() is Type type && type.FullName == "Avalonia.Wayland.WindowImpl"
+		=> backend is not null && IsWaylandType(backend.GetType());
+
+	private static bool IsWaylandType(Type type)
+		=> type.FullName == "Avalonia.Wayland.WindowImpl"
 			&& type.Assembly.GetName().Name == "Avalonia.Wayland";
 
 	internal static Task<LinuxPortalParentLease?> AcquireAsync(Window owner, CancellationToken cancellationToken)
@@ -45,38 +48,50 @@ internal sealed class LinuxPortalParentLease : IAsyncDisposable
 			return Task.FromResult<LinuxPortalParentLease?>(new(x11));
 
 		var backend = owner.PlatformImpl;
-		if (backend is null || !IsWaylandBackend(backend))
-			return Task.FromResult<LinuxPortalParentLease?>(null);
-
-		// Avalonia 12.1.5 has a working export/lease facility, but no
-		// public API for callers of other portals. This is the sole
-		// version-sensitive boundary. Do not access the surface proxy,
-		// worker, event queue or Wayland connection directly.
-		Type type = backend.GetType();
-		MethodInfo? acquire = type.GetMethod("AcquirePortalParentLeaseAsync",
-			BindingFlags.Instance | BindingFlags.NonPublic, binder: null,
-			types: Type.EmptyTypes, modifiers: null);
-		Type? returnType = acquire?.ReturnType;
-		if (returnType is null || !returnType.IsGenericType
-			|| returnType.GetGenericTypeDefinition() != typeof(Task<>))
-			return Task.FromResult<LinuxPortalParentLease?>(null);
-
-		Type leaseType = returnType.GetGenericArguments()[0];
-		if (leaseType.FullName != "Avalonia.FreeDesktop.IPortalParentLease"
-			|| leaseType.Assembly.GetName().Name != "Avalonia.FreeDesktop"
-			|| !typeof(IAsyncDisposable).IsAssignableFrom(leaseType))
-			return Task.FromResult<LinuxPortalParentLease?>(null);
-		PropertyInfo? handle = leaseType.GetProperty("Handle", BindingFlags.Public | BindingFlags.Instance);
-		PropertyInfo? result = returnType.GetProperty("Result", BindingFlags.Public | BindingFlags.Instance);
-		if (handle?.PropertyType != typeof(string) || handle.GetMethod is null
-			|| handle.GetIndexParameters().Length != 0 || result is null || result.PropertyType != leaseType)
+		if (backend is null || BindWayland(backend.GetType()) is not { } accessor)
 			return Task.FromResult<LinuxPortalParentLease?>(null);
 
 		// Invoke on Avalonia's UI thread; let Avalonia do the worker
 		// dispatch and hold the export. Preserve the UI context through
 		// awaiting and disposal. Reflection is never used in playback.
-		return AwaitAcquisitionAsync(AcquireReflectedAsync(backend, acquire!, result, handle),
+		return AwaitAcquisitionAsync(AcquireReflectedAsync(backend, accessor.Acquire, accessor.Result, accessor.Handle),
 			ExportTimeout, cancellationToken);
+	}
+
+	private sealed record WaylandAccessor(MethodInfo Acquire, PropertyInfo Result, PropertyInfo Handle);
+
+	// Exercise the same contract check against the actual referenced
+	// Wayland assembly in headless tests; no compositor is needed.
+	internal static bool SupportsWaylandExport(Type backendType) => BindWayland(backendType) is not null;
+
+	private static WaylandAccessor? BindWayland(Type type)
+	{
+		// Avalonia 12.1.5 has a working export/lease facility, but no
+		// public API for callers of other portals. This is the sole
+		// version-sensitive boundary. Do not access the surface proxy,
+		// worker, event queue or Wayland connection directly.
+		if (!IsWaylandType(type))
+			return null;
+		MethodInfo? acquire = type.GetMethod("AcquirePortalParentLeaseAsync",
+			BindingFlags.Instance | BindingFlags.NonPublic, binder: null,
+			types: Type.EmptyTypes, modifiers: null);
+		if (acquire is null)
+			return null;
+		Type returnType = acquire.ReturnType;
+		if (!returnType.IsGenericType || returnType.GetGenericTypeDefinition() != typeof(Task<>))
+			return null;
+
+		Type leaseType = returnType.GetGenericArguments()[0];
+		if (leaseType.FullName != "Avalonia.FreeDesktop.IPortalParentLease"
+			|| leaseType.Assembly.GetName().Name != "Avalonia.FreeDesktop"
+			|| !typeof(IAsyncDisposable).IsAssignableFrom(leaseType))
+			return null;
+		PropertyInfo? handle = leaseType.GetProperty("Handle", BindingFlags.Public | BindingFlags.Instance);
+		PropertyInfo? result = returnType.GetProperty("Result", BindingFlags.Public | BindingFlags.Instance);
+		if (handle is null || handle.PropertyType != typeof(string) || handle.GetMethod is null
+			|| handle.GetIndexParameters().Length != 0 || result is null || result.PropertyType != leaseType)
+			return null;
+		return new(acquire, result, handle);
 	}
 
 	private static async Task<LinuxPortalParentLease?> AcquireReflectedAsync(object backend,

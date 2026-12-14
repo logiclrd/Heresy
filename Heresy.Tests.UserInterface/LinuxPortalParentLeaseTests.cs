@@ -27,6 +27,16 @@ public sealed class LinuxPortalParentLeaseTests
 	}
 
 	[Test]
+	public void ReferencedAvaloniaWaylandAssemblyHasExpectedExportContract()
+	{
+		var assembly = typeof(Avalonia.AvaloniaWaylandPlatformExtensions).Assembly;
+		Type? backend = assembly.GetType("Avalonia.Wayland.WindowImpl", throwOnError: false);
+		Assert.That(backend, Is.Not.Null);
+		Assert.That(LinuxPortalParentLease.SupportsWaylandExport(backend!), Is.True);
+		Assert.That(LinuxPortalParentLease.SupportsWaylandExport(typeof(object)), Is.False);
+	}
+
+	[Test]
 	public void OnlyRealXidIsAcceptedAsAnX11Parent()
 	{
 		Assert.That(LinuxPortalParentLease.X11Parent(new PlatformHandle(new IntPtr(0x1234), "XID")),
