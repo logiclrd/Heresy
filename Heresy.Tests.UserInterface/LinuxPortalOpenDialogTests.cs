@@ -33,7 +33,13 @@ public sealed class LinuxPortalOpenDialogTests
 		Assert.That(filters[2].GetItem(1).GetArray<VariantValue>().Select(f => f.GetItem(1).GetString()),
 			Is.EqualTo(new[] { "*.wav", "*.flac", "*.hm", "*.hm.json" }));
 		Assert.That(filters[3].GetItem(1).GetItem(0).GetItem(1).GetString(), Is.EqualTo("*"));
-		Assert.That(request["current_filter"], Is.EqualTo(filters[2]));
+		// VariantValue's equality is deliberately shallow for composites.
+		var current = request["current_filter"];
+		Assert.That(current.GetItem(0).GetString(), Is.EqualTo("All supported"));
+		Assert.That(current.GetItem(1).GetArray<VariantValue>().Select(entry =>
+			(entry.GetItem(0).GetUInt32(), entry.GetItem(1).GetString())),
+			Is.EqualTo(filters[2].GetItem(1).GetArray<VariantValue>().Select(entry =>
+				(entry.GetItem(0).GetUInt32(), entry.GetItem(1).GetString()))));
 		var choice = request["choices"].GetArray<VariantValue>().Single();
 		Assert.That(choice.GetItem(0).GetString(), Is.EqualTo(LinuxPortalOpenDialog.ModeChoiceId));
 		Assert.That(choice.GetItem(1).GetString(), Is.EqualTo("Import mode"));
