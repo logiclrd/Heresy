@@ -133,7 +133,8 @@ public sealed class DocumentWorkspace
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
-		EstablishSavedBaseline();
+		if (!outcome.RestoredMissingFile)
+			EstablishSavedBaseline();
 		return true;
 	}
 
@@ -149,7 +150,8 @@ public sealed class DocumentWorkspace
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
-		EstablishSavedBaseline();
+		if (!outcome.RestoredMissingFile)
+			EstablishSavedBaseline();
 		return true;
 	}
 

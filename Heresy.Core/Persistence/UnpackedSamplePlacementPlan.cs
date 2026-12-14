@@ -85,8 +85,8 @@ internal sealed class UnpackedSamplePlacementPlan
 		foreach (SampleRelocationIntent relocation in relocations)
 		{
 			relocation.ValidateCurrent(target, document, pathMode);
-			if (relocation.IsNoOp)
-				throw new InvalidOperationException("A no-op relocation must not initiate a save.");
+			if (relocation.IsNoOp || relocation.RestoresMissingFile)
+				throw new InvalidOperationException("A no-op or missing-file recovery must not initiate a save.");
 			if (source is null || !string.Equals(source.ManifestPath, target.ManifestPath, StringComparison.Ordinal))
 				throw new InvalidOperationException("Explicit relocation requires the current unpacked manifest.");
 			string destination = relocation.TargetAsset.FullPath;

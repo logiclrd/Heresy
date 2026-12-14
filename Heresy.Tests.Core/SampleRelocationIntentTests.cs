@@ -112,14 +112,21 @@ public sealed class SampleRelocationIntentTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void SamePathWithMissingOrChangedBytesCannotBeOverwritten(bool missing)
+	public void SamePathMissingIsRecoveryButChangedBytesCannotBeOverwritten(bool missing)
 	{
 		using var tree = new TemporaryTree();
 		var moving = tree.Persisted("tone.wav", 1);
 		string path = moving.Asset!.FullPath;
 		if (missing) File.Delete(path);
 		else File.WriteAllBytes(path, [2]);
-		Assert.Throws<IOException>(() => tree.Intent(moving, path));
+		if (missing)
+		{
+			var intent = tree.Intent(moving, path);
+			Assert.That(intent.RestoresMissingFile, Is.True);
+			Assert.That(intent.IsNoOp, Is.False);
+			Assert.Throws<InvalidOperationException>(() => tree.Plan(intent));
+		}
+		else Assert.Throws<IOException>(() => tree.Intent(moving, path));
 		Assert.That(File.Exists(path), Is.EqualTo(!missing));
 		if (!missing) Assert.That(File.ReadAllBytes(path), Is.EqualTo(new byte[] { 2 }));
 	}

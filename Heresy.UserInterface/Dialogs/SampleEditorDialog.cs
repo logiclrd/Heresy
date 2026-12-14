@@ -810,7 +810,7 @@ public sealed class SampleEditorDialog : Window
 				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
 			if (OperatingSystem.IsWindows())
 				Console.WriteLine($"Sample Move: accepted='{accepted.Destination}', sharedAlias={accepted.DestinationThroughOwnedAlias}, noOp={accepted.IsNoOp}, noticeCallback={informSharedDestination is not null}.");
-			if (!accepted.IsNoOp && accepted.DestinationThroughOwnedAlias && informSharedDestination is not null)
+			if (!accepted.IsNoOp && !accepted.RestoresMissingFile && accepted.DestinationThroughOwnedAlias && informSharedDestination is not null)
 			{
 				await informSharedDestination($"The selected destination '{accepted.Destination}' passes through a symbolic link or reparse point inside the song's PCM directory. It will be treated as shared rather than exclusively owned by the song. A subsequent Move from this location will preserve the original file while that alias remains.");
 				if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: shared-destination notice completed.");
@@ -825,7 +825,10 @@ public sealed class SampleEditorDialog : Window
 				accepted.AuthorizeUninspectableManifests();
 			}
 			SampleMoveOutcome outcome = default;
-			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome)))
+			bool completed = accepted.RestoresMissingFile
+				? _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome)
+				: EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome));
+			if (!completed)
 			{
 				_message.Text = "Sample is already at the selected location.";
 				return false;
@@ -881,7 +884,12 @@ public sealed class SampleEditorDialog : Window
 		if (_closed || !CommitPendingFields()) return false;
 		VerifyTarget();
 		SampleMoveOutcome outcome = default;
-		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path, out outcome)))
+		// A successful filesystem-only recovery leaves history unchanged.
+		if (!EditHistory(EditTarget.Placement, () =>
+		{
+			bool moved = _workspace.MoveSample(_sample, path, out outcome);
+			return moved && !outcome.RestoredMissingFile;
+		}) && !outcome.RestoredMissingFile)
 			return false;
 		RefreshDiagnostics();
 		ShowMoveOutcome(outcome);
@@ -892,7 +900,8 @@ public sealed class SampleEditorDialog : Window
 
 	private void ShowMoveOutcome(SampleMoveOutcome outcome)
 	{
-		_message.Text = outcome.PathOnly ? "Sample path updated and song saved. Both file names preserved."
+		_message.Text = outcome.RestoredMissingFile ? "Missing Sample file restored from retained encoding."
+			: outcome.PathOnly ? "Sample path updated and song saved. Both file names preserved."
 			: outcome.SourceRemoved
 			? "Sample moved and song saved."
 			: outcome.RetirementDeferred

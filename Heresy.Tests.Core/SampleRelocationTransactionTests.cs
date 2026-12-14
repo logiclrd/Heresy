@@ -409,6 +409,47 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RestoreMissingCurrentFileDoesNotSaveOrEditSong(bool recreateBeforeCommit)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		var pending = song.AddPending();
+		var asset = song.Sample.Asset;
+		var pcm = song.Sample.PcmData;
+		var placement = song.Sample.AuthoredPlacement;
+		uint revision = song.Document.DocumentRevision;
+		uint audioRevision = song.Document.AudioRevision;
+		File.Delete(song.Source);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Source, JsonAssetPathMode.Relative, allowOverwrite: true);
+		Assert.That(prepared.RestoresMissingFile, Is.True);
+		Assert.That(prepared.RequiresDestinationConfirmation, Is.False);
+		if (recreateBeforeCommit)
+		{
+			File.WriteAllBytes(song.Source, [9]);
+			Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+				song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 9 }));
+		}
+		else
+		{
+			Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+				JsonAssetPathMode.Relative, false, out _, out var outcome), Is.True);
+			Assert.That(outcome.RestoredMissingFile, Is.True);
+			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		}
+		Assert.That(song.Sample.Asset, Is.SameAs(asset));
+		Assert.That(song.Sample.PcmData, Is.SameAs(pcm));
+		Assert.That(song.Sample.AuthoredPlacement, Is.EqualTo(placement));
+		Assert.That(song.Document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(song.Document.AudioRevision, Is.EqualTo(audioRevision));
+		Assert.That(pending.PendingAsset, Is.Not.Null);
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+	}
+
 	[Test]
 	public void MissingManifestCannotBeImplicitlyCreatedByMove()
 	{

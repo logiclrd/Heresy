@@ -30,11 +30,12 @@ internal sealed class SampleRelocationIntent
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
 		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity,
 		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite, bool overwriteExisting,
-		bool preserveSource, bool destinationThroughOwnedAlias, bool pathOnly,
+		bool preserveSource, bool destinationThroughOwnedAlias, bool pathOnly, bool restoreMissing,
 		IReadOnlyList<SampleManifestInspectionFailure> overwriteFailures)
 	{
 		DestinationThroughOwnedAlias = destinationThroughOwnedAlias;
 		IsPathOnly = pathOnly;
+		RestoresMissingFile = restoreMissing;
 		OverwriteManifestFailures = overwriteFailures;
 		PreserveSource = preserveSource;
 		AllowOverwrite = allowOverwrite;
@@ -75,6 +76,7 @@ internal sealed class SampleRelocationIntent
 	public bool DestinationThroughOwnedAlias { get; }
 	public bool IsNoOp { get; }
 	public bool IsPathOnly { get; }
+	public bool RestoresMissingFile { get; }
 	internal IReadOnlyList<SampleManifestInspectionFailure> OverwriteManifestFailures { get; }
 	internal IReadOnlyCollection<string>? AuthorizedRetirementManifests { get; set; }
 	internal IReadOnlyCollection<string>? AuthorizedOverwriteManifests { get; set; }
@@ -172,19 +174,24 @@ internal sealed class SampleRelocationIntent
 		bool noOp = false;
 		bool overwriteExisting = false;
 		bool pathOnly = false;
+		bool restoreMissing = false;
 		IReadOnlyList<SampleManifestInspectionFailure> overwriteFailures = Array.Empty<SampleManifestInspectionFailure>();
 		NativeFileIdentity? existingIdentity = null;
 		if (samePath && !historical)
 		{
-			// An absent or changed original at the same name is not a
-			// no-op and must not be repaired by overwriting it.
-			if (inspection.Status != StoragePathStatus.ExistingFileEntry
-				|| InspectDestination(physical, linked).Status != NativeStorageStatus.Success
-				|| (!string.IsNullOrWhiteSpace(sample.Asset!.Sha256)
-					&& !string.Equals(sample.Asset.Sha256, encoding.Sha256, StringComparison.OrdinalIgnoreCase))
-				|| !MatchesEncoding(physical, encoding))
+			// Recover only the authoritative encoding at an absent name.
+			// Never treat changed or inaccessible contents as an empty slot.
+			if (!string.IsNullOrWhiteSpace(sample.Asset!.Sha256)
+				&& !string.Equals(sample.Asset.Sha256, encoding.Sha256, StringComparison.OrdinalIgnoreCase))
+				throw new IOException($"The retained encoding does not match the current Sample reference '{destination}'.");
+			if (inspection.Status == StoragePathStatus.Missing)
+				restoreMissing = true;
+			else if (inspection.Status == StoragePathStatus.ExistingFileEntry
+				&& InspectDestination(physical, linked).Status == NativeStorageStatus.Success
+				&& MatchesEncoding(physical, encoding))
+				noOp = true;
+			else
 				throw new IOException($"The current Sample location '{destination}' cannot be verified. Choose a distinct destination.");
-			noOp = true;
 		}
 		else if (allowExisting && inspection.Status == StoragePathStatus.ExistingFileEntry)
 		{
@@ -229,7 +236,7 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource, destinationThroughOwnedAlias, pathOnly, overwriteFailures);
+			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource, destinationThroughOwnedAlias, pathOnly, restoreMissing, overwriteFailures);
 	}
 
 	// Resolve only the parent selected by the user, not a final file
@@ -278,7 +285,7 @@ internal sealed class SampleRelocationIntent
 		var unresolved = SampleManifestInspection.Unapproved(refreshed.OverwriteManifestFailures, AuthorizedOverwriteManifests);
 		if (unresolved.Length != 0)
 			throw new IOException($"Destination overwrite requires confirmation:{Environment.NewLine}{SampleManifestInspection.Describe(unresolved)}");
-		if (refreshed.IsNoOp != IsNoOp || refreshed.IsPathOnly != IsPathOnly || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
+		if (refreshed.IsNoOp != IsNoOp || refreshed.IsPathOnly != IsPathOnly || refreshed.RestoresMissingFile != RestoresMissingFile || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
 			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal)
 			|| refreshed.DestinationThroughOwnedAlias != DestinationThroughOwnedAlias)

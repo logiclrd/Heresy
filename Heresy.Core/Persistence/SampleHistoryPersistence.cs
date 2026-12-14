@@ -17,7 +17,7 @@ public sealed record SamplePlacementWarning(ObjectId SampleId, string? OriginalP
 /// <summary>Actual disposition after a committed Move, not the preflight
 /// prediction. Retained means no confirmed retirement, not proof that
 /// the source still exists. Existing destination reuse is not a new copy.</summary>
-public readonly record struct SampleMoveOutcome(bool SourceRemoved, bool RetirementDeferred, bool ReusedExisting, bool PathOnly = false);
+public readonly record struct SampleMoveOutcome(bool SourceRemoved, bool RetirementDeferred, bool ReusedExisting, bool PathOnly = false, bool RestoredMissingFile = false);
 
 /// <summary>Authoring-thread boundary for a full-song save of historical
 /// placement transitions. The caller owns publication of the detached
@@ -31,6 +31,7 @@ public sealed class PreparedSampleMove
 	public bool IsLinked => Intent.TargetAsset.IsLinked;
 	public bool IsNoOp => Intent.IsNoOp;
 	public bool IsPathOnly => Intent.IsPathOnly;
+	public bool RestoresMissingFile => Intent.RestoresMissingFile;
 	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp && !Intent.IsPathOnly;
 	public IReadOnlyList<SampleManifestInspectionFailure> RetirementManifestFailures { get; internal init; }
 		= Array.Empty<SampleManifestInspectionFailure>();
@@ -85,7 +86,7 @@ public static class SampleHistoryPersistence
 	{
 		var layout = new UnpackedSampleStorageLayout(manifestPath, allowPackage: sample.Asset?.IsLinked == true);
 		var intent = SampleRelocationIntent.PrepareInteractive(layout, document, sample, mode, destination, allowOverwrite, preserveSource);
-		var failures = !preserveSource && !intent.IsNoOp && !intent.IsPathOnly && !intent.TargetAsset.IsLinked
+		var failures = !preserveSource && !intent.IsNoOp && !intent.IsPathOnly && !intent.RestoresMissingFile && !intent.TargetAsset.IsLinked
 			? SampleRetirementEligibility.Assess(layout, document, sample).ManifestFailures : null;
 		return new(intent) { RetirementManifestFailures = failures ?? Array.Empty<SampleManifestInspectionFailure>() };
 	}
@@ -129,6 +130,14 @@ public static class SampleHistoryPersistence
 		SampleRelocationIntent intent, JsonAssetPathMode mode, out IReadOnlyList<SamplePlacementWarning> warnings,
 		out SampleMoveOutcome outcome, IScriptObjectReferenceAnalyzer? analyzer)
 	{
+		if (intent.RestoresMissingFile)
+		{
+			RestoreMissingFile(layout, document, intent, mode);
+			warnings = Array.Empty<SamplePlacementWarning>();
+			outcome = new(SourceRemoved: false, RetirementDeferred: false, ReusedExisting: false, RestoredMissingFile: true);
+			return true;
+		}
+
 		var placement = intent.TargetAsset.IsLinked
 			? SampleStoragePlacement.FromLinkedPath(intent.TargetAsset.FullPath)
 			: SampleStoragePlacement.FromPath(layout.ManifestPath, intent.TargetAsset.FullPath);
@@ -150,6 +159,41 @@ public static class SampleHistoryPersistence
 			ReusedExisting: intent.ReusesExisting, PathOnly: intent.IsPathOnly);
 		document.MarkChanged(affectsAudio: false);
 		return true;
+	}
+
+	// This is filesystem recovery, not a song edit or a Save. Reuse the
+	// existing no-replace publication machinery, but never reserve or
+	// retire the original name, write a manifest, or publish model state.
+	private static void RestoreMissingFile(UnpackedSampleStorageLayout layout, SongDocument document,
+		SampleRelocationIntent intent, JsonAssetPathMode mode)
+	{
+		intent.ValidateCurrent(layout, document, mode);
+		string manifest = Path.Combine(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory),
+			Path.GetFileName(layout.ManifestPath));
+		if (StoragePathInspector.Inspect(manifest).Status != StoragePathStatus.ExistingFileEntry)
+			throw new IOException("Missing Sample recovery requires an existing current song.");
+		intent.ValidateDestinationMapping();
+		UnpackedSongSave.EnsureDirectory(Path.GetDirectoryName(intent.PhysicalDestination)!);
+		intent.ValidateDestinationMapping();
+		using var publication = SampleRelocationPublication.Prepare(layout, document, intent, null);
+		try
+		{
+			if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+				publication.WriteAcquired(layout, document, null);
+			else
+			{
+				var staged = StagedStorageFile.Create(intent.PhysicalDestination,
+					stream => stream.Write(intent.Encoding.Bytes.Span), intent.Encoding.Sha256);
+				intent.ValidateDestinationMapping();
+				staged.PublishNew();
+			}
+			publication.VerifyPublished();
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			string? cleanup = publication.AbortDestination();
+			throw new IOException($"Missing Sample recovery failed: {ex.Message} {cleanup}", ex);
+		}
 	}
 
 	// A packed Move uses the same detached intent and destination

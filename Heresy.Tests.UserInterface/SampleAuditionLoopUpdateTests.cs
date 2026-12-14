@@ -879,6 +879,59 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task MissingCurrentFileRecoveryDoesNotSaveOrRecordHistoryInEverySavedFormat()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-recover-current-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "owned", "relative", "absolute", "packed" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                File.WriteAllBytes(source, Wave());
+                var work = new DocumentWorkspace();
+                var sample = kind == "owned"
+                    ? SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave())
+                    : SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                work.Document.Add(sample);
+                string manifest = Path.Combine(root, "song", kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
+                source = sample.Asset!.FullPath;
+                byte[] before = File.ReadAllBytes(manifest);
+                byte[] encoding = File.ReadAllBytes(source);
+                var asset = sample.Asset;
+                var pcm = sample.PcmData;
+                var placement = sample.AuthoredPlacement;
+                var pending = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave());
+                work.Document.Add(pending);
+                var dialog = new SampleEditorDialog(work, sample);
+                uint revision = work.Document.DocumentRevision;
+                uint audioRevision = work.Document.AudioRevision;
+                File.Delete(source);
+                dialog.RefreshDiagnostics();
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(source),
+                    _ => throw new InvalidOperationException("Recovery must not request overwrite confirmation.")), Is.True);
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Missing Sample file restored from retained encoding."));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(encoding));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(sample.Asset, Is.SameAs(asset));
+                Assert.That(sample.PcmData, Is.SameAs(pcm));
+                Assert.That(sample.AuthoredPlacement, Is.EqualTo(placement));
+                Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+                Assert.That(work.Document.AudioRevision, Is.EqualTo(audioRevision));
+                Assert.That(work.IsModified, Is.True);
+                Assert.That(pending.PendingAsset, Is.Not.Null);
+                Assert.That(dialog._undo.IsEnabled, Is.False);
+                Assert.That(dialog._redo.IsEnabled, Is.False);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task LinkedMoveInEverySavedFormatPreservesLinkAndLocalHistory()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-linked-move-" + Guid.NewGuid().ToString("N"));
