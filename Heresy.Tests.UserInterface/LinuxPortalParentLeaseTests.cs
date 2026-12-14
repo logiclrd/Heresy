@@ -124,7 +124,7 @@ public sealed class LinuxPortalParentLeaseTests
 	}
 
 	[Test]
-	public async Task OwnerCancellationBeforeShowReleasesAcquiredParent()
+	public void OwnerCancellationBeforeShowReleasesAcquiredParent()
 	{
 		var export = new Export();
 		using var cancellation = new CancellationTokenSource();
