@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -13,11 +14,42 @@ namespace Heresy.UserInterface.Dialogs;
 
 internal sealed record SampleImportSelection(IReadOnlyList<string> Paths, SampleImportMode Mode);
 
-/// <summary>Common selection boundary. Native adapters can supply a mode
-/// directly in future slices; the portable provider asks only after a
-/// successful audio selection in any workspace.</summary>
+// A native success may contain valid paths but no trustworthy action.
+// Null selection, in contrast, means the user cancelled.
+internal sealed record NativeSampleImportSelection(IReadOnlyList<string> Paths, SampleImportMode? Mode);
+internal sealed record NativeSampleImportFilter(string Name, string Pattern);
+internal sealed record NativeSampleImportOptions(string Title, bool AllowMultiple,
+	IReadOnlyList<NativeSampleImportFilter> Filters, int SuggestedTypeIndex);
+
+/// <summary>Common selection boundary. Native adapters can supply an
+/// explicit mode; the portable provider asks only after a successful
+/// audio selection in any workspace.</summary>
 internal static class SampleImportPicker
 {
+	internal static IReadOnlyList<(uint Id, string Label, SampleImportMode Mode)> NativeActions { get; } =
+		Array.AsReadOnly(new (uint, string, SampleImportMode)[]
+		{
+			(1, "Add As Copy", SampleImportMode.Copy),
+			(2, "Add As Link", SampleImportMode.Link),
+		});
+
+	internal static SampleImportMode? ModeForNativeAction(uint? id)
+	{
+		foreach (var action in NativeActions)
+			if (action.Id == id) return action.Mode;
+		return null;
+	}
+
+	internal static NativeSampleImportOptions CreateNativeOptions(FilePickerOpenOptions options)
+	{
+		var choices = options.FileTypeFilter ?? new[] { FilePickerFileTypes.All };
+		int selected = Array.IndexOf(choices.ToArray(), options.SuggestedFileType!) + 1;
+		return new(options.Title ?? "Import samples", options.AllowMultiple,
+			choices.Select(choice => new NativeSampleImportFilter(choice.Name,
+				choice.Patterns is { Count: > 0 } patterns ? string.Join(";", patterns) : "*.*")).ToArray(),
+			selected > 0 ? selected : 1);
+	}
+
 	// Derive the combined filter from the individual supported types,
 	// so adding an audio or song extension cannot leave it out of sync.
 	// Present filters in order of specificity; independently suggest
@@ -42,13 +74,63 @@ internal static class SampleImportPicker
 	internal static async Task<SampleImportSelection?> PickAsync(Window owner,
 		FilePickerOpenOptions options)
 	{
-		var files = await owner.StorageProvider.OpenFilePickerAsync(options);
-		string[] paths = files.Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
-		if (files.Count != 0 && paths.Length == 0)
-			throw new InvalidOperationException("The selected files do not expose local filesystem paths.");
-		var mode = await ChooseModeAsync(paths,
-			() => new SampleImportModeDialog().ShowDialog<SampleImportMode?>(owner));
-		return mode is SampleImportMode selected ? new(paths, selected) : null;
+		Func<Task<NativeSampleImportSelection?>>? native = null;
+		if (OperatingSystem.IsWindows())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "HWND", StringComparison.Ordinal))
+			{
+				var nativeOptions = CreateNativeOptions(options);
+				native = () => WindowsNativeOpenDialog.ShowAsync(handle.Handle, nativeOptions);
+			}
+		}
+		return await PickWithFallbackAsync(native, async () =>
+		{
+			var files = await owner.StorageProvider.OpenFilePickerAsync(options);
+			string[] paths = files.Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
+			if (files.Count != 0 && paths.Length == 0)
+				throw new InvalidOperationException("The selected files do not expose local filesystem paths.");
+			return paths;
+		}, () => new SampleImportModeDialog().ShowDialog<SampleImportMode?>(owner));
+	}
+
+	internal static async Task<SampleImportSelection?> PickWithFallbackAsync(
+		Func<Task<NativeSampleImportSelection?>>? native,
+		Func<Task<IReadOnlyList<string>>> portable,
+		Func<Task<SampleImportMode?>> ask)
+	{
+		if (native is not null)
+		{
+			NativeSampleImportSelection? selection = null;
+			bool nativeFailed = false;
+			try
+			{
+				selection = await native();
+				if (selection is { Paths.Count: 0 })
+					throw new InvalidOperationException("The native import picker returned an empty success.");
+			}
+			catch (Exception error) when (error is COMException or InvalidCastException
+				or InvalidOperationException or NotSupportedException or TypeLoadException)
+			{
+				nativeFailed = true;
+				Console.Error.WriteLine($"Native import picker unavailable: {error}");
+			}
+			if (!nativeFailed)
+			{
+				if (selection is null)
+					return null; // Native cancellation never opens another picker.
+				// A known action applies only to audio; song-only import
+				// always copies, including when the alternate action is chosen.
+				var mode = await ChooseModeAsync(selection.Paths,
+					() => selection.Mode is SampleImportMode.Copy or SampleImportMode.Link
+						? Task.FromResult(selection.Mode) : ask());
+				return mode is SampleImportMode selected ? new(selection.Paths, selected) : null;
+			}
+		}
+		var paths = await portable();
+		var fallbackMode = await ChooseModeAsync(paths, ask);
+		return fallbackMode is SampleImportMode fallback ? new(paths, fallback) : null;
 	}
 
 	internal static async Task<SampleImportMode?> ChooseModeAsync(IReadOnlyList<string?> paths, Func<Task<SampleImportMode?>> ask)
