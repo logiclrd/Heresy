@@ -2,10 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+
+using Tmds.DBus.Protocol;
 
 using Heresy.Core.Persistence;
 using Heresy.UserInterface.Documents;
@@ -92,6 +95,32 @@ internal static class SampleImportPicker
 				};
 			}
 		}
+		else if (OperatingSystem.IsLinux())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			// XWayland also exposes a real XID. A native Wayland surface
+			// pointer is not an exported xdg-foreign parent identifier.
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "XID", StringComparison.Ordinal))
+			{
+				string parent = $"x11:{handle.Handle.ToInt64():X}";
+				native = async () =>
+				{
+					using var closed = new CancellationTokenSource();
+					void OwnerClosed(object? sender, EventArgs args) => closed.Cancel();
+					owner.Closed += OwnerClosed;
+					try
+					{
+						return await LinuxPortalOpenDialog.ShowAsync(parent, options, closed.Token);
+					}
+					catch (OperationCanceledException) when (closed.IsCancellationRequested)
+					{
+						return null;
+					}
+					finally { owner.Closed -= OwnerClosed; }
+				};
+			}
+		}
 		return await PickWithFallbackAsync(native, async () =>
 		{
 			var files = await owner.StorageProvider.OpenFilePickerAsync(options);
@@ -118,7 +147,9 @@ internal static class SampleImportPicker
 					throw new InvalidOperationException("The native import picker returned an empty success.");
 			}
 			catch (Exception error) when (error is COMException or InvalidCastException
-				or InvalidOperationException or NotSupportedException or TypeLoadException)
+				or InvalidOperationException or NotSupportedException or TypeLoadException
+				or DBusExceptionBase or TimeoutException or System.IO.IOException
+				or System.Net.Sockets.SocketException or DllNotFoundException)
 			{
 				nativeFailed = true;
 				Console.Error.WriteLine($"Native import picker unavailable: {error}");
