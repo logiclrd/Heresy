@@ -208,7 +208,7 @@ internal static class SampleAssetPersistence
 		for (Exception? current = failure; current is not null; current = current.InnerException)
 			if (current.Data[typeof(SaveFailureContext)] is SaveFailureContext context)
 				return context.Id == movingSample ? failure.Message
-					: $"There is a problem with another sample.\n\nSample: {context.Name} (Object ID {context.Id})\n\nProblem: {failure.Message}";
+					: $"There is a problem with another sample.\n\nSample: {context.Name} (Object ID {context.Id})\nProblem: {failure.Message}";
 		return failure.Message;
 	}
 

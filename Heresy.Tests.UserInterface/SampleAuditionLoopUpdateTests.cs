@@ -916,7 +916,7 @@ public sealed class SampleAuditionLoopUpdateTests
                         return Task.CompletedTask;
                     }), Is.False);
                 Assert.That(reports, Is.EqualTo(1));
-                Assert.That(error, Does.StartWith($"There is a problem with another sample.\n\nSample: drums (Object ID {other.Id})\n\nProblem: ")
+                Assert.That(error, Does.StartWith($"There is a problem with another sample.\n\nSample: drums (Object ID {other.Id})\nProblem: ")
                     .And.Contain(otherPath));
                 Assert.That(dialog.MoveStatusForTesting, Is.EqualTo(error));
                 Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
