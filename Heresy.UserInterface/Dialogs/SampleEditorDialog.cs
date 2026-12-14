@@ -818,16 +818,8 @@ public sealed class SampleEditorDialog : Window
 			}
 			if (accepted.RetirementManifestFailures.Count != 0 || accepted.OverwriteManifestFailures.Count != 0)
 			{
-				var sections = new List<string>();
-				if (accepted.RetirementManifestFailures.Count != 0)
-					sections.Add("Before removing the original filename, Heresy needs to check other songs, but these files could not be inspected:\n\n"
-						+ string.Join("\n", accepted.RetirementManifestFailures.Select(failure => failure.Path + ": " + failure.Diagnostic))
-						+ "\n\nIf other songs reference the original filename, those references will become broken.");
-				if (accepted.OverwriteManifestFailures.Count != 0)
-					sections.Add("Before overwriting the destination, Heresy needs to check other songs, but these files could not be inspected:\n\n"
-						+ string.Join("\n", accepted.OverwriteManifestFailures.Select(failure => failure.Path + ": " + failure.Diagnostic))
-						+ "\n\nOther songs referencing the destination may no longer load their Samples correctly.");
-				if (confirmUninspectable is null || !await confirmUninspectable(string.Join("\n\n", sections) + "\n\nProceed anyway?"))
+				if (confirmUninspectable is null || !await confirmUninspectable(
+					FormatUninspectableManifestWarning(accepted.RetirementManifestFailures, accepted.OverwriteManifestFailures)))
 					return false;
 				VerifySelectionContext();
 				accepted.AuthorizeUninspectableManifests();
@@ -850,6 +842,37 @@ public sealed class SampleEditorDialog : Window
 			return false;
 		}
 		finally { _moveButton.IsEnabled = true; RefreshMoveButton(); }
+	}
+
+	// Presentation only: the original operation-specific failure lists remain
+	// separate on the prepared Move and define its authorization scope.
+	internal static string FormatUninspectableManifestWarning(
+		IReadOnlyList<SampleManifestInspectionFailure> retirement,
+		IReadOnlyList<SampleManifestInspectionFailure> overwrite)
+	{
+		bool removes = retirement.Count != 0;
+		bool replaces = overwrite.Count != 0;
+		string action = removes && replaces ? "removing the original filename and overwriting the destination"
+			: removes ? "removing the original filename" : "overwriting the destination";
+		var entries = retirement.Concat(overwrite)
+			.GroupBy(failure => failure.Path, StringComparer.Ordinal)
+			.OrderBy(group => group.Key, StringComparer.Ordinal)
+			.Select(group =>
+			{
+				bool source = retirement.Any(failure => string.Equals(failure.Path, group.Key, StringComparison.Ordinal));
+				bool destination = overwrite.Any(failure => string.Equals(failure.Path, group.Key, StringComparison.Ordinal));
+				string scope = removes && replaces && source != destination
+					? source ? " (original filename)" : " (destination)" : "";
+				return group.Key + scope + ": " + string.Join("; ",
+					group.Select(failure => failure.Diagnostic).Distinct(StringComparer.Ordinal));
+			});
+		string message = $"Before {action}, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+			+ string.Join("\n", entries);
+		if (removes)
+			message += "\n\nIf other songs reference the original filename, those references will become broken.";
+		if (replaces)
+			message += "\n\nOther songs referencing the destination may no longer load their Samples correctly.";
+		return message + "\n\nProceed anyway?";
 	}
 
 	// Headless qualification uses the strict non-confirming entry point.

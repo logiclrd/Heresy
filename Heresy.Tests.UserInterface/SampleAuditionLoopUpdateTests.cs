@@ -1373,6 +1373,47 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
 
+    [Test]
+    public void CombinedManifestWarningListsEachPathOnceAndExplainsBothConsequences()
+    {
+        SampleManifestInspectionFailure[] failures =
+        [
+            new("first.hm", "Access denied"),
+            new("second.hm.json", "File is in use"),
+        ];
+        string message = SampleEditorDialog.FormatUninspectableManifestWarning(failures, failures);
+        Assert.That(message, Is.EqualTo(
+            "Before removing the original filename and overwriting the destination, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+            + "first.hm: Access denied\nsecond.hm.json: File is in use"
+            + "\n\nIf other songs reference the original filename, those references will become broken."
+            + "\n\nOther songs referencing the destination may no longer load their Samples correctly."
+            + "\n\nProceed anyway?"));
+    }
+
+    [Test]
+    public void ManifestWarningRetainsDistinctScopesAndDiagnostics()
+    {
+        SampleManifestInspectionFailure[] retirement =
+        [
+            new("shared.hm", "Access denied"),
+            new("source.hm", "File is in use"),
+        ];
+        SampleManifestInspectionFailure[] overwrite =
+        [
+            new("shared.hm", "File is in use"),
+            new("target.hm", "Access denied"),
+        ];
+        string message = SampleEditorDialog.FormatUninspectableManifestWarning(retirement, overwrite);
+        Assert.That(message, Does.Contain("shared.hm: Access denied; File is in use\n")
+            .And.Contain("source.hm (original filename): File is in use\n")
+            .And.Contain("target.hm (destination): Access denied"));
+        Assert.That(message.Split("shared.hm", StringSplitOptions.None), Has.Length.EqualTo(2));
+        Assert.That(SampleEditorDialog.FormatUninspectableManifestWarning(retirement, Array.Empty<SampleManifestInspectionFailure>()),
+            Does.Contain("Before removing the original filename,").And.Not.Contain("overwriting the destination"));
+        Assert.That(SampleEditorDialog.FormatUninspectableManifestWarning(Array.Empty<SampleManifestInspectionFailure>(), overwrite),
+            Does.Contain("Before overwriting the destination,").And.Not.Contain("original filename"));
+    }
+
     [AvaloniaTest]
     public async Task UninspectableManifestConfirmationCanCancelOrAuthorizeMove()
     {
