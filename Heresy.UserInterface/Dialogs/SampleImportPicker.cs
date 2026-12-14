@@ -95,31 +95,9 @@ internal static class SampleImportPicker
 				};
 			}
 		}
-		else if (OperatingSystem.IsLinux())
+		else if (OperatingSystem.IsLinux() && LinuxPortalParentLease.CanAcquire(owner))
 		{
-			var handle = owner.TryGetPlatformHandle();
-			// XWayland also exposes a real XID. A native Wayland surface
-			// pointer is not an exported xdg-foreign parent identifier.
-			if (handle is not null && handle.Handle != IntPtr.Zero
-				&& string.Equals(handle.HandleDescriptor, "XID", StringComparison.Ordinal))
-			{
-				string parent = $"x11:{handle.Handle.ToInt64():X}";
-				native = async () =>
-				{
-					using var closed = new CancellationTokenSource();
-					void OwnerClosed(object? sender, EventArgs args) => closed.Cancel();
-					owner.Closed += OwnerClosed;
-					try
-					{
-						return await LinuxPortalOpenDialog.ShowAsync(parent, options, closed.Token);
-					}
-					catch (OperationCanceledException) when (closed.IsCancellationRequested)
-					{
-						return null;
-					}
-					finally { owner.Closed -= OwnerClosed; }
-				};
-			}
+			native = () => PickLinuxAsync(owner, options);
 		}
 		return await PickWithFallbackAsync(native, async () =>
 		{
@@ -129,6 +107,27 @@ internal static class SampleImportPicker
 				throw new InvalidOperationException("The selected files do not expose local filesystem paths.");
 			return paths;
 		}, () => new SampleImportModeDialog().ShowDialog<SampleImportMode?>(owner));
+	}
+
+	private static async Task<NativeSampleImportSelection?> PickLinuxAsync(Window owner, FilePickerOpenOptions options)
+	{
+		using var closed = new CancellationTokenSource();
+		void OwnerClosed(object? sender, EventArgs args) => closed.Cancel();
+		owner.Closed += OwnerClosed;
+		try
+		{
+			return await LinuxPortalParentLease.UseAsync(
+				() => LinuxPortalParentLease.AcquireAsync(owner, closed.Token),
+				parent => LinuxPortalOpenDialog.ShowAsync(parent, options, closed.Token),
+				closed.Token);
+		}
+		catch (Exception) when (closed.IsCancellationRequested)
+		{
+			// A closed owner must not cause a second picker to open,
+			// even if export/transport fails concurrently with closure.
+			return null;
+		}
+		finally { owner.Closed -= OwnerClosed; }
 	}
 
 	internal static async Task<SampleImportSelection?> PickWithFallbackAsync(
