@@ -36,28 +36,31 @@ internal static class LinkedSampleDestinationProtection
 		var targetProbe = NativeStorageFile.InspectFollowingAliases(target);
 		foreach (SampleDefinition sample in links)
 		{
-			string source = sample.Asset!.FullPath;
-			string resolved = ResolveSource(source);
-			if (SamePath(source, destination) || SamePath(resolved, target))
-				throw new IOException($"Song destination '{destination}' is the linked Sample source '{source}'.");
-			if (targetInspection.Status == StoragePathStatus.Missing)
-				continue;
-
-			var sourceProbe = NativeStorageFile.InspectFollowingAliases(source);
-			// Absence cannot alias an existing inode. The integrity
-			// preflight will report the missing linked source itself.
-			if (sourceProbe.Status == NativeStorageStatus.Missing)
-				continue;
-			if (targetProbe.Status == NativeStorageStatus.Success && sourceProbe.Status == NativeStorageStatus.Success)
+			SampleAssetPersistence.WithSaveContext(sample, () =>
 			{
-				if (targetProbe.Information!.Value.Identity == sourceProbe.Information!.Value.Identity)
-					throw new IOException($"Song destination '{destination}' aliases linked Sample source '{source}'.");
-			}
-			else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-				throw new IOException($"Cannot exclude a physical alias between song destination '{destination}' and linked Sample source '{source}'.");
-			// Platforms without native identity support still use resolved
-			// path comparison. Replacing a separate hard-link name does not
-			// truncate the underlying file, but alias coverage is limited.
+				string source = sample.Asset!.FullPath;
+				string resolved = ResolveSource(source);
+				if (SamePath(source, destination) || SamePath(resolved, target))
+					throw new IOException($"Song destination '{destination}' is the linked Sample source '{source}'.");
+				if (targetInspection.Status == StoragePathStatus.Missing)
+					return;
+
+				var sourceProbe = NativeStorageFile.InspectFollowingAliases(source);
+				// Absence cannot alias an existing inode. The integrity
+				// preflight will report the missing linked source itself.
+				if (sourceProbe.Status == NativeStorageStatus.Missing)
+					return;
+				if (targetProbe.Status == NativeStorageStatus.Success && sourceProbe.Status == NativeStorageStatus.Success)
+				{
+					if (targetProbe.Information!.Value.Identity == sourceProbe.Information!.Value.Identity)
+						throw new IOException($"Song destination '{destination}' aliases linked Sample source '{source}'.");
+				}
+				else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+					throw new IOException($"Cannot exclude a physical alias between song destination '{destination}' and linked Sample source '{source}'.");
+				// Platforms without native identity support still use resolved
+				// path comparison. Replacing a separate hard-link name does not
+				// truncate the underlying file, but alias coverage is limited.
+			});
 		}
 	}
 

@@ -47,6 +47,10 @@ public sealed class PreparedSampleMove
 
 public static class SampleHistoryPersistence
 {
+	/// <summary>Present Sample-specific save failures in the context of a Move.</summary>
+	public static string DescribeMoveFailure(Exception failure, ObjectId movingSample)
+		=> SampleAssetPersistence.DescribeMoveFailure(failure, movingSample);
+
 	/// <summary>Read-only source assessment for the Move caption. A
 	/// positive result is provisional; the transaction still needs all
 	/// existing reservation and revalidation checks.</summary>

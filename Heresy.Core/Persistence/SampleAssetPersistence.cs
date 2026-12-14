@@ -176,6 +176,42 @@ internal static class SampleAssetPersistence
 			or UnauthorizedAccessException
 			or InvalidDataException;
 
+	// Preserve the original exception type, message and stack (including
+	// existing transaction cleanup wrappers). Record the actual failing
+	// Sample at the validation boundary instead of inferring it from paths.
+	private sealed record SaveFailureContext(ObjectId Id, string Name);
+
+	internal static T WithSaveContext<T>(SampleDefinition sample, Func<T> operation)
+	{
+		try
+		{
+			return operation();
+		}
+		catch (Exception ex) when (IsRecoverableAssetFailure(ex) || ex is InvalidOperationException
+			or ArgumentException or NotSupportedException or System.Security.SecurityException)
+		{
+			if (!ex.Data.Contains(typeof(SaveFailureContext)))
+				ex.Data[typeof(SaveFailureContext)] = new SaveFailureContext(sample.Id, sample.Name);
+			throw;
+		}
+	}
+
+	internal static void WithSaveContext(SampleDefinition sample, Action operation)
+		=> WithSaveContext(sample, () =>
+		{
+			operation();
+			return true;
+		});
+
+	internal static string DescribeMoveFailure(Exception failure, ObjectId movingSample)
+	{
+		for (Exception? current = failure; current is not null; current = current.InnerException)
+			if (current.Data[typeof(SaveFailureContext)] is SaveFailureContext context)
+				return context.Id == movingSample ? failure.Message
+					: $"There is a problem with another sample.\n\nSample: {context.Name} (Object ID {context.Id})\n\nProblem: {failure.Message}";
+		return failure.Message;
+	}
+
 	public static void VerifyPersistedAssetsForSave(
 		SongDocument document)
 	{
@@ -187,31 +223,34 @@ internal static class SampleAssetPersistence
 			if (sample.PendingAsset is not null)
 				continue;
 
-			ExternalAssetReference asset =
-				sample.Asset
-					?? throw new InvalidOperationException(
-						$"Sample '{sample.Name}' ({sample.Id}) has neither a persisted encoded asset nor pending encoded bytes.");
-
-			string actualHash =
-				ExternalAssetIntegrity.ComputeSha256(
-					asset);
-			if ((!string.IsNullOrWhiteSpace(asset.Sha256)
-				&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
-				|| (asset.IsLinked && sample.RetainedEncoding is PendingSampleAsset retained
-					&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
+			WithSaveContext(sample, () =>
 			{
-				throw new InvalidOperationException(
-					$"Sample asset '{asset.FullPath}' changed since it was loaded or saved. The persisted encoding will not be reused.");
-			}
+				ExternalAssetReference asset =
+					sample.Asset
+						?? throw new InvalidOperationException(
+							$"Sample '{sample.Name}' ({sample.Id}) has neither a persisted encoded asset nor pending encoded bytes.");
 
-			if (string.IsNullOrWhiteSpace(asset.Sha256))
-			{
-				sample.Asset =
-					asset with
-					{
-						Sha256 = actualHash,
-					};
-			}
+				string actualHash =
+					ExternalAssetIntegrity.ComputeSha256(
+						asset);
+				if ((!string.IsNullOrWhiteSpace(asset.Sha256)
+					&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+					|| (asset.IsLinked && sample.RetainedEncoding is PendingSampleAsset retained
+						&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
+				{
+					throw new InvalidOperationException(
+						$"Sample asset '{asset.FullPath}' changed since it was loaded or saved. The persisted encoding will not be reused.");
+				}
+
+				if (string.IsNullOrWhiteSpace(asset.Sha256))
+				{
+					sample.Asset =
+						asset with
+						{
+							Sha256 = actualHash,
+						};
+				}
+			});
 		}
 	}
 

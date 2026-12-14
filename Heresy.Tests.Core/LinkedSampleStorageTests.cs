@@ -456,14 +456,17 @@ public sealed class LinkedSampleStorageTests
 		WriteWave(otherSource);
 		var document = new SongDocument();
 		var sample = AddLink(document, source);
-		AddLink(document, otherSource);
+		var other = AddLink(document, otherSource);
 		SongDocumentStorage.Save(manifest, document);
 		byte[] saved = File.ReadAllBytes(manifest);
 		var original = sample.Asset;
 		uint revision = document.DocumentRevision;
 		File.WriteAllBytes(otherSource, [1, 2, 3]);
-		Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.Move(manifest, document, sample, destination,
-			JsonAssetPathMode.Relative, out _));
+		var failure = Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.Move(manifest, document, sample, destination,
+			JsonAssetPathMode.Relative, out _))!;
+		Assert.That(SampleHistoryPersistence.DescribeMoveFailure(failure, sample.Id), Is.EqualTo(
+			$"There is a problem with another sample.\n\nSample: {other.Name} (Object ID {other.Id})\n\nProblem: {failure.Message}"));
+		Assert.That(SampleHistoryPersistence.DescribeMoveFailure(failure, other.Id), Is.EqualTo(failure.Message));
 		Assert.That(sample.Asset, Is.SameAs(original));
 		Assert.That(sample.AuthoredPlacement, Is.Null);
 		Assert.That(document.DocumentRevision, Is.EqualTo(revision));

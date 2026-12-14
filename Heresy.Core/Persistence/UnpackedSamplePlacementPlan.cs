@@ -130,15 +130,19 @@ internal sealed class UnpackedSamplePlacementPlan
 
 			ExternalAssetReference asset = sample.Asset
 				?? throw new InvalidOperationException($"Sample '{sample.Name}' has no encoded asset.");
-			string hash = ExternalAssetIntegrity.ComputeSha256(asset);
-			if ((!string.IsNullOrWhiteSpace(asset.Sha256)
-					&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
-				|| (sample.RetainedEncoding is PendingSampleAsset retained
-					&& !string.Equals(retained.Sha256, hash, StringComparison.OrdinalIgnoreCase)))
+			string hash = SampleAssetPersistence.WithSaveContext(sample, () =>
 			{
-				throw new InvalidOperationException(
-					$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
-			}
+				string actualHash = ExternalAssetIntegrity.ComputeSha256(asset);
+				if ((!string.IsNullOrWhiteSpace(asset.Sha256)
+						&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+					|| (sample.RetainedEncoding is PendingSampleAsset retained
+						&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
+				{
+					throw new InvalidOperationException(
+						$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
+				}
+				return actualHash;
+			});
 
 			// The selected manifest directory may have a different logical
 			// spelling of the same physical base (e.g. a directory alias

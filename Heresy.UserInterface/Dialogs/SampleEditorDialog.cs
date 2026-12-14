@@ -839,9 +839,10 @@ public sealed class SampleEditorDialog : Window
 		}
 		catch (Exception ex)
 		{
-			_message.Text = ex.Message;
+			string message = SampleHistoryPersistence.DescribeMoveFailure(ex, _sample.Id);
+			_message.Text = message;
 			if (!_closed && reportError is not null)
-				await reportError(ex.Message);
+				await reportError(message);
 			return false;
 		}
 		finally { _moveButton.IsEnabled = true; RefreshMoveButton(); }

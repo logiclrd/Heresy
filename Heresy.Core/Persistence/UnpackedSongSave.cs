@@ -137,8 +137,9 @@ internal static class UnpackedSongSave
 						stream.Write(pending.Bytes.Span);
 					else
 					{
-						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!,
-							FileShare.Read | FileShare.Delete);
+						using Stream input = SampleAssetPersistence.WithSaveContext(
+							(SampleDefinition)document.Objects[placement.SampleId],
+							() => ExternalAssetIntegrity.OpenRead(placement.SourceAsset!, FileShare.Read | FileShare.Delete));
 						input.CopyTo(stream);
 					}
 				}, placement.TargetAsset.Sha256));
@@ -154,11 +155,17 @@ internal static class UnpackedSongSave
 			// Recheck the final asset graph, including preserved paths, before
 			// publishing a manifest that refers to it.
 			beforeManifestCommitForTesting?.Invoke();
-			foreach (ExternalAssetReference asset in plan.Placements
-				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).Select(p => p.TargetAsset).Distinct())
-				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset, FileShare.Read | FileShare.Delete),
-					asset.Sha256, StringComparison.OrdinalIgnoreCase))
-					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
+			foreach (SamplePlacement placement in plan.Placements
+				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).DistinctBy(p => p.TargetAsset))
+			{
+				ExternalAssetReference asset = placement.TargetAsset;
+				SampleAssetPersistence.WithSaveContext((SampleDefinition)document.Objects[placement.SampleId], () =>
+				{
+					if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset, FileShare.Read | FileShare.Delete),
+						asset.Sha256, StringComparison.OrdinalIgnoreCase))
+						throw new IOException($"Asset '{asset.FullPath}' changed during save.");
+				});
+			}
 			foreach (SampleRelocationIntent intent in relocations)
 			{
 				intent.ValidateModel(layout, document, mode);

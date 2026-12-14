@@ -102,14 +102,18 @@ public static class SongDocumentPackage
 					if (linkedSources.Contains(asset.FullPath))
 					{
 						// Verify the actual bytes about to be embedded.
-						byte[] bytes = File.ReadAllBytes(asset.FullPath);
-						if (!string.Equals(SampleAssetPersistence.Hash(bytes), asset.Sha256, StringComparison.OrdinalIgnoreCase))
-							throw new IOException($"Linked Sample asset '{asset.FullPath}' changed during package save.");
+						byte[] bytes = SampleAssetPersistence.WithSaveContext(sample, () =>
+						{
+							byte[] read = File.ReadAllBytes(asset.FullPath);
+							if (!string.Equals(SampleAssetPersistence.Hash(read), asset.Sha256, StringComparison.OrdinalIgnoreCase))
+								throw new IOException($"Linked Sample asset '{asset.FullPath}' changed during package save.");
+							return read;
+						});
 						destination.Write(bytes);
 					}
 					else
 					{
-						using Stream source = ExternalAssetIntegrity.OpenRead(asset);
+						using Stream source = SampleAssetPersistence.WithSaveContext(sample, () => ExternalAssetIntegrity.OpenRead(asset));
 						source.CopyTo(destination);
 					}
 					writtenSources[asset.FullPath] = entryName;
@@ -119,9 +123,12 @@ public static class SongDocumentPackage
 			// Links are not archive entries. Verify their actual bytes again
 			// before publishing the manifest, as the unpacked writer does.
 			foreach (SampleDefinition sample in Samples(document))
-				if (sample.Asset is { IsLinked: true } linked
-					&& !string.Equals(ExternalAssetIntegrity.ComputeSha256(linked), linked.Sha256, StringComparison.OrdinalIgnoreCase))
-					throw new IOException($"Linked Sample asset '{linked.FullPath}' changed during package save.");
+				if (sample.Asset is { IsLinked: true } linked)
+					SampleAssetPersistence.WithSaveContext(sample, () =>
+					{
+						if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(linked), linked.Sha256, StringComparison.OrdinalIgnoreCase))
+							throw new IOException($"Linked Sample asset '{linked.FullPath}' changed during package save.");
+					});
 			LinkedSampleDestinationProtection.RequireDistinct(packagePath, document);
 			beforePublish?.Invoke();
 			File.Move(temporaryPath, packagePath, overwrite: true);

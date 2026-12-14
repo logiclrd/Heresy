@@ -879,6 +879,62 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task FailedMoveNamesTheOtherSampleInBothStorageForms()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-other-error-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "packed", "unpacked" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                string otherPath = Path.Combine(root, "drums.wav");
+                string destination = Path.Combine(root, "moved.wav");
+                File.WriteAllBytes(source, Wave());
+                File.WriteAllBytes(otherPath, Wave());
+                var work = new DocumentWorkspace();
+                var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                var other = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "drums", otherPath);
+                work.Document.Add(sample);
+                work.Document.Add(other);
+                string manifest = Path.Combine(root, kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, JsonAssetPathMode.Relative);
+                byte[] before = File.ReadAllBytes(manifest);
+                byte[] original = File.ReadAllBytes(source);
+                var dialog = new SampleEditorDialog(work, sample);
+                File.Delete(otherPath);
+                string? error = null;
+                int reports = 0;
+                Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                    _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                    reportError: message =>
+                    {
+                        error = message;
+                        reports++;
+                        return Task.CompletedTask;
+                    }), Is.False);
+                Assert.That(reports, Is.EqualTo(1));
+                Assert.That(error, Does.StartWith($"There is a problem with another sample.\n\nSample: drums (Object ID {other.Id})\n\nProblem: ")
+                    .And.Contain(otherPath));
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo(error));
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+                Assert.That(other.Asset!.FullPath, Is.EqualTo(otherPath));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(original));
+                Assert.That(dialog._undo.IsEnabled, Is.False);
+                Assert.That(work.IsModified, Is.False);
+                if (kind == "packed")
+                    Assert.That(File.ReadAllBytes(destination), Is.EqualTo(original));
+                else
+                    Assert.That(File.Exists(destination), Is.False);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task MissingCurrentFileRecoveryDoesNotSaveOrRecordHistoryInEverySavedFormat()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-recover-current-" + Guid.NewGuid().ToString("N"));
