@@ -885,11 +885,8 @@ public sealed class SampleEditorDialog : Window
 		VerifyTarget();
 		SampleMoveOutcome outcome = default;
 		// A successful filesystem-only recovery leaves history unchanged.
-		if (!EditHistory(EditTarget.Placement, () =>
-		{
-			bool moved = _workspace.MoveSample(_sample, path, out outcome);
-			return moved && !outcome.RestoredMissingFile;
-		}) && !outcome.RestoredMissingFile)
+		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path, out outcome))
+			&& !outcome.RestoredMissingFile)
 			return false;
 		RefreshDiagnostics();
 		ShowMoveOutcome(outcome);
