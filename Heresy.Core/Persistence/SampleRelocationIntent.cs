@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
-using System.Linq;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -82,6 +81,7 @@ internal sealed class SampleRelocationIntent
 	public bool IsHistorical { get; }
 	public bool PreserveSource { get; }
 	private bool AllowExisting { get; }
+	internal bool IsInteractive => AllowExisting && !IsHistorical;
 	private bool AllowOverwrite { get; }
 	public bool OverwritesExisting { get; }
 	public NativeFileIdentity? ExistingIdentity { get; }
@@ -270,6 +270,9 @@ internal sealed class SampleRelocationIntent
 	public void ValidateCurrent(UnpackedSampleStorageLayout layout, SongDocument document, JsonAssetPathMode mode)
 	{
 		ValidateModel(layout, document, mode);
+		if (IsInteractive && !IsNoOp)
+			SampleManifestInspection.Read(Path.Combine(_physicalDirectory, Path.GetFileName(layout.ManifestPath)),
+				strict: true, new List<SampleManifestInspectionFailure>());
 
 		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample, AllowExisting, AllowOverwrite, PreserveSource);
 		var unresolved = SampleManifestInspection.Unapproved(refreshed.OverwriteManifestFailures, AuthorizedOverwriteManifests);

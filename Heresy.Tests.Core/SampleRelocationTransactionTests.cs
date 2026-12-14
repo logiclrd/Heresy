@@ -805,6 +805,109 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.Exists(song.Source), Is.True);
 	}
 
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ConfirmedManifestUncertaintyAllowsOnlyAuthorizedPaths(bool overwrite)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string first = Path.Combine(song.Root, "first.hm.json");
+		string second = Path.Combine(song.Root, "second.hm.json");
+		File.WriteAllText(first, "{}");
+		File.WriteAllText(second, "{}");
+		if (overwrite)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+			File.WriteAllBytes(song.Destination, [9]);
+		}
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		Assert.That(prepared.RetirementManifestFailures.Select(failure => failure.Path),
+			Is.EquivalentTo(new[] { first, second }));
+		Assert.That(prepared.OverwriteManifestFailures.Count, Is.EqualTo(overwrite ? 2 : 0));
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		prepared.AuthorizeUninspectableManifests();
+		string late = Path.Combine(song.Root, "late.hm.json");
+		File.WriteAllText(late, "{}");
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(File.Exists(song.Source), Is.True);
+		if (overwrite) Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9 }));
+		else Assert.That(File.Exists(song.Destination), Is.False);
+		File.Delete(late);
+		// Reprepare after refusal; no authorization transfers to a fresh intent.
+		prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		prepared.AuthorizeUninspectableManifests();
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+			JsonAssetPathMode.Relative, true, out _, out var outcome), Is.True);
+		Assert.That(outcome.SourceRemoved, Is.True);
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void AuthorizedUnreadableManifestBecomingReadableDoesNotOverrideReference(bool overwrite)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string siblingPath = Path.Combine(song.Root, "sibling.hm.json");
+		File.WriteAllText(siblingPath, "{}");
+		if (overwrite)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+			File.WriteAllBytes(song.Destination, [9]);
+		}
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		prepared.AuthorizeUninspectableManifests();
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Reference",
+			ExternalAssetIntegrity.CreateReference(overwrite ? song.Destination : song.Source) with { IsLinked = true }));
+		SongDocumentStorage.Save(siblingPath, sibling);
+		if (overwrite)
+		{
+			Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+				song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+			Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9 }));
+		}
+		else
+		{
+			Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+				JsonAssetPathMode.Relative, true, out _, out var outcome), Is.True);
+			Assert.That(outcome.SourceRemoved, Is.False);
+			song.AssertCommitted();
+		}
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
+	[Test]
+	public void LockedManifestCanBeAuthorizedForRetirementOnWindows()
+	{
+		if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows exclusive sharing fixture.");
+		using var song = new TemporarySong();
+		string sibling = Path.Combine(song.Root, "locked.hm.json");
+		File.WriteAllText(sibling, "not JSON");
+		using var held = new FileStream(sibling, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		Assert.That(SampleHistoryPersistence.CanRetireMoveSource(song.Layout.ManifestPath, song.Document,
+			song.Sample, out var diagnostic), Is.True);
+		Assert.That(diagnostic, Does.Contain(sibling));
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative);
+		Assert.That(prepared.RetirementManifestFailures.Select(failure => failure.Path), Is.EqualTo(new[] { sibling }));
+		prepared.AuthorizeUninspectableManifests();
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+			JsonAssetPathMode.Relative, false, out _), Is.True);
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
 	[Test]
 	public void InteractiveHardLinkAliasChangesOnlyPlacement()
 	{

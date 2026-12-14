@@ -1372,6 +1372,49 @@ public sealed class SampleAuditionLoopUpdateTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+
+    [AvaloniaTest]
+    public async Task UninspectableManifestConfirmationCanCancelOrAuthorizeMove()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-uncertainty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            string original = sample.Asset!.FullPath;
+            string sibling = Path.Combine(directory, "unknown.hm.json");
+            File.WriteAllText(sibling, "{}");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            byte[] before = File.ReadAllBytes(manifest);
+            int prompts = 0;
+            Task<bool> Confirm(string message, bool yes)
+            {
+                prompts++;
+                Assert.That(message, Does.Contain(sibling).And.Contain("original filename").And.Contain("broken"));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(File.Exists(original), Is.True);
+                Assert.That(File.Exists(destination), Is.False);
+                return Task.FromResult(yes);
+            }
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination),
+                confirmUninspectable: message => Confirm(message, false)), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination),
+                confirmUninspectable: message => Confirm(message, true)), Is.True);
+            Assert.That(prompts, Is.EqualTo(2));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [AvaloniaTest]
     public async Task WindowsMovePolicySuppressesSameFilePromptAndDoesNotSave()
     {

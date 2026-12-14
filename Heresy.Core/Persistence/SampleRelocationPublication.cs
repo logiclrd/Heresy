@@ -54,7 +54,11 @@ internal sealed class SampleRelocationPublication : IDisposable
 				Diagnostic: "Historical destination is already the current name."), known);
 		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known, intent.AuthorizedRetirementManifests);
 		if (assessment.Status != SampleRetirementStatus.Eligible)
+		{
+			if (intent.IsInteractive && assessment.ManifestFailures is { Count: > 0 })
+				throw new IOException($"Source retirement requires confirmation:{Environment.NewLine}{assessment.Diagnostic}");
 			return new(intent, null, assessment, known);
+		}
 
 		var result = NativeStorageFile.TryReserveDeletion(assessment.PhysicalPath!, assessment.Identity!.Value);
 		if (result.Status != NativeStorageStatus.Success || result.Reservation is null)
@@ -199,6 +203,8 @@ internal sealed class SampleRelocationPublication : IDisposable
 			_reservation, _initialAssessment.InitialLinkCount, CreatedLink, committed: false, _knownManifests, placements);
 		if (assessment.Status == SampleRetirementStatus.Eligible)
 			return;
+		if (_intent.IsInteractive && assessment.ManifestFailures is { Count: > 0 })
+			throw new IOException($"Source retirement requires new confirmation:{Environment.NewLine}{assessment.Diagnostic}");
 		_blocked = assessment;
 		if (CreatedLink)
 			throw new IOException($"Cannot commit relocation hard link: {assessment.Status}. {assessment.Diagnostic}");

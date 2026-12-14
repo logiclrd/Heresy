@@ -70,7 +70,10 @@ public static class SampleHistoryPersistence
 		bool confirmable = assessment.ManifestFailures is { Count: > 0 };
 		diagnostic = eligible
 			? "The original is currently eligible for retirement, subject to the final safety checks."
-			: assessment.Diagnostic ?? $"Source retirement is not available: {assessment.Status}.";
+			: confirmable
+				? "Moving the original requires confirmation because other song files could not be inspected."
+					+ Environment.NewLine + assessment.Diagnostic
+				: assessment.Diagnostic ?? $"Source retirement is not available: {assessment.Status}.";
 		return eligible || confirmable;
 	}
 
