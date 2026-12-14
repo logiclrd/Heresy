@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -29,9 +31,12 @@ internal sealed class SampleRelocationIntent
 		string physicalDestination, ExternalAssetReference destination, string storedPath,
 		PendingSampleAsset encoding, bool noOp, bool historical, NativeFileIdentity? existingIdentity,
 		SongDocument sourceDocument, SampleDefinition sourceSample, bool allowExisting, bool allowOverwrite, bool overwriteExisting,
-		bool preserveSource, bool destinationThroughOwnedAlias)
+		bool preserveSource, bool destinationThroughOwnedAlias, bool pathOnly,
+		IReadOnlyList<SampleManifestInspectionFailure> overwriteFailures)
 	{
 		DestinationThroughOwnedAlias = destinationThroughOwnedAlias;
+		IsPathOnly = pathOnly;
+		OverwriteManifestFailures = overwriteFailures;
 		PreserveSource = preserveSource;
 		AllowOverwrite = allowOverwrite;
 		OverwritesExisting = overwriteExisting;
@@ -70,6 +75,10 @@ internal sealed class SampleRelocationIntent
 	public string PhysicalDestination { get; }
 	public bool DestinationThroughOwnedAlias { get; }
 	public bool IsNoOp { get; }
+	public bool IsPathOnly { get; }
+	internal IReadOnlyList<SampleManifestInspectionFailure> OverwriteManifestFailures { get; }
+	internal IReadOnlyCollection<string>? AuthorizedRetirementManifests { get; set; }
+	internal IReadOnlyCollection<string>? AuthorizedOverwriteManifests { get; set; }
 	public bool IsHistorical { get; }
 	public bool PreserveSource { get; }
 	private bool AllowExisting { get; }
@@ -162,6 +171,8 @@ internal sealed class SampleRelocationIntent
 			&& string.Equals(sample.Asset.FullPath, destination, StringComparison.Ordinal);
 		bool noOp = false;
 		bool overwriteExisting = false;
+		bool pathOnly = false;
+		IReadOnlyList<SampleManifestInspectionFailure> overwriteFailures = Array.Empty<SampleManifestInspectionFailure>();
 		NativeFileIdentity? existingIdentity = null;
 		if (samePath && !historical)
 		{
@@ -185,19 +196,20 @@ internal sealed class SampleRelocationIntent
 				throw new IOException($"Destination '{destination}' cannot be reused: expected exact encoded bytes in an ordinary file.");
 			overwriteExisting = !matches;
 			existingIdentity = probe.Information!.Value.Identity;
-			if (!historical && sample.PendingAsset is null && sample.Asset is not null)
+			if (sourceSample.PendingAsset is null && sourceSample.Asset is not null)
 			{
-				string originalPath = sample.Asset.FullPath;
+				string originalPath = sourceSample.Asset.FullPath;
 				string physicalOriginal = originalPath.StartsWith(prefix, StringComparison.Ordinal)
 					? Path.Combine(physicalDirectory, originalPath[prefix.Length..]) : originalPath;
 				var originalProbe = NativeStorageFile.InspectFollowingAliases(physicalOriginal);
-				// A verified alias of the same file is not a relocation.
+				// Physical identity proves that no filesystem mutation is needed.
+				// A different logical name is nevertheless an authored placement.
 				if (originalProbe.Status == NativeStorageStatus.Success
 					&& originalProbe.Information!.Value.Identity == existingIdentity)
 				{
 					if (!matches)
 						throw new IOException("The current Sample file has changed. Choose a distinct destination.");
-					noOp = true;
+					pathOnly = !string.Equals(originalPath, destination, StringComparison.Ordinal);
 				}
 			}
 			if (overwriteExisting)
@@ -206,7 +218,7 @@ internal sealed class SampleRelocationIntent
 					throw new PlatformNotSupportedException("Authorized replacement requires native destination acquisition.");
 				if (probe.Information!.Value.LinkCount != 1)
 					throw new IOException($"Destination '{destination}' has multiple physical names.");
-				SampleOverwriteProtection.RequireUnreferenced(layout, document, physical, existingIdentity.Value);
+				overwriteFailures = SampleOverwriteProtection.InspectReferences(layout, document, physical, existingIdentity.Value);
 			}
 		}
 		else if (inspection.Status != StoragePathStatus.Missing)
@@ -217,7 +229,7 @@ internal sealed class SampleRelocationIntent
 		}
 
 		return new(layout, document, sample, mode, physicalDirectory, physical,
-			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource, destinationThroughOwnedAlias);
+			new ExternalAssetReference(destination, encoding.Sha256) { IsLinked = linked }, storedPath, encoding, noOp, historical, existingIdentity, sourceDocument, sourceSample, allowExisting, allowOverwrite, overwriteExisting, preserveSource, destinationThroughOwnedAlias, pathOnly, overwriteFailures);
 	}
 
 	// Resolve only the parent selected by the user, not a final file
@@ -260,7 +272,10 @@ internal sealed class SampleRelocationIntent
 		ValidateModel(layout, document, mode);
 
 		var refreshed = CreateCore(layout, document, Sample, mode, TargetAsset.FullPath, IsHistorical, SourceDocument, SourceSample, AllowExisting, AllowOverwrite, PreserveSource);
-		if (refreshed.IsNoOp != IsNoOp || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
+		var unresolved = SampleManifestInspection.Unapproved(refreshed.OverwriteManifestFailures, AuthorizedOverwriteManifests);
+		if (unresolved.Length != 0)
+			throw new IOException($"Destination overwrite requires confirmation:{Environment.NewLine}{SampleManifestInspection.Describe(unresolved)}");
+		if (refreshed.IsNoOp != IsNoOp || refreshed.IsPathOnly != IsPathOnly || refreshed.ExistingIdentity != ExistingIdentity || refreshed.OverwritesExisting != OverwritesExisting
 			|| !string.Equals(refreshed._physicalDirectory, _physicalDirectory, StringComparison.Ordinal)
 			|| !string.Equals(refreshed.PhysicalDestination, PhysicalDestination, StringComparison.Ordinal)
 			|| refreshed.DestinationThroughOwnedAlias != DestinationThroughOwnedAlias)

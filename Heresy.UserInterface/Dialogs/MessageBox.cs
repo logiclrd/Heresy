@@ -68,6 +68,26 @@ public static class MessageBox
 		return new ErrorMessageDialog(caption, message, confirm: true).ShowDialog<bool>(owner);
 	}
 
+	/// <summary>Confirm a risky operation with OK/Cancel and Cancel as default.</summary>
+	public static Task<bool> AskOkCancel(Window owner, string message, string caption)
+	{
+		ArgumentNullException.ThrowIfNull(owner);
+		ArgumentNullException.ThrowIfNull(message);
+		ArgumentNullException.ThrowIfNull(caption);
+		Dispatcher.UIThread.VerifyAccess();
+		if (OperatingSystem.IsWindows())
+		{
+			var platform = owner.TryGetPlatformHandle();
+			if (platform is not null && platform.Handle != IntPtr.Zero
+				&& string.Equals(platform.HandleDescriptor, "HWND", StringComparison.Ordinal))
+			{
+				int result = MessageBoxW(platform.Handle, message, caption, 0x131); // MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2
+				if (result != 0) return Task.FromResult(result == 1); // IDOK
+			}
+		}
+		return new ErrorMessageDialog(caption, message, confirm: true, okCancel: true).ShowDialog<bool>(owner);
+	}
+
 	// Also used by native Common Item Dialog callbacks, whose owner is the
 	// actual shell dialog HWND rather than an Avalonia Window.
 	[SupportedOSPlatform("windows")]

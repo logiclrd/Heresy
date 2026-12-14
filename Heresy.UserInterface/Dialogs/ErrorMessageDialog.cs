@@ -11,7 +11,7 @@ namespace Heresy.UserInterface.Dialogs;
 /// <summary>Compact owned managed message box, with acknowledgement or Yes/No actions.</summary>
 internal sealed class ErrorMessageDialog : Window
 {
-	public ErrorMessageDialog(string title, string message, bool confirm = false)
+	public ErrorMessageDialog(string title, string message, bool confirm = false, bool okCancel = false)
 	{
 		ArgumentNullException.ThrowIfNull(title);
 		ArgumentNullException.ThrowIfNull(message);
@@ -25,8 +25,8 @@ internal sealed class ErrorMessageDialog : Window
 		Control actions;
 		if (confirm)
 		{
-			Button yes = new() { Content = "_Yes", MinWidth = 90 };
-			Button no = new() { Content = "_No", MinWidth = 90, IsDefault = true, IsCancel = true };
+			Button yes = new() { Content = okCancel ? "OK" : "_Yes", MinWidth = 90 };
+			Button no = new() { Content = okCancel ? "Cancel" : "_No", MinWidth = 90, IsDefault = true, IsCancel = true };
 			yes.Click += (_, _) => Close(true);
 			no.Click += (_, _) => Close(false);
 			var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

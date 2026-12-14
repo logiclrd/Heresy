@@ -1424,10 +1424,10 @@ public static class SongDocumentJson
 	}
 
 	/// <summary>Read saved Sample references without constructing objects,
-	/// decoding PCM, or repairing paths. Source retirement may ignore a
+	/// decoding PCM, or repairing paths. Reference inspection may ignore a
 	/// sibling whose contents cannot be parsed at all. Read failures and
 	/// errors interpreting a syntactically valid manifest remain conservative;
-	/// overwrite protection and the current manifest always use strict reads.</summary>
+	/// the current manifest and explicitly known manifests use strict reads.</summary>
 	internal static IReadOnlyList<(ObjectId Id, string Path)> ReadAssetReferences(string manifestPath,
 		bool ignoreUnparseable = false)
 	{

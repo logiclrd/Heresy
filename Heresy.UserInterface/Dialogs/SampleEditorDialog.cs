@@ -662,7 +662,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		if (OperatingSystem.IsWindows())
 		{
-			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync, ShowMoveSharedDestinationAsync);
+			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 			return;
 		}
 		if (!StorageProvider.CanSave)
@@ -676,12 +676,15 @@ public sealed class SampleEditorDialog : Window
 		// before first inspection; request the native overwrite prompt
 		// and treat successful return as authority for that observation.
 		if (OperatingSystem.IsLinux())
-			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync);
+			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 		else
 			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
 				async destination => await new ConfirmDialog("Reuse existing Sample file",
-					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync);
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 	}
+
+	private Task<bool> ConfirmUninspectableManifestsAsync(string message)
+		=> MessageBox.AskOkCancel(this, message, "Cannot verify Sample references");
 
 	private Task ShowMoveSharedDestinationAsync(string message)
 	{
@@ -734,17 +737,18 @@ public sealed class SampleEditorDialog : Window
 	// the returned path. A distinct existing file does not need a second
 	// Heresy prompt. No destructive replacement on unsupported platforms.
 	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick,
-		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null)
+		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null,
+		Func<string, Task<bool>>? confirmUninspectable = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
 			return path is null ? null : prepare(path, true);
-		}, reportError, informSharedDestination);
+		}, reportError, informSharedDestination, confirmUninspectable);
 
 	// Strict fallback for other providers and the existing headless tests.
 	internal Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
 		Func<string, Task<bool>> confirm, Func<string, Task>? reportError = null,
-		Func<string, Task>? informSharedDestination = null)
+		Func<string, Task>? informSharedDestination = null, Func<string, Task<bool>>? confirmUninspectable = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
@@ -752,7 +756,7 @@ public sealed class SampleEditorDialog : Window
 			var prepared = prepare(path, false);
 			return !prepared.RequiresDestinationConfirmation || await confirm(prepared.Destination)
 				? prepared : null;
-		}, reportError, informSharedDestination);
+		}, reportError, informSharedDestination, confirmUninspectable);
 
 	// A successful picker returns the exact prepared capability whose
 	// selection it authorized, or null on cancellation/refusal. All
@@ -760,7 +764,8 @@ public sealed class SampleEditorDialog : Window
 	// called inside the native modal loop, or after an async portal result.
 	internal async Task<bool> MoveWithPreparedPickerAsync(
 		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick,
-		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null)
+		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null,
+		Func<string, Task<bool>>? confirmUninspectable = null)
 	{
 		if (_closed || !_workspace.CanMoveSample(_sample) || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
 		// Capture the promise conveyed by the visible caption before
@@ -811,6 +816,22 @@ public sealed class SampleEditorDialog : Window
 				if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: shared-destination notice completed.");
 				VerifySelectionContext();
 			}
+			if (accepted.RetirementManifestFailures.Count != 0 || accepted.OverwriteManifestFailures.Count != 0)
+			{
+				var sections = new List<string>();
+				if (accepted.RetirementManifestFailures.Count != 0)
+					sections.Add("Before removing the original filename, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+						+ string.Join("\n", accepted.RetirementManifestFailures.Select(failure => failure.Path + ": " + failure.Diagnostic))
+						+ "\n\nIf other songs reference the original filename, those references will become broken.");
+				if (accepted.OverwriteManifestFailures.Count != 0)
+					sections.Add("Before overwriting the destination, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+						+ string.Join("\n", accepted.OverwriteManifestFailures.Select(failure => failure.Path + ": " + failure.Diagnostic))
+						+ "\n\nOther songs referencing the destination may no longer load their Samples correctly.");
+				if (confirmUninspectable is null || !await confirmUninspectable(string.Join("\n\n", sections) + "\n\nProceed anyway?"))
+					return false;
+				VerifySelectionContext();
+				accepted.AuthorizeUninspectableManifests();
+			}
 			SampleMoveOutcome outcome = default;
 			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome)))
 			{
@@ -848,7 +869,8 @@ public sealed class SampleEditorDialog : Window
 
 	private void ShowMoveOutcome(SampleMoveOutcome outcome)
 	{
-		_message.Text = outcome.SourceRemoved
+		_message.Text = outcome.PathOnly ? "Sample path updated and song saved. Both file names preserved."
+			: outcome.SourceRemoved
 			? "Sample moved and song saved."
 			: outcome.RetirementDeferred
 				? "Sample placed and song saved. Original removal may be deferred."

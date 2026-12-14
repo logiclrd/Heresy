@@ -128,7 +128,7 @@ public sealed class SampleRetirementEligibilityTests
 
 	[TestCase("broken.hm.json")]
 	[TestCase("broken.hm")]
-	public void UnparseableNeighbourIsIgnoredForRetirementButNotOverwrite(string name)
+	public void UnparseableNeighbourIsIgnoredForRetirementAndOverwrite(string name)
 	{
 		using var tree = new TemporarySong();
 		string broken = Path.Combine(tree.Root, name);
@@ -139,10 +139,7 @@ public sealed class SampleRetirementEligibilityTests
 		var identity = NativeStorageFile.Inspect(destination).Information!.Value.Identity;
 		void CheckOverwrite() => SampleOverwriteProtection.RequireUnreferenced(
 			tree.Layout, tree.Document, destination, identity);
-		if (SongDocumentStorage.IsJsonPath(broken))
-			Assert.Catch<System.Text.Json.JsonException>(CheckOverwrite);
-		else
-			Assert.Catch<InvalidDataException>(CheckOverwrite);
+		Assert.DoesNotThrow(CheckOverwrite);
 		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
 	}
 

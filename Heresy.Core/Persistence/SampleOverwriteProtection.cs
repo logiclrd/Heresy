@@ -17,7 +17,17 @@ namespace Heresy.Core.Persistence;
 internal static class SampleOverwriteProtection
 {
 	public static void RequireUnreferenced(UnpackedSampleStorageLayout layout, SongDocument document,
-		string physicalDestination, NativeFileIdentity identity, IEnumerable<string>? knownManifests = null)
+		string physicalDestination, NativeFileIdentity identity, IEnumerable<string>? knownManifests = null,
+		IReadOnlyCollection<string>? authorized = null)
+	{
+		var failures = InspectReferences(layout, document, physicalDestination, identity, knownManifests);
+		var unresolved = SampleManifestInspection.Unapproved(failures, authorized);
+		if (unresolved.Length != 0)
+			throw new IOException($"Cannot overwrite '{physicalDestination}' without confirmation:{Environment.NewLine}{SampleManifestInspection.Describe(unresolved)}");
+	}
+
+	internal static IReadOnlyList<SampleManifestInspectionFailure> InspectReferences(UnpackedSampleStorageLayout layout,
+		SongDocument document, string physicalDestination, NativeFileIdentity identity, IEnumerable<string>? knownManifests = null)
 	{
 		string physicalDirectory = StorageDirectoryAnchor.Resolve(layout.ManifestDirectory);
 		string prefix = Path.EndsInDirectorySeparator(layout.ManifestDirectory)
@@ -59,17 +69,21 @@ internal static class SampleOverwriteProtection
 			foreach (string file in Directory.EnumerateFileSystemEntries(directory))
 				if (SongDocumentStorage.IsJsonPath(file) || SongDocumentStorage.IsPackagePath(file))
 					manifests.Add(file);
+		var strictManifests = new HashSet<string>(StringComparer.Ordinal) { Physical(layout.ManifestPath) };
 		if (knownManifests is not null)
 			foreach (string file in knownManifests)
-				manifests.Add(Physical(Path.GetFullPath(file)));
+			{
+				string known = Physical(Path.GetFullPath(file));
+				manifests.Add(known);
+				strictManifests.Add(known);
+			}
+		var failures = new List<SampleManifestInspectionFailure>();
 
 		foreach (string manifest in manifests)
 		{
-			var probe = NativeStorageFile.Inspect(manifest);
-			if (probe.Status != NativeStorageStatus.Success || probe.Information!.Value.Identity == identity)
-				throw new IOException($"Cannot safely exclude manifest '{manifest}' from destination overwrite.");
-			foreach (var reference in SongDocumentJson.ReadAssetReferences(manifest))
+			foreach (var reference in SampleManifestInspection.Read(manifest, strictManifests.Contains(manifest), failures, identity))
 				Check(reference.Path, $"Saved Sample {reference.Id} in '{manifest}' references it");
 		}
+		return failures.AsReadOnly();
 	}
 }

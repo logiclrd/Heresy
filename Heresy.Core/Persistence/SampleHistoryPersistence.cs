@@ -17,7 +17,7 @@ public sealed record SamplePlacementWarning(ObjectId SampleId, string? OriginalP
 /// <summary>Actual disposition after a committed Move, not the preflight
 /// prediction. Retained means no confirmed retirement, not proof that
 /// the source still exists. Existing destination reuse is not a new copy.</summary>
-public readonly record struct SampleMoveOutcome(bool SourceRemoved, bool RetirementDeferred, bool ReusedExisting);
+public readonly record struct SampleMoveOutcome(bool SourceRemoved, bool RetirementDeferred, bool ReusedExisting, bool PathOnly = false);
 
 /// <summary>Authoring-thread boundary for a full-song save of historical
 /// placement transitions. The caller owns publication of the detached
@@ -30,7 +30,16 @@ public sealed class PreparedSampleMove
 	public bool DestinationThroughOwnedAlias => Intent.DestinationThroughOwnedAlias;
 	public bool IsLinked => Intent.TargetAsset.IsLinked;
 	public bool IsNoOp => Intent.IsNoOp;
-	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp;
+	public bool IsPathOnly => Intent.IsPathOnly;
+	public bool RequiresReuseConfirmation => Intent.ReusesExisting && !Intent.IsNoOp && !Intent.IsPathOnly;
+	public IReadOnlyList<SampleManifestInspectionFailure> RetirementManifestFailures { get; internal init; }
+		= Array.Empty<SampleManifestInspectionFailure>();
+	public IReadOnlyList<SampleManifestInspectionFailure> OverwriteManifestFailures => Intent.OverwriteManifestFailures;
+	public void AuthorizeUninspectableManifests()
+	{
+		Intent.AuthorizedRetirementManifests = RetirementManifestFailures.Select(failure => failure.Path).ToArray();
+		Intent.AuthorizedOverwriteManifests = OverwriteManifestFailures.Select(failure => failure.Path).ToArray();
+	}
 	public bool RequiresOverwriteConfirmation => Intent.OverwritesExisting;
 	public bool RequiresDestinationConfirmation => RequiresReuseConfirmation || RequiresOverwriteConfirmation;
 }
@@ -58,10 +67,11 @@ public static class SampleHistoryPersistence
 		}
 		var assessment = SampleRetirementEligibility.Assess(new(manifestPath), document, sample);
 		bool eligible = assessment.Status == SampleRetirementStatus.Eligible;
+		bool confirmable = assessment.ManifestFailures is { Count: > 0 };
 		diagnostic = eligible
 			? "The original is currently eligible for retirement, subject to the final safety checks."
 			: assessment.Diagnostic ?? $"Source retirement is not available: {assessment.Status}.";
-		return eligible;
+		return eligible || confirmable;
 	}
 
 	/// <summary>Nonmutating preview of a chosen destination. The capability
@@ -69,8 +79,13 @@ public static class SampleHistoryPersistence
 	public static PreparedSampleMove PrepareMove(string manifestPath, SongDocument document,
 		SampleDefinition sample, string destination, JsonAssetPathMode mode, bool allowOverwrite = false,
 		bool preserveSource = false)
-		=> new(SampleRelocationIntent.PrepareInteractive(new(manifestPath, allowPackage: sample.Asset?.IsLinked == true),
-			document, sample, mode, destination, allowOverwrite, preserveSource));
+	{
+		var layout = new UnpackedSampleStorageLayout(manifestPath, allowPackage: sample.Asset?.IsLinked == true);
+		var intent = SampleRelocationIntent.PrepareInteractive(layout, document, sample, mode, destination, allowOverwrite, preserveSource);
+		var failures = !preserveSource && !intent.IsNoOp && !intent.IsPathOnly && !intent.TargetAsset.IsLinked
+			? SampleRetirementEligibility.Assess(layout, document, sample).ManifestFailures : null;
+		return new(intent) { RetirementManifestFailures = failures ?? Array.Empty<SampleManifestInspectionFailure>() };
+	}
 
 	public static bool CommitMove(string manifestPath, SongDocument document, PreparedSampleMove prepared,
 		JsonAssetPathMode mode, bool reuseConfirmed, out IReadOnlyList<SamplePlacementWarning> warnings,
@@ -84,6 +99,9 @@ public static class SampleHistoryPersistence
 		ArgumentNullException.ThrowIfNull(prepared);
 		if (prepared.RequiresDestinationConfirmation && !reuseConfirmed)
 			throw new InvalidOperationException("Existing destination reuse or replacement has not been confirmed.");
+		if (SampleManifestInspection.Unapproved(prepared.RetirementManifestFailures, prepared.Intent.AuthorizedRetirementManifests).Length != 0
+			|| SampleManifestInspection.Unapproved(prepared.OverwriteManifestFailures, prepared.Intent.AuthorizedOverwriteManifests).Length != 0)
+			throw new InvalidOperationException("Uninspectable manifests have not been authorized.");
 		return CommitMoveCore(new(manifestPath, allowPackage: prepared.IsLinked), document, prepared.Intent, mode, out warnings, out outcome, analyzer);
 	}
 
@@ -126,7 +144,7 @@ public static class SampleHistoryPersistence
 		outcome = new(
 			SourceRemoved: result.Retirement?.Kind == SampleRetirementOutcomeKind.Removed,
 			RetirementDeferred: result.Retirement?.Kind == SampleRetirementOutcomeKind.DeferredWarning,
-			ReusedExisting: intent.ReusesExisting);
+			ReusedExisting: intent.ReusesExisting, PathOnly: intent.IsPathOnly);
 		document.MarkChanged(affectsAudio: false);
 		return true;
 	}

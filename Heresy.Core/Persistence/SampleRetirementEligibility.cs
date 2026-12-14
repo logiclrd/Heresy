@@ -27,13 +27,14 @@ internal enum SampleRetirementStatus
 /// </summary>
 internal readonly record struct SampleRetirementAssessment(
 	SampleRetirementStatus Status, string? PhysicalPath = null,
-	NativeFileIdentity? Identity = null, string? Diagnostic = null, uint InitialLinkCount = 0);
+	NativeFileIdentity? Identity = null, string? Diagnostic = null, uint InitialLinkCount = 0,
+	IReadOnlyList<SampleManifestInspectionFailure>? ManifestFailures = null);
 
 internal static class SampleRetirementEligibility
 {
 	public static SampleRetirementAssessment Assess(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
-		IEnumerable<string>? additionalKnownManifests = null)
+		IEnumerable<string>? additionalKnownManifests = null, IReadOnlyCollection<string>? authorized = null)
 	{
 		ArgumentNullException.ThrowIfNull(layout);
 		ArgumentNullException.ThrowIfNull(document);
@@ -47,7 +48,7 @@ internal static class SampleRetirementEligibility
 		if (sample.Asset.IsLinked)
 			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, document, sample, sample.Asset.FullPath, additionalKnownManifests,
-			reservation: null, publishedDestination: null, linked: false, committed: false);
+			reservation: null, publishedDestination: null, linked: false, committed: false, authorized: authorized);
 	}
 
 	/// <summary>
@@ -72,14 +73,15 @@ internal static class SampleRetirementEligibility
 			return new(SampleRetirementStatus.NotOwned, Diagnostic: "Explicit linked Sample source.");
 		return AssessCore(layout, referenceDocument, expectedSample, intent.SourceAsset.FullPath,
 			additionalKnownManifests, reservation, intent.PhysicalDestination, linked, committed, planned, initialLinkCount,
-			intent.TargetAsset.FullPath);
+			intent.TargetAsset.FullPath, intent.AuthorizedRetirementManifests);
 	}
 
 	private static SampleRetirementAssessment AssessCore(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
 		string source, IEnumerable<string>? additionalKnownManifests,
 		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed,
-		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0, string? logicalDestination = null)
+		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0, string? logicalDestination = null,
+		IReadOnlyCollection<string>? authorized = null)
 	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
@@ -188,9 +190,15 @@ internal static class SampleRetirementEligibility
 			foreach (string path in Directory.EnumerateFileSystemEntries(physicalDirectory))
 				if (SongDocumentStorage.IsJsonPath(path) || SongDocumentStorage.IsPackagePath(path))
 					manifests.Add(path);
+			var strictManifests = new HashSet<string>(StringComparer.Ordinal) { manifest };
 			if (additionalKnownManifests is not null)
 				foreach (string path in additionalKnownManifests)
-					manifests.Add(Physical(Path.GetFullPath(path)));
+				{
+					string known = Physical(Path.GetFullPath(path));
+					manifests.Add(known);
+					strictManifests.Add(known);
+				}
+			var failures = new List<SampleManifestInspectionFailure>();
 
 			bool foundCommittedReference = false;
 			foreach (string path in manifests)
@@ -198,12 +206,8 @@ internal static class SampleRetirementEligibility
 				manifestBeingInspected = path;
 				// No alias traversal for manifests. A manifest we cannot
 				// safely inspect is not proof that the source is unused.
-				NativeFileProbe manifestProbe = NativeStorageFile.Inspect(path);
-				if (manifestProbe.Status != NativeStorageStatus.Success)
-					return new(SampleRetirementStatus.Uncertain,
-						Diagnostic: $"Cannot inspect manifest '{path}': {manifestProbe.Status}.");
 				bool ownManifest = string.Equals(path, manifest, StringComparison.Ordinal);
-				foreach (var reference in SongDocumentJson.ReadAssetReferences(path, ignoreUnparseable: !ownManifest))
+				foreach (var reference in SampleManifestInspection.Read(path, strictManifests.Contains(path), failures))
 				{
 					if (ownManifest && reference.Id == sample.Id)
 					{
@@ -223,6 +227,10 @@ internal static class SampleRetirementEligibility
 
 			if (committed && !foundCommittedReference)
 				return new(SampleRetirementStatus.Uncertain, Diagnostic: "Committed moving Sample reference is missing.");
+			var unresolved = SampleManifestInspection.Unapproved(failures, authorized);
+			if (unresolved.Length != 0)
+				return new(SampleRetirementStatus.Uncertain, physical, info.Identity,
+					SampleManifestInspection.Describe(unresolved), info.LinkCount, Array.AsReadOnly(unresolved));
 			return new(SampleRetirementStatus.Eligible, physical, info.Identity, InitialLinkCount: info.LinkCount);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException

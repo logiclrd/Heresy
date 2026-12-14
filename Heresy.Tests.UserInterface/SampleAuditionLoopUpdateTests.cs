@@ -1208,7 +1208,7 @@ public sealed class SampleAuditionLoopUpdateTests
 
             File.WriteAllText(brokenJson, "{}");
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
             Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(brokenJson));
 
             File.Delete(brokenJson);

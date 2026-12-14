@@ -43,7 +43,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 		string[]? known = additionalKnownManifests?.Select(Path.GetFullPath).ToArray();
 		// A copy-only action must not gain retirement authority even if
 		// a reference disappears while the destination picker is open.
-		if (intent.PreserveSource)
+		if (intent.PreserveSource || intent.IsPathOnly)
 			return new(intent, null, new(SampleRetirementStatus.NotOwned,
 				Diagnostic: "The selected Move action preserves the source."), known);
 		// Historical reuse of the current exact name is a successful save
@@ -52,7 +52,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 			&& string.Equals(intent.SourceAsset.FullPath, intent.TargetAsset.FullPath, StringComparison.Ordinal))
 			return new(intent, null, new(SampleRetirementStatus.NotOwned,
 				Diagnostic: "Historical destination is already the current name."), known);
-		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known);
+		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known, intent.AuthorizedRetirementManifests);
 		if (assessment.Status != SampleRetirementStatus.Eligible)
 			return new(intent, null, assessment, known);
 
@@ -123,7 +123,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 			create: !_intent.OverwritesExisting, expectedExisting: _intent.OverwritesExisting ? _intent.ExistingIdentity : null);
 		if (_intent.OverwritesExisting)
 			SampleOverwriteProtection.RequireUnreferenced(layout, document, _destination.Path,
-				_destination.Identity, _knownManifests);
+				_destination.Identity, _knownManifests, _intent.AuthorizedOverwriteManifests);
 		_destination.WriteEncoding(_intent.Encoding.Bytes.Span, afterTruncateForTesting);
 		_publishedIdentity = _destination.Identity;
 	}

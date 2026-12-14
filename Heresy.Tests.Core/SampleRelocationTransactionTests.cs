@@ -806,7 +806,7 @@ public sealed class SampleRelocationTransactionTests
 	}
 
 	[Test]
-	public void InteractiveHardLinkAliasIsVerifiedNoOp()
+	public void InteractiveHardLinkAliasChangesOnlyPlacement()
 	{
 		RequireNative();
 		using var song = new TemporarySong();
@@ -815,14 +815,26 @@ public sealed class SampleRelocationTransactionTests
 			Identity(song.Source)).Status, Is.EqualTo(NativeStorageStatus.Success));
 		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
 			song.Sample, song.Destination, JsonAssetPathMode.Relative);
-		Assert.That(prepared.IsNoOp, Is.True);
+		Assert.That(prepared.IsNoOp, Is.False);
+		Assert.That(prepared.IsPathOnly, Is.True);
 		Assert.That(prepared.RequiresReuseConfirmation, Is.False);
-		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		var identity = Identity(song.Source);
+		uint audioRevision = song.Document.AudioRevision;
 		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
-			song.Document, prepared, JsonAssetPathMode.Relative, false, out _), Is.False);
-		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
-		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
-		Assert.That(song.Sample.AuthoredPlacement, Is.Null);
+			song.Document, prepared, JsonAssetPathMode.Relative, false, out _, out var outcome), Is.True);
+		Assert.That(outcome.PathOnly, Is.True);
+		Assert.That(song.Sample.AuthoredPlacement, Is.Not.Null);
+		song.AssertCommitted();
+		Assert.That(Identity(song.Source), Is.EqualTo(identity));
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+		Assert.That(song.Document.AudioRevision, Is.EqualTo(audioRevision));
+		var reverse = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Source);
+		Assert.That(reverse.IsPathOnly, Is.True);
+		Assert.That(UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [reverse]).Committed, Is.True);
+		Assert.That(Identity(song.Source), Is.EqualTo(identity));
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
 	}
 
 	[Test]
