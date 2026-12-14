@@ -82,7 +82,14 @@ internal static class SampleImportPicker
 				&& string.Equals(handle.HandleDescriptor, "HWND", StringComparison.Ordinal))
 			{
 				var nativeOptions = CreateNativeOptions(options);
-				native = () => WindowsNativeOpenDialog.ShowAsync(handle.Handle, nativeOptions);
+				native = () =>
+				{
+					// The delegate executes later, outside the platform guard
+					// that established it. Guard the actual interop call too.
+					if (!OperatingSystem.IsWindows())
+						throw new PlatformNotSupportedException("The native import dialog is Windows-only.");
+					return WindowsNativeOpenDialog.ShowAsync(handle.Handle, nativeOptions);
+				};
 			}
 		}
 		return await PickWithFallbackAsync(native, async () =>
