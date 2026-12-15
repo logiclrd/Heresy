@@ -21,6 +21,8 @@ using Heresy.UserInterface.ViewModels;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -178,7 +180,7 @@ public sealed class EditorAcceleratorAndDefaultTests
             Assert.That(apply.IsDefault, Is.True);
             name.Text = "Renamed_stage";
             uint revision = work.Document.AudioRevision;
-            Press(name, Key.Enter, KeyModifiers.Control);
+            Press(name, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(apply.IsDefault, Is.True);
@@ -198,8 +200,8 @@ public sealed class EditorAcceleratorAndDefaultTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(apply.IsDefault, Is.False);
             object? selected = phase.SelectedItem;
-            window.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
-            window.KeyRelease(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+            window.KeyPress(Key.Enter, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Enter, null);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(phase.SelectedItem, Is.EqualTo(selected), "Ctrl+Enter must not deselect the current choice");
             Assert.That(phase.IsDropDownOpen, Is.True);

@@ -17,6 +17,8 @@ using Heresy.Core.Patterns;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.Dialogs;
 
 public sealed record NativePatternEffectEditResult(
@@ -167,7 +169,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 		apply.Click += (_, _) => Apply();
 		DialogActionLayout.ConfigureButtons(apply, cancel);
 
-		// Tunnel so a focused multiline editor cannot consume Ctrl+Enter
+		// Tunnel so a focused multiline editor cannot consume Primary+Enter
 		// before the dialog sees the explicit Apply/Insert gesture.
 		AddHandler(InputElement.KeyDownEvent, OnDialogKeyDown,
 			RoutingStrategies.Tunnel);
@@ -656,7 +658,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 	internal void OnDialogKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled || e.Key != Key.Enter
-			|| e.KeyModifiers != KeyModifiers.Control)
+			|| e.KeyModifiers != ApplicationShortcutKeys.PrimaryModifier)
 			return;
 
 		e.Handled = true;

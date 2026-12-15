@@ -7,10 +7,11 @@ For focused controls see [the documentation index](README.md) and
 [todo.md](todo.md). The [October 10 redesign snapshot](ui-editor-redesign.md)
 is historical; source code and current tests win over dated prose.
 
-Keyboard notation: Heresy-authored Ctrl-letter and Ctrl-digit shortcuts
-use Command on macOS; additional modifiers and existing logical/physical
-key identity are preserved. Other Ctrl gestures and IBM CUA clipboard
-aliases remain literal. See [keyboard diagnostics](keyboard-diagnostics.md)
+Keyboard notation: Heresy-authored Ctrl-modified shortcuts and pointer
+gestures use Command on macOS; additional modifiers and existing
+logical/physical key identity are preserved. Ctrl+Tab/Ctrl+Shift+Tab
+focus traversal and IBM CUA clipboard aliases remain literal. All chord
+commands use primary+Alt; physical top-row 0 exits chord mode. See [keyboard diagnostics](keyboard-diagnostics.md)
 for the current policy and native qualification.
 
 

@@ -16,6 +16,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -375,28 +377,28 @@ public sealed class NodeEnvelopeGraphControlTests
 			envelope.Nodes[2].Value.Should().Be(0.7,
 				"the pointer preview must not commit the Envelope");
 
-			host.KeyPress(Key.LeftCtrl, RawInputModifiers.Control,
-				PhysicalKey.ControlLeft, null);
+			host.KeyPress((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier,
+				(OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 			Preview()[2].Value.Should().BeApproximately(1.07, 1e-10,
 				"pressing Ctrl must reproject the stationary pointer");
 			Preview()[2].Time.Should().Be(draggedTime);
-			host.KeyRelease(Key.LeftCtrl, RawInputModifiers.None,
-				PhysicalKey.ControlLeft, null);
+			host.KeyRelease((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), RawInputModifiers.None,
+				(OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 			Preview()[2].Value.Should().BeApproximately(1, 1e-10,
 				"releasing Ctrl must snap immediately without a mouse event");
 			Preview()[2].Time.Should().Be(draggedTime);
-			host.KeyPress(Key.LeftCtrl, RawInputModifiers.Control,
-				PhysicalKey.ControlLeft, null);
+			host.KeyPress((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier,
+				(OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 			Preview()[2].Value.Should().BeApproximately(1.07, 1e-10);
 			workspace.Document.AudioRevision.Should().Be(revision,
 				"modifier transitions only affect the drag preview");
-			host.MouseUp(outside, MouseButton.Left, RawInputModifiers.Control);
+			host.MouseUp(outside, MouseButton.Left, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
 			envelope.Nodes[2].Value.Should().BeApproximately(1.07, 1e-10);
 			envelope.Nodes[2].Time.Should().Be(draggedTime);
 			workspace.Document.AudioRevision.Should().Be(revision + 1,
 				"a captured drag is a single atomic edit");
-			host.KeyRelease(Key.LeftCtrl, RawInputModifiers.None,
-				PhysicalKey.ControlLeft, null);
+			host.KeyRelease((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), RawInputModifiers.None,
+				(OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 		}
 		finally { host.Close(); }
 	}
@@ -421,9 +423,9 @@ public sealed class NodeEnvelopeGraphControlTests
 			Point outside = surface.TranslatePoint(
 				new Point(x + 12, layout.Y(-0.07)), host)!.Value;
 			uint revision = workspace.Document.AudioRevision;
-			host.MouseMove(start, RawInputModifiers.Control);
-			host.MouseDown(start, MouseButton.Left, RawInputModifiers.Control);
-			host.MouseMove(outside, RawInputModifiers.Control);
+			host.MouseMove(start, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
+			host.MouseDown(start, MouseButton.Left, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
+			host.MouseMove(outside, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
 			Preview()[2].Value.Should().BeApproximately(-0.07, 1e-10,
 				"Ctrl held at drag start bypasses Vmin");
 			surface.CancelDrag();

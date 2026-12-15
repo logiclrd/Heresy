@@ -104,8 +104,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			await KeyChord(Key.Down, RawInputModifiers.Shift, PhysicalKey.ArrowDown);
 			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));
-			await KeyChord(Key.Right, RawInputModifiers.Control, PhysicalKey.ArrowRight);
-			await KeyChord(Key.Left, RawInputModifiers.Control, PhysicalKey.ArrowLeft);
+			await KeyChord(Key.Right, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.ArrowRight);
+			await KeyChord(Key.Left, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.ArrowLeft);
 			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(82, 2)));
 			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
 			uint revision = workspace.Document.AudioRevision;
@@ -126,7 +126,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 				Assert.That(editor.ModelRowsForTesting.Single(r => r.Index == tone).Cells.SourceId, Is.EqualTo(sound));
 			Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
 
-			await KeyChord(Key.Down, RawInputModifiers.Control, PhysicalKey.ArrowDown);
+			await KeyChord(Key.Down, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.ArrowDown);
 			Assert.That(editor.SelectionForTesting.Focused, Is.EqualTo(new InstrumentToneGridSelection.Cell(81, 2)));
 			Assert.That(editor.SelectionForTesting.Anchor, Is.EqualTo(new InstrumentToneGridSelection.Row(84)));
 			Assert.That(editor.SelectionForTesting.Extent, Is.EqualTo(new InstrumentToneGridSelection.Row(82)));

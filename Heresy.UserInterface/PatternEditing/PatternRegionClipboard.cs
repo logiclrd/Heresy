@@ -578,8 +578,7 @@ public static class PatternRegionClipboardKeyboard
 	internal static bool TryGetCommand(Key key, KeyModifiers modifiers, bool isMacOS,
 		out PatternRegionClipboardCommand command)
 	{
-		KeyModifiers primary = key == Key.Delete
-			? KeyModifiers.Control : ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS);
+		KeyModifiers primary = ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS);
 		KeyModifiers remaining = modifiers & ~primary;
 
 		if ((modifiers & primary) == 0

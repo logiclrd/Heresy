@@ -12,11 +12,11 @@ public sealed class ApplicationShortcutPolicyTests
 {
 	[TestCase(false)]
 	[TestCase(true)]
-	public void LetterGesturesRequireExactPlatformModifiers(bool isMacOS)
+	public void GesturesRequireExactPlatformModifiers(bool isMacOS)
 	{
 		var primary = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
 		var other = isMacOS ? KeyModifiers.Control : KeyModifiers.Meta;
-		foreach (var key in new[] { Key.Z, Key.Y, Key.A, Key.C, Key.X, Key.V, Key.F })
+		foreach (var key in new[] { Key.Z, Key.Y, Key.A, Key.C, Key.X, Key.V, Key.F, Key.Enter, Key.Delete, Key.Home, Key.Up })
 		foreach (var additional in new[] { KeyModifiers.None, KeyModifiers.Shift, KeyModifiers.Alt })
 		{
 			Assert.That(ApplicationShortcutKeys.Matches(new KeyEventArgs
@@ -30,7 +30,7 @@ public sealed class ApplicationShortcutPolicyTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void FollowAndChordAlphanumericsAdaptButOtherKeysDoNot(bool isMacOS)
+	public void FollowAndAllChordCommandsUsePrimaryModifier(bool isMacOS)
 	{
 		var primary = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
 		var other = isMacOS ? KeyModifiers.Control : KeyModifiers.Meta;
@@ -61,24 +61,74 @@ public sealed class ApplicationShortcutPolicyTests
 			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | KeyModifiers.Alt | KeyModifiers.Shift,
 				isMacOS, out _), Is.False);
 		}
-		foreach (var key in new[] { PhysicalKey.Escape, PhysicalKey.Minus,
-			PhysicalKey.Equal, PhysicalKey.NumPadMultiply, PhysicalKey.NumPadDivide })
+		foreach (var (key, extra, expected) in new[]
 		{
-			Assert.That(PatternChordKeyboard.TryGetCommand(key, KeyModifiers.Control | KeyModifiers.Alt,
-				isMacOS, out _), Is.True);
-			Assert.That(PatternChordKeyboard.TryGetCommand(key, KeyModifiers.Meta | KeyModifiers.Alt,
+			(PhysicalKey.Digit0, KeyModifiers.None, PatternChordCommandKind.Exit),
+			(PhysicalKey.Minus, KeyModifiers.None, PatternChordCommandKind.RotateFirstToEnd),
+			(PhysicalKey.Equal, KeyModifiers.Shift, PatternChordCommandKind.RotateLastToBeginning),
+			(PhysicalKey.Equal, KeyModifiers.None, PatternChordCommandKind.EnableAll),
+			(PhysicalKey.NumPadMultiply, KeyModifiers.None, PatternChordCommandKind.AddTone),
+			(PhysicalKey.NumPadDivide, KeyModifiers.None, PatternChordCommandKind.RemoveTone),
+		})
+		{
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | KeyModifiers.Alt | extra,
+				isMacOS, out var command), Is.True);
+			Assert.That(command.Kind, Is.EqualTo(expected));
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, other | KeyModifiers.Alt | extra,
+				isMacOS, out _), Is.False);
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | other | KeyModifiers.Alt | extra,
 				isMacOS, out _), Is.False);
 		}
-		Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Equal,
-			KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift, isMacOS, out var rotate), Is.True);
-		Assert.That(rotate.Kind, Is.EqualTo(PatternChordCommandKind.RotateLastToBeginning));
-		Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Equal,
-			KeyModifiers.Meta | KeyModifiers.Alt | KeyModifiers.Shift, isMacOS, out _), Is.False);
+		foreach (var modifier in new[] { primary, other, primary | other })
+			Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Escape, modifier | KeyModifiers.Alt,
+				isMacOS, out _), Is.False);
+		Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Digit0, KeyModifiers.Alt,
+			isMacOS, out _), Is.False);
 	}
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void PatternClipboardUsesPrimaryLettersAndLiteralControlDelete(bool isMacOS)
+	public void PatternNavigationRequiresExactPrimaryModifier(bool isMacOS)
+	{
+		var primary = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
+		var other = isMacOS ? KeyModifiers.Control : KeyModifiers.Meta;
+		foreach (var key in new[] { Key.Home, Key.End })
+		{
+			Assert.That(PatternCornerNavigationKeyboard.TryGetTopLeft(key, primary, isMacOS, out var topLeft), Is.True);
+			Assert.That(topLeft, Is.EqualTo(key == Key.Home));
+			foreach (var rejected in new[] { other, primary | other, primary | KeyModifiers.Shift, primary | KeyModifiers.Alt })
+				Assert.That(PatternCornerNavigationKeyboard.TryGetTopLeft(key, rejected, isMacOS, out _), Is.False);
+		}
+		foreach (var key in new[] { Key.PageUp, Key.PageDown })
+		{
+			Assert.That(PatternRowBoundaryNavigationKeyboard.TryGetFirst(key, primary, isMacOS, out var first), Is.True);
+			Assert.That(first, Is.EqualTo(key == Key.PageUp));
+			foreach (var rejected in new[] { other, primary | other, primary | KeyModifiers.Shift, primary | KeyModifiers.Alt })
+				Assert.That(PatternRowBoundaryNavigationKeyboard.TryGetFirst(key, rejected, isMacOS, out _), Is.False);
+		}
+		foreach (var key in new[] { Key.Up, Key.Down })
+		{
+			Assert.That(PatternSourceNavigationKeyboard.TryGetDelta(key, primary, isMacOS, out var delta), Is.True);
+			Assert.That(delta, Is.EqualTo(key == Key.Up ? -1 : 1));
+			foreach (var rejected in new[] { other, primary | other, primary | KeyModifiers.Shift, primary | KeyModifiers.Alt })
+				Assert.That(PatternSourceNavigationKeyboard.TryGetDelta(key, rejected, isMacOS, out _), Is.False);
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PrimaryModifierKeyIdentityMatchesPlatform(bool isMacOS)
+	{
+		Assert.That(ApplicationShortcutKeys.IsPrimaryModifierKey(Key.LWin, isMacOS), Is.EqualTo(isMacOS));
+		Assert.That(ApplicationShortcutKeys.IsPrimaryModifierKey(Key.RWin, isMacOS), Is.EqualTo(isMacOS));
+		Assert.That(ApplicationShortcutKeys.IsPrimaryModifierKey(Key.LeftCtrl, isMacOS), Is.EqualTo(!isMacOS));
+		Assert.That(ApplicationShortcutKeys.IsPrimaryModifierKey(Key.RightCtrl, isMacOS), Is.EqualTo(!isMacOS));
+		Assert.That(ApplicationShortcutKeys.IsPrimaryModifierKey(Key.LeftShift, isMacOS), Is.False);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PatternClipboardUsesPrimaryModifier(bool isMacOS)
 	{
 		var primary = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
 		var other = isMacOS ? KeyModifiers.Control : KeyModifiers.Meta;
@@ -87,7 +137,8 @@ public sealed class ApplicationShortcutPolicyTests
 			(Key.C, KeyModifiers.None, PatternRegionClipboardCommand.Copy),
 			(Key.X, KeyModifiers.None, PatternRegionClipboardCommand.Cut),
 			(Key.V, KeyModifiers.None, PatternRegionClipboardCommand.PasteMerge),
-			(Key.V, KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)
+			(Key.V, KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite),
+			(Key.Delete, KeyModifiers.None, PatternRegionClipboardCommand.Clear)
 		})
 		{
 			Assert.That(PatternRegionClipboardKeyboard.TryGetCommand(key, primary | extra,
@@ -98,10 +149,5 @@ public sealed class ApplicationShortcutPolicyTests
 			Assert.That(PatternRegionClipboardKeyboard.TryGetCommand(key, primary | other | extra,
 				isMacOS, out _), Is.False);
 		}
-		Assert.That(PatternRegionClipboardKeyboard.TryGetCommand(Key.Delete, KeyModifiers.Control,
-			isMacOS, out var clear), Is.True);
-		Assert.That(clear, Is.EqualTo(PatternRegionClipboardCommand.Clear));
-		Assert.That(PatternRegionClipboardKeyboard.TryGetCommand(Key.Delete, KeyModifiers.Meta,
-			isMacOS, out _), Is.False);
 	}
 }

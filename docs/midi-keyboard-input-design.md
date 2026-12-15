@@ -56,7 +56,10 @@ the physical computer-keyboard tracker piano alike. The editor has four
   Pause → Record → Escape → Pause, even over repeated start/stop cycles;
   Stop → Escape → Pause → Record → Escape returns to Pause. These shortcuts
   choose modes rather than generating note events; standard text editing and
-  unrelated modal contexts must not be hijacked.
+  unrelated modal contexts must not be hijacked. **macOS shortcut choice
+  remains open:** Command+Space invokes Spotlight and Control+Space may
+  switch input sources. Resolve and qualify platform bindings separately
+  before implementing this recording feature; do not apply K3 mechanically.
 - Stop is **audition-only for notes**: MIDI and the computer piano preview
   sounding notes with no Pattern-document edit, Note-field focus move or
   Skip/cursor advance. **Program Change Source navigation is still active in

@@ -24,13 +24,13 @@ internal sealed class FocusScopedDefaultButton
         {
             if (item.Parent is ComboBox box && box.IsDropDownOpen
                 && ScopedBoxes.TryGetValue(box, out _)
-                && IsControlEnter(e))
+                && IsPrimaryEnter(e))
                 e.Handled = true;
         }, RoutingStrategies.Tunnel);
     }
 
-    private static bool IsControlEnter(KeyEventArgs e)
-        => e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Control) != 0;
+    private static bool IsPrimaryEnter(KeyEventArgs e)
+        => e.Key == Key.Enter && (e.KeyModifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 
     private readonly Button _button;
     private Control[] _fields = [];
@@ -96,7 +96,7 @@ internal sealed class FocusScopedDefaultButton
     {
         if (e.Handled || e.Key != Key.Enter || sender is not Control field)
             return;
-        if (field is ComboBox { IsDropDownOpen: true } && IsControlEnter(e))
+        if (field is ComboBox { IsDropDownOpen: true } && IsPrimaryEnter(e))
         {
             e.Handled = true;
             return;

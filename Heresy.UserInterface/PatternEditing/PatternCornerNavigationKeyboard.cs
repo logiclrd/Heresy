@@ -1,4 +1,8 @@
+using System;
+
 using Avalonia.Input;
+
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.PatternEditing;
 
@@ -11,16 +15,14 @@ public static class PatternCornerNavigationKeyboard
 		Key key,
 		KeyModifiers modifiers,
 		out bool topLeft)
+		=> TryGetTopLeft(key, modifiers, OperatingSystem.IsMacOS(), out topLeft);
+
+	internal static bool TryGetTopLeft(Key key, KeyModifiers modifiers, bool isMacOS,
+		out bool topLeft)
 	{
 		topLeft = false;
 
-		KeyModifiers required = KeyModifiers.Control;
-		KeyModifiers blocked =
-			KeyModifiers.Shift
-				| KeyModifiers.Alt
-				| KeyModifiers.Meta;
-		if ((modifiers & required) == 0
-			|| (modifiers & blocked) != 0)
+		if (modifiers != ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS))
 		{
 			return false;
 		}

@@ -1,4 +1,8 @@
+using System;
+
 using Avalonia.Input;
+
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.PatternEditing;
 
@@ -25,16 +29,14 @@ public static class PatternSourceNavigationKeyboard
 		Key key,
 		KeyModifiers modifiers,
 		out int delta)
+		=> TryGetDelta(key, modifiers, OperatingSystem.IsMacOS(), out delta);
+
+	internal static bool TryGetDelta(Key key, KeyModifiers modifiers, bool isMacOS,
+		out int delta)
 	{
 		delta = 0;
 
-		KeyModifiers required = KeyModifiers.Control;
-		KeyModifiers blocked =
-			KeyModifiers.Alt
-				| KeyModifiers.Meta
-				| KeyModifiers.Shift;
-		if ((modifiers & required) == 0
-			|| (modifiers & blocked) != 0)
+		if (modifiers != ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS))
 		{
 			return false;
 		}

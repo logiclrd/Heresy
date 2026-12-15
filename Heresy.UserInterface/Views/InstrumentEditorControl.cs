@@ -1482,13 +1482,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 	internal bool HandleGridNavigation(KeyEventArgs e)
 	{
+		KeyModifiers primary = ApplicationShortcutKeys.PrimaryModifier;
+		KeyModifiers other = (KeyModifiers.Control | KeyModifiers.Meta) & ~primary;
 		bool rowBoundary = e.Key is Key.Home or Key.End
-			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
-		bool focusOnly = e.KeyModifiers == KeyModifiers.Control
+			&& (e.KeyModifiers & primary) != 0;
+		bool focusOnly = e.KeyModifiers == primary
 			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right;
 		if (GridDropDownOpen
-			|| (e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
-			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary && !focusOnly)
+			|| (e.KeyModifiers & (KeyModifiers.Alt | other)) != 0
+			|| ((e.KeyModifiers & primary) != 0 && !rowBoundary && !focusOnly)
 			|| _projectedRows.Length == 0)
 			return false;
 
@@ -1586,7 +1588,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		try
 		{
 			// Park focus before changing the selection/scroll position:
-			// Ctrl+Home/End can recycle the focused row synchronously.
+			// Primary+Home/End can recycle the focused row synchronously.
 			// A deferred focus request alone is too late in that case.
 			if (rowDelta != 0 && _rows.IsKeyboardFocusWithin)
 				_rows.Focus();

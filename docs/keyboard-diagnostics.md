@@ -35,7 +35,7 @@ of OS interception. If needed add a separate raw/native diagnostic
 after examining actual results.
 
 Do not remap modifiers or alter editor precedence in the diagnostic
-slice. Windows/Linux behavior must remain unchanged.
+slice. Windows/Linux behavior must remain unchanged in the diagnostic slice.
 
 ## K1 result and K2 application modifier policy
 
@@ -57,23 +57,24 @@ policy; no global Control-to-Meta event translation.
 
 ## K3 final policy (owner decision)
 
-All Heresy-authored Control-letter and Control-digit shortcuts use Command on macOS and
-Control elsewhere, including additional Alt/Shift modifiers. This
-includes object/song history, Pattern clipboard, playback follow and
-chord type selection, and Instrument tone-grid Select All. Preserve
-logical-key and physical-key distinctions: playback follow and chord
-selection already use physical letter positions; chord tone toggles use
-physical top-row digits. No global event rewrite.
-Non-alphanumeric gestures remain literal, including Ctrl+Tab, Ctrl+Arrow,
-Ctrl+Home/End, Ctrl+Page Up/Down, Ctrl+Delete, Ctrl+Enter,
-Ctrl+Alt+Escape/keypad operators/punctuation, and Control-modified envelope
-pointer drags. Digit keys include numeric keypad digits if a future
-shortcut uses them; keypad arithmetic operators are not digits. IBM CUA aliases (Ctrl+Insert,
-Shift+Insert, Shift+Delete) remain literal for external PC keyboards;
-standard Apple keyboards have no Insert key. Avalonia-owned text
-operations are not replaced. Pattern clipboard and grid select-all no
-longer accept an arbitrary Control-or-Meta modifier: alphanumeric shortcuts
-require the platform primary modifier; Delete requires literal Control.
+Heresy-authored Control-modified commands and pointer gestures normally use
+Command on macOS and Control elsewhere, preserving additional Alt/Shift
+modifiers and logical/physical key identity. This includes letters, digits,
+punctuation, keypad operators, arrows, Home/End, Page Up/Down, Delete,
+Enter, and the Envelope value-clamp bypass during a node drag.
+The two deliberate literal exceptions are Ctrl+Tab/Ctrl+Shift+Tab focus
+traversal (Command+Tab is system application switching) and IBM CUA aliases
+(Ctrl+Insert, Shift+Insert, Shift+Delete). Standard Apple keyboards lack
+Insert; physical CUA tests may require an external PC keyboard.
+Avalonia/AvaloniaEdit-owned text operations retain their native conventions.
+No global event rewrite; exact command modifiers reject the other primary
+and unexpected modifiers. All chord commands use the physical keys and
+the same primary+Alt family. Top-row 0 exits chord mode on every platform,
+replacing Ctrl+Alt+Escape entirely; Alt+0 alone still sets Skip to zero.
+Do not use Command+Option+Escape (Force Quit), Ctrl+Alt+Backspace (X server
+termination where enabled), or Backquote as substitute exit bindings.
+Future MIDI Ctrl+Space/Ctrl+Shift+Space proposals require separate
+macOS design before implementation (Spotlight/input source conflicts).
 Update runtime hints; native menu plus-separator cosmetics accepted
 pending [Avalonia #23224](https://github.com/AvaloniaUI/Avalonia/pull/23224).
 
@@ -99,30 +100,43 @@ pending [Avalonia #23224](https://github.com/AvaloniaUI/Avalonia/pull/23224).
 - C2: Command+Option+physical Z/X/C/V/B/N/M chooses chord types;
   Control+Option+letters do not. Command+Option+physical 1–9 toggles
   chord tones (Control+Option+digits do not); verify actual enabled tones.
-  The remaining chord operations use literal Control+Option: Escape exits,
-  Minus rotates first tone to end, Shift+Equal rotates last to beginning,
-  Equal enables all, keypad Multiply/Divide add/remove a tone. Verify
-  exact modifier distinction and enter a chord to verify its tones.
+  With Command+Option held, Minus rotates first tone to end, Shift+Equal
+  rotates last to beginning, Equal enables all, keypad Multiply/Divide
+  add/remove a tone, and physical 0 exits chord mode. Verify each action,
+  including that Alt+0 alone changes Skip rather than exits. Verify single
+  note entry after exit and chord entry after reselecting a type. The old
+  Escape chord is removed; do not physically invoke system Force Quit or
+  other OS-reserved sequences to test rejection (covered in pure tests).
 - C3: Ctrl+Tab and Ctrl+Shift+Tab retain Pattern focus traversal. Do not
   attempt Command+Tab as a Heresy gesture (OS application switching).
-- C4: Ctrl+Arrow and Ctrl+Home/End retain Instrument grid navigation,
-  selection and focus semantics; verify Shift variants where applicable.
-- C5: Ctrl+Delete clears marked Pattern block; Command+Delete does not
-  invoke this operation. Ctrl+Enter in native effect editor still applies.
-- C6: Pattern Ctrl+Up/Down changes the current Source selection;
-  Ctrl+Home/End moves to the tracker corners; Ctrl+Page Up/Down moves to
-  the first/last row of the current Pattern (repeat at boundaries).
-- C7: Control-modified Envelope node drags bypass value clamping; test
-  pressing/releasing Control during a captured drag. Ctrl+Enter remains
-  suppressed in ordinary focus-scoped Apply fields/dropdowns.
+- C4: Command+Arrow and Command+Home/End retain Instrument grid navigation,
+  selection and focus semantics; verify Command+Shift+Home/End extends a
+  cell-focused row range. Test focus-only navigation from within a text
+  field and open popup ownership, including caret bypass. Literal Control
+  must not invoke Heresy's adapted navigation where delivered.
+- C5: Command+Delete clears marked Pattern block; Command+Enter applies or
+  inserts in native effect editor, including multiline focus and validation.
+  Literal Control must not invoke these Heresy commands.
+- C6: Pattern Command+Up/Down changes the current Source selection;
+  Command+Home/End moves to tracker corners; Command+Page Up/Down moves
+  to first/last row of current Pattern (repeat at boundaries).
+- C7: Command-modified Envelope node drags bypass value clamping. Test
+  holding Command from the initial pointer press and pressing/releasing
+  it during a captured drag with a stationary pointer; release restores
+  clamp, final mouse release commits once. Literal Control is not the
+  bypass on Mac (Control-click may be native secondary click).
+  Command+Enter remains suppressed in ordinary focus-scoped Apply
+  fields/dropdowns, not a general Apply shortcut.
 
-On macOS, Ctrl+Arrow may conflict with system Mission Control/Spaces,
-Ctrl+click with contextual click, and Ctrl+Option with VoiceOver when
-active. Test native delivery before changing any of these bindings.
-The punctuation/operator family remains literal pending owner review.
+Use the routed trace if platform delivery or focused-control precedence
+is unclear. On compact Apple keyboards Home/End/Page Up/Down and keypad
+operators may require Fn combinations or external keys; distinguish
+unavailable physical input from a failed test. Verify both sides of the
+primary modifier where available.
 
 Repeat K2 and representative Windows/Linux history, clipboard, chord,
-and navigation tests. Portable tests cover both platform modifier
+and navigation tests, including Ctrl+Alt+0 replacing Ctrl+Alt+Escape
+on those platforms. Portable tests cover both platform modifier
 policies; physical device, native control, and AvaloniaEdit behavior
 still requires owner qualification. No claims about raw keyboard input
 beyond observed routing evidence.

@@ -469,7 +469,8 @@ public sealed class PatternRegionClipboardTests
 	[TestCase(Key.X, KeyModifiers.None, PatternRegionClipboardCommand.Cut)]
 	[TestCase(Key.V, KeyModifiers.None, PatternRegionClipboardCommand.PasteMerge)]
 	[TestCase(Key.V, KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)]
-	public void PrimaryLetterKeyboardMapsRegionClipboardCommands(
+	[TestCase(Key.Delete, KeyModifiers.None, PatternRegionClipboardCommand.Clear)]
+	public void PrimaryKeyboardMapsRegionClipboardCommands(
 		Key key, KeyModifiers additional, PatternRegionClipboardCommand expected)
 	{
 		PatternRegionClipboardKeyboard.TryGetCommand(key,
@@ -477,30 +478,17 @@ public sealed class PatternRegionClipboardTests
 		actual.Should().Be(expected);
 	}
 
-	[TestCase(Key.Delete, KeyModifiers.Control, PatternRegionClipboardCommand.Clear)]
-	public void KeyboardMapsRegionClipboardCommands(
-		Key key,
-		KeyModifiers modifiers,
-		PatternRegionClipboardCommand expected)
-	{
-		PatternRegionClipboardKeyboard.TryGetCommand(
-			key,
-			modifiers,
-			out PatternRegionClipboardCommand actual).Should().BeTrue();
-
-		actual.Should().Be(expected);
-	}
 
 	[Test]
 	public void KeyboardLeavesAltAndUnassignedShiftVariantsAlone()
 	{
 		PatternRegionClipboardKeyboard.TryGetCommand(
 			Key.C,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out _).Should().BeFalse();
 		PatternRegionClipboardKeyboard.TryGetCommand(
 			Key.X,
-			KeyModifiers.Control | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift,
 			out _).Should().BeFalse();
 	}
 

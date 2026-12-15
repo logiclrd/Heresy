@@ -21,6 +21,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -34,7 +36,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		input.Text = "9";
 		Assert.That(input.Focus(), Is.True);
 
-		KeyEventArgs pressed = Press(input, Key.Enter, KeyModifiers.Control);
+		KeyEventArgs pressed = Press(input, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(pressed.Handled, Is.True);
 		Assert.That(keyboard.Result.IsCompletedSuccessfully, Is.True);
 
@@ -69,7 +71,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		using Modal modal = new(new SetPlaybackFrequencyPatternEffect(440));
 		TextBox input = modal.Input("frequency");
 		input.Text = "not-a-number";
-		KeyEventArgs invalid = Press(input, Key.Enter, KeyModifiers.Control);
+		KeyEventArgs invalid = Press(input, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(invalid.Handled, Is.True);
 		Assert.That(modal.Result.IsCompleted, Is.False);
 		Assert.That(modal.Dialog.IsVisible, Is.True);
@@ -77,7 +79,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		Assert.That(input.Text, Is.EqualTo("not-a-number"));
 
 		input.Text = "880";
-		KeyEventArgs valid = Press(input, Key.Enter, KeyModifiers.Control);
+		KeyEventArgs valid = Press(input, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(valid.Handled, Is.True);
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
@@ -95,7 +97,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		keyboard.Input("ticksPerRow").Text = "8";
 		Assert.That(keyboard.Button("Insert").IsDefault, Is.True);
 		KeyEventArgs pressed = Press(keyboard.Input("ticksPerRow"),
-			Key.Enter, KeyModifiers.Control);
+			Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(pressed.Handled, Is.True);
 		Assert.That(keyboard.Result.IsCompletedSuccessfully, Is.True);
 
@@ -199,7 +201,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		Assert.That(assignments.Focus(), Is.True);
 
 		KeyEventArgs pressed = Press(assignments, Key.Enter,
-			KeyModifiers.Control);
+			ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(pressed.Handled, Is.True);
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(assignments.Text, Is.EqualTo(authored));
@@ -327,7 +329,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		const string authored = "stage2.CutoffHz = 2200\nstage2.Unsupported = 2";
 		source.Text = authored;
 		Assert.That(source.Focus(), Is.True);
-		KeyEventArgs warning = Press(source, Key.Enter, KeyModifiers.Control);
+		KeyEventArgs warning = Press(source, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.Multiple(() =>
 		{
 			Assert.That(warning.Handled, Is.True);
@@ -336,7 +338,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			Assert.That(source.Text, Is.EqualTo(authored),
 				"Ctrl+Enter should not insert newlines into multiline assignment text");
 		});
-		KeyEventArgs accepted = Press(source, Key.Enter, KeyModifiers.Control);
+		KeyEventArgs accepted = Press(source, Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(accepted.Handled, Is.True);
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
@@ -434,8 +436,8 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		// other Enter combinations in the complete routed keyboard pipeline.
 		foreach (KeyModifiers modifiers in new[] {
 			KeyModifiers.None, KeyModifiers.Shift, KeyModifiers.Alt,
-			KeyModifiers.Control | KeyModifiers.Shift,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 		})
 		{
 			KeyEventArgs other = new()
@@ -452,7 +454,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		{
 			RoutedEvent = InputElement.KeyDownEvent,
 			Key = Key.Enter,
-			KeyModifiers = KeyModifiers.Control,
+			KeyModifiers = ApplicationShortcutKeys.PrimaryModifier,
 			Handled = true,
 		};
 		InvokeShortcutHandler(modal.Dialog, prior);

@@ -1140,7 +1140,9 @@ arbitrary navigation, cold FIFO/cancellation, note entry/NNA,
 effects on entry, and editing without session reset. E8 chord
 entry and E9 cold same-cell note entry remain unqualified.
 Provided chord keyboard reminder (Ctrl+Alt+Z selects Major,
-ordinary piano key enters chord, Ctrl+Alt+Esc exits).
+ordinary piano key enters chord, Ctrl+Alt+Esc exited under the old binding).
+K3 later superseded the exit chord with primary+Alt+physical 0 and
+adapted the entire chord family to Command on macOS.
 Owner separately requests initial current Source from first
 note event in first occupied row when opening a Pattern Editor;
 recorded in docs/todo.md, no implementation in this slice.

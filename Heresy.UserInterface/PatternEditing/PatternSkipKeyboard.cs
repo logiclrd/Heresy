@@ -4,7 +4,7 @@ namespace Heresy.UserInterface.PatternEditing;
 
 /// <summary>
 /// Traditional tracker note-entry step. Only unmodified Alt plus a physical
-/// top-row digit selects the step; Ctrl+Alt digits remain chord shortcuts.
+/// top-row digit selects the step; Primary+Alt digits remain chord shortcuts.
 /// </summary>
 public static class PatternSkipKeyboard
 {
