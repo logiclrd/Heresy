@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
@@ -50,41 +51,16 @@ internal static class MacNativeFileDialog
 			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
 			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
 		}
-		string title = options.Title ?? "Save Heresy song";
-		string name = options.SuggestedFileName ?? "song.hm";
-		bool ownerClosed = false;
-		void OwnerClosed(object? sender, EventArgs args) => ownerClosed = true;
-		owner.Closed += OwnerClosed;
-		try
-		{
-			while (!ownerClosed)
-			{
-				var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
-					title, false, filters, selected + 1), initialDirectory, name);
-				if (result is null || ownerClosed) return null;
-				string path = result.Paths[0];
-				selected = result.FilterIndex;
-				string? correction = SongSaveFilePicker.RequiredFileNameCorrection(
-					System.IO.Path.GetFileName(path), selected + 1);
-				if (correction is null)
-				{
-					SongSaveFilePicker.GetSelectedJsonMode(path, choices[selected]);
-					Console.Error.WriteLine($"macOS save panel: accepted path='{path}', format={selected + 1}.");
-					return new SongSaveFilePicker.Selection(path, choices[selected]);
-				}
-
-				// Modern AppKit may ignore a filename substitution or close
-				// the sheet despite a delegate veto. Never save to a different
-				// URL from the one approved by the user. Re-present the sheet
-				// with the complete name and the actual selected directory.
-				Console.Error.WriteLine($"macOS save panel: returned '{path}'; requesting confirmation of '{correction}'.");
-				name = correction;
-				initialDirectory = System.IO.Path.GetDirectoryName(path);
-				title = "Confirm complete Heresy filename";
-			}
-			return null;
-		}
-		finally { owner.Closed -= OwnerClosed; }
+		var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
+			options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
+			options.SuggestedFileName ?? "song.hm");
+		if (result is null) return null;
+		string path = result.Paths[0];
+		SongSaveFilePicker.GetSelectedJsonMode(path, choices[result.FilterIndex]);
+		if (SongSaveFilePicker.RequiredFileNameCorrection(Path.GetFileName(path), result.FilterIndex + 1) is not null)
+			throw new InvalidOperationException("AppKit accepted an incomplete filename without a confirmed Heresy destination.");
+		Console.Error.WriteLine($"macOS save panel: accepted path='{path}', format={result.FilterIndex + 1}.");
+		return new SongSaveFilePicker.Selection(path, choices[result.FilterIndex]);
 	}
 
 	private static async Task<PanelSelection?> ShowCoreAsync(Window owner, nint window,
@@ -179,7 +155,11 @@ internal static class MacNativeFileDialog
 			if (confirmed != 0 && Targets.TryGetValue(self, out session))
 				return session.ConfirmedFilename(filename);
 		}
-		catch (Exception error) { session?.RecordFilterFailure(error); }
+		catch (Exception error)
+		{
+			session?.RecordFilterFailure(error);
+			return 0;
+		}
 		return filename;
 	}
 
@@ -191,6 +171,8 @@ internal static class MacNativeFileDialog
 		private nint _window, _panel, _accessory, _format, _mode, _target;
 		private bool _started;
 		private Exception? _filterFailure;
+		private bool _correctionPending;
+		private MacSaveCorrection? _approvedDismissal;
 
 		internal void Begin(nint window, string? initialDirectory)
 		{
@@ -317,27 +299,89 @@ internal static class MacNativeFileDialog
 			return (int)index;
 		}
 
+		private string CurrentDirectory()
+		{
+			nint url = Get(_panel, "directoryURL");
+			string? path = IsTrue(url, "isFileURL") ? ReadString(Get(url, "path")) : null;
+			if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
+				throw new InvalidOperationException("AppKit did not supply a local save directory.");
+			return path;
+		}
+
 		internal nint ConfirmedFilename(nint filename)
 		{
 			if (!IsSave) return filename;
+			if (_correctionPending || _approvedDismissal is not null) return 0;
 			string? name = ReadString(filename);
-			string? correction = name is null ? null :
-				SongSaveFilePicker.RequiredFileNameCorrection(name, SelectedIndex() + 1);
+			if (name is null) return filename;
+			int index = SelectedIndex();
+			string? correction = SongSaveFilePicker.RequiredFileNameCorrection(name, index + 1);
 			if (correction is null) return filename;
-			Console.Error.WriteLine($"macOS save panel: entered '{name}'; proposing '{correction}' before confirmation.");
-			// Since macOS 10.15 the delegate cannot substitute a filename.
-			// Request that the panel remain open, then update its field
-			// outside the native callback. A second Save confirms the name.
-			Dispatcher.UIThread.Post(() =>
-			{
-				if (!_started || Completion.Task.IsCompleted) return;
-				try
-				{
-					Send(_panel, "setNameFieldStringValue:", ToNSString(correction));
-				}
-				catch (Exception error) { Fail(error); }
-			});
+
+			// Veto the original save before AppKit performs an overwrite
+			// check on the uncorrected name. Work outside this callback,
+			// including the modal alert and deliberate cancellation.
+			var proposal = MacSaveCorrection.Create(CurrentDirectory(), name, index);
+			_correctionPending = true;
+			Console.Error.WriteLine($"macOS save panel: vetoing '{name}', proposed '{proposal.Path}'.");
+			Dispatcher.UIThread.Post(() => ConfirmCorrectedDestination(proposal));
 			return 0;
+		}
+
+		private bool IsCurrent(MacSaveCorrection proposal)
+			=> _started && !Completion.Task.IsCompleted
+				&& SelectedIndex() == proposal.FilterIndex
+				&& string.Equals(CurrentDirectory(), proposal.Directory, StringComparison.Ordinal)
+				&& string.Equals(ReadString(Get(_panel, "nameFieldStringValue")),
+					proposal.EnteredName, StringComparison.Ordinal);
+
+		private void ConfirmCorrectedDestination(MacSaveCorrection proposal)
+		{
+			try
+			{
+				if (!IsCurrent(proposal)) return;
+				var observed = MacSaveCorrection.Observe(proposal.Path);
+				if (observed.Exists && !ConfirmReplacement(proposal.Path)) return;
+				// A native modal alert runs a nested event loop. Do not
+				// authorize a stale directory, filename or format, and
+				// don't accept a newly occupied or changed destination.
+				if (!IsCurrent(proposal)) return;
+				if (MacSaveCorrection.Observe(proposal.Path) != observed)
+					throw new IOException("The corrected save destination changed during confirmation. Please retry.");
+
+				_approvedDismissal = proposal with { Observation = observed };
+				Console.Error.WriteLine($"macOS save panel: deliberately dismissing for '{proposal.Path}', format={proposal.FilterIndex + 1}.");
+				Send(_panel, "cancel:", _panel);
+			}
+			catch (Exception error) { Fail(error); }
+			finally { _correctionPending = false; }
+		}
+
+		private static bool ConfirmReplacement(string path)
+		{
+			nint pool = Get(Class("NSAutoreleasePool"), "new");
+			nint alert = 0;
+			try
+			{
+				alert = Get(Class("NSAlert"), "new");
+				if (alert == 0)
+					throw new InvalidOperationException("Cannot create the native overwrite confirmation.");
+				Send(alert, "setAlertStyle:", (nint)0); // NSAlertStyleWarning
+				Send(alert, "setMessageText:", ToNSString("Replace existing file?"));
+				Send(alert, "setInformativeText:", ToNSString($"The file already exists:\n\n{path}\n\nDo you want to replace it?"));
+				// First button is the safe default. Escape explicitly
+				// selects Cancel, and Replace has no default key.
+				nint cancel = Get(alert, "addButtonWithTitle:", ToNSString("Cancel"));
+				nint replace = Get(alert, "addButtonWithTitle:", ToNSString("Replace"));
+				Send(cancel, "setKeyEquivalent:", ToNSString("\u001b"));
+				Send(replace, "setKeyEquivalent:", ToNSString(""));
+				return Get(alert, "runModal") == 1001; // NSAlertSecondButtonReturn
+			}
+			finally
+			{
+				Release(alert);
+				Send(pool, "drain");
+			}
 		}
 
 		internal void RecordFilterFailure(Exception error) => _filterFailure ??= error;
@@ -346,9 +390,18 @@ internal static class MacNativeFileDialog
 		{
 			if (Completion.Task.IsCompleted) return;
 			_started = false;
+			var approved = _approvedDismissal;
+			_approvedDismissal = null;
 			if (response != 1) // NSModalResponseOK
 			{
-				Completion.TrySetResult(null);
+				if (response == 0 && approved is not null) // NSModalResponseCancel
+				{
+					if (MacSaveCorrection.Observe(approved.Path) != approved.Observation)
+						throw new IOException("The corrected save destination changed before the dialog closed. Please retry.");
+					Completion.TrySetResult(new PanelSelection([approved.Path], null, approved.FilterIndex));
+				}
+				else
+					Completion.TrySetResult(null);
 				return;
 			}
 			if (_filterFailure is not null)
@@ -360,8 +413,8 @@ internal static class MacNativeFileDialog
 				string? path = IsTrue(url, "isFileURL") ? ReadString(Get(url, "path")) : null;
 				if (string.IsNullOrEmpty(path) || !System.IO.Path.IsPathFullyQualified(path))
 					throw new InvalidOperationException("AppKit returned a non-local save URL.");
-				// The save wrapper decides whether this exact native URL is
-				// acceptable or another native confirmation is necessary.
+				// Only an unmodified native approval is accepted here;
+				// a corrected path requires our deliberate dismissal.
 				Console.Error.WriteLine($"macOS save panel: returned path='{path}', format={index + 1}.");
 				Completion.TrySetResult(new PanelSelection([path], null, index));
 				return;
@@ -386,6 +439,7 @@ internal static class MacNativeFileDialog
 
 		internal void Fail(Exception error)
 		{
+			_approvedDismissal = null;
 			Console.Error.WriteLine($"AppKit file panel failed: {error}");
 			Completion.TrySetException(new InvalidOperationException($"The AppKit file panel failed: {error.Message}", error));
 			// If failure occurred inside an accessory callback, dismiss
@@ -400,6 +454,7 @@ internal static class MacNativeFileDialog
 
 		internal void Cancel()
 		{
+			_approvedDismissal = null; // Owner closure is always genuine cancellation.
 			if (Completion.Task.IsCompleted) return;
 			Completion.TrySetResult(null);
 			if (_started)
