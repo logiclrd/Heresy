@@ -16,6 +16,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -111,7 +113,7 @@ public sealed class PatternEditorHistoryTests
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(editor.CanUndo, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 2));
-            Press(Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control);
+            Press(Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
             var undone = work.Document.CaptureManualSongRevision();
             Assert.That(Starts(undone), Is.Zero);
@@ -125,7 +127,7 @@ public sealed class PatternEditorHistoryTests
             Assert.That(Cell(0,0), Is.SameAs(changed));
             Assert.That(Cell(7,1), Is.SameAs(unchanged));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
-            Press(Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control | RawInputModifiers.Shift);
+            Press(Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier | RawInputModifiers.Shift);
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(Cell(1,0).IsKeyboardFocusWithin, Is.True);

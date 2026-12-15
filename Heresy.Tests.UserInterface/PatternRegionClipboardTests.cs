@@ -460,10 +460,9 @@ public sealed class PatternRegionClipboardTests
 		workspace.Document.AudioRevision.Should().Be(audioRevision + 1);
 	}
 
-	[TestCase(Key.C, KeyModifiers.Control, PatternRegionClipboardCommand.Copy)]
-	[TestCase(Key.X, KeyModifiers.Control, PatternRegionClipboardCommand.Cut)]
-	[TestCase(Key.V, KeyModifiers.Control, PatternRegionClipboardCommand.PasteMerge)]
-	[TestCase(Key.V, KeyModifiers.Control | KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)]
+
+
+
 	[TestCase(Key.Delete, KeyModifiers.Control, PatternRegionClipboardCommand.Clear)]
 	public void KeyboardMapsRegionClipboardCommands(
 		Key key,

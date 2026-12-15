@@ -16,6 +16,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -120,7 +122,7 @@ public sealed class SequenceEditorHistoryTests
             Start().Text = "5";
             Assert.That(Press(Start(), Key.Z).Handled, Is.True);
             Assert.That(sequence.Entries[0].StartRow, Is.Zero);
-            Assert.That(Press(editor, Key.Z, KeyModifiers.Control | KeyModifiers.Shift).Handled, Is.True);
+            Assert.That(Press(editor, Key.Z, ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift).Handled, Is.True);
             Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(5));
             editor.EndHistorySession();
             SequenceEditorControl reopened = new(work, sequence, () => { }, _ => { }, (_, _) => { });
@@ -190,8 +192,8 @@ public sealed class SequenceEditorHistoryTests
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(redo.IsEnabled, Is.False);
             Assert.That(Start(1).IsFocused, Is.True);
-            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(sequence.Entries, Has.Count.EqualTo(1));
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
@@ -243,13 +245,13 @@ public sealed class SequenceEditorHistoryTests
         => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static KeyEventArgs Press(Control target, Key key,
-        KeyModifiers modifiers = KeyModifiers.Control)
+        KeyModifiers? modifiers = null)
     {
         KeyEventArgs args = new()
         {
             RoutedEvent = InputElement.KeyDownEvent,
             Key = key,
-            KeyModifiers = modifiers,
+            KeyModifiers = modifiers ?? ApplicationShortcutKeys.PrimaryModifier,
         };
         target.RaiseEvent(args);
         return args;

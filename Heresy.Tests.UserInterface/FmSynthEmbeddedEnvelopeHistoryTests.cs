@@ -17,6 +17,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -51,7 +53,7 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            void Undo() => Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            void Undo() => Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(Constant().Focus(), Is.True);
             Constant().Text = "7";
@@ -81,7 +83,7 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
             Assert.That(undo.IsEnabled, Is.False);
             redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             window.UpdateLayout();
-            Press(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            Press(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
             Assert.That(envelope.Vmin, Is.EqualTo(-12));
             Assert.That(Min().IsFocused, Is.True);
             Min().Text = "bad";
@@ -94,7 +96,7 @@ public sealed class FmSynthEmbeddedEnvelopeHistoryTests
             Assert.That(Min().CaretIndex, Is.EqualTo(Min().Text!.Length));
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(beforeBad));
             Assert.That(redo.IsEnabled, Is.True);
-            Press(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            Press(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
             Assert.That(((FmConstantNode)synth.Graph.Nodes[0]).Value, Is.EqualTo(9));
             Assert.That(work.Document.Objects[envelope.Id], Is.SameAs(envelope));
         }

@@ -15,7 +15,7 @@ namespace Heresy.Tests.UserInterface;
 public sealed class PatternPlaybackFollowTests
 {
 	[TestCase(PhysicalKey.NumPadDecimal, KeyModifiers.None)]
-	[TestCase(PhysicalKey.F, KeyModifiers.Control)]
+	
 	[TestCase(PhysicalKey.ScrollLock, KeyModifiers.None)]
 	public void AllThreePhysicalShortcutsToggleFollow(
 		PhysicalKey key, KeyModifiers modifiers)

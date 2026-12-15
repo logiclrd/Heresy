@@ -14,6 +14,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -158,7 +160,7 @@ public sealed class PatternChordInputTests
 	{
 		PatternChordKeyboard.TryGetCommand(
 			key,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand command).Should().BeTrue();
 
 		command.Kind.Should().Be(PatternChordCommandKind.Select);
@@ -228,7 +230,7 @@ public sealed class PatternChordInputTests
 	{
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.Z,
-			KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt | KeyModifiers.Shift,
 			out _).Should().BeFalse();
 	}
 
