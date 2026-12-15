@@ -8,6 +8,8 @@ using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.PatternEditing;
 
 public enum PatternChordType
@@ -350,9 +352,11 @@ public static class PatternChordKeyboard
 		KeyModifiers modifiers,
 		out PatternChordCommand command)
 	{
+		// Chord types use physical letter positions; other chord commands
+		// deliberately retain literal Control, including digits and keypad.
 		KeyModifiers chordModifiers =
-			KeyModifiers.Control
-				| KeyModifiers.Alt;
+			(TryGetChordType(key, out _) ? ApplicationShortcutKeys.PrimaryModifier : KeyModifiers.Control)
+			| KeyModifiers.Alt;
 
 		if (modifiers == chordModifiers)
 		{

@@ -4,9 +4,9 @@ using Avalonia.Input;
 
 namespace Heresy.UserInterface.Keyboard;
 
-/// <summary>Conventional application shortcuts use Command on macOS
-/// and Control elsewhere. Physical/tracker gestures are separate and
-/// must not be globally translated through this policy.</summary>
+/// <summary>Heresy's Control-letter shortcuts use Command on macOS and
+/// Control elsewhere. Non-letter gestures retain literal modifiers.
+/// This policy defines shortcuts; it never rewrites incoming events.</summary>
 public static class ApplicationShortcutKeys
 {
 	public static KeyModifiers PrimaryModifier => PrimaryModifierForPlatform(OperatingSystem.IsMacOS());
@@ -14,8 +14,17 @@ public static class ApplicationShortcutKeys
 	internal static KeyModifiers PrimaryModifierForPlatform(bool isMacOS)
 		=> isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
 
-	public static bool Matches(KeyEventArgs e, Key key)
-		=> e.Key == key && e.KeyModifiers == PrimaryModifier;
+	public static string PrimaryLabel => OperatingSystem.IsMacOS() ? "⌘" : "Ctrl";
+	public static string UndoHint => $"{PrimaryLabel}+Z";
+	public static string RedoHint => $"{PrimaryLabel}+Y or {PrimaryLabel}+Shift+Z";
+
+	public static bool Matches(KeyEventArgs e, Key key, KeyModifiers additional = KeyModifiers.None)
+		=> e.Key == key && e.KeyModifiers == (PrimaryModifier | additional);
+
+	public static bool IsUndo(KeyEventArgs e) => Matches(e, Key.Z);
+
+	public static bool IsRedo(KeyEventArgs e)
+		=> Matches(e, Key.Y) || Matches(e, Key.Z, KeyModifiers.Shift);
 
 	public static KeyGesture Gesture(Key key) => new(key, PrimaryModifier);
 }

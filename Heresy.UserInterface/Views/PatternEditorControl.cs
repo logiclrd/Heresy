@@ -518,7 +518,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			new SelectableTextBlock
 			{
 				Text =
-					"Arrow keys move the tracker cursor. Shift+Arrow extends the marked block; Alt+B/Alt+E set its corners, Alt+D marks/expands by the major highlight, Alt+L marks the channel then pattern, and Alt+U unmarks. Ctrl+C/Ctrl+X copy or cut the marked block, Ctrl+V merge-pastes it, Shift+Ctrl+V overwrite-pastes it, and Ctrl+Delete clears it. Ctrl+Alt+Z/X/C/V/B/N/M chooses a chord; Ctrl+Alt+-/+ rotates it, Ctrl+Alt+Numpad */ changes its tone count, Ctrl+Alt+1..9 toggles tones and Ctrl+Alt+= enables all. Follow keeps the highlighted playback row in view without overriding manual positioning (NumPad Period, Ctrl+F, Scroll Lock); main Period and backtick retain their tracker edits. Type notes directly in the note field; the edit mask controls which Note/Source/Volume fields are stamped, and comma toggles the mask bit for the current field. Hold Shift while pressing tracker piano keys in the Note column to preview without editing; repeats are ignored and key release sends Note Off. Alt+0–9 selects the note-entry skip (default 1; 0 stays on the row); ordinary held-key repeats enter notes at successive skipped rows. Top-row 4 auditions the current note and 8 auditions the current row, advancing one row. Enter opens detailed note editing or expands a stacked effect strip.",
+					$"Arrow keys move the tracker cursor. Shift+Arrow extends the marked block; Alt+B/Alt+E set its corners, Alt+D marks/expands by the major highlight, Alt+L marks the channel then pattern, and Alt+U unmarks. {ApplicationShortcutKeys.PrimaryLabel}+C/{ApplicationShortcutKeys.PrimaryLabel}+X copy or cut the marked block, {ApplicationShortcutKeys.PrimaryLabel}+V merge-pastes it, Shift+{ApplicationShortcutKeys.PrimaryLabel}+V overwrite-pastes it, and Ctrl+Delete clears it. {ApplicationShortcutKeys.PrimaryLabel}+Alt+Z/X/C/V/B/N/M chooses a chord; Ctrl+Alt+-/+ rotates it, Ctrl+Alt+Numpad */ changes its tone count, Ctrl+Alt+1..9 toggles tones and Ctrl+Alt+= enables all. Follow keeps the highlighted playback row in view without overriding manual positioning (NumPad Period, {ApplicationShortcutKeys.PrimaryLabel}+F, Scroll Lock); main Period and backtick retain their tracker edits. Type notes directly in the note field; the edit mask controls which Note/Source/Volume fields are stamped, and comma toggles the mask bit for the current field. Hold Shift while pressing tracker piano keys in the Note column to preview without editing; repeats are ignored and key release sends Note Off. Alt+0–9 selects the note-entry skip (default 1; 0 stays on the row); ordinary held-key repeats enter notes at successive skipped rows. Top-row 4 auditions the current note and 8 auditions the current row, advancing one row. Enter opens detailed note editing or expands a stacked effect strip.",
 				TextWrapping = TextWrapping.Wrap,
 			};
 
@@ -3276,7 +3276,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return true;
 
 		_message.Text =
-			"Choose a chord type first with Ctrl+Alt+Z/X/C/V/B/N/M.";
+			$"Choose a chord type first with {ApplicationShortcutKeys.PrimaryLabel}+Alt+Z/X/C/V/B/N/M.";
 		return false;
 	}
 

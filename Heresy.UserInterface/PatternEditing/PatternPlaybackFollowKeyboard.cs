@@ -1,5 +1,7 @@
 using Avalonia.Input;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.PatternEditing;
 
 /// <summary>
@@ -17,7 +19,7 @@ public static class PatternPlaybackFollowKeyboard
 			|| (key == PhysicalKey.ScrollLock
 				&& modifiers == KeyModifiers.None)
 			|| (key == PhysicalKey.F
-				&& modifiers == KeyModifiers.Control);
+				&& modifiers == ApplicationShortcutKeys.PrimaryModifier);
 
 	public static bool IsNumpadDecimalText(
 		bool numpadDecimalHeld,

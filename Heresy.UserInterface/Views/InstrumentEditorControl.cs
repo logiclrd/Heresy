@@ -256,9 +256,8 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled || GridDropDownOpen) return;
-		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		bool undo = ApplicationShortcutKeys.IsUndo(e);
+		bool redo = ApplicationShortcutKeys.IsRedo(e);
 		if (!undo && !redo) return;
 		e.Handled = true;
 		ReplayHistory(redo);
@@ -402,7 +401,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
 				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
-				+ "Ctrl+A selects all tone rows (not the insertion draft). "
+				+ $"{ApplicationShortcutKeys.PrimaryLabel}+A selects all tone rows (not the insertion draft). "
 				+ "Up/Down navigate cells, Left/Right leave text at the caret boundary. "
 				+ "Focus a tone cell and press Delete to remove its row.",
 			TextWrapping = TextWrapping.Wrap,
@@ -1187,8 +1186,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		// Never interpret popup keys as tone-grid navigation.
 		if (e.Handled || GridDropDownOpen)
 			return;
-		if (e.Key == Key.A
-			&& e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+		if (ApplicationShortcutKeys.Matches(e, Key.A))
 		{
 			_selection.SelectAll(_projectedRows);
 			RefreshSelectionVisuals();

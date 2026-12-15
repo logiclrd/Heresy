@@ -700,7 +700,7 @@ public sealed class MainWindow : Window
 		};
 		undoImport.Click += (_, _) => ReplayActiveHistory(redo: false);
 		ToolTip.SetTip(undoImport,
-			"Ctrl+Z in the active song view or history-enabled editor");
+			$"{ApplicationShortcutKeys.UndoHint} in the active song view or history-enabled editor");
 		_undoSongMenuItem = undoImport;
 		MenuItem redoImport = new()
 		{
@@ -709,7 +709,7 @@ public sealed class MainWindow : Window
 		};
 		redoImport.Click += (_, _) => ReplayActiveHistory(redo: true);
 		ToolTip.SetTip(redoImport,
-			"Ctrl+Y or Ctrl+Shift+Z in the active song view or history-enabled editor");
+			$"{ApplicationShortcutKeys.RedoHint} in the active song view or history-enabled editor");
 		_redoSongMenuItem = redoImport;
 		// These menu items have no InputGesture: an application-global
 		// gesture would steal Ctrl+Z from the individual editors.
@@ -4131,9 +4131,8 @@ public sealed class MainWindow : Window
 		if (_mainContent.Content is IEditorHistoryCommands
 			|| ReferenceEquals(_mainContent.Content, _documentView))
 		{
-			bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-			bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-				|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+			bool undo = ApplicationShortcutKeys.IsUndo(e);
+			bool redo = ApplicationShortcutKeys.IsRedo(e);
 			if (undo || redo)
 			{
 				e.Handled = true;
