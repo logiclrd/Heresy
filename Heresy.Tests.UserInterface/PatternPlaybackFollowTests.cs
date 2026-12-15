@@ -9,6 +9,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -17,10 +19,15 @@ public sealed class PatternPlaybackFollowTests
 	[TestCase(PhysicalKey.NumPadDecimal, KeyModifiers.None)]
 	
 	[TestCase(PhysicalKey.ScrollLock, KeyModifiers.None)]
-	public void AllThreePhysicalShortcutsToggleFollow(
+	public void UnmodifiedPhysicalShortcutsToggleFollow(
 		PhysicalKey key, KeyModifiers modifiers)
 		=> Assert.That(PatternPlaybackFollowKeyboard.IsToggle(key, modifiers),
 			Is.True);
+
+	[Test]
+	public void PrimaryFPhysicalShortcutTogglesFollow()
+		=> Assert.That(PatternPlaybackFollowKeyboard.IsToggle(
+			PhysicalKey.F, ApplicationShortcutKeys.PrimaryModifier), Is.True);
 
 	[TestCase(PhysicalKey.Backquote, KeyModifiers.None)]
 	[TestCase(PhysicalKey.Period, KeyModifiers.None)]

@@ -13,8 +13,8 @@ Do not reintroduce completed-task checklists here.
   reports File menu displays ^O but neither Control+O nor Command+O
   invokes Open; Command+Q exits (possibly via the native application menu).
   Capture actual logical/physical keys, modifier flags, focus and routed
-  event handling before changing mappings. Decide conventional application
-  Command shortcuts versus tracker-specific Control gestures; preserve
+  event handling before changing mappings. Apply the agreed platform primary modifier to Control-letter
+  gestures; retain literal Control for non-letter gestures; preserve
   focused editor precedence, existing Windows/Linux behavior, and matching
   displayed labels. See [keyboard diagnostic workflow](keyboard-diagnostics.md).
 

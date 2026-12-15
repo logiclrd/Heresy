@@ -13,6 +13,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -462,6 +464,18 @@ public sealed class PatternRegionClipboardTests
 
 
 
+
+	[TestCase(Key.C, KeyModifiers.None, PatternRegionClipboardCommand.Copy)]
+	[TestCase(Key.X, KeyModifiers.None, PatternRegionClipboardCommand.Cut)]
+	[TestCase(Key.V, KeyModifiers.None, PatternRegionClipboardCommand.PasteMerge)]
+	[TestCase(Key.V, KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)]
+	public void PrimaryLetterKeyboardMapsRegionClipboardCommands(
+		Key key, KeyModifiers additional, PatternRegionClipboardCommand expected)
+	{
+		PatternRegionClipboardKeyboard.TryGetCommand(key,
+			ApplicationShortcutKeys.PrimaryModifier | additional, out var actual).Should().BeTrue();
+		actual.Should().Be(expected);
+	}
 
 	[TestCase(Key.Delete, KeyModifiers.Control, PatternRegionClipboardCommand.Clear)]
 	public void KeyboardMapsRegionClipboardCommands(
