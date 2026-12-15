@@ -223,7 +223,10 @@ internal static class MacNativeFileDialog
 				Send(_format, "setAction:", Sel("heresyFilterChanged:"));
 				Send(_panel, "setDelegate:", _target);
 				Send(_panel, "setAccessoryView:", _accessory);
-				if (Responds(_panel, "setAccessoryViewDisclosed:"))
+				// NSOpenPanel-only API. NSSavePanel can advertise the selector
+				// through its compatibility implementation but raise NSException
+				// when called. Selector presence is not a supported API contract.
+				if (!IsSave)
 					Send(_panel, "setAccessoryViewDisclosed:", true);
 				if (IsSave)
 					Send(_panel, "setNameFieldStringValue:", ToNSString(saveName!));
