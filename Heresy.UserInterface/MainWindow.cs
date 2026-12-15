@@ -637,7 +637,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_New",
-				InputGesture = new KeyGesture(Key.N, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.N),
 			};
 		newItem.Click += async (_, _) => await NewDocumentAsync();
 
@@ -645,7 +645,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_Open...",
-				InputGesture = new KeyGesture(Key.O, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.O),
 			};
 		openItem.Click += async (_, _) => await OpenDocumentAsync();
 
@@ -653,7 +653,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_Save",
-				InputGesture = new KeyGesture(Key.S, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.S),
 			};
 		saveItem.Click += async (_, _) => await SaveDocumentAsync();
 
@@ -671,7 +671,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "E_xit",
-				InputGesture = new KeyGesture(Key.Q, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.Q),
 			};
 		exitItem.Click += (_, _) => Close();
 
@@ -4181,7 +4181,7 @@ public sealed class MainWindow : Window
 			if (e.Handled) return;
 		}
 
-		if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control
+		if (ApplicationShortcutKeys.Matches(e, Key.S)
 			&& CurrentScriptSourceEditor is IScriptSourceShortcutTarget script)
 		{
 			ScriptSourceSaveShortcutRoute route =

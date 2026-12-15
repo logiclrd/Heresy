@@ -756,7 +756,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 		if (e.Handled)
 			return;
 
-		if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control)
+		if (ApplicationShortcutKeys.Matches(e, Key.S))
 		{
 			if (HasUnsavedScriptSource)
 			{

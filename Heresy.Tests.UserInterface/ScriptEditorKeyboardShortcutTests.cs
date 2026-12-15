@@ -15,6 +15,7 @@ using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -119,7 +120,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     }
 
     [AvaloniaTest]
-    public void ControlSSavesScriptPatternAndSequenceSourceLocallyFromTextAndButton()
+    public void PrimarySSavesScriptPatternAndSequenceSourceLocallyFromTextAndButton()
     {
         foreach (bool patternKind in new[] { true, false })
         {
@@ -139,13 +140,13 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 TextEditor source = editor._source;
                 Button save = editor._saveSource;
                 source.Text += "\n// committed from text focus";
-                KeyEventArgs first = Press(source, Key.S, KeyModifiers.Control);
+                KeyEventArgs first = Press(source, Key.S, ApplicationShortcutKeys.PrimaryModifier);
                 Assert.That(first.Handled, Is.True);
                 Assert.That(editor.HasUnsavedScriptSource, Is.False);
                 Assert.That(save.IsEnabled, Is.False);
 
                 source.Text += "\n// committed from button focus";
-                KeyEventArgs second = Press(save, Key.S, KeyModifiers.Control);
+                KeyEventArgs second = Press(save, Key.S, ApplicationShortcutKeys.PrimaryModifier);
                 Assert.That(second.Handled, Is.True);
                 Assert.That(editor.HasUnsavedScriptSource, Is.False);
                 Assert.That(save.IsEnabled, Is.False);
@@ -159,7 +160,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 Assert.That(editor.TryHandleSourceSaveShortcut(elsewhere),
                     Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
                 Assert.That(FileMenuKeyboard.TryGetCommand(
-                    Key.S, KeyModifiers.Control, false, out FileMenuCommand file),
+                    Key.S, ApplicationShortcutKeys.PrimaryModifier, false, out FileMenuCommand file),
                     Is.True);
                 Assert.That(file, Is.EqualTo(FileMenuCommand.Save));
             }
@@ -187,7 +188,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                     () => { }, _ => { }, testRequested: () => auditionCalls++);
             TextEditor source = editor._source;
             source.Text += "\n// new note logic";
-            Assert.That(Press(source.TextArea, Key.S, KeyModifiers.Control).Handled,
+            Assert.That(Press(source.TextArea, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled,
                 Is.True);
             Assert.That(editor.HasUnsavedScriptSource, Is.False);
 
@@ -199,7 +200,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     }
 
     [AvaloniaTest]
-    public void ControlSInScriptInstrumentCommitsOnlyItsAssociatedSourceGroup()
+    public void PrimarySInScriptInstrumentCommitsOnlyItsAssociatedSourceGroup()
     {
         MainWindow window = new();
         DocumentWorkspace workspace = window._workspace;
@@ -220,7 +221,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
             selector.Text = "0";
             pitch.Text = "Semitone(-2)";
             nna.Text = "InstrumentNnaAction.Cut";
-            Assert.That(Press(pitch, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(pitch, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.Source, Is.EqualTo("0"));
             Assert.That(definition.PitchExpression, Is.EqualTo("Semitone(-2)"));
             Assert.That(definition.NnaExpression,
@@ -231,7 +232,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveLocally),
                 "a clean group must not save while another source group is dirty");
 
-            Assert.That(Press(saveNna, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(saveNna, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.NnaExpression, Is.EqualTo("InstrumentNnaAction.Cut"));
             Assert.That(saveNna.IsEnabled, Is.False);
             Assert.That(editor.TryHandleSourceSaveShortcut(saveExpressions),
@@ -240,11 +241,11 @@ public sealed class ScriptEditorKeyboardShortcutTests
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
 
             nna.Text = "System.Environment.TickCount";
-            Assert.That(Press(nna, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(nna, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.NnaExpression, Is.EqualTo("InstrumentNnaAction.Cut"));
             Assert.That(editor.HasUnsavedScriptSource, Is.True,
                 "invalid source must remain in the editable buffer");
-            Assert.That(Press(saveNna, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(saveNna, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(editor.TryHandleSourceSaveShortcut(
                 editor._nnaFadeMilliseconds),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.NotApplicable));
@@ -257,7 +258,7 @@ public sealed class ScriptEditorKeyboardShortcutTests
     }
 
     [AvaloniaTest]
-    public void EnvelopeControlSAppliesBothFieldsFromEitherFieldOrSave()
+    public void EnvelopePrimarySAppliesBothFieldsFromEitherFieldOrSave()
     {
         MainWindow window = new();
         DocumentWorkspace workspace = window._workspace;
@@ -275,18 +276,18 @@ public sealed class ScriptEditorKeyboardShortcutTests
 
             release.Text = "3.25";
             source.Text = "0.75";
-            Assert.That(Press(source, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(source, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.Source, Is.EqualTo("0.75"));
             Assert.That(definition.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(3.25)));
             Assert.That(save.IsEnabled, Is.False);
 
             source.Text = "0.25";
-            Assert.That(Press(save, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(save, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.Source, Is.EqualTo("0.25"));
             Assert.That(editor.TryHandleSourceSaveShortcut(save),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));
             release.Text = "2.5";
-            Assert.That(Press(release, Key.S, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(release, Key.S, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(definition.ReleaseDuration, Is.EqualTo(TimeSpan.FromSeconds(2.5)));
             Assert.That(editor.TryHandleSourceSaveShortcut(release),
                 Is.EqualTo(ScriptSourceSaveShortcutRoute.SaveDocument));

@@ -36,3 +36,21 @@ after examining actual results.
 
 Do not remap modifiers or alter editor precedence in the diagnostic
 slice. Windows/Linux behavior must remain unchanged.
+
+## K1 result and K2 application modifier policy
+
+Owner's VMware macOS guest uses Dvorak: logical O / physical S is
+correct. Both physical Ctrl and remapped Caps Lock initially delivered
+Meta; macOS Modifier Keys had Control remapped to Command as well.
+After restoring Control, Ctrl+O opens the file picker. No lost-event
+or routing defect established. Command+Q may be the native app menu.
+
+K2: File menu New/Open/Save/Exit uses logical N/O/S/Q with Command on
+macOS and Control elsewhere. Displayed gestures and command dispatch
+share ApplicationShortcutKeys. Script source Save precedence follows
+the same primary modifier (including direct editor shortcut handling);
+tracker-specific Control bindings, CUA aliases, and other editing
+shortcuts are unchanged in this slice. Test actual menu labels, both
+modifiers, source save vs document save, native Quit and modal focus.
+Audit remaining application/edit gestures separately before expanding
+policy; no global Control-to-Meta event translation.
