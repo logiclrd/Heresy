@@ -99,6 +99,22 @@ internal static class SampleImportPicker
 		{
 			native = () => PickLinuxAsync(owner, options);
 		}
+		else if (OperatingSystem.IsMacOS())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "NSWindow", StringComparison.Ordinal))
+			{
+				var nativeOptions = CreateNativeOptions(options);
+				native = () =>
+				{
+					if (!OperatingSystem.IsMacOS())
+						throw new PlatformNotSupportedException("The native import dialog is macOS-only.");
+					return MacNativeOpenDialog.ShowAsync(owner, handle.Handle, nativeOptions,
+						options.SuggestedStartLocation?.TryGetLocalPath());
+				};
+			}
+		}
 		return await PickWithFallbackAsync(native, async () =>
 		{
 			var files = await owner.StorageProvider.OpenFilePickerAsync(options);
@@ -148,7 +164,7 @@ internal static class SampleImportPicker
 			catch (Exception error) when (error is COMException or InvalidCastException
 				or InvalidOperationException or NotSupportedException or TypeLoadException
 				or DBusExceptionBase or TimeoutException or System.IO.IOException
-				or System.Net.Sockets.SocketException or DllNotFoundException)
+				or System.Net.Sockets.SocketException or DllNotFoundException or EntryPointNotFoundException)
 			{
 				nativeFailed = true;
 				Console.Error.WriteLine($"Native import picker unavailable: {error}");
