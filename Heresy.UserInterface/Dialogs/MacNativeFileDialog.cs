@@ -249,7 +249,12 @@ internal static class MacNativeFileDialog
 				if (!IsSave)
 					Send(_panel, "setAccessoryViewDisclosed:", true);
 				if (IsSave)
+				{
 					Send(_panel, "setNameFieldStringValue:", ToNSString(saveName!));
+					Console.Error.WriteLine($"macOS save panel: initial name='{saveName}', "
+						+ $"field='{ReadString(Get(_panel, "nameFieldStringValue"))}', "
+						+ $"extension hidden={IsTrue(_panel, "isExtensionHidden")}.");
+				}
 
 				nint block = CreateCompletionBlock(token, CompletedCallback);
 				try
@@ -320,6 +325,9 @@ internal static class MacNativeFileDialog
 			if (!IsSave) return filename;
 			if (_correctionPending || _approvedDismissal is not null) return 0;
 			string? name = ReadString(filename);
+			string? field = ReadString(Get(_panel, "nameFieldStringValue"));
+			bool hidden = IsTrue(_panel, "isExtensionHidden");
+			Console.Error.WriteLine($"macOS save panel: confirmed callback='{name ?? "(null)"}', name field='{field ?? "(null)"}', extension hidden={hidden}.");
 			if (name is null) return filename;
 			int index = SelectedIndex();
 			string? correction = SongSaveFilePicker.RequiredFileNameCorrection(name, index + 1);
@@ -336,11 +344,24 @@ internal static class MacNativeFileDialog
 		}
 
 		private bool IsCurrent(MacSaveCorrection proposal)
-			=> _started && !Completion.Task.IsCompleted
-				&& SelectedIndex() == proposal.FilterIndex
-				&& string.Equals(CurrentDirectory(), proposal.Directory, StringComparison.Ordinal)
-				&& string.Equals(ReadString(Get(_panel, "nameFieldStringValue")),
-					proposal.EnteredName, StringComparison.Ordinal);
+		{
+			if (!_started || Completion.Task.IsCompleted)
+			{
+				Console.Error.WriteLine("macOS save panel: session is no longer active.");
+				return false;
+			}
+			int index = SelectedIndex();
+			string directory = CurrentDirectory();
+			string? field = ReadString(Get(_panel, "nameFieldStringValue"));
+			bool hidden = IsTrue(_panel, "isExtensionHidden");
+			bool matches = index == proposal.FilterIndex
+				&& string.Equals(directory, proposal.Directory, StringComparison.Ordinal)
+				&& string.Equals(field, proposal.EnteredName, StringComparison.Ordinal);
+			Console.Error.WriteLine($"macOS save panel: recheck field='{field ?? "(null)"}', expected='{proposal.EnteredName}', "
+				+ $"extension hidden={hidden}, format={index + 1}/{proposal.FilterIndex + 1}, "
+				+ $"directory='{directory}', expected='{proposal.Directory}', matches={matches}.");
+			return matches;
+		}
 
 		private void ConfirmCorrectedDestination(MacSaveCorrection proposal)
 		{
