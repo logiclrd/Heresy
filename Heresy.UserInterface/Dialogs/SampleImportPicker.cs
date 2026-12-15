@@ -110,7 +110,7 @@ internal static class SampleImportPicker
 				{
 					if (!OperatingSystem.IsMacOS())
 						throw new PlatformNotSupportedException("The native import dialog is macOS-only.");
-					return MacNativeOpenDialog.ShowAsync(owner, handle.Handle, nativeOptions,
+					return MacNativeFileDialog.ShowAsync(owner, handle.Handle, nativeOptions,
 						options.SuggestedStartLocation?.TryGetLocalPath());
 				};
 			}

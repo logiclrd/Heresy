@@ -41,6 +41,8 @@ internal static class MacOpenPanelInterop
 	internal delegate void ActionInvoke(nint self, nint selector, nint sender);
 	[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 	internal delegate byte EnableInvoke(nint self, nint selector, nint panel, nint url);
+	[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+	internal delegate nint FilenameInvoke(nint self, nint selector, nint panel, nint filename, byte confirmed);
 
 	[DllImport(ObjC)]
 	internal static extern nint objc_getClass([MarshalAs(UnmanagedType.LPUTF8Str)] string name);

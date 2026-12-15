@@ -80,6 +80,9 @@ public sealed class SongSaveFilePickerTests
 	[TestCase("mix.v2.hm.json", 1, "mix.v2.hm")]
 	[TestCase("mix.v2.hm", 3, "mix.v2.hm.json")]
 	[TestCase("song.hm.hm.json", 2, "song.hm.hm.json")]
+	[TestCase("empty", 2, "empty.hm.json")]
+	[TestCase("mix.v2", 1, "mix.v2.hm")]
+	[TestCase("mix.v2.hm.json", 3, "mix.v2.hm.json")]
 	[TestCase("mix.v2", 3, "mix.v2.hm.json")]
 	[TestCase("", 1, "")]
 	public void TypeChangeReplacesCompleteSuffixWithoutDamagingBasename(string name, int index, string expected)

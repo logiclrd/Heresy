@@ -11,10 +11,10 @@ using static Heresy.UserInterface.Dialogs.MacOpenPanelInterop;
 
 namespace Heresy.UserInterface.Dialogs;
 
-/// <summary>Native AppKit Open panel with independent format and import
-/// mode controls. Presented as an asynchronous sheet on the owning window.</summary>
+/// <summary>Native AppKit file panels with application-owned format controls.
+/// Presented as asynchronous sheets on the owning window.</summary>
 [SupportedOSPlatform("macos")]
-internal static class MacNativeOpenDialog
+internal static class MacNativeFileDialog
 {
 	// AppKit callbacks and the dictionary are confined to its main thread.
 	// Capture a monotonically increasing token, not a GCHandle in the
@@ -27,17 +27,45 @@ internal static class MacNativeOpenDialog
 	private static readonly BlockInvoke CompletedCallback = OnCompleted;
 	private static readonly ActionInvoke FilterCallback = OnFilterChanged;
 	private static readonly EnableInvoke EnableCallback = OnShouldEnableUrl;
+	private static readonly FilenameInvoke FilenameCallback = OnUserEnteredFilename;
+
+	private sealed record PanelSelection(string[] Paths, Heresy.UserInterface.Documents.SampleImportMode? Mode, int FilterIndex);
 
 	internal static async Task<NativeSampleImportSelection?> ShowAsync(Window owner, nint window,
 		NativeSampleImportOptions options, string? initialDirectory)
 	{
+		var result = await ShowCoreAsync(owner, window, options, initialDirectory, null);
+		return result is null ? null : new NativeSampleImportSelection(result.Paths, result.Mode);
+	}
+
+	internal static async Task<SongSaveFilePicker.Selection?> ShowSaveAsync(Window owner, nint window,
+		Avalonia.Platform.Storage.FilePickerSaveOptions options, string? initialDirectory)
+	{
+		var choices = options.FileTypeChoices ?? throw new InvalidOperationException("No save formats.");
+		var filters = new List<NativeSampleImportFilter>();
+		int selected = 0;
+		for (int i = 0; i < choices.Count; i++)
+		{
+			var choice = choices[i];
+			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
+			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
+		}
+		var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
+			options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
+			options.SuggestedFileName ?? "song.hm");
+		return result is null ? null : new SongSaveFilePicker.Selection(result.Paths[0], choices[result.FilterIndex]);
+	}
+
+	private static async Task<PanelSelection?> ShowCoreAsync(Window owner, nint window,
+		NativeSampleImportOptions options, string? initialDirectory, string? saveName)
+	{
 		Dispatcher.UIThread.VerifyAccess();
 		if (!IsTrue(Class("NSThread"), "isMainThread"))
-			throw new NotSupportedException("AppKit import must run on the main thread.");
+			throw new NotSupportedException("AppKit file dialogs must run on the main thread.");
 		if (window == 0 || options.Filters.Count == 0)
-			throw new InvalidOperationException("No native import window or filters are available.");
+			throw new InvalidOperationException("No native file dialog window or filters are available.");
 
-		using var session = new Session(options, (nint)checked(++_nextToken));
+		using var session = new Session(options, (nint)checked(++_nextToken), saveName);
 		void OwnerClosed(object? sender, EventArgs args) => session.Cancel();
 		owner.Closed += OwnerClosed;
 		try
@@ -62,7 +90,10 @@ internal static class MacNativeOpenDialog
 					Marshal.GetFunctionPointerForDelegate(FilterCallback), "v@:@") == 0
 				|| class_addMethod(cls, Sel("panel:shouldEnableURL:"),
 					Marshal.GetFunctionPointerForDelegate(EnableCallback),
-					RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "B@:@@" : "c@:@@") == 0)
+					RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "B@:@@" : "c@:@@") == 0
+				|| class_addMethod(cls, Sel("panel:userEnteredFilename:confirmed:"),
+					Marshal.GetFunctionPointerForDelegate(FilenameCallback),
+					RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "@@:@@B" : "@@:@@c") == 0)
 				throw new NotSupportedException("Cannot register AppKit import delegate methods.");
 			objc_registerClassPair(cls);
 			_targetClass = cls;
@@ -109,9 +140,22 @@ internal static class MacNativeOpenDialog
 		}
 	}
 
-	private sealed class Session(NativeSampleImportOptions options, nint token) : IDisposable
+	private static nint OnUserEnteredFilename(nint self, nint selector, nint panel, nint filename, byte confirmed)
 	{
-		internal TaskCompletionSource<NativeSampleImportSelection?> Completion { get; } =
+		Session? session = null;
+		try
+		{
+			if (confirmed != 0 && Targets.TryGetValue(self, out session))
+				return session.ConfirmedFilename(filename);
+		}
+		catch (Exception error) { session?.RecordFilterFailure(error); }
+		return filename;
+	}
+
+	private sealed class Session(NativeSampleImportOptions options, nint token, string? saveName) : IDisposable
+	{
+		private bool IsSave => saveName is not null;
+		internal TaskCompletionSource<PanelSelection?> Completion { get; } =
 			new(TaskCreationOptions.RunContinuationsAsynchronously);
 		private nint _window, _panel, _accessory, _format, _mode, _target;
 		private bool _started;
@@ -123,19 +167,29 @@ internal static class MacNativeOpenDialog
 			try
 			{
 				_window = Get(window, "retain");
-				_panel = Get(Get(Class("NSOpenPanel"), "openPanel"), "retain");
+				_panel = Get(IsSave ? Get(Class("NSSavePanel"), "savePanel") : Get(Class("NSOpenPanel"), "openPanel"), "retain");
 				if (_panel == 0 || !Responds(_panel, "beginSheetModalForWindow:completionHandler:")
-					|| !Responds(_panel, "setAccessoryViewDisclosed:"))
-					throw new NotSupportedException("AppKit open-panel customization is unavailable.");
+					|| (!IsSave && !Responds(_panel, "setAccessoryViewDisclosed:")))
+					throw new NotSupportedException("AppKit panel customization is unavailable.");
 				if (Get(window, "attachedSheet") != 0)
 					throw new InvalidOperationException("The owner already has an attached sheet.");
 
 				Send(_panel, "setTitle:", ToNSString(options.Title));
 				Send(_panel, "setMessage:", ToNSString(options.Title));
-				Send(_panel, "setPrompt:", ToNSString("Import"));
-				Send(_panel, "setCanChooseFiles:", true);
-				Send(_panel, "setCanChooseDirectories:", false);
-				Send(_panel, "setAllowsMultipleSelection:", options.AllowMultiple);
+				Send(_panel, "setPrompt:", ToNSString(IsSave ? "Save" : "Import"));
+				if (IsSave)
+				{
+					Send(_panel, "setAllowsOtherFileTypes:", true);
+					Send(_panel, "setCanSelectHiddenExtension:", false);
+					Send(_panel, "setExtensionHidden:", false);
+					Send(_panel, "setCanCreateDirectories:", true);
+				}
+				else
+				{
+					Send(_panel, "setCanChooseFiles:", true);
+					Send(_panel, "setCanChooseDirectories:", false);
+					Send(_panel, "setAllowsMultipleSelection:", options.AllowMultiple);
+				}
 				// A panel may retain settings from an earlier invocation.
 				// Clear native content-type restrictions; the delegate is
 				// responsible for the selected filename suffix filter.
@@ -146,19 +200,22 @@ internal static class MacNativeOpenDialog
 				if (initialDirectory is not null)
 					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", ToNSString(initialDirectory)));
 
-				_accessory = NewView("NSView", new Rect(0, 0, 400, 64));
-				_format = AddRow("File format:", 35);
+				_accessory = NewView("NSView", new Rect(0, 0, 400, IsSave ? 33 : 64));
+				_format = AddRow("File format:", IsSave ? 4 : 35);
 				foreach (var filter in options.Filters)
 					Send(_format, "addItemWithTitle:", ToNSString(filter.Name));
 				Send(_format, "selectItemAtIndex:", (nint)MacImportFilter.InitialIndex(options));
 
-				_mode = AddRow("Import mode:", 4);
-				foreach (var action in SampleImportPicker.NativeActions)
-					Send(_mode, "addItemWithTitle:", ToNSString(action.Label));
-				Send(_mode, "selectItemAtIndex:", (nint)0);
+				if (!IsSave)
+				{
+					_mode = AddRow("Import mode:", 4);
+					foreach (var action in SampleImportPicker.NativeActions)
+						Send(_mode, "addItemWithTitle:", ToNSString(action.Label));
+					Send(_mode, "selectItemAtIndex:", (nint)0);
+				}
 
 				_target = Get(GetTargetClass(), "new");
-				if (_accessory == 0 || _format == 0 || _mode == 0 || _target == 0)
+				if (_accessory == 0 || _format == 0 || (!IsSave && _mode == 0) || _target == 0)
 					throw new InvalidOperationException("Cannot construct AppKit import controls.");
 				Targets.Add(_target, this);
 				Sessions.Add(token, this);
@@ -166,7 +223,10 @@ internal static class MacNativeOpenDialog
 				Send(_format, "setAction:", Sel("heresyFilterChanged:"));
 				Send(_panel, "setDelegate:", _target);
 				Send(_panel, "setAccessoryView:", _accessory);
-				Send(_panel, "setAccessoryViewDisclosed:", true);
+				if (Responds(_panel, "setAccessoryViewDisclosed:"))
+					Send(_panel, "setAccessoryViewDisclosed:", true);
+				if (IsSave)
+					Send(_panel, "setNameFieldStringValue:", ToNSString(saveName!));
 
 				nint block = CreateCompletionBlock(token, CompletedCallback);
 				try
@@ -203,7 +263,35 @@ internal static class MacNativeOpenDialog
 				&& MacImportFilter.Matches(options.Filters[(int)index], value);
 		}
 
-		internal void FilterChanged() => Send(_panel, "validateVisibleColumns");
+		internal void FilterChanged()
+		{
+			if (IsSave)
+			{
+				string? name = ReadString(Get(_panel, "nameFieldStringValue"));
+				if (name is not null)
+					Send(_panel, "setNameFieldStringValue:", ToNSString(
+						SongSaveFilePicker.FileNameForTypeChange(name, SelectedIndex() + 1)));
+			}
+			Send(_panel, "validateVisibleColumns");
+		}
+
+		private int SelectedIndex()
+		{
+			nint index = Get(_format, "indexOfSelectedItem");
+			if (index < 0 || index >= options.Filters.Count)
+				throw new InvalidOperationException("AppKit returned an invalid format selection.");
+			return (int)index;
+		}
+
+		internal nint ConfirmedFilename(nint filename)
+		{
+			if (!IsSave) return filename;
+			string? name = ReadString(filename);
+			// AppKit calls this before its extension and replace checks.
+			// Never normalize the returned URL after those checks.
+			return name is null ? filename : ToNSString(
+				SongSaveFilePicker.FileNameForTypeChange(name, SelectedIndex() + 1));
+		}
 
 		internal void RecordFilterFailure(Exception error) => _filterFailure ??= error;
 
@@ -218,6 +306,21 @@ internal static class MacNativeOpenDialog
 			}
 			if (_filterFailure is not null)
 				throw new InvalidOperationException("The AppKit file filter failed.", _filterFailure);
+			if (IsSave)
+			{
+				int index = SelectedIndex();
+				nint url = Get(_panel, "URL");
+				string? path = IsTrue(url, "isFileURL") ? ReadString(Get(url, "path")) : null;
+				if (string.IsNullOrEmpty(path) || !System.IO.Path.IsPathFullyQualified(path)
+					|| !MacImportFilter.Matches(options.Filters[index], path)
+					|| !string.Equals(System.IO.Path.GetFileName(path),
+						SongSaveFilePicker.FileNameForTypeChange(System.IO.Path.GetFileName(path), index + 1),
+						StringComparison.OrdinalIgnoreCase))
+					throw new InvalidOperationException("AppKit returned a filename inconsistent with the selected Heresy format.");
+				Console.Error.WriteLine($"macOS save panel: path='{path}', format={index + 1}.");
+				Completion.TrySetResult(new PanelSelection([path], null, index));
+				return;
+			}
 			nint urls = Get(_panel, "URLs");
 			nint count = Get(urls, "count");
 			if (count <= 0 || count > int.MaxValue)
@@ -233,12 +336,12 @@ internal static class MacNativeOpenDialog
 			}
 			var mode = MacImportFilter.ModeAtIndex(Get(_mode, "indexOfSelectedItem"));
 			Console.Error.WriteLine($"macOS import panel: files={paths.Length}, mode={mode}.");
-			Completion.TrySetResult(new NativeSampleImportSelection(paths, mode));
+			Completion.TrySetResult(new PanelSelection(paths, mode, SelectedIndex()));
 		}
 
 		internal void Fail(Exception error)
 		{
-			Completion.TrySetException(new InvalidOperationException("The AppKit import panel failed.", error));
+			Completion.TrySetException(new InvalidOperationException("The AppKit file panel failed.", error));
 			// If failure occurred inside an accessory callback, dismiss
 			// before the managed fallback is allowed to open.
 			if (_started)

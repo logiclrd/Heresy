@@ -97,7 +97,15 @@ internal static class SongSaveFilePicker
 		}
 
 		if (OperatingSystem.IsMacOS())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "NSWindow", StringComparison.Ordinal))
+				return await MacNativeFileDialog.ShowSaveAsync(owner, handle.Handle, options,
+					currentPath is null ? null : Path.GetDirectoryName(currentPath));
+
 			options = CreateMacOptions(currentPath, currentMode);
+		}
 
 		SaveFilePickerResult result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
 		if (result.File is null)
