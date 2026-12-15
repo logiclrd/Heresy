@@ -356,10 +356,12 @@ public static class PatternChordKeyboard
 	internal static bool TryGetCommand(PhysicalKey key, KeyModifiers modifiers, bool isMacOS,
 		out PatternChordCommand command)
 	{
-		// Chord types use physical letter positions; other chord commands
-		// deliberately retain literal Control, including digits and keypad.
+		// Chord types and tone toggles use physical letter/digit positions.
+		// Punctuation, keypad operators and Escape retain literal Control.
 		KeyModifiers chordModifiers =
-			(TryGetChordType(key, out _) ? ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS) : KeyModifiers.Control)
+			(TryGetChordType(key, out _) || TryGetToneIndex(key, out _)
+				? ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS)
+				: KeyModifiers.Control)
 			| KeyModifiers.Alt;
 
 		if (modifiers == chordModifiers)

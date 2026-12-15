@@ -212,13 +212,13 @@ public sealed class PatternChordInputTests
 	[TestCase(PhysicalKey.Digit7, 6)]
 	[TestCase(PhysicalKey.Digit8, 7)]
 	[TestCase(PhysicalKey.Digit9, 8)]
-	public void CtrlAltDigitsToggleChordTone(
+	public void PrimaryAltDigitsToggleChordTone(
 		PhysicalKey key,
 		int expectedIndex)
 	{
 		PatternChordKeyboard.TryGetCommand(
 			key,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand command).Should().BeTrue();
 
 		command.Kind.Should().Be(PatternChordCommandKind.ToggleTone);

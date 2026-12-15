@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 
 using Heresy.Core.Filters;
 using Heresy.Core.FmSynthesis;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Views;
 
@@ -51,8 +52,8 @@ public sealed class FmSynthConfiguredFilterHistoryTests
             }
             void Undo()
             {
-                window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-                window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+                window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+                window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
                 window.UpdateLayout();
             }
             FilterInstance Configuration(int id) => ((FmFilterNode)synth.Graph.Nodes

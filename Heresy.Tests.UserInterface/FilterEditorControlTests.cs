@@ -10,6 +10,7 @@ using Avalonia.Headless.NUnit;
 
 using Heresy.Core.Filters;
 using Heresy.UserInterface;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Views;
 
@@ -239,8 +240,8 @@ public sealed class FilterEditorControlTests
 			name.Text = "uncommitted";
 			name.CaretIndex = 1;
 			uint revision = work.Document.AudioRevision;
-			window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-			window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+			window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
 			Assert.That(name.Text, Is.EqualTo("low"));
 			Assert.That(name.CaretIndex, Is.EqualTo(3));
 			Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
@@ -249,8 +250,8 @@ public sealed class FilterEditorControlTests
 			Assert.That(name.CaretIndex, Is.EqualTo(name.Text!.Length));
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(redo.IsEnabled, Is.True);
-			window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
-			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			window.KeyPress(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
+			window.KeyRelease(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
 			Assert.That(filter.GetStage(1).Name, Is.EqualTo("low"));
 			name.Text = "draft";
 			window.RefreshDocumentView("Return", null);
@@ -300,8 +301,8 @@ public sealed class FilterEditorControlTests
 			cutoff.SelectionEnd = 1;
 			void Undo()
 			{
-				window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-				window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+				window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
 			}
 			Undo();
 			Assert.That(selector.SelectedItem, Is.SameAs(highShelf));

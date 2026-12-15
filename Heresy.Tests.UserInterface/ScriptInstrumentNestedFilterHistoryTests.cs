@@ -15,6 +15,7 @@ using Heresy.Core.Filters;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -42,8 +43,8 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
     }
     private static void Undo(InstrumentFilterDialog dialog)
     {
-        dialog.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-        dialog.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+        dialog.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+        dialog.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
     }
 
     [AvaloniaTest]
@@ -104,6 +105,17 @@ public sealed class ScriptInstrumentNestedFilterHistoryTests
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Undo(active);
             Assert.That(Value(active).Text, Is.EqualTo("2400"));
+            var redoModifiers = (RawInputModifiers)(ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift);
+            active.KeyPress(Key.Z, redoModifiers, PhysicalKey.Z, "Z");
+            active.KeyRelease(Key.Z, redoModifiers, PhysicalKey.Z, "Z");
+            Assert.That(Value(active).Text, Is.EqualTo("3600"));
+            Undo(active);
+            Assert.That(Value(active).Text, Is.EqualTo("2400"));
+            var primary = (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier;
+            active.KeyPress(Key.Y, primary, PhysicalKey.Y, "y");
+            active.KeyRelease(Key.Y, primary, PhysicalKey.Y, "y");
+            Assert.That(Value(active).Text, Is.EqualTo("3600"));
+            Undo(active);
             active._redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.That(Value(active).Text, Is.EqualTo("3600"));
             Value(active).Text = "bad";

@@ -18,6 +18,7 @@ using AwesomeAssertions;
 
 using Heresy.Core.Envelopes;
 using Heresy.Core.Filters;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Dialogs;
 using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
@@ -519,8 +520,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 			divisions.Text = "12345";
 			divisions.CaretIndex = 2;
 			uint audio = work.Document.AudioRevision;
-			window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-			window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+			window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+			window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
 			Assert.That(divisions.Text, Is.EqualTo("48"));
 			Assert.That(divisions.IsFocused, Is.True);
 			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
@@ -531,8 +532,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 			Assert.That(divisions.CaretIndex, Is.EqualTo(2));
 			Assert.That(undo.IsEnabled, Is.False);
 			Assert.That(redo.IsEnabled, Is.True);
-			window.KeyPress(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
-			window.KeyRelease(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+			window.KeyPress(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
+			window.KeyRelease(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
 			Assert.That(instrument.Divisions, Is.EqualTo(48));
 			window.RefreshDocumentView("Return", null);
 			Assert.That(editor.CanUndo, Is.False);
@@ -671,8 +672,8 @@ public sealed class InstrumentToneGridBatchEditorTests
 			{
 				InstrumentFilterDialog active = dialog
 					?? throw new InvalidOperationException("Expected an open nested Filter dialog.");
-				active.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-				active.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+				active.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+				active.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
 			}
 			void ParentUnchanged(uint revision)
 			{

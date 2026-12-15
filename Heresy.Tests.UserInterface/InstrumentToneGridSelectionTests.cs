@@ -14,6 +14,7 @@ using Avalonia.Media;
 using AwesomeAssertions;
 
 using Heresy.Core.Instruments;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.Views;
@@ -501,8 +502,8 @@ public sealed class InstrumentToneGridSelectionTests
 			editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
 			editor.SelectionContainsForTesting(new(83, 8), projected).Should().BeTrue(
 				"Shift-click should include intervening complete rows");
-			window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
-			window.KeyRelease(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
+			window.KeyPress(Key.A, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.A, "a");
+			window.KeyRelease(Key.A, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.A, "a");
 			editor.SelectionContainsForTesting(new(0, 9), projected).Should().BeTrue();
 			editor.SelectionContainsForTesting(new(84, 9), projected).Should().BeTrue();
 			editor.SelectionContainsForTesting(new(null, 0), projected).Should().BeFalse();

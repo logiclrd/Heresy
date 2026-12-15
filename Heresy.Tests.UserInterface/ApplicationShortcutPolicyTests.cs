@@ -30,7 +30,7 @@ public sealed class ApplicationShortcutPolicyTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void FollowAndChordLettersAdaptButNonLettersDoNot(bool isMacOS)
+	public void FollowAndChordAlphanumericsAdaptButOtherKeysDoNot(bool isMacOS)
 	{
 		var primary = isMacOS ? KeyModifiers.Meta : KeyModifiers.Control;
 		var other = isMacOS ? KeyModifiers.Control : KeyModifiers.Meta;
@@ -45,7 +45,23 @@ public sealed class ApplicationShortcutPolicyTests
 			Assert.That(PatternChordKeyboard.TryGetCommand(key, other | KeyModifiers.Alt,
 				isMacOS, out _), Is.False);
 		}
-		foreach (var key in new[] { PhysicalKey.Escape, PhysicalKey.Digit1, PhysicalKey.Minus,
+		foreach (var (key, index) in new[] {
+			(PhysicalKey.Digit1, 0), (PhysicalKey.Digit2, 1), (PhysicalKey.Digit3, 2),
+			(PhysicalKey.Digit4, 3), (PhysicalKey.Digit5, 4), (PhysicalKey.Digit6, 5),
+			(PhysicalKey.Digit7, 6), (PhysicalKey.Digit8, 7), (PhysicalKey.Digit9, 8) })
+		{
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | KeyModifiers.Alt,
+				isMacOS, out var command), Is.True);
+			Assert.That(command.Kind, Is.EqualTo(PatternChordCommandKind.ToggleTone));
+			Assert.That(command.ToneIndex, Is.EqualTo(index));
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, other | KeyModifiers.Alt,
+				isMacOS, out _), Is.False);
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | other | KeyModifiers.Alt,
+				isMacOS, out _), Is.False);
+			Assert.That(PatternChordKeyboard.TryGetCommand(key, primary | KeyModifiers.Alt | KeyModifiers.Shift,
+				isMacOS, out _), Is.False);
+		}
+		foreach (var key in new[] { PhysicalKey.Escape, PhysicalKey.Minus,
 			PhysicalKey.Equal, PhysicalKey.NumPadMultiply, PhysicalKey.NumPadDivide })
 		{
 			Assert.That(PatternChordKeyboard.TryGetCommand(key, KeyModifiers.Control | KeyModifiers.Alt,
@@ -53,6 +69,11 @@ public sealed class ApplicationShortcutPolicyTests
 			Assert.That(PatternChordKeyboard.TryGetCommand(key, KeyModifiers.Meta | KeyModifiers.Alt,
 				isMacOS, out _), Is.False);
 		}
+		Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Equal,
+			KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift, isMacOS, out var rotate), Is.True);
+		Assert.That(rotate.Kind, Is.EqualTo(PatternChordCommandKind.RotateLastToBeginning));
+		Assert.That(PatternChordKeyboard.TryGetCommand(PhysicalKey.Equal,
+			KeyModifiers.Meta | KeyModifiers.Alt | KeyModifiers.Shift, isMacOS, out _), Is.False);
 	}
 
 	[TestCase(false)]
