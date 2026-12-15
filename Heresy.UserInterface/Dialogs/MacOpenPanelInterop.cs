@@ -111,7 +111,7 @@ internal static class MacOpenPanelInterop
 	internal static nint ToNSString(string value) => MsgUtf8(Class("NSString"), Sel("stringWithUTF8String:"), value);
 	internal static string? ReadString(nint value) => value == 0 ? null : Marshal.PtrToStringUTF8(Get(value, "UTF8String"));
 	internal static nint NewView(string cls, Rect rect) => MsgRect(Get(Class(cls), "alloc"), Sel("initWithFrame:"), rect);
-	internal static nint NewPopup(Rect rect) => MsgPopup(Get(Class("NSPopUpButton"), "alloc"), Sel("initWithFrame:pullsDown:"), 0);
+	internal static nint NewPopup(Rect rect) => MsgPopup(Get(Class("NSPopUpButton"), "alloc"), Sel("initWithFrame:pullsDown:"), rect, pullsDown: 0);
 	internal static bool IsDirectory(nint path) => FileExists(Get(Class("NSFileManager"), "defaultManager"),
 		Sel("fileExistsAtPath:isDirectory:"), path, out byte directory) != 0 && directory != 0;
 	internal static void Release(nint value) { if (value != 0) Send(value, "release"); }
