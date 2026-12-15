@@ -77,7 +77,15 @@ internal static class UnpackedSongSave
 			relocations[0].ValidateCurrent(layout, document, mode);
 			return new(Committed: false);
 		}
+		LinkedSampleDestinationProtection.RequireDistinct(manifest, document);
 		var plan = UnpackedSamplePlacementPlan.CreateBatch(layout, document, mode, source, physicalDirectory, relocations, approvedExternalCopies);
+		// Log only materialization decisions, not every preserved Sample.
+		// This distinguishes a pending payload from an owned-source copy
+		// when diagnosing unexpected collision suffixes on Save As.
+		if (sourceManifestPath is not null)
+			foreach (SamplePlacement placement in plan.Placements)
+				if (placement.Kind is SamplePlacementKind.WritePending or SamplePlacementKind.CopyPersisted)
+					Console.Error.WriteLine($"Sample save: {placement.SampleId} {placement.Kind}, source='{placement.SourceAsset?.FullPath ?? placement.PendingEncoding?.FileName}', target='{placement.TargetAsset.FullPath}', from='{sourceManifestPath}', to='{layout.ManifestPath}'.");
 		var explicitById = relocations.ToDictionary(intent => intent.Sample.Id);
 		var placements = plan.Placements.ToDictionary(p => p.SampleId);
 		HashSet<ObjectId> retained = SongDocumentJson.GetRetainedTombstoneIds(document, analyzer);
@@ -85,7 +93,8 @@ internal static class UnpackedSongSave
 			sample => placements[sample.Id].StoredPath, analyzer,
 			pruneUnreferencedTombstones: false,
 			assetHashSelector: sample => placements[sample.Id].TargetAsset.Sha256,
-			retainedTombstones: retained, pathModePreference: mode);
+			retainedTombstones: retained, pathModePreference: mode,
+			assetLinkSelector: sample => placements[sample.Id].TargetAsset.IsLinked);
 
 		// All planning, source verification and serialization precede writes.
 		// An eligible original is reserved before any output is created.
@@ -105,6 +114,7 @@ internal static class UnpackedSongSave
 				string destination = intent is not null ? intent.PhysicalDestination : Physical(placement.TargetAsset.FullPath);
 				if (intent?.ReusesExisting == true)
 					continue;
+				intent?.ValidateDestinationMapping();
 				EnsureDirectory(Path.GetDirectoryName(destination)!);
 				if (intent is not null)
 				{
@@ -127,7 +137,9 @@ internal static class UnpackedSongSave
 						stream.Write(pending.Bytes.Span);
 					else
 					{
-						using Stream input = ExternalAssetIntegrity.OpenRead(placement.SourceAsset!.FullPath);
+						using Stream input = SampleAssetPersistence.WithSaveContext(
+							(SampleDefinition)document.Objects[placement.SampleId],
+							() => ExternalAssetIntegrity.OpenRead(placement.SourceAsset!, FileShare.Read | FileShare.Delete));
 						input.CopyTo(stream);
 					}
 				}, placement.TargetAsset.Sha256));
@@ -143,11 +155,17 @@ internal static class UnpackedSongSave
 			// Recheck the final asset graph, including preserved paths, before
 			// publishing a manifest that refers to it.
 			beforeManifestCommitForTesting?.Invoke();
-			foreach (ExternalAssetReference asset in plan.Placements
-				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).Select(p => p.TargetAsset).Distinct())
-				if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset.FullPath),
-					asset.Sha256, StringComparison.OrdinalIgnoreCase))
-					throw new IOException($"Asset '{asset.FullPath}' changed during save.");
+			foreach (SamplePlacement placement in plan.Placements
+				.Where(p => p.Kind != SamplePlacementKind.WriteRelocated).DistinctBy(p => p.TargetAsset))
+			{
+				ExternalAssetReference asset = placement.TargetAsset;
+				SampleAssetPersistence.WithSaveContext((SampleDefinition)document.Objects[placement.SampleId], () =>
+				{
+					if (!string.Equals(ExternalAssetIntegrity.ComputeSha256(asset, FileShare.Read | FileShare.Delete),
+						asset.Sha256, StringComparison.OrdinalIgnoreCase))
+						throw new IOException($"Asset '{asset.FullPath}' changed during save.");
+				});
+			}
 			foreach (SampleRelocationIntent intent in relocations)
 			{
 				intent.ValidateModel(layout, document, mode);
@@ -159,6 +177,7 @@ internal static class UnpackedSongSave
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
 				throw new IOException("Manifest directory changed during save.");
+			LinkedSampleDestinationProtection.RequireDistinct(manifest, document);
 			committedHash = manifestStage.Sha256;
 			if (oldHash is null) manifestStage.PublishNew();
 			else manifestStage.PublishReplacement(oldHash);
@@ -217,7 +236,7 @@ internal static class UnpackedSongSave
 		}
 	}
 
-	private static void EnsureDirectory(string directory)
+	internal static void EnsureDirectory(string directory)
 	{
 		for (int attempt = 0; attempt < 1024; attempt++)
 		{

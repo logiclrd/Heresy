@@ -115,8 +115,8 @@ public sealed class NativeSaveDialogTests
 		{
 			try
 			{
-				WindowsNativeSaveDialog.VerifyRegistrationForTesting(new("Test save dialog",
-					Path.GetTempPath(), "tone.wav", "wav", "Wave audio", "*.wav", "Move"));
+				WindowsNativeSaveDialog.VerifyRegistrationForTesting(new WindowsNativeSaveDialog.Options("Test save dialog",
+					Path.GetTempPath(), "tone.wav", "wav", "Wave audio", "*.wav", "Move") { PreserveShellLinks = true });
 				// Exercise real COM multi-filter configuration with a non-first
 				// initial index as well as the existing single-filter Move.
 				WindowsNativeSaveDialog.VerifyRegistrationForTesting(

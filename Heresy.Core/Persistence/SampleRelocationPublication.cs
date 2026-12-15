@@ -41,15 +41,24 @@ internal sealed class SampleRelocationPublication : IDisposable
 		SongDocument document, SampleRelocationIntent intent, IEnumerable<string>? additionalKnownManifests)
 	{
 		string[]? known = additionalKnownManifests?.Select(Path.GetFullPath).ToArray();
+		// A copy-only action must not gain retirement authority even if
+		// a reference disappears while the destination picker is open.
+		if (intent.PreserveSource || intent.IsPathOnly)
+			return new(intent, null, new(SampleRetirementStatus.NotOwned,
+				Diagnostic: "The selected Move action preserves the source."), known);
 		// Historical reuse of the current exact name is a successful save
 		// boundary, not authority to delete that name.
 		if (intent.SourceAsset is not null
 			&& string.Equals(intent.SourceAsset.FullPath, intent.TargetAsset.FullPath, StringComparison.Ordinal))
 			return new(intent, null, new(SampleRetirementStatus.NotOwned,
 				Diagnostic: "Historical destination is already the current name."), known);
-		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known);
+		var assessment = SampleRetirementEligibility.Assess(layout, intent.SourceDocument, intent.SourceSample, known, intent.AuthorizedRetirementManifests);
 		if (assessment.Status != SampleRetirementStatus.Eligible)
+		{
+			if (intent.IsInteractive && assessment.ManifestFailures is { Count: > 0 })
+				throw new IOException($"Source retirement requires confirmation:{Environment.NewLine}{assessment.Diagnostic}");
 			return new(intent, null, assessment, known);
+		}
 
 		var result = NativeStorageFile.TryReserveDeletion(assessment.PhysicalPath!, assessment.Identity!.Value);
 		if (result.Status != NativeStorageStatus.Success || result.Reservation is null)
@@ -74,6 +83,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 	public bool TryPublishHardLink(
 		Func<string, string, NativeFileIdentity, NativeHardLinkResult>? createHardLinkForTesting)
 	{
+		_intent.ValidateDestinationMapping();
 		if (_reservation is null)
 			return false;
 
@@ -83,7 +93,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 			|| probe.Information!.Value.Identity != _reservation.Identity)
 			throw new IOException($"Reserved original Sample '{source}' changed identity before publication.");
 
-		if (probe.Information.Value.LinkCount != 1
+		if (probe.Information.Value.LinkCount != _initialAssessment.InitialLinkCount
 			|| !SampleRelocationIntent.MatchesEncoding(source, _intent.Encoding))
 			return false;
 
@@ -112,11 +122,12 @@ internal sealed class SampleRelocationPublication : IDisposable
 	public void WriteAcquired(UnpackedSampleStorageLayout layout, SongDocument document,
 		Action? afterTruncateForTesting)
 	{
+		_intent.ValidateDestinationMapping();
 		_destination = AcquiredSampleDestination.Acquire(_intent.PhysicalDestination,
 			create: !_intent.OverwritesExisting, expectedExisting: _intent.OverwritesExisting ? _intent.ExistingIdentity : null);
 		if (_intent.OverwritesExisting)
 			SampleOverwriteProtection.RequireUnreferenced(layout, document, _destination.Path,
-				_destination.Identity, _knownManifests);
+				_destination.Identity, _knownManifests, _intent.AuthorizedOverwriteManifests);
 		_destination.WriteEncoding(_intent.Encoding.Bytes.Span, afterTruncateForTesting);
 		_publishedIdentity = _destination.Identity;
 	}
@@ -138,11 +149,12 @@ internal sealed class SampleRelocationPublication : IDisposable
 
 	public void VerifyPublished()
 	{
+		_intent.ValidateDestinationMapping();
 		string destination = _intent.PhysicalDestination;
 		if (StoragePathInspector.Inspect(destination).Status != StoragePathStatus.ExistingFileEntry)
 			throw new IOException($"Relocated Sample '{destination}' is not an ordinary file entry.");
 
-		var probe = NativeStorageFile.Inspect(destination);
+		var probe = SampleRelocationIntent.InspectDestination(destination, _intent.TargetAsset.IsLinked);
 		if (probe.Status != NativeStorageStatus.Success && probe.Status != NativeStorageStatus.Unsupported)
 			throw new IOException($"Cannot verify relocated Sample '{destination}': {probe.Status}.");
 
@@ -188,9 +200,11 @@ internal sealed class SampleRelocationPublication : IDisposable
 		if (_reservation is null)
 			return;
 		var assessment = SampleRetirementEligibility.Reassess(layout, document, _intent,
-			_reservation, CreatedLink, committed: false, _knownManifests, placements);
+			_reservation, _initialAssessment.InitialLinkCount, CreatedLink, committed: false, _knownManifests, placements);
 		if (assessment.Status == SampleRetirementStatus.Eligible)
 			return;
+		if (_intent.IsInteractive && assessment.ManifestFailures is { Count: > 0 })
+			throw new IOException($"Source retirement requires new confirmation:{Environment.NewLine}{assessment.Diagnostic}");
 		_blocked = assessment;
 		if (CreatedLink)
 			throw new IOException($"Cannot commit relocation hard link: {assessment.Status}. {assessment.Diagnostic}");
@@ -225,7 +239,7 @@ internal sealed class SampleRelocationPublication : IDisposable
 					SampleRetirementStatus.Uncertain, "Committed manifest changed before retirement.");
 			VerifyPublished();
 			var assessment = SampleRetirementEligibility.Reassess(layout, document, _intent,
-				_reservation, CreatedLink, committed: true, _knownManifests);
+				_reservation, _initialAssessment.InitialLinkCount, CreatedLink, committed: true, _knownManifests);
 			if (assessment.Status != SampleRetirementStatus.Eligible)
 				return new(SampleRetirementOutcomeKind.RetainedWarning, original, assessment.Status, assessment.Diagnostic);
 

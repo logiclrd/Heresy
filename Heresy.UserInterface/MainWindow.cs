@@ -658,7 +658,11 @@ public sealed class MainWindow : Window
 		saveItem.Click += async (_, _) => await SaveDocumentAsync();
 
 		MenuItem saveAsItem = new() { Header = "Save _As..." };
-		saveAsItem.Click += async (_, _) => await SaveDocumentAsAsync();
+		saveAsItem.Click += async (_, _) =>
+		{
+			Console.Error.WriteLine("Song Save As: menu Click.");
+			await SaveDocumentAsAsync();
+		};
 
 		MenuItem renderItem = new() { Header = "_Render Audio..." };
 		renderItem.Click += async (_, _) => await RenderAudioAsync();
@@ -1003,23 +1007,41 @@ public sealed class MainWindow : Window
 
 	private async Task<bool> SaveDocumentAsAsync()
 	{
-		CommitPendingPatternVolume();
-		if (!TrySaveCurrentScriptSource())
-			return false;
-		if (!TryCommitPendingEnvelopeFields()
-			|| !TryLeaveSynthEditor())
-			return false;
-		if (!StorageProvider.CanSave)
-		{
-			SetStatus("This platform does not provide a save-file picker.");
-			return false;
-		}
-
+		Console.Error.WriteLine("Song Save As: entered.");
 		try
 		{
+			CommitPendingPatternVolume();
+			Console.Error.WriteLine("Song Save As: pattern volume committed; checking script source.");
+			if (!TrySaveCurrentScriptSource())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by script source.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: checking Envelope fields.");
+			if (!TryCommitPendingEnvelopeFields())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by Envelope fields.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: checking active editor.");
+			if (!TryLeaveSynthEditor())
+			{
+				Console.Error.WriteLine("Song Save As: blocked by active editor.");
+				return false;
+			}
+			if (!StorageProvider.CanSave)
+			{
+				Console.Error.WriteLine("Song Save As: storage provider cannot save.");
+				SetStatus("This platform does not provide a save-file picker.");
+				return false;
+			}
+			Console.Error.WriteLine("Song Save As: invoking picker.");
 			var result = await SongSaveFilePicker.PickAsync(this, _workspace.FilePath, _workspace.JsonPathMode);
 			if (result is null)
+			{
+				Console.Error.WriteLine("Song Save As: picker cancelled.");
 				return false;
+			}
 			string path = result.Path;
 
 			JsonAssetPathMode jsonPathMode = JsonAssetPathMode.Relative;
@@ -1064,6 +1086,7 @@ public sealed class MainWindow : Window
 		catch (Exception ex)
 		{
 			// TODO: navigate directly to the offending Sample when applicable.
+			Console.Error.WriteLine($"Song Save As: exception: {ex}");
 			SetStatus($"Save failed: {ex.Message}");
 			await MessageBox.Show(this, ex.Message, "Save failed");
 			return false;
@@ -1974,32 +1997,30 @@ public sealed class MainWindow : Window
 			return;
 		}
 
-		IReadOnlyList<IStorageFile> files =
-			await StorageProvider.OpenFilePickerAsync(
-				new FilePickerOpenOptions
-				{
-					Title = "Import samples",
-					AllowMultiple = true,
-					FileTypeFilter =
-						new[]
-						{
-							SampleFileType,
-							SongFileType,
-							FilePickerFileTypes.All,
-						},
-				});
-		if (files.Count == 0)
+		var context = SampleImportContext.Capture(_workspace);
+		SampleImportSelection? selection;
+		try
+		{
+			selection = await SampleImportPicker.PickAsync(this,
+				SampleImportPicker.CreateOptions(SampleFileType, SongFileType));
+			if (selection is null)
+				return;
+			context.RequireCurrent(_workspace);
+		}
+		catch (Exception error)
+		{
+			SetStatus($"Cannot import audio: {error.Message}");
 			return;
+		}
 
 		int imported = 0;
+		int successfulFiles = 0;
+		var failures = new List<(string Path, string Diagnostic)>();
 		SongTreeNode? selectNode = null;
 		SampleDefinition? firstSample = null;
-		foreach (IStorageFile file in files)
+		foreach (string path in selection.Paths)
 		{
-			string? path = file.TryGetLocalPath();
-			if (path is null)
-				continue;
-
+			string fileName = Path.GetFileName(path);
 			try
 			{
 				if (SongDocumentStorage.IsPackagePath(path)
@@ -2010,14 +2031,29 @@ public sealed class MainWindow : Window
 					if (source.Samples.Count == 0)
 					{
 						SetStatus(
-							$"{file.Name} contains no samples to import.");
+							$"{fileName} contains no samples to import.");
 						continue;
 					}
 
 					SampleImportSelectionDialog dialog =
 						new(source);
+					var songSelectionContext = SampleImportContext.Capture(_workspace);
 					ObjectId[]? selected =
 						await dialog.ShowDialog<ObjectId[]?>(this);
+					try { songSelectionContext.RequireCurrent(_workspace); }
+					catch (InvalidOperationException error)
+					{
+						// Stop the entire remaining selection if a modal
+						// await invalidated its destination.
+						if (imported != 0 && ReferenceEquals(_workspace.Document, context.Document))
+							RefreshDocumentView(error.Message, selectNode);
+						else
+							SetStatus(error.Message);
+						string? failure = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
+						if (failure is not null)
+							await MessageBox.Show(this, failure, "Audio import results");
+						return;
+					}
 					if (selected is null || selected.Length == 0)
 						continue;
 
@@ -2027,6 +2063,8 @@ public sealed class MainWindow : Window
 							source,
 							selected,
 							destinationFolder);
+					if (songSamples.Count != 0)
+						successfulFiles++;
 					foreach (SampleDefinition songSample in songSamples)
 					{
 						firstSample ??= songSample;
@@ -2041,31 +2079,43 @@ public sealed class MainWindow : Window
 
 				SampleDefinition sample =
 					SampleDocumentEditor.Import(_workspace, path,
-						destinationFolder: destinationFolder);
+						destinationFolder: destinationFolder, mode: selection.Mode);
 				firstSample ??= sample;
 				selectNode ??= FindTreeObject(
 					_workspace.Document.GetSectionRoot(SongTreeSection.Samples),
 					sample.Id);
 				imported++;
+				successfulFiles++;
 			}
 			catch (Exception ex)
 			{
-				SetStatus($"Import failed for {file.Name}: {ex.Message}");
+				failures.Add((path, ex.Message));
 			}
 		}
 
+		string status = SampleImportFeedback.Status(imported, failures.Count);
 		if (imported == 0)
+			SetStatus(status);
+		else
+			RefreshDocumentView(status, selectNode);
+
+		string? failureMessage = SampleImportFeedback.FailureMessage(successfulFiles, imported, failures);
+		var completionContext = SampleImportContext.Capture(_workspace);
+		if (failureMessage is not null)
 		{
-			SetStatus("No sample files were imported.");
-			return;
+			await MessageBox.Show(this, failureMessage, "Audio import results");
+			if (_windowClosed)
+				return;
+			try { completionContext.RequireCurrent(_workspace); }
+			catch (InvalidOperationException) { return; }
 		}
 
-		RefreshDocumentView(
-			imported == 1 ? "Imported 1 sample" : $"Imported {imported} samples",
-			selectNode);
-
 		if (imported == 1 && firstSample is not null)
+		{
 			await ShowSampleEditorAsync(firstSample, selectNode, initialImport: true);
+			if (failures.Count != 0 && ReferenceEquals(_workspace.Document, context.Document))
+				SetStatus(status);
+		}
 	}
 
 	private async Task CreateFolderAsync(SongTreeSection section)

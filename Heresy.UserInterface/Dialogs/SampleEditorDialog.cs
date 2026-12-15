@@ -54,6 +54,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
 	internal readonly Button _moveButton = new() { Content = "Move..." };
+	private bool _movePreservesSource;
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
@@ -82,6 +83,7 @@ public sealed class SampleEditorDialog : Window
 				&& a.Name == b.Name && a.Loop == b.Loop
 				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
 				&& !a.Audio.CrossesPlacementBoundary(b.Audio)
+				&& a.Audio.HasSameLinkedSourceEdit(b.Audio)
 				&& SameAudio(a.Audio, b.Audio));
 		public int GetHashCode(SampleHistoryState state) => state.Name.GetHashCode();
 	}
@@ -219,7 +221,12 @@ public sealed class SampleEditorDialog : Window
 		RefreshWaveform();
 		RefreshDiagnostics();
 		// Recheck when returning from an external file editor.
-		Activated += (_, _) => { if (!_closed && IsFilesystemAsset) RefreshDiagnostics(); };
+		Activated += (_, _) =>
+		{
+			if (_closed) return;
+			if (IsFilesystemAsset) RefreshDiagnostics();
+			else RefreshMoveButton();
+		};
 	}
 
 	private void VerifyTarget()
@@ -264,7 +271,8 @@ public sealed class SampleEditorDialog : Window
 		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
-		if (audioChanged) state.Audio.RestoreInto(_sample);
+		if (audioChanged || !current.HasSameLinkedSourceEdit(state.Audio))
+			state.Audio.RestoreInto(_sample);
 		_sample.Name = state.Name;
 		_sample.Loop = state.Loop;
 		for (int i = 0; i < placements.Length; i++) placements[i].Name = state.PlacementNames[i];
@@ -449,7 +457,7 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Full path", _relativePath);
 		AddField(form, ref row, "Storage", _resolvedPath);
 		_relinkButton.Click += async (_, _) => await RelinkAsync();
-		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
 		_moveButton.Click += async (_, _) => await MoveAsync();
 		_refreshHashButton.Click += (_, _) => RefreshHash();
 		StackPanel storageButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -575,6 +583,31 @@ public sealed class SampleEditorDialog : Window
 		return nameOk && loopOk;
 	}
 
+	/// <summary>Start from the actual external asset directory, even if
+	/// the file itself is missing. Walk up to an existing ancestor. For
+	/// pending/embedded assets use the existing song storage directory.
+	/// No directories are created merely to open a picker.</summary>
+	internal string? GetAssetPickerStartDirectory()
+	{
+		if (_sample.Asset is ExternalAssetReference asset
+			&& (asset.IsLinked || File.Exists(asset.FullPath)
+				|| !HeresyModulePath.TrySplit(asset.FullPath, out _, out _)))
+		{
+			string? directory = Path.GetDirectoryName(asset.FullPath);
+			while (!string.IsNullOrEmpty(directory))
+			{
+				if (Directory.Exists(directory))
+					return directory;
+				directory = Path.GetDirectoryName(directory);
+			}
+		}
+		if (_workspace.FilePath is not string manifest)
+			return null;
+		string ownedDirectory = manifest + ".pcm";
+		return SongDocumentStorage.IsJsonPath(manifest) && Directory.Exists(ownedDirectory)
+			? ownedDirectory : Path.GetDirectoryName(manifest);
+	}
+
 	private async Task RelinkAsync()
 	{
 		if (!_relinkButton.IsEnabled || !CommitPendingFields()) return;
@@ -584,14 +617,27 @@ public sealed class SampleEditorDialog : Window
 			return;
 		}
 
-		IReadOnlyList<IStorageFile> files =
-			await StorageProvider.OpenFilePickerAsync(
+		IReadOnlyList<IStorageFile> files;
+		try
+		{
+			string? directory = GetAssetPickerStartDirectory();
+			IStorageFolder? folder = directory is not null
+				? await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory)) : null;
+			if (_closed) return;
+			files = await StorageProvider.OpenFilePickerAsync(
 				new FilePickerOpenOptions
 				{
 					Title = "Relink sample asset",
+					SuggestedStartLocation = folder,
 					AllowMultiple = false,
 					FileTypeFilter = new[] { SampleFileType, FilePickerFileTypes.All },
 				});
+		}
+		catch (Exception ex)
+		{
+			_message.Text = ex.Message;
+			return;
+		}
 		if (files.Count == 0)
 			return;
 
@@ -616,7 +662,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		if (OperatingSystem.IsWindows())
 		{
-			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync);
+			await MoveWithPreparedPickerAsync(PickWindowsMoveAsync, ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 			return;
 		}
 		if (!StorageProvider.CanSave)
@@ -630,11 +676,20 @@ public sealed class SampleEditorDialog : Window
 		// before first inspection; request the native overwrite prompt
 		// and treat successful return as authority for that observation.
 		if (OperatingSystem.IsLinux())
-			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync);
+			await MoveWithNativeAuthorizationAsync((directory, name) => PickMovePathAsync(directory, name, true), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 		else
 			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
 				async destination => await new ConfirmDialog("Reuse existing Sample file",
-					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync);
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
+	}
+
+	private Task<bool> ConfirmUninspectableManifestsAsync(string message)
+		=> MessageBox.AskOkCancel(this, message, "Cannot verify Sample references");
+
+	private Task ShowMoveSharedDestinationAsync(string message)
+	{
+		if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: displaying shared-destination notice.");
+		return MessageBox.Show(this, message, "Shared Sample destination", MessageBoxIcon.Information);
 	}
 
 	private Task ShowMoveErrorAsync(string message)
@@ -667,7 +722,8 @@ public sealed class SampleEditorDialog : Window
 			throw new InvalidOperationException("The Sample editor has no native owner window.");
 		string extension = Path.GetExtension(fileName);
 		var result = WindowsNativeSaveDialog.Show(owner.Handle,
-			new("Move sample asset", directory, fileName, extension, "Current encoded format", "*" + extension, "Move"),
+			new WindowsNativeSaveDialog.Options("Move sample asset", directory, fileName, extension,
+				"Current encoded format", "*" + extension, "Move") { PreserveShellLinks = true },
 			path => WindowsMoveDecision(prepare(path, true)));
 		return Task.FromResult(result is null ? null
 			: result.Decision.Token as PreparedSampleMove
@@ -681,16 +737,18 @@ public sealed class SampleEditorDialog : Window
 	// the returned path. A distinct existing file does not need a second
 	// Heresy prompt. No destructive replacement on unsupported platforms.
 	internal Task<bool> MoveWithNativeAuthorizationAsync(Func<string, string, Task<string?>> pick,
-		Func<string, Task>? reportError = null)
+		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null,
+		Func<string, Task<bool>>? confirmUninspectable = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
 			return path is null ? null : prepare(path, true);
-		}, reportError);
+		}, reportError, informSharedDestination, confirmUninspectable);
 
 	// Strict fallback for other providers and the existing headless tests.
 	internal Task<bool> MoveWithPickerAsync(Func<string, string, Task<string?>> pick,
-		Func<string, Task<bool>> confirm, Func<string, Task>? reportError = null)
+		Func<string, Task<bool>> confirm, Func<string, Task>? reportError = null,
+		Func<string, Task>? informSharedDestination = null, Func<string, Task<bool>>? confirmUninspectable = null)
 		=> MoveWithPreparedPickerAsync(async (directory, name, prepare) =>
 		{
 			string? path = await pick(directory, name);
@@ -698,7 +756,7 @@ public sealed class SampleEditorDialog : Window
 			var prepared = prepare(path, false);
 			return !prepared.RequiresDestinationConfirmation || await confirm(prepared.Destination)
 				? prepared : null;
-		}, reportError);
+		}, reportError, informSharedDestination, confirmUninspectable);
 
 	// A successful picker returns the exact prepared capability whose
 	// selection it authorized, or null on cancellation/refusal. All
@@ -706,9 +764,14 @@ public sealed class SampleEditorDialog : Window
 	// called inside the native modal loop, or after an async portal result.
 	internal async Task<bool> MoveWithPreparedPickerAsync(
 		Func<string, string, Func<string, bool, PreparedSampleMove>, Task<PreparedSampleMove?>> pick,
-		Func<string, Task>? reportError = null)
+		Func<string, Task>? reportError = null, Func<string, Task>? informSharedDestination = null,
+		Func<string, Task<bool>>? confirmUninspectable = null)
 	{
-		if (_closed || !_workspace.CanMoveSamples || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		if (_closed || !_workspace.CanMoveSample(_sample) || !_moveButton.IsEnabled || !CommitPendingFields()) return false;
+		// Capture the promise conveyed by the visible caption before
+		// entering the picker. A later assessment may restrict retirement,
+		// but must never upgrade a copy-only action to a deletion.
+		bool preserveSource = _movePreservesSource;
 		_moveButton.IsEnabled = false;
 		try
 		{
@@ -732,37 +795,88 @@ public sealed class SampleEditorDialog : Window
 					throw new InvalidOperationException("The Sample or workspace changed while choosing or confirming a Move destination.");
 			}
 
-			string directory = Directory.Exists(manifest + ".pcm") ? manifest + ".pcm" : Path.GetDirectoryName(manifest)!;
+			string directory = GetAssetPickerStartDirectory() ?? Path.GetDirectoryName(manifest)!;
 			string name = Path.GetFileName(asset?.FullPath ?? encoding.FileName);
 			PreparedSampleMove? latestPrepared = null;
 			var accepted = await pick(directory, name, (destination, allowOverwrite) =>
 			{
 				latestPrepared = null;
 				VerifySelectionContext();
-				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite);
+				return latestPrepared = _workspace.PrepareSampleMove(_sample, destination, allowOverwrite, preserveSource);
 			});
 			if (accepted is null || _closed) return false;
 			VerifySelectionContext();
 			if (!ReferenceEquals(accepted, latestPrepared))
 				throw new InvalidOperationException("The picker did not return its most recently validated Move destination.");
-			if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true)))
+			if (OperatingSystem.IsWindows())
+				Console.WriteLine($"Sample Move: accepted='{accepted.Destination}', sharedAlias={accepted.DestinationThroughOwnedAlias}, noOp={accepted.IsNoOp}, noticeCallback={informSharedDestination is not null}.");
+			if (!accepted.IsNoOp && !accepted.RestoresMissingFile && accepted.DestinationThroughOwnedAlias && informSharedDestination is not null)
+			{
+				await informSharedDestination($"The selected destination '{accepted.Destination}' passes through a symbolic link or reparse point inside the song's PCM directory. It will be treated as shared rather than exclusively owned by the song. A subsequent Move from this location will preserve the original file while that alias remains.");
+				if (OperatingSystem.IsWindows()) Console.WriteLine("Sample Move: shared-destination notice completed.");
+				VerifySelectionContext();
+			}
+			if (accepted.RetirementManifestFailures.Count != 0 || accepted.OverwriteManifestFailures.Count != 0)
+			{
+				if (confirmUninspectable is null || !await confirmUninspectable(
+					FormatUninspectableManifestWarning(accepted.RetirementManifestFailures, accepted.OverwriteManifestFailures)))
+					return false;
+				VerifySelectionContext();
+				accepted.AuthorizeUninspectableManifests();
+			}
+			SampleMoveOutcome outcome = default;
+			bool completed = accepted.RestoresMissingFile
+				? _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome)
+				: EditHistory(EditTarget.Placement, () => _workspace.MoveSample(accepted, reuseConfirmed: true, out outcome));
+			if (!completed)
 			{
 				_message.Text = "Sample is already at the selected location.";
 				return false;
 			}
 			RefreshDiagnostics();
-			_message.Text = "Sample moved and song saved.";
-			AppendPlacementWarnings();
+			ShowMoveOutcome(outcome);
 			return true;
 		}
 		catch (Exception ex)
 		{
-			_message.Text = ex.Message;
+			string message = SampleHistoryPersistence.DescribeMoveFailure(ex, _sample.Id);
+			_message.Text = message;
 			if (!_closed && reportError is not null)
-				await reportError(ex.Message);
+				await reportError(message);
 			return false;
 		}
-		finally { _moveButton.IsEnabled = true; _moveButton.IsVisible = _workspace.CanMoveSamples; }
+		finally { _moveButton.IsEnabled = true; RefreshMoveButton(); }
+	}
+
+	// Presentation only: the original operation-specific failure lists remain
+	// separate on the prepared Move and define its authorization scope.
+	internal static string FormatUninspectableManifestWarning(
+		IReadOnlyList<SampleManifestInspectionFailure> retirement,
+		IReadOnlyList<SampleManifestInspectionFailure> overwrite)
+	{
+		bool removes = retirement.Count != 0;
+		bool replaces = overwrite.Count != 0;
+		string action = removes && replaces ? "removing the original filename and overwriting the destination"
+			: removes ? "removing the original filename" : "overwriting the destination";
+		var entries = retirement.Concat(overwrite)
+			.GroupBy(failure => failure.Path, StringComparer.Ordinal)
+			.OrderBy(group => group.Key, StringComparer.Ordinal)
+			.Select(group =>
+			{
+				bool source = retirement.Any(failure => string.Equals(failure.Path, group.Key, StringComparison.Ordinal));
+				bool destination = overwrite.Any(failure => string.Equals(failure.Path, group.Key, StringComparison.Ordinal));
+				string scope = removes && replaces && source != destination
+					? source ? " (original filename)" : " (destination)" : "";
+				return group.Key + scope + ": " + string.Join("; ",
+					group.Select(failure => failure.Diagnostic).Distinct(StringComparer.Ordinal));
+			});
+		string message = $"Before {action}, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+			+ string.Join("\n", entries);
+		if (removes)
+			message += "\n\nIf other songs reference the original filename, those references will become broken.";
+		if (replaces)
+			message += "\n\nOther songs referencing the destination may no longer load their Samples correctly.";
+		return message + "\n\nProceed anyway?";
 	}
 
 	// Headless qualification uses the strict non-confirming entry point.
@@ -770,12 +884,30 @@ public sealed class SampleEditorDialog : Window
 	{
 		if (_closed || !CommitPendingFields()) return false;
 		VerifyTarget();
-		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path)))
+		SampleMoveOutcome outcome = default;
+		// A successful filesystem-only recovery leaves history unchanged.
+		if (!EditHistory(EditTarget.Placement, () => _workspace.MoveSample(_sample, path, out outcome))
+			&& !outcome.RestoredMissingFile)
 			return false;
 		RefreshDiagnostics();
-		_message.Text = "Sample moved and song saved.";
-		AppendPlacementWarnings();
+		ShowMoveOutcome(outcome);
 		return true;
+	}
+
+	internal string? MoveStatusForTesting => _message.Text;
+
+	private void ShowMoveOutcome(SampleMoveOutcome outcome)
+	{
+		_message.Text = outcome.RestoredMissingFile ? "Missing Sample file restored from retained encoding."
+			: outcome.PathOnly ? "Sample path updated and song saved. Both file names preserved."
+			: outcome.SourceRemoved
+			? "Sample moved and song saved."
+			: outcome.RetirementDeferred
+				? "Sample placed and song saved. Original removal may be deferred."
+				: outcome.ReusedExisting
+					? "Existing Sample file reused and song saved. Original not retired."
+					: "A copy was made of the sample. Song saved.";
+		AppendPlacementWarnings();
 	}
 
 	private void AppendPlacementWarnings()
@@ -791,7 +923,9 @@ public sealed class SampleEditorDialog : Window
 		if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Relink(_workspace, _sample, path))) return;
 		RefreshWaveform();
 		RefreshDiagnostics();
-		_message.Text = "Replacement sample imported into the song and decoded.";
+		_message.Text = _sample.Asset?.IsLinked == true
+			? "Replacement external Sample linked and decoded."
+			: "Replacement sample imported into the song and decoded.";
 		_ = RestartOngoingNotesAsync();
 	}
 
@@ -1054,11 +1188,21 @@ public sealed class SampleEditorDialog : Window
 	}
 
 	private bool IsFilesystemAsset => _sample.Asset is ExternalAssetReference asset
-		&& !HeresyModulePath.TrySplit(asset.FullPath, out _, out _);
+		&& (asset.IsLinked || !HeresyModulePath.TrySplit(asset.FullPath, out _, out _));
+
+	private void RefreshMoveButton()
+	{
+		_moveButton.IsVisible = _workspace.CanMoveSample(_sample);
+		if (!_moveButton.IsVisible)
+			return;
+		_movePreservesSource = !_workspace.CanRetireMoveSource(_sample, out string diagnostic);
+		_moveButton.Content = _movePreservesSource ? "Move (make copy)..." : "Move...";
+		ToolTip.SetTip(_moveButton, diagnostic);
+	}
 
 	internal void RefreshDiagnostics()
 	{
-		_moveButton.IsVisible = _workspace.CanMoveSamples;
+		RefreshMoveButton();
 		_refreshHashButton.IsEnabled = false;
 		_relativePath.Text =
 			_sample.Asset?.FullPath
@@ -1072,7 +1216,11 @@ public sealed class SampleEditorDialog : Window
 		{
 			ExternalAssetCheck check =
 				SampleDocumentEditor.CheckAsset(_workspace, _sample);
-			if (_sample.Asset is ExternalAssetReference asset
+			if (_sample.Asset?.IsLinked == true)
+			{
+				_resolvedPath.Text = "Linked external file";
+			}
+			else if (_sample.Asset is ExternalAssetReference asset
 				&& HeresyModulePath.TrySplit(
 					asset.FullPath,
 					out string archivePath,

@@ -248,8 +248,11 @@ public static class SongObjectDuplication
             throw new InvalidOperationException(
                 $"The Sample #{sourceId.Value} being duplicated is unavailable.");
         (string _, byte[] encoded) = ReadVerifiedSampleEncoding(source);
-        if (candidate.PendingAsset is not PendingSampleAsset prepared
-            || !prepared.Bytes.Span.SequenceEqual(encoded))
+        bool linked = source.Asset?.IsLinked == true;
+        PendingSampleAsset? prepared = linked ? SampleHistoryPayload.Capture(candidate).Encoding : candidate.PendingAsset;
+        if (prepared is null || !prepared.Bytes.Span.SequenceEqual(encoded)
+            || (linked && (candidate.PendingAsset is not null || candidate.Asset != source.Asset))
+            || (!linked && candidate.Asset is not null))
             throw new InvalidOperationException(
                 $"Sample #{sourceId.Value} changed after duplicate preparation.");
     }
@@ -273,7 +276,7 @@ public static class SongObjectDuplication
         else if (source.Asset is ExternalAssetReference asset)
         {
             // OpenRead also resolves synthetic .hm archive entry paths.
-            using Stream stream = ExternalAssetIntegrity.OpenRead(asset.FullPath);
+            using Stream stream = ExternalAssetIntegrity.OpenRead(asset);
             using MemoryStream output = new();
             stream.CopyTo(output);
             encoded = output.ToArray();
@@ -306,8 +309,9 @@ public static class SongObjectDuplication
         SampleDefinition source, ObjectId id, string name)
     {
         (string fileName, byte[] encoded) = ReadVerifiedSampleEncoding(source);
-        SampleDefinition result =
-            SampleDefinition.CreateImportedCopy(id, source, fileName, encoded);
+        SampleDefinition result = source.Asset?.IsLinked == true
+            ? SampleDefinition.CreateLinkedDuplicate(id, source)
+            : SampleDefinition.CreateImportedCopy(id, source, fileName, encoded);
         result.Name = name;
         return result;
     }

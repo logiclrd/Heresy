@@ -112,14 +112,21 @@ public sealed class SampleRelocationIntentTests
 
 	[TestCase(false)]
 	[TestCase(true)]
-	public void SamePathWithMissingOrChangedBytesCannotBeOverwritten(bool missing)
+	public void SamePathMissingIsRecoveryButChangedBytesCannotBeOverwritten(bool missing)
 	{
 		using var tree = new TemporaryTree();
 		var moving = tree.Persisted("tone.wav", 1);
 		string path = moving.Asset!.FullPath;
 		if (missing) File.Delete(path);
 		else File.WriteAllBytes(path, [2]);
-		Assert.Throws<IOException>(() => tree.Intent(moving, path));
+		if (missing)
+		{
+			var intent = tree.Intent(moving, path);
+			Assert.That(intent.RestoresMissingFile, Is.True);
+			Assert.That(intent.IsNoOp, Is.False);
+			Assert.Throws<InvalidOperationException>(() => tree.Plan(intent));
+		}
+		else Assert.Throws<IOException>(() => tree.Intent(moving, path));
 		Assert.That(File.Exists(path), Is.EqualTo(!missing));
 		if (!missing) Assert.That(File.ReadAllBytes(path), Is.EqualTo(new byte[] { 2 }));
 	}
@@ -185,7 +192,7 @@ public sealed class SampleRelocationIntentTests
 	}
 
 	[Test]
-	public void DescendantDirectoryAliasIsRejectedRatherThanFollowed()
+	public void ExplicitDirectoryAliasIsResolvedAndRetargetingInvalidatesIntent()
 	{
 		using var tree = new TemporaryTree();
 		var moving = tree.Pending("tone.wav", 1);
@@ -200,8 +207,16 @@ public sealed class SampleRelocationIntentTests
 		{
 			Assert.Ignore("Directory symbolic links are unavailable: " + ex.Message);
 		}
-		Assert.Throws<IOException>(() => tree.Intent(moving, Path.Combine(alias, "new.wav")));
+		var intent = tree.Intent(moving, Path.Combine(alias, "new.wav"));
+		Assert.That(intent.PhysicalDestination, Is.EqualTo(Path.Combine(target, "new.wav")));
+		Assert.That(intent.TargetAsset.FullPath, Is.EqualTo(Path.Combine(alias, "new.wav")));
+		Assert.That(intent.DestinationThroughOwnedAlias, Is.False);
 		Assert.That(Directory.GetFileSystemEntries(target), Is.Empty);
+		string other = Path.Combine(tree.Root, "other");
+		Directory.CreateDirectory(other);
+		Directory.Delete(alias);
+		Directory.CreateSymbolicLink(alias, other);
+		Assert.Throws<IOException>(() => intent.ValidateCurrent(tree.Layout, tree.Document, JsonAssetPathMode.Relative));
 	}
 
 	[Test]

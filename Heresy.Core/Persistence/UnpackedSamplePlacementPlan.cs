@@ -81,11 +81,12 @@ internal sealed class UnpackedSamplePlacementPlan
 			PendingSampleAsset? Pending, string Hash, string Relative)>();
 
 		var explicitById = new Dictionary<ObjectId, SampleRelocationIntent>();
+		var physicalExplicit = new HashSet<string>(names);
 		foreach (SampleRelocationIntent relocation in relocations)
 		{
 			relocation.ValidateCurrent(target, document, pathMode);
-			if (relocation.IsNoOp)
-				throw new InvalidOperationException("A no-op relocation must not initiate a save.");
+			if (relocation.IsNoOp || relocation.RestoresMissingFile)
+				throw new InvalidOperationException("A no-op or missing-file recovery must not initiate a save.");
 			if (source is null || !string.Equals(source.ManifestPath, target.ManifestPath, StringComparison.Ordinal))
 				throw new InvalidOperationException("Explicit relocation requires the current unpacked manifest.");
 			string destination = relocation.TargetAsset.FullPath;
@@ -98,7 +99,18 @@ internal sealed class UnpackedSamplePlacementPlan
 			if (relocations.Any(other => other.Sample.Id != relocation.Sample.Id
 				&& other.SourceAsset is not null && names.Equals(other.SourceAsset.FullPath, destination)))
 				throw new IOException($"Explicit destination '{destination}' is another moving Sample's original name.");
+			string physical = relocation.PhysicalDestination;
+			if (physicalExplicit.Any(path => names.Equals(path, physical)
+				|| IsChild(path, physical, names) || IsChild(physical, path, names)))
+				throw new IOException($"Conflicting physical Sample destination '{physical}'.");
+			physicalExplicit.Add(physical);
 			reserved.Add(destination);
+			// Reserve any in-tree physical spelling against implicit
+			// allocation as well as the original logical spelling.
+			if (physicalManifestDirectory is not null
+				&& IsChild(physicalManifestDirectory, physical, names))
+				reserved.Add(Path.Combine(target.ManifestDirectory,
+					Path.GetRelativePath(physicalManifestDirectory, physical)));
 			decisions.Add(new(relocation.Sample.Id, SamplePlacementKind.WriteRelocated,
 				relocation.SourceAsset, relocation.PendingEncoding, relocation.TargetAsset,
 				relocation.StoredPath, relocation.Encoding));
@@ -118,24 +130,35 @@ internal sealed class UnpackedSamplePlacementPlan
 
 			ExternalAssetReference asset = sample.Asset
 				?? throw new InvalidOperationException($"Sample '{sample.Name}' has no encoded asset.");
-			string hash = ExternalAssetIntegrity.ComputeSha256(asset.FullPath);
-			if ((!string.IsNullOrWhiteSpace(asset.Sha256)
-					&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
-				|| (sample.RetainedEncoding is PendingSampleAsset retained
-					&& !string.Equals(retained.Sha256, hash, StringComparison.OrdinalIgnoreCase)))
+			string hash = SampleAssetPersistence.WithSaveContext(sample, () =>
 			{
-				throw new InvalidOperationException(
-					$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
-			}
+				string actualHash = ExternalAssetIntegrity.ComputeSha256(asset);
+				if ((!string.IsNullOrWhiteSpace(asset.Sha256)
+						&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+					|| (sample.RetainedEncoding is PendingSampleAsset retained
+						&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
+				{
+					throw new InvalidOperationException(
+						$"Sample '{sample.Name}' asset '{asset.FullPath}' changed since it was loaded or saved.");
+				}
+				return actualHash;
+			});
 
-			string? copyRelative = CopyRelativePath(target, source, asset.FullPath, archiveLayouts);
+			// The selected manifest directory may have a different logical
+			// spelling of the same physical base (e.g. a directory alias
+			// returned by a native picker). Rebase an established owned
+			// source rather than copying it onto itself. Explicit links
+			// retain their original path spelling.
+			string fullPath = asset.IsLinked ? asset.FullPath
+				: RebaseSameOwnedLocation(target, source, asset.FullPath, physicalManifestDirectory);
+			string? copyRelative = asset.IsLinked ? null : CopyRelativePath(target, source, fullPath, archiveLayouts);
 			if (copyRelative is not null)
 			{
 				deferred.Add((sample, asset, null, hash, copyRelative));
 				continue;
 			}
 
-			string fullPath = Path.GetFullPath(asset.FullPath);
+			fullPath = Path.GetFullPath(fullPath);
 			if (names.Equals(fullPath, target.ManifestPath))
 				throw new InvalidOperationException($"Sample '{sample.Name}' references the destination manifest.");
 			foreach (SampleRelocationIntent relocation in relocations)
@@ -143,7 +166,7 @@ internal sealed class UnpackedSamplePlacementPlan
 					|| IsChild(fullPath, relocation.TargetAsset.FullPath, names)
 					|| IsChild(relocation.TargetAsset.FullPath, fullPath, names))
 					throw new IOException($"Explicit destination '{relocation.TargetAsset.FullPath}' conflicts with Sample '{sample.Name}'.");
-			if (pathMode == JsonAssetPathMode.Relative
+			if (!asset.IsLinked && pathMode == JsonAssetPathMode.Relative
 				&& RequiresExternalCopy(target, fullPath)
 				&& approvedExternalCopies?.Contains(sample.Id) == true)
 			{
@@ -153,7 +176,9 @@ internal sealed class UnpackedSamplePlacementPlan
 			}
 			reserved.Add(fullPath);
 			decisions.Add(new(sample.Id, SamplePlacementKind.Preserve, asset, null,
-				new ExternalAssetReference(fullPath, hash), StoredPath(target, sample, fullPath, pathMode)));
+				new ExternalAssetReference(fullPath, hash) { IsLinked = asset.IsLinked },
+				asset.IsLinked ? SongDocumentJson.ResolveLinkedPath(fullPath)
+					: StoredPath(target, sample, fullPath, pathMode)));
 		}
 
 		foreach (var item in deferred)
@@ -188,10 +213,38 @@ internal sealed class UnpackedSamplePlacementPlan
 	{
 		var archiveLayouts = new ArchiveSampleLayouts();
 		return document.Objects.Values.OfType<SampleDefinition>()
-			.Where(sample => sample.PendingAsset is null && sample.Asset is not null
-				&& CopyRelativePath(target, source, sample.Asset.FullPath, archiveLayouts) is null
-				&& RequiresExternalCopy(target, sample.Asset.FullPath))
+			.Where(sample => sample.PendingAsset is null && sample.Asset is { IsLinked: false })
+			.Where(sample =>
+			{
+				string path = RebaseSameOwnedLocation(target, source, sample.Asset!.FullPath, null);
+				return CopyRelativePath(target, source, path, archiveLayouts) is null
+					&& RequiresExternalCopy(target, path);
+			})
 			.Select(sample => sample.Id).OrderBy(id => id.Value).ToArray();
+	}
+
+	// Only reuse an already existing ordinary destination at the intended
+	// owned relative name when native identity establishes that it is
+	// the actual source file. No new hard link, byte-based deduplication,
+	// descendant destination aliases or retirement authority is implied.
+	private static string RebaseSameOwnedLocation(UnpackedSampleStorageLayout target,
+		UnpackedSampleStorageLayout? source, string path, string? physicalTargetDirectory)
+	{
+		if (source is null || target.Classify(path).Kind == SampleStorageLocationKind.OwnedDirectory
+			|| source.Classify(path) is not { Kind: SampleStorageLocationKind.OwnedDirectory, RelativePath: string relative })
+			return path;
+		string targetDirectory = physicalTargetDirectory
+			?? StorageDirectoryAnchor.ResolveProspective(target.ManifestDirectory);
+		string targetRoot = Path.Combine(targetDirectory, Path.GetFileName(target.OwnedDirectory));
+		string physical = Path.Combine(targetRoot, relative);
+		if (StoragePathInspector.Inspect(physical).Status != StoragePathStatus.ExistingFileEntry)
+			return path;
+		var original = NativeStorageFile.InspectFollowingAliases(path);
+		var candidate = NativeStorageFile.InspectFollowingAliases(physical);
+		if (original.Status != NativeStorageStatus.Success || candidate.Status != NativeStorageStatus.Success
+			|| original.Information!.Value.Identity != candidate.Information!.Value.Identity)
+			return path;
+		return Path.Combine(target.OwnedDirectory, relative);
 	}
 
 	private static bool RequiresExternalCopy(UnpackedSampleStorageLayout target, string path)

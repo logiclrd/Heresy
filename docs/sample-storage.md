@@ -23,7 +23,107 @@ A sample may also have one of two encoded-source states:
    sample.
 
 These persistence states are mutually exclusive. Decoded PCM is present in
-both. Since the tiered Undo/Redo work, an authoring Sample also retains the
+both.
+
+### Explicit linked asset provenance
+
+Add As Copy (default) acquires song-owned encoded bytes; Add As Link
+retains a real local audio file as an explicit dependency. Both decode
+once and retain immutable PCM and exact encoded bytes for playback and
+history. A link is not a filesystem symlink or hard link. Its optional
+`"linked": true` manifest field selects an absolute host filesystem path,
+regardless of container or owned-asset path mode. A missing/false marker
+retains existing ordinary asset rules. Explicit links never participate in
+owned-path mode inference, archive entry naming, PCM directory allocation,
+or relative conversion copy confirmation. In a packed song, ordinary
+assets are archive entries and links remain external files. Links inside
+the song's PCM directory are still external dependencies. Save and Save As
+preserve links, verify their hashes and never write their source. A song
+with links is not self-contained, even if packed.
+
+Add As Link is offered for local audio in every workspace, including
+unsaved songs. The portable Open picker asks once after selection;
+native controls will replace the extra prompt where supported. Cancel
+does not publish objects. Mixed selections apply the choice to audio
+only; cross-song Sample import always copies the hydrated encoding.
+Direct audio import decodes before acquiring an object ID and commits
+atomically, retaining the established per-file success/failure policy and
+common history boundary. Both modes use the same implicit channel defaults.
+
+Same-song duplication shares explicit references and immutable PCM/encoding
+with independent authoring metadata. Relink and missing-file recovery keep
+linked provenance in every format. Recovery verifies hash and decoding,
+then marks the manifest for repair. Check & Accept Updated File updates
+only the selected Sample. Ordinary history restores linked provenance and
+retained bytes without file or codec I/O, even for missing files; subsequent
+Save must verify the link. Explicit Move of a linked Sample in any saved
+song publishes the retained encoding at the chosen ordinary filesystem
+destination, retains linked provenance and implicitly saves the song.
+Relative JSON path restrictions do not apply to this destination. The
+original linked file is never retired, including files created by an
+earlier linked Move. No persistent creation-provenance marker is needed.
+The Sample editor displays "Move (make copy)..." whenever the existing
+read-only source assessment rules out retirement (including links, pending
+assets, shared sources and uncertainty). The advertised copy-only choice
+is captured when the picker opens and cannot gain retirement authority
+if circumstances change while the picker is open. An ordinary "Move..."
+remains subject to the existing reservation and revalidation checks.
+The completion status is based on the committed retirement outcome,
+not the caption: a copy-only result reports that a copy was made,
+an unchanged existing destination reports reuse, and deferred retirement
+and retention warnings remain visible. Move currently handles a single
+Sample; ordinary multi-file imports are explicitly Copy or Link, not
+retirement transactions.
+Existing destination reuse or
+replacement follows the existing identity, confirmation and protection
+rules (macOS supports new destinations and read-only reuse, not native
+destructive overwrite). Undo/Redo of Move saves the song and verifies
+the historical linked reference, without rewriting or retiring either
+file. A missing or changed historical link blocks that placement replay.
+Packed Move uses the same destination intent/publication machinery and
+commits a detached package before publishing live state. If package
+commitment fails after verified destination publication, the destination
+is retained but the live graph and original song remain unchanged.
+Ordinary owned Move remains available in saved unpacked songs only.
+Unsaved songs must first be saved to enable Move. Explicit same-byte
+Relink is an ordinary authored edit independent of audio and Move history.
+
+Manifest/package replacement checks linked sources for path and physical
+aliases before writing and again before publication. Read-only native identity
+checks follow ordinary pathname resolution on Windows, Linux and macOS.
+The stricter non-aliasing inspection and destructive file capabilities
+remain Windows/Linux only. Owned Save As can preserve the intended
+existing ordinary destination when physical identity matches the source;
+equal bytes alone never authorize implicit reuse. The bounded retirement/overwrite discovery scope includes
+linked references in sibling packed manifests and explicitly known packages,
+but ignores their embedded entries. For source retirement only, a
+missing reference blocks eligibility when its filename including extension
+matches the original's filename (case-insensitively). A different missing
+filename does not block retirement. Existing references still require
+physical identity checks regardless of filename. Retirement protects the
+original directory entry, not all names of its file object: proven distinct
+hard links may remain and same-filesystem Move preserves their shared
+identity when possible. The transaction records the original link count
+N and requires N (independent publication) or N+1 (its own hard link)
+at revalidation. Alternate spellings of the original entry and unresolved
+aliases still block retirement. Destination overwrite of a multiply-linked
+file remains forbidden. Explicit Move may resolve a selected destination
+directory alias, while retaining the logical path in the manifest and
+rechecking the resolved destination before publication and commitment.
+A symbolic link or reparse point below the owned PCM root prompts an
+informational notice: that location is shared for source retirement, so
+a later Move from it copies without deleting the original. Final file
+symlinks and implicit automatic allocation through descendant aliases
+remain disallowed. A readable sibling
+with invalid JSON syntax or corrupt ZIP data is ignored for retirement;
+the current manifest, unreadable files, syntactically valid but unsupported
+manifests, unsafe or inaccessible paths and other unknown statuses remain
+conservative. These rules do not relax destination overwrite protection
+or strict asset verification on Save. No global reference discovery or
+race-free directory reservation is implied. Linked paths must be absolute on the current host;
+foreign path conventions are not silently interpreted as relative paths.
+
+ Since the tiered Undo/Redo work, an authoring Sample also retains the
 immutable original encoding paired with its decoded PCM after load and save.
 History shares these buffers without rereading mutable files or decoding again.
 The retained encoding is not itself a pending save request. Playback snapshots

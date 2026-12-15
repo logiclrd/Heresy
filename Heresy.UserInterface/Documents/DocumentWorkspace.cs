@@ -94,37 +94,64 @@ public sealed class DocumentWorkspace
 	internal bool CanMoveSamples => FilePath is not null && SongDocumentStorage.IsJsonPath(FilePath)
 		&& File.Exists(FilePath);
 
-	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false)
+	internal bool CanMoveSample(SampleDefinition sample) => CanMoveSamples
+		|| (sample.Asset?.IsLinked == true && FilePath is not null
+			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath));
+
+	internal bool CanRetireMoveSource(SampleDefinition sample)
+		=> CanRetireMoveSource(sample, out _);
+
+	internal bool CanRetireMoveSource(SampleDefinition sample, out string diagnostic)
 	{
-		if (!CanMoveSamples)
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!CanMoveSample(sample))
+		{
+			diagnostic = "Move requires a current saved song and an eligible Sample.";
+			return false;
+		}
+		return SampleHistoryPersistence.CanRetireMoveSource(FilePath!, Document, sample, out diagnostic);
+	}
+
+	internal PreparedSampleMove PrepareSampleMove(SampleDefinition sample, string destination, bool allowOverwrite = false,
+		bool preserveSource = false)
+	{
+		if (!CanMoveSample(sample))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		return SampleHistoryPersistence.PrepareMove(FilePath!, Document, sample, destination,
-			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite);
+			JsonPathMode ?? JsonAssetPathMode.Relative, allowOverwrite, preserveSource);
 	}
 
 	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed)
+		=> MoveSample(prepared, reuseConfirmed, out _);
+
+	internal bool MoveSample(PreparedSampleMove prepared, bool reuseConfirmed, out SampleMoveOutcome outcome)
 	{
-		if (!CanMoveSamples)
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
+		if (!CanMoveSamples && !(prepared.IsLinked && FilePath is not null
+			&& SongDocumentStorage.IsPackagePath(FilePath) && File.Exists(FilePath)))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
 		if (!SampleHistoryPersistence.CommitMove(FilePath!, Document, prepared,
-			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings,
+			JsonPathMode ?? JsonAssetPathMode.Relative, reuseConfirmed, out var warnings, out outcome,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
-		EstablishSavedBaseline();
+		if (!outcome.RestoredMissingFile)
+			EstablishSavedBaseline();
 		return true;
 	}
 
 	internal bool MoveSample(SampleDefinition sample, string destination)
+		=> MoveSample(sample, destination, out _);
+
+	internal bool MoveSample(SampleDefinition sample, string destination, out SampleMoveOutcome outcome)
 	{
-		if (FilePath is null || !SongDocumentStorage.IsJsonPath(FilePath))
-			throw new InvalidOperationException("Move requires a current unpacked workspace.");
-		if (!SampleHistoryPersistence.Move(FilePath, Document, sample, destination,
-			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings,
+		if (!CanMoveSample(sample))
+			throw new InvalidOperationException("Move requires a current saved song and an eligible Sample.");
+		if (!SampleHistoryPersistence.Move(FilePath!, Document, sample, destination,
+			JsonPathMode ?? JsonAssetPathMode.Relative, out var warnings, out outcome,
 			RoslynScriptObjectReferenceAnalyzer.Instance))
 			return false;
 		LastPlacementWarnings = warnings;
-		EstablishSavedBaseline();
+		if (!outcome.RestoredMissingFile)
+			EstablishSavedBaseline();
 		return true;
 	}
 

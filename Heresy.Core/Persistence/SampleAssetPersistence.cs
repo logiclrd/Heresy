@@ -40,8 +40,8 @@ internal static class SampleAssetPersistence
 	/// Decode into a staged document, consulting the UI only when the original
 	/// encoded asset is missing, unreadable or fails its integrity check.
 	/// Replacements must pass the original SHA-256 (if present) and decode
-	/// successfully. They become song-owned pending bytes, never dependencies
-	/// on the replacement's temporary location.
+	/// successfully. Ordinary references become song-owned pending bytes;
+	/// explicit links retain the selected external replacement.
 	/// </summary>
 	public static async Task HydratePersistedSamplesWithRecoveryAsync(
 		SongDocument document,
@@ -81,14 +81,14 @@ internal static class SampleAssetPersistence
 						sample.Name,
 						asset.FullPath,
 						asset.Sha256,
-						failure.Message));
+						failure.Message) { IsLinked = asset.IsLinked });
 				if (string.IsNullOrWhiteSpace(selected))
 					throw new OperationCanceledException("Sample asset recovery was canceled.");
 
 				try
 				{
 					string fullPath = Path.GetFullPath(selected);
-					byte[] bytes = ReadAllBytes(fullPath);
+					byte[] bytes = asset.IsLinked ? File.ReadAllBytes(fullPath) : ReadAllBytes(fullPath);
 					string hash = Hash(bytes);
 					if (!string.IsNullOrWhiteSpace(asset.Sha256)
 						&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
@@ -100,6 +100,12 @@ internal static class SampleAssetPersistence
 					// Decode before publishing any replacement to this sample.
 					// Imported encoding is retained for a later package/JSON
 					// save regardless of whether the selected file disappears.
+					if (asset.IsLinked)
+				{
+					sample.RelinkExternalEncoding(fullPath, bytes);
+					document.RequiresManifestRepair = true;
+				}
+				else
 					sample.ReplaceImportedEncoding(Path.GetFileName(fullPath), bytes);
 					recovered = true;
 					break;
@@ -132,7 +138,7 @@ internal static class SampleAssetPersistence
 			HydrateVerified(sample, asset);
 		}
 		catch (Exception original) when ((original is FileNotFoundException or DirectoryNotFoundException)
-			&& renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
+			&& !asset.IsLinked && renamedCandidates is not null && renamedCandidates.TryGetValue(sample.Id, out _))
 		{
 			string candidate = renamedCandidates![sample.Id];
 			if (string.IsNullOrWhiteSpace(asset.Sha256))
@@ -154,7 +160,8 @@ internal static class SampleAssetPersistence
 
 	private static void HydrateVerified(SampleDefinition sample, ExternalAssetReference asset)
 	{
-		PendingSampleAsset encoding = new(asset.FullPath, ReadAllBytes(asset.FullPath));
+		PendingSampleAsset encoding = new(asset.FullPath,
+			asset.IsLinked ? File.ReadAllBytes(asset.FullPath) : ReadAllBytes(asset.FullPath));
 		string hash = encoding.Sha256;
 		if (!string.IsNullOrWhiteSpace(asset.Sha256)
 			&& !string.Equals(asset.Sha256, hash, StringComparison.OrdinalIgnoreCase))
@@ -169,6 +176,42 @@ internal static class SampleAssetPersistence
 			or UnauthorizedAccessException
 			or InvalidDataException;
 
+	// Preserve the original exception type, message and stack (including
+	// existing transaction cleanup wrappers). Record the actual failing
+	// Sample at the validation boundary instead of inferring it from paths.
+	private sealed record SaveFailureContext(ObjectId Id, string Name);
+
+	internal static T WithSaveContext<T>(SampleDefinition sample, Func<T> operation)
+	{
+		try
+		{
+			return operation();
+		}
+		catch (Exception ex) when (IsRecoverableAssetFailure(ex) || ex is InvalidOperationException
+			or ArgumentException or NotSupportedException or System.Security.SecurityException)
+		{
+			if (!ex.Data.Contains(typeof(SaveFailureContext)))
+				ex.Data[typeof(SaveFailureContext)] = new SaveFailureContext(sample.Id, sample.Name);
+			throw;
+		}
+	}
+
+	internal static void WithSaveContext(SampleDefinition sample, Action operation)
+		=> WithSaveContext(sample, () =>
+		{
+			operation();
+			return true;
+		});
+
+	internal static string DescribeMoveFailure(Exception failure, ObjectId movingSample)
+	{
+		for (Exception? current = failure; current is not null; current = current.InnerException)
+			if (current.Data[typeof(SaveFailureContext)] is SaveFailureContext context)
+				return context.Id == movingSample ? failure.Message
+					: $"There is a problem with another sample.\n\nSample: {context.Name} (Object ID {context.Id})\nProblem: {failure.Message}";
+		return failure.Message;
+	}
+
 	public static void VerifyPersistedAssetsForSave(
 		SongDocument document)
 	{
@@ -180,32 +223,34 @@ internal static class SampleAssetPersistence
 			if (sample.PendingAsset is not null)
 				continue;
 
-			ExternalAssetReference asset =
-				sample.Asset
-					?? throw new InvalidOperationException(
-						$"Sample '{sample.Name}' ({sample.Id}) has neither a persisted encoded asset nor pending encoded bytes.");
-
-			string actualHash =
-				ExternalAssetIntegrity.ComputeSha256(
-					asset.FullPath);
-			if (!string.IsNullOrWhiteSpace(asset.Sha256)
-				&& !string.Equals(
-					asset.Sha256,
-					actualHash,
-					StringComparison.OrdinalIgnoreCase))
+			WithSaveContext(sample, () =>
 			{
-				throw new InvalidOperationException(
-					$"Sample asset '{asset.FullPath}' changed since it was loaded or saved. The persisted encoding will not be reused.");
-			}
+				ExternalAssetReference asset =
+					sample.Asset
+						?? throw new InvalidOperationException(
+							$"Sample '{sample.Name}' ({sample.Id}) has neither a persisted encoded asset nor pending encoded bytes.");
 
-			if (string.IsNullOrWhiteSpace(asset.Sha256))
-			{
-				sample.Asset =
-					asset with
-					{
-						Sha256 = actualHash,
-					};
-			}
+				string actualHash =
+					ExternalAssetIntegrity.ComputeSha256(
+						asset);
+				if ((!string.IsNullOrWhiteSpace(asset.Sha256)
+					&& !string.Equals(asset.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+					|| (asset.IsLinked && sample.RetainedEncoding is PendingSampleAsset retained
+						&& !string.Equals(retained.Sha256, actualHash, StringComparison.OrdinalIgnoreCase)))
+				{
+					throw new InvalidOperationException(
+						$"Sample asset '{asset.FullPath}' changed since it was loaded or saved. The persisted encoding will not be reused.");
+				}
+
+				if (string.IsNullOrWhiteSpace(asset.Sha256))
+				{
+					sample.Asset =
+						asset with
+						{
+							Sha256 = actualHash,
+						};
+				}
+			});
 		}
 	}
 

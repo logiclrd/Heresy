@@ -17,6 +17,7 @@ internal static class WindowsStorageFile
 	private const uint ShareAll = 0x7;
 	private const uint OpenExisting = 3;
 	private const uint OpenReparsePoint = 0x00200000;
+	private const uint BackupSemantics = 0x02000000;
 	private const uint FileTypeDisk = 1;
 	private const uint FileAttributeDirectory = 0x10;
 	private const uint FileAttributeReparsePoint = 0x400;
@@ -48,27 +49,37 @@ internal static class WindowsStorageFile
 	}
 
 	public static NativeFileProbe Inspect(string path)
+		=> InspectPath(path, OpenReparsePoint);
+
+	public static NativeFileProbe InspectFollowingAliases(string path)
+		=> InspectPath(path, 0);
+
+	internal static NativeFileProbe InspectDirectory(string path)
+		=> InspectPath(path, OpenReparsePoint | BackupSemantics, directory: true);
+
+	private static NativeFileProbe InspectPath(string path, uint flags, bool directory = false)
 	{
 		using SafeFileHandle handle = CreateFileNative(path, FileReadAttributes,
-			ShareAll, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero);
+			ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
 		if (handle.IsInvalid)
 			return ProbeError("CreateFileW");
-		return InspectHandle(handle);
+		return InspectHandle(handle, directory);
 	}
 
 	// Reusable by the later scoped DELETE-access reservation, so identity
 	// can be read from that exact open handle instead of reopening a path.
-	internal static NativeFileProbe InspectHandle(SafeFileHandle handle)
+	internal static NativeFileProbe InspectHandle(SafeFileHandle handle, bool directory = false)
 	{
 		if (GetFileType(handle) != FileTypeDisk)
 			return new(NativeStorageStatus.NotRegularFile);
 		if (!GetTagInfo(handle, FileAttributeTagInfoClass, out FileAttributeTagInfo tag, 8))
 			return ProbeError("FileAttributeTagInfo");
-		if ((tag.Attributes & (FileAttributeDirectory | FileAttributeReparsePoint)) != 0)
+		if ((tag.Attributes & FileAttributeReparsePoint) != 0
+			|| ((tag.Attributes & FileAttributeDirectory) != 0) != directory)
 			return new(NativeStorageStatus.NotRegularFile);
 		if (!GetStandardInfo(handle, FileStandardInfoClass, out FileStandardInfo standard, 24))
 			return ProbeError("FileStandardInfo");
-		if (standard.Directory != 0 || standard.DeletePending != 0)
+		if ((standard.Directory != 0) != directory || standard.DeletePending != 0)
 			return new(NativeStorageStatus.UnsafePath);
 		if (!GetIdInfo(handle, FileIdInfoClass, out FileIdInfo identity, 24))
 			return ProbeError("FileIdInfo");

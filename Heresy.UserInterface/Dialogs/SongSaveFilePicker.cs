@@ -59,6 +59,19 @@ internal static class SongSaveFilePicker
 		};
 	}
 
+	/// <summary>AppKit adds the final extension when configuring the save
+	/// panel's content type. Avalonia's macOS adapter reduces *.hm.json to
+	/// json, so retain the .hm component in the suggested JSON name.
+	/// Do not supply DefaultExtension as an alternate selector: Avalonia
+	/// otherwise considers both JSON filters default and chooses the last.</summary>
+	internal static FilePickerSaveOptions CreateMacOptions(string? currentPath, JsonAssetPathMode? currentMode)
+	{
+		var options = CreateOptions(currentPath, currentMode);
+		options.SuggestedFileName = Path.GetFileNameWithoutExtension(options.SuggestedFileName!);
+		options.DefaultExtension = null;
+		return options;
+	}
+
 	internal sealed record Selection(string Path, FilePickerFileType? SelectedFileType);
 
 	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
@@ -81,6 +94,17 @@ internal static class SongSaveFilePicker
 					throw new InvalidOperationException("The native dialog returned an invalid file type index.");
 				return new(native.Path, filters[index - 1]);
 			}
+		}
+
+		if (OperatingSystem.IsMacOS())
+		{
+			var handle = owner.TryGetPlatformHandle();
+			if (handle is not null && handle.Handle != IntPtr.Zero
+				&& string.Equals(handle.HandleDescriptor, "NSWindow", StringComparison.Ordinal))
+				return await MacNativeFileDialog.ShowSaveAsync(owner, handle.Handle, options,
+					currentPath is null ? null : Path.GetDirectoryName(currentPath));
+
+			options = CreateMacOptions(currentPath, currentMode);
 		}
 
 		SaveFilePickerResult result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
@@ -122,6 +146,15 @@ internal static class SongSaveFilePicker
 		else if (SongDocumentStorage.IsPackagePath(name))
 			name = name[..^".hm".Length];
 		return name + suffix;
+	}
+
+	/// <summary>Return a proposed complete filename only if the selected
+	/// format requires a change. Preserve case for already valid names.
+	/// The caller must obtain approval for the proposal before saving.</summary>
+	internal static string? RequiredFileNameCorrection(string name, int typeIndex)
+	{
+		string corrected = FileNameForTypeChange(name, typeIndex);
+		return string.Equals(name, corrected, StringComparison.OrdinalIgnoreCase) ? null : corrected;
 	}
 
 	/// <summary>Validate the actual path returned by the picker. An unknown

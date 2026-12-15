@@ -12,6 +12,12 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class MessageBoxTests
 {
+	[TestCase(MessageBoxIcon.Error, 0x10u)]
+	[TestCase(MessageBoxIcon.Warning, 0x30u)]
+	[TestCase(MessageBoxIcon.Information, 0x40u)]
+	public void WindowsAcknowledgementsUseRequestedIcon(MessageBoxIcon icon, uint expected)
+		=> Assert.That(MessageBox.WindowsAcknowledgementFlags(icon), Is.EqualTo(expected));
+
 	[AvaloniaTest]
 	public void ManagedConfirmationDefaultsToNoAndUsesCompactLayout()
 	{
@@ -27,6 +33,21 @@ public sealed class MessageBoxTests
 		Assert.That(no.Content, Is.EqualTo("_No"));
 		Assert.That(no.IsDefault, Is.True);
 		Assert.That(no.IsCancel, Is.True);
+	}
+
+	[AvaloniaTest]
+	public void ManagedOkCancelDefaultsToCancel()
+	{
+		var dialog = new ErrorMessageDialog("Cannot verify Sample references", "Proceed?", confirm: true, okCancel: true);
+		var root = (Grid)dialog.Content!;
+		var buttons = (StackPanel)root.Children[1];
+		var ok = (Button)buttons.Children[0];
+		var cancel = (Button)buttons.Children[1];
+		Assert.That(ok.Content, Is.EqualTo("OK"));
+		Assert.That(ok.IsDefault, Is.False);
+		Assert.That(cancel.Content, Is.EqualTo("Cancel"));
+		Assert.That(cancel.IsDefault, Is.True);
+		Assert.That(cancel.IsCancel, Is.True);
 	}
 
 	[AvaloniaTest]

@@ -58,7 +58,9 @@ public sealed class SampleAssetRecoveryDialog : Window
 		});
 		details.Children.Add(new TextBlock
 		{
-			Text = $"Original location: {request.OriginalFullPath}",
+			Text = request.IsLinked
+				? $"Original linked file: {request.OriginalFullPath}"
+				: $"Original location: {request.OriginalFullPath}",
 			TextWrapping = TextWrapping.Wrap,
 		});
 		details.Children.Add(new TextBlock
@@ -68,7 +70,9 @@ public sealed class SampleAssetRecoveryDialog : Window
 		});
 		details.Children.Add(new TextBlock
 		{
-			Text = "Choose the original encoded audio file or search a folder for the same filename and SHA-256. The replacement must decode successfully. Cancel keeps your current song unchanged.",
+			Text = "Choose the original encoded audio file or search a folder for the same filename and SHA-256. The replacement must decode successfully. "
+				+ (request.IsLinked ? "The replacement remains an external linked file. " : "")
+				+ "Cancel keeps your current song unchanged.",
 			TextWrapping = TextWrapping.Wrap,
 		});
 

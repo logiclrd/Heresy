@@ -91,13 +91,146 @@ public sealed class SampleRelocationTransactionTests
 				ExternalAssetIntegrity.CreateReference(source)));
 			SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
 		}
-		else File.WriteAllText(Path.Combine(song.Root, "broken.hm.json"), "not JSON");
+		else Directory.CreateDirectory(Path.Combine(song.Root, "blocked.hm.json"));
 		var identity = Identity(source);
 		var result = song.Move();
 		song.AssertCommitted();
 		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.CopyOnly));
 		Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
 		Assert.That(File.ReadAllBytes(source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+	}
+
+	[TestCase("broken.hm.json")]
+	[TestCase("broken.hm")]
+	public void UnparseableNeighbourDoesNotPreventOrdinaryMove(string name)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string broken = Path.Combine(song.Root, name);
+		File.WriteAllText(broken, "not a song");
+		var result = song.Move();
+		song.AssertCommitted();
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed),
+			result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DirectoryAliasMoveCommitsLogicalPathAndReturnMovePreservesSharedFile(bool junction)
+	{
+		RequireNative();
+		if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
+		using var song = new TemporarySong();
+		string actual = Path.Combine(song.Root, "shared");
+		Directory.CreateDirectory(actual);
+		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
+		try
+		{
+			CreateDirectoryAlias(alias, actual, junction);
+			Assert.That(StoragePathInspector.Inspect(alias).Status, Is.EqualTo(StoragePathStatus.LinkOrReparsePoint));
+			string destination = Path.Combine(alias, "new.wav");
+			string realFile = Path.Combine(actual, "new.wav");
+			var identity = Identity(song.Source);
+			var intent = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+				JsonAssetPathMode.Relative, destination);
+			Assert.That(intent.DestinationThroughOwnedAlias, Is.True);
+			Assert.That(intent.PhysicalDestination, Is.EqualTo(realFile));
+			var result = UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+				JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: intent);
+			Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+			Assert.That(File.Exists(song.Source), Is.False);
+			Assert.That(Identity(realFile), Is.EqualTo(identity));
+			Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(destination));
+			Assert.That(SongDocumentJson.ReadAssetReferences(song.Layout.ManifestPath).Single().Path, Is.EqualTo(destination));
+
+			var assessment = SampleRetirementEligibility.Assess(song.Layout, song.Document, song.Sample);
+			Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+			Assert.That(assessment.Diagnostic, Does.Contain("potentially shared").And.Contain("leave the original file untouched"));
+			var reverse = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+				JsonAssetPathMode.Relative, song.Source);
+			var reversed = UnpackedSongSave.Execute(song.Layout.ManifestPath, song.Document,
+				JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, relocation: reverse);
+			Assert.That(reversed.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.CopyOnly));
+			Assert.That(File.ReadAllBytes(realFile), Is.EqualTo(new byte[] { 1, 2, 3 }));
+			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+			Assert.That(Identity(song.Source), Is.Not.EqualTo(identity));
+		}
+		finally { RemoveDirectoryAlias(alias); }
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void DirectoryAliasRetargetedBeforeCommitDoesNotRetireOriginalOrPublishManifest(bool junction)
+	{
+		RequireNative();
+		if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
+		using var song = new TemporarySong();
+		string first = Path.Combine(song.Root, "first");
+		string second = Path.Combine(song.Root, "second");
+		Directory.CreateDirectory(first);
+		Directory.CreateDirectory(second);
+		string alias = Path.Combine(song.Layout.OwnedDirectory, "alias");
+		try
+		{
+			CreateDirectoryAlias(alias, first, junction);
+			var originalManifest = File.ReadAllBytes(song.Layout.ManifestPath);
+			var intent = SampleRelocationIntent.Create(song.Layout, song.Document, song.Sample,
+				JsonAssetPathMode.Relative, Path.Combine(alias, "new.wav"));
+			Assert.Throws<IOException>(() => UnpackedSongSave.Execute(song.Layout.ManifestPath,
+				song.Document, JsonAssetPathMode.Relative, null, song.Layout.ManifestPath,
+				beforeManifestCommitForTesting: () =>
+				{
+					Directory.Delete(alias);
+					CreateDirectoryAlias(alias, second, junction);
+				}, relocation: intent));
+			Assert.That(File.Exists(song.Source), Is.True);
+			Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(originalManifest));
+			Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
+			Assert.That(Directory.GetFileSystemEntries(second), Is.Empty);
+		}
+		finally { RemoveDirectoryAlias(alias); }
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void MultiplyLinkedOriginalMovesOnlyItsOwnedName(bool independent)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string alias = Path.Combine(song.Root, "alias.wav");
+		var identity = Identity(song.Source);
+		Assert.That(NativeStorageFile.TryCreateHardLink(song.Source, alias, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true }));
+		SongDocumentStorage.Save(Path.Combine(song.Root, "sibling.hm"), sibling);
+		// Also preserve a live reference to the other name. Its final
+		// hash check must be compatible with the Windows DELETE reservation.
+		var liveAlias = new SampleDefinition(song.Document.AllocateObjectId(), "Live alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true });
+		song.Document.Add(liveAlias);
+		SongDocumentStorage.Save(song.Layout.ManifestPath, song.Document);
+		var result = song.Move(
+			link: independent ? (_, _, _) => new(NativeStorageStatus.CrossDevice) : null,
+			beforeCommit: () =>
+			{
+				Assert.That(NativeStorageFile.Inspect(song.Source).Information!.Value.LinkCount,
+					Is.EqualTo(independent ? 2 : 3));
+			});
+		song.AssertCommitted();
+		Assert.That(result.Retirement!.Kind, Is.EqualTo(SampleRetirementOutcomeKind.Removed), result.Retirement.Diagnostic);
+		Assert.That(File.Exists(song.Source), Is.False);
+		Assert.That(Identity(alias), Is.EqualTo(identity));
+		Assert.That(File.ReadAllBytes(alias), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		Assert.That(liveAlias.Asset!.FullPath, Is.EqualTo(alias));
+		Assert.That(NativeStorageFile.Inspect(alias).Information!.Value.LinkCount, Is.EqualTo(independent ? 1 : 2));
+		if (independent)
+			Assert.That(Identity(song.Destination), Is.Not.EqualTo(identity));
+		else
+			Assert.That(Identity(song.Destination), Is.EqualTo(identity));
 	}
 
 	[TestCase(false)]
@@ -273,6 +406,47 @@ public sealed class SampleRelocationTransactionTests
 			null, song.Layout.ManifestPath, relocation: intent);
 		Assert.That(pending.PendingAsset, Is.Not.Null);
 		Assert.That(pending.Asset, Is.Null);
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RestoreMissingCurrentFileDoesNotSaveOrEditSong(bool recreateBeforeCommit)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		var pending = song.AddPending();
+		var asset = song.Sample.Asset;
+		var pcm = song.Sample.PcmData;
+		var placement = song.Sample.AuthoredPlacement;
+		uint revision = song.Document.DocumentRevision;
+		uint audioRevision = song.Document.AudioRevision;
+		File.Delete(song.Source);
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Source, JsonAssetPathMode.Relative, allowOverwrite: true);
+		Assert.That(prepared.RestoresMissingFile, Is.True);
+		Assert.That(prepared.RequiresDestinationConfirmation, Is.False);
+		if (recreateBeforeCommit)
+		{
+			File.WriteAllBytes(song.Source, [9]);
+			Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+				song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 9 }));
+		}
+		else
+		{
+			Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+				JsonAssetPathMode.Relative, false, out _, out var outcome), Is.True);
+			Assert.That(outcome.RestoredMissingFile, Is.True);
+			Assert.That(File.ReadAllBytes(song.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+		}
+		Assert.That(song.Sample.Asset, Is.SameAs(asset));
+		Assert.That(song.Sample.PcmData, Is.SameAs(pcm));
+		Assert.That(song.Sample.AuthoredPlacement, Is.EqualTo(placement));
+		Assert.That(song.Document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(song.Document.AudioRevision, Is.EqualTo(audioRevision));
+		Assert.That(pending.PendingAsset, Is.Not.Null);
 		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
 	}
 
@@ -672,8 +846,111 @@ public sealed class SampleRelocationTransactionTests
 		Assert.That(File.Exists(song.Source), Is.True);
 	}
 
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ConfirmedManifestUncertaintyAllowsOnlyAuthorizedPaths(bool overwrite)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string first = Path.Combine(song.Root, "first.hm.json");
+		string second = Path.Combine(song.Root, "second.hm.json");
+		File.WriteAllText(first, "{}");
+		File.WriteAllText(second, "{}");
+		if (overwrite)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+			File.WriteAllBytes(song.Destination, [9]);
+		}
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		Assert.That(prepared.RetirementManifestFailures.Select(failure => failure.Path),
+			Is.EquivalentTo(new[] { first, second }));
+		Assert.That(prepared.OverwriteManifestFailures.Count, Is.EqualTo(overwrite ? 2 : 0));
+		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		Assert.Throws<InvalidOperationException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		prepared.AuthorizeUninspectableManifests();
+		string late = Path.Combine(song.Root, "late.hm.json");
+		File.WriteAllText(late, "{}");
+		Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+			song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
+		Assert.That(File.Exists(song.Source), Is.True);
+		if (overwrite) Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9 }));
+		else Assert.That(File.Exists(song.Destination), Is.False);
+		File.Delete(late);
+		// Reprepare after refusal; no authorization transfers to a fresh intent.
+		prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		prepared.AuthorizeUninspectableManifests();
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+			JsonAssetPathMode.Relative, true, out _, out var outcome), Is.True);
+		Assert.That(outcome.SourceRemoved, Is.True);
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void AuthorizedUnreadableManifestBecomingReadableDoesNotOverrideReference(bool overwrite)
+	{
+		RequireNative();
+		using var song = new TemporarySong();
+		string siblingPath = Path.Combine(song.Root, "sibling.hm.json");
+		File.WriteAllText(siblingPath, "{}");
+		if (overwrite)
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(song.Destination)!);
+			File.WriteAllBytes(song.Destination, [9]);
+		}
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative, allowOverwrite: overwrite);
+		prepared.AuthorizeUninspectableManifests();
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Reference",
+			ExternalAssetIntegrity.CreateReference(overwrite ? song.Destination : song.Source) with { IsLinked = true }));
+		SongDocumentStorage.Save(siblingPath, sibling);
+		if (overwrite)
+		{
+			Assert.Throws<IOException>(() => SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
+				song.Document, prepared, JsonAssetPathMode.Relative, true, out _));
+			Assert.That(File.ReadAllBytes(song.Destination), Is.EqualTo(new byte[] { 9 }));
+		}
+		else
+		{
+			Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+				JsonAssetPathMode.Relative, true, out _, out var outcome), Is.True);
+			Assert.That(outcome.SourceRemoved, Is.False);
+			song.AssertCommitted();
+		}
+		Assert.That(File.Exists(song.Source), Is.True);
+	}
+
 	[Test]
-	public void InteractiveHardLinkAliasIsVerifiedNoOp()
+	public void LockedManifestCanBeAuthorizedForRetirementOnWindows()
+	{
+		if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows exclusive sharing fixture.");
+		using var song = new TemporarySong();
+		string sibling = Path.Combine(song.Root, "locked.hm.json");
+		File.WriteAllText(sibling, "not JSON");
+		using var held = new FileStream(sibling, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		Assert.That(SampleHistoryPersistence.CanRetireMoveSource(song.Layout.ManifestPath, song.Document,
+			song.Sample, out var diagnostic), Is.True);
+		Assert.That(diagnostic, Does.Contain(sibling));
+		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
+			song.Sample, song.Destination, JsonAssetPathMode.Relative);
+		Assert.That(prepared.RetirementManifestFailures.Select(failure => failure.Path), Is.EqualTo(new[] { sibling }));
+		prepared.AuthorizeUninspectableManifests();
+		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath, song.Document, prepared,
+			JsonAssetPathMode.Relative, false, out _), Is.True);
+		Assert.That(File.Exists(song.Source), Is.False);
+		song.AssertCommitted();
+	}
+
+	[Test]
+	public void InteractiveHardLinkAliasChangesOnlyPlacement()
 	{
 		RequireNative();
 		using var song = new TemporarySong();
@@ -682,14 +959,26 @@ public sealed class SampleRelocationTransactionTests
 			Identity(song.Source)).Status, Is.EqualTo(NativeStorageStatus.Success));
 		var prepared = SampleHistoryPersistence.PrepareMove(song.Layout.ManifestPath, song.Document,
 			song.Sample, song.Destination, JsonAssetPathMode.Relative);
-		Assert.That(prepared.IsNoOp, Is.True);
+		Assert.That(prepared.IsNoOp, Is.False);
+		Assert.That(prepared.IsPathOnly, Is.True);
 		Assert.That(prepared.RequiresReuseConfirmation, Is.False);
-		byte[] before = File.ReadAllBytes(song.Layout.ManifestPath);
+		var identity = Identity(song.Source);
+		uint audioRevision = song.Document.AudioRevision;
 		Assert.That(SampleHistoryPersistence.CommitMove(song.Layout.ManifestPath,
-			song.Document, prepared, JsonAssetPathMode.Relative, false, out _), Is.False);
-		Assert.That(File.ReadAllBytes(song.Layout.ManifestPath), Is.EqualTo(before));
-		Assert.That(song.Sample.Asset!.FullPath, Is.EqualTo(song.Source));
-		Assert.That(song.Sample.AuthoredPlacement, Is.Null);
+			song.Document, prepared, JsonAssetPathMode.Relative, false, out _, out var outcome), Is.True);
+		Assert.That(outcome.PathOnly, Is.True);
+		Assert.That(song.Sample.AuthoredPlacement, Is.Not.Null);
+		song.AssertCommitted();
+		Assert.That(Identity(song.Source), Is.EqualTo(identity));
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
+		Assert.That(song.Document.AudioRevision, Is.EqualTo(audioRevision));
+		var reverse = SampleRelocationIntent.CreateHistorical(song.Layout, song.Document, song.Sample,
+			JsonAssetPathMode.Relative, song.Source);
+		Assert.That(reverse.IsPathOnly, Is.True);
+		Assert.That(UnpackedSongSave.ExecuteBatch(song.Layout.ManifestPath, song.Document,
+			JsonAssetPathMode.Relative, null, song.Layout.ManifestPath, [reverse]).Committed, Is.True);
+		Assert.That(Identity(song.Source), Is.EqualTo(identity));
+		Assert.That(Identity(song.Destination), Is.EqualTo(identity));
 	}
 
 	[Test]
@@ -873,6 +1162,37 @@ public sealed class SampleRelocationTransactionTests
 		using var bytes = new MemoryStream();
 		stream.CopyTo(bytes);
 		return bytes.ToArray();
+	}
+
+	private static void RemoveDirectoryAlias(string alias)
+	{
+		// Remove the link entry itself before the enclosing recursive cleanup.
+		// Windows junctions must not be handed to recursive directory deletion.
+		try { Directory.Delete(alias, recursive: false); }
+		catch (DirectoryNotFoundException) { } // Fixture creation may have failed or been skipped.
+	}
+
+	private static void CreateDirectoryAlias(string alias, string target, bool junction)
+	{
+		if (junction)
+		{
+			// mklink is a cmd.exe built-in. The fixture paths are temporary
+			// directories, not user-selected paths.
+			using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+				"cmd.exe", $"/d /c mklink /J \"{alias}\" \"{target}\"")
+				{ UseShellExecute = false, CreateNoWindow = true })
+				?? throw new InvalidOperationException("Cannot start junction fixture command.");
+			process.WaitForExit();
+			Assert.That(process.ExitCode, Is.Zero, "mklink /J failed.");
+			return;
+		}
+		try { Directory.CreateSymbolicLink(alias, target); }
+		catch (Exception ex) when (OperatingSystem.IsWindows()
+			&& (ex is UnauthorizedAccessException
+				|| (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+		{
+			Assert.Ignore("Windows symbolic-link privilege unavailable: " + ex.Message);
+		}
 	}
 
 	private static void RequireNative()

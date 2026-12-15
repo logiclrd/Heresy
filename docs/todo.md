@@ -86,33 +86,16 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage
 
-- [ ] **Unpacked JSON path-mode conversion and optional linked Sample import.**
-  Owner reported after #110 desktop acceptance that a song saved with absolute
-  asset paths could not be converted back by Save As using the ordinary
-  Heresy JSON filter. Reproduction clarification: at least one Sample was
-  outside the manifest subtree. Owner expected a deliberate copy/relocation
-  into the owned PCM root or a clear refusal; instead an absolute-path
-  manifest was silently written. Verify actual selected mode, resulting
-  on-disk paths and error visibility. Investigate the selected filter returned by each native
-  provider/Avalonia: both JSON filters have the same `*.hm.json` pattern,
-  and the UI chooses mode using the returned filter name. The Core writer
-  already accepts an explicit mode and can emit relative paths for assets
-  beneath the target manifest directory; out-of-tree assets must be rejected
-  or deliberately relocated/copied, never silently converted to absolute
-  paths. Verify conversion in both directions, including same-name Save As,
-  reopen and subsequent ordinary Save, on Windows and Linux. Currently the
-  mode is inferred on load from any absolute Sample asset path; an empty
-  or Sample-free song loses its absolute-mode preference on reopen. Consider
-  explicit backward-compatible persistence of the path-mode preference
-  separately from the selected path representation; do not assume a schema
-  change is required until the design is agreed.
+- [ ] **Optional linked Sample import (Add As Link).**
+  Path-mode conversion and explicit metadata completed in #113. The KDE
+  initial-filter issue is deferred to [Avalonia #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205);
+  requalify after a compatible upstream release is adopted.
 
-  In absolute-path unpacked songs, offer **Add As Copy** (current behavior,
-  default) and **Add As Link** (retain the selected local source file as the
-  persisted external asset reference; do not create an OS symlink/hard link).
-  Both choices still decode PCM and retain immutable exact encoded bytes for
-  playback/history. Preserve the normal single-step import workflow for
-  relative-path/packed/unsaved songs unless a broader design is agreed.
+  In every workspace, offer **Add As Copy** (default) and **Add As Link**
+  (retain an absolute local source reference; not an OS symlink/hard link).
+  Links are independent of container and owned-asset path mode; Save As
+  preserves them, including in packed and relative JSON songs. Both choices
+  decode PCM and retain immutable exact encoded bytes for playback/history.
   Prefer direct platform interop for native picker affordances (owner
   confirmed Visual Studio's split Add button with Add and Add As Link
   menu entries in a screenshot):
@@ -128,9 +111,18 @@ Do not reintroduce completed-task checklists here.
   - macOS: investigate NSOpenPanel accessory views.
   If native integration is unavailable or fails (including future API/backend
   changes), fall back to Avalonia's Open picker and a small owned
-  post-selection Add As Copy / Add As Link / Cancel dialog, only for
-  absolute-path unpacked songs. Native cancellation is cancellation, not
+  post-selection Add As Copy / Add As Link / Cancel dialog. Native
+  cancellation is cancellation, not
   a reason to reopen a fallback picker. Keep interop behind a common adapter.
+  Linked Move is available in every saved storage form; it publishes
+  retained encoded bytes with linked provenance, never retires its
+  original source, and implicitly saves the song on Move and history
+  replay. Existing relative JSON Move of ordinary assets remains
+  restricted to representable destinations. Qualify these operations
+  before native import picker work.
+  Relink and Move pickers start in the current external asset's directory,
+  with existing-ancestor fallback if the path is missing.
+
   Define explicit link ownership/provenance and semantics for duplicate,
   shared references, Save As to relative JSON or packed storage, Move,
   Relink, missing/changed linked file recovery, waveform edits, Undo/Redo

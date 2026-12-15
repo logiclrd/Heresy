@@ -60,6 +60,28 @@ public sealed class SampleRetirementEligibilityTests
 			Is.EqualTo(SampleRetirementStatus.Shared));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void PackedNeighbourOrKnownPackageLinkPreventsRetirement(bool elsewhere)
+	{
+		using var tree = new TemporarySong();
+		string directory = elsewhere ? Path.Combine(tree.Root, "elsewhere") : tree.Root;
+		string package = Path.Combine(directory, "neighbour.hm");
+		var other = new SongDocument();
+		other.Add(new SampleDefinition(other.AllocateObjectId(), "Shared",
+			ExternalAssetIntegrity.CreateReference(tree.Source) with { IsLinked = true }));
+		SongDocumentStorage.Save(package, other);
+		Assert.That(tree.Assess(elsewhere ? new[] { package } : null).Status,
+			Is.EqualTo(SampleRetirementStatus.Shared));
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		// Remove the current song's own reference to isolate packed discovery.
+		tree.Document.Remove(tree.Sample.Id);
+		SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
+		Assert.Throws<IOException>(() => SampleOverwriteProtection.RequireUnreferenced(
+			tree.Layout, tree.Document, tree.Source, identity, elsewhere ? new[] { package } : null));
+		Assert.That(File.ReadAllBytes(tree.Source), Is.EqualTo(new byte[] { 1, 2, 3 }));
+	}
+
 	[Test]
 	public void DistinctOwnedFileWithEqualBytesDoesNotBlockRetirement()
 	{
@@ -72,14 +94,16 @@ public sealed class SampleRetirementEligibilityTests
 	}
 
 	[Test]
-	public void AdditionalHardLinkMakesOwnershipUncertainEvenWithoutKnownReference()
+	public void AdditionalHardLinkDoesNotPreventRetirementOfOriginalName()
 	{
 		using var tree = new TemporarySong();
 		string alias = Path.Combine(tree.Root, "alias.wav");
 		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
 		var linked = NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity);
 		Assert.That(linked.Status, Is.EqualTo(NativeStorageStatus.Success), linked.ToString());
-		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Shared));
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Eligible), assessment.Diagnostic);
+		Assert.That(assessment.InitialLinkCount, Is.EqualTo(2));
 	}
 
 	[TestCase("pcm")]
@@ -102,24 +126,119 @@ public sealed class SampleRetirementEligibilityTests
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
 	}
 
-	[Test]
-	public void UnreadableOrMalformedNeighbourManifestDeniesRetirement()
+	[TestCase("broken.hm.json")]
+	[TestCase("broken.hm")]
+	public void UnparseableNeighbourIsIgnoredForRetirementAndOverwrite(string name)
 	{
 		using var tree = new TemporarySong();
-		File.WriteAllText(Path.Combine(tree.Root, "broken.hm.json"), "not JSON");
+		string broken = Path.Combine(tree.Root, name);
+		File.WriteAllText(broken, "not a song");
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Eligible));
+		string destination = Path.Combine(tree.Root, "unreferenced.wav");
+		File.WriteAllBytes(destination, [9]);
+		var identity = NativeStorageFile.Inspect(destination).Information!.Value.Identity;
+		void CheckOverwrite() => SampleOverwriteProtection.RequireUnreferenced(
+			tree.Layout, tree.Document, destination, identity);
+		Assert.DoesNotThrow(CheckOverwrite);
+		Assert.That(File.ReadAllText(broken), Is.EqualTo("not a song"));
+	}
+
+	[Test]
+	public void UnparseableCurrentManifestStillDeniesRetirement()
+	{
+		using var tree = new TemporarySong();
+		File.WriteAllText(tree.Layout.ManifestPath, "not JSON");
 		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
 	}
 
 	[Test]
-	public void UnresolvedSavedReferenceDeniesRetirementRatherThanGuessing()
+	public void UninspectableOrUnsupportedNeighbourStillDeniesRetirement()
 	{
 		using var tree = new TemporarySong();
-		string missing = Path.Combine(tree.Root, "missing.wav");
+		string path = Path.Combine(tree.Root, "blocked.hm.json");
+		Directory.CreateDirectory(path);
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+		Directory.Delete(path);
+		File.WriteAllText(path, "{}");
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+	}
+
+	[TestCase("tone.wav", false, true)]
+	[TestCase("tone.wav", true, true)]
+	[TestCase("TONE.WAV", false, true)]
+	[TestCase("other.wav", false, false)]
+	[TestCase("other.wav", true, false)]
+	[TestCase("tone.mp3", false, false)]
+	public void MissingReferenceBlocksRetirementOnlyForMatchingLeafName(
+		string fileName, bool savedOnly, bool blocked)
+	{
+		using var tree = new TemporarySong();
+		string missing = Path.Combine(tree.Root, fileName);
 		File.WriteAllBytes(missing, [4]);
-		tree.AddReference(missing);
+		var reference = tree.AddReference(missing);
 		SongDocumentStorage.Save(tree.Layout.ManifestPath, tree.Document);
 		File.Delete(missing);
-		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Uncertain));
+		if (savedOnly)
+			tree.Document.Remove(reference.Id);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(blocked
+			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Eligible), assessment.Diagnostic);
+		Assert.That(File.Exists(tree.Source), Is.True);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ExistingDifferentLeafHardLinkIsAllowedButSymbolicLinkIsUncertain(bool useSymbolicLink)
+	{
+		using var tree = new TemporarySong();
+		if (useSymbolicLink && !OperatingSystem.IsLinux())
+			Assert.Ignore("Symlink creation is not always authorized on Windows.");
+		string alias = Path.Combine(tree.Root, "different.wav");
+		if (useSymbolicLink)
+			File.CreateSymbolicLink(alias, tree.Source);
+		else
+		{
+			var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+			Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity).Status,
+				Is.EqualTo(NativeStorageStatus.Success));
+		}
+		tree.AddReference(alias);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(useSymbolicLink
+			? SampleRetirementStatus.Uncertain : SampleRetirementStatus.Eligible), assessment.Diagnostic);
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void OtherSavedHardLinkInSameOrDifferentDirectoryDoesNotProtectOriginalName(bool sameDirectory)
+	{
+		using var tree = new TemporarySong();
+		string alias = sameDirectory ? Path.Combine(tree.Layout.OwnedDirectory, "alias.wav")
+			: Path.Combine(tree.Root, Path.GetFileName(tree.Source));
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, alias, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		var sibling = new SongDocument();
+		sibling.Add(new SampleDefinition(sibling.AllocateObjectId(), "Alias",
+			ExternalAssetIntegrity.CreateReference(alias) with { IsLinked = true }));
+		SongDocumentStorage.Save(Path.Combine(tree.Root, "sibling.hm"), sibling);
+		var assessment = tree.Assess();
+		Assert.That(assessment.Status, Is.EqualTo(SampleRetirementStatus.Eligible), assessment.Diagnostic);
+	}
+
+	[Test]
+	public void WindowsCaseAliasOfOriginalStillProtectsOriginalNameWithMultipleLinks()
+	{
+		if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows case alias fixture.");
+		using var tree = new TemporarySong();
+		string caseAlias = Path.Combine(tree.Layout.OwnedDirectory, "TONE.WAV");
+		if (!File.Exists(caseAlias)) Assert.Ignore("Case-sensitive directory.");
+		string other = Path.Combine(tree.Root, "alias.wav");
+		var identity = NativeStorageFile.Inspect(tree.Source).Information!.Value.Identity;
+		Assert.That(NativeStorageFile.TryCreateHardLink(tree.Source, other, identity).Status,
+			Is.EqualTo(NativeStorageStatus.Success));
+		tree.AddReference(caseAlias);
+		Assert.That(tree.Assess().Status, Is.EqualTo(SampleRetirementStatus.Shared));
 	}
 
 	private sealed class TemporarySong : IDisposable

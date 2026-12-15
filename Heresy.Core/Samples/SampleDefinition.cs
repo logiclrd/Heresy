@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
 
 using Heresy.Core.Assets;
@@ -39,6 +40,19 @@ public sealed class SampleDefinition : SongObject
 		};
 	}
 
+	/// <summary>Read a local audio file once, retaining its exact encoding
+	/// and decoded PCM. No filesystem link or owned copy is created.
+	/// Workspace eligibility and publication belong to the import caller.</summary>
+	public static SampleDefinition CreateLinked(ObjectId id, string name, string filePath)
+	{
+		string fullPath = Path.GetFullPath(filePath);
+		PendingSampleAsset encoding = new(fullPath, File.ReadAllBytes(fullPath));
+		var asset = new ExternalAssetReference(fullPath, encoding.Sha256) { IsLinked = true };
+		var sample = new SampleDefinition(id, name, asset);
+		sample.SetLoadedPcm(SampleAudioCodec.Decode(encoding.Bytes.Span, fullPath), asset, encoding);
+		return sample;
+	}
+
 	public static SampleDefinition CreateImportedCopy(
 		ObjectId id,
 		SampleDefinition source,
@@ -66,6 +80,21 @@ public sealed class SampleDefinition : SongObject
 		return copy;
 	}
 
+	/// <summary>A same-song duplicate of a deliberate link shares its source
+	/// and immutable payload, not its mutable authoring metadata.</summary>
+	public static SampleDefinition CreateLinkedDuplicate(ObjectId id, SampleDefinition source)
+	{
+		ArgumentNullException.ThrowIfNull(source);
+		if (source.Asset is not { IsLinked: true } asset || source.PendingAsset is not null
+			|| source.PcmData is not SamplePcmData pcm || source.RetainedEncoding is not PendingSampleAsset encoding)
+			throw new InvalidOperationException("A linked duplicate requires a hydrated linked source.");
+		var copy = new SampleDefinition(id, source.Name, asset) { Loop = source.Loop };
+		copy.SetLoadedPcm(pcm, asset, encoding);
+		copy.SourceChannelPositions.AddRange(source.SourceChannelPositions);
+		copy.CopySourceColourFrom(source);
+		return copy;
+	}
+
 	public override SongObjectKind Kind => SongObjectKind.Sample;
 
 	/// <summary>
@@ -81,6 +110,24 @@ public sealed class SampleDefinition : SongObject
 	/// A new Open starts a new lineage; no manifest schema field is needed.
 	/// </summary>
 	public SamplePlacementEdit? AuthoredPlacement { get; internal set; }
+
+	/// <summary>History-only identity of an explicit change of linked source.
+	/// Unlike Move, Relink is an ordinary unsaved edit. Incidental Save As
+	/// materialization does not mint a new identity.</summary>
+	internal Guid? LinkedSourceEditId { get; set; }
+
+	public void RelinkExternalEncoding(string filePath, ReadOnlySpan<byte> encodedBytes)
+	{
+		if (Asset is not { IsLinked: true } previous)
+			throw new InvalidOperationException("Only a linked Sample can replace its linked source.");
+		string fullPath = Path.GetFullPath(filePath);
+		var encoding = new PendingSampleAsset(fullPath, encodedBytes);
+		var asset = new ExternalAssetReference(fullPath, encoding.Sha256) { IsLinked = true };
+		var pcm = SampleAudioCodec.Decode(encoding.Bytes.Span, fullPath);
+		SetLoadedPcm(pcm, asset, encoding);
+		if (!string.Equals(previous.FullPath, fullPath, StringComparison.Ordinal))
+			LinkedSourceEditId = Guid.NewGuid();
+	}
 
 	/// <summary>Record a completed explicit Move, never an ordinary
 	/// persistence relocation or verified no-op. The authoring coordinator

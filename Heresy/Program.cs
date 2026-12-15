@@ -12,7 +12,13 @@ internal static class Program
 			.StartWithClassicDesktopLifetime(args);
 
 	public static AppBuilder BuildAvaloniaApp()
-		=> AppBuilder
-			.Configure<App>()
-			.UsePlatformDetect();
+	{
+		var builder = AppBuilder.Configure<App>().UsePlatformDetect();
+		// Native Wayland is explicit opt-in while its desktop behaviour
+		// is being qualified. Do not silently switch existing X11 users
+		// to the native backend, or silently fall back during a test.
+		if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("HERESY_WAYLAND") == "1")
+			builder.UseWayland();
+		return builder;
+	}
 }

@@ -879,6 +879,205 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
+    public async Task FailedMoveNamesTheOtherSampleInBothStorageForms()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-other-error-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "packed", "unpacked" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                string otherPath = Path.Combine(root, "drums.wav");
+                string destination = Path.Combine(root, "moved.wav");
+                File.WriteAllBytes(source, Wave());
+                File.WriteAllBytes(otherPath, Wave());
+                var work = new DocumentWorkspace();
+                var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                var other = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "drums", otherPath);
+                work.Document.Add(sample);
+                work.Document.Add(other);
+                string manifest = Path.Combine(root, kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, JsonAssetPathMode.Relative);
+                byte[] before = File.ReadAllBytes(manifest);
+                byte[] original = File.ReadAllBytes(source);
+                var dialog = new SampleEditorDialog(work, sample);
+                File.Delete(otherPath);
+                string? error = null;
+                int reports = 0;
+                Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                    _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                    reportError: message =>
+                    {
+                        error = message;
+                        reports++;
+                        return Task.CompletedTask;
+                    }), Is.False);
+                Assert.That(reports, Is.EqualTo(1));
+                Assert.That(error, Does.StartWith($"There is a problem with another sample.\n\nSample: drums (Object ID {other.Id})\nProblem: ")
+                    .And.Contain(otherPath));
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo(error));
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+                Assert.That(other.Asset!.FullPath, Is.EqualTo(otherPath));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(original));
+                Assert.That(dialog._undo.IsEnabled, Is.False);
+                Assert.That(work.IsModified, Is.False);
+                if (kind == "packed")
+                    Assert.That(File.ReadAllBytes(destination), Is.EqualTo(original));
+                else
+                    Assert.That(File.Exists(destination), Is.False);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task MissingCurrentFileRecoveryDoesNotSaveOrRecordHistoryInEverySavedFormat()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-recover-current-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "owned", "relative", "absolute", "packed" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                File.WriteAllBytes(source, Wave());
+                var work = new DocumentWorkspace();
+                var sample = kind == "owned"
+                    ? SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Tone", "tone.wav", Wave())
+                    : SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                work.Document.Add(sample);
+                string manifest = Path.Combine(root, "song", kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
+                source = sample.Asset!.FullPath;
+                byte[] before = File.ReadAllBytes(manifest);
+                byte[] encoding = File.ReadAllBytes(source);
+                var asset = sample.Asset;
+                var pcm = sample.PcmData;
+                var placement = sample.AuthoredPlacement;
+                var pending = SampleDefinition.CreateImported(work.Document.AllocateObjectId(), "Other", "other.wav", Wave());
+                work.Document.Add(pending);
+                var dialog = new SampleEditorDialog(work, sample);
+                uint revision = work.Document.DocumentRevision;
+                uint audioRevision = work.Document.AudioRevision;
+                File.Delete(source);
+                dialog.RefreshDiagnostics();
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(source),
+                    _ => throw new InvalidOperationException("Recovery must not request overwrite confirmation.")), Is.True);
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Missing Sample file restored from retained encoding."));
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(encoding));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(sample.Asset, Is.SameAs(asset));
+                Assert.That(sample.PcmData, Is.SameAs(pcm));
+                Assert.That(sample.AuthoredPlacement, Is.EqualTo(placement));
+                Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+                Assert.That(work.Document.AudioRevision, Is.EqualTo(audioRevision));
+                Assert.That(work.IsModified, Is.True);
+                Assert.That(pending.PendingAsset, Is.Not.Null);
+                Assert.That(dialog._undo.IsEnabled, Is.False);
+                Assert.That(dialog._redo.IsEnabled, Is.False);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task LinkedMoveInEverySavedFormatPreservesLinkAndLocalHistory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-linked-move-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            foreach (string kind in new[] { "relative", "absolute", "packed" })
+            {
+                string root = Path.Combine(directory, kind);
+                Directory.CreateDirectory(root);
+                string source = Path.Combine(root, "tone.wav");
+                string destination = Path.Combine(root, "moved.wav");
+                File.WriteAllBytes(source, Wave());
+                var work = new DocumentWorkspace();
+                var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+                work.Document.Add(sample);
+                Assert.That(new SampleEditorDialog(work, sample)._moveButton.IsVisible, Is.False);
+                string manifest = Path.Combine(root, "song", kind == "packed" ? "song.hm" : "song.hm.json");
+                work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
+                var dialog = new SampleEditorDialog(work, sample);
+                Assert.That(dialog._moveButton.IsVisible, Is.True);
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                var pcm = sample.PcmData;
+                Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+                {
+                    Assert.That(start, Is.EqualTo(root));
+                    Assert.That(name, Is.EqualTo("tone.wav"));
+                    return Task.FromResult<string?>(destination);
+                }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+                Assert.That(sample.Asset!.IsLinked, Is.True);
+                Assert.That(sample.Asset.FullPath, Is.EqualTo(destination));
+                Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(dialog._undo.IsEnabled, Is.True);
+                dialog.ReplayHistory(false);
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+                Assert.That(sample.Asset.IsLinked, Is.True);
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(dialog._redo.IsEnabled, Is.True);
+                dialog.ReplayHistory(true);
+                Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+                Assert.That(sample.Asset.IsLinked, Is.True);
+                Assert.That(sample.PcmData, Is.SameAs(pcm));
+                Assert.That(work.IsModified, Is.False);
+                Assert.That(File.ReadAllBytes(source), Is.EqualTo(File.ReadAllBytes(destination)));
+                Assert.That(((SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id]).Asset,
+                    Is.EqualTo(sample.Asset));
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task ExternalAssetPickersStartAtCurrentSourceDirectory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-picker-start-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string library = Path.Combine(directory, "library");
+            string nested = Path.Combine(library, "nested");
+            Directory.CreateDirectory(nested);
+            string source = Path.Combine(nested, "tone.wav");
+            File.WriteAllBytes(source, Wave());
+            var work = new DocumentWorkspace();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            var sample = SampleDefinition.CreateLinked(work.Document.AllocateObjectId(), "Tone", source);
+            work.Document.Add(sample);
+            work.SaveAs(manifest, JsonAssetPathMode.Absolute);
+            Directory.CreateDirectory(manifest + ".pcm");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(nested));
+            Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
+            {
+                Assert.That(start, Is.EqualTo(nested));
+                Assert.That(name, Is.EqualTo("tone.wav"));
+                return Task.FromResult<string?>(null);
+            }, _ => throw new InvalidOperationException("No confirmation on cancel.")), Is.False);
+            File.Delete(source);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(nested));
+            Directory.Delete(nested);
+            Assert.That(dialog.GetAssetPickerStartDirectory(), Is.EqualTo(library));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(source));
+            Assert.That(sample.Asset.IsLinked, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
     public async Task MovePickerCancelDoesNotCreateOwnedRootOrHistory()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-move-picker-" + Guid.NewGuid().ToString("N"));
@@ -894,6 +1093,7 @@ public sealed class SampleAuditionLoopUpdateTests
             byte[] before = File.ReadAllBytes(manifest);
             uint revision = work.Document.DocumentRevision;
             Assert.That(dialog._moveButton.IsVisible, Is.True);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
             Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
             {
                 Assert.That(start, Is.EqualTo(directory));
@@ -937,6 +1137,231 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(work.IsModified, Is.False);
             Assert.That(dialog._undo.IsEnabled, Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public Task MoveIntoOwnedDirectoryAliasInformsBeforeCommitAndReturnMoveCopies()
+        => QualifyOwnedDirectoryAliasAsync(junction: false);
+
+    [AvaloniaTest]
+    public Task MoveIntoOwnedJunctionInformsBeforeCommitAndReturnMoveCopies()
+        => QualifyOwnedDirectoryAliasAsync(junction: true);
+
+    private async Task QualifyOwnedDirectoryAliasAsync(bool junction)
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        if (junction && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junction fixture.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-alias-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string manifest = Path.Combine(directory, "song.hm.json");
+        string alias = Path.Combine(manifest + ".pcm", "alias");
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            string original = sample.Asset!.FullPath;
+            string shared = Path.Combine(directory, "shared");
+            Directory.CreateDirectory(shared);
+            CreateDirectoryAlias(alias, shared, junction);
+            string destination = Path.Combine(alias, "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            int notices = 0;
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                informSharedDestination: message =>
+                {
+                    notices++;
+                    Assert.That(message, Does.Contain(destination).And.Contain("shared"));
+                    Assert.That(File.Exists(original), Is.True);
+                    Assert.That(File.Exists(destination), Is.False);
+                    return Task.CompletedTask;
+                }), Is.True);
+            Assert.That(notices, Is.EqualTo(1));
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(ToolTip.GetTip(dialog._moveButton), Is.EqualTo(
+                "The path is inside the song's PCM directory, but subsequently passes through a symbolic link, junction or other special filesystem entry. As such, it is treated as potentially shared and not owned by the song, and a Move will perform a copy and leave the original file untouched."));
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(original),
+                _ => throw new InvalidOperationException("New destination needs no confirmation."),
+                informSharedDestination: _ => throw new InvalidOperationException("Ordinary destination needs no notice.")), Is.True);
+            Assert.That(File.ReadAllBytes(original), Is.EqualTo(File.ReadAllBytes(destination)));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
+        }
+        finally
+        {
+            // Unlink the junction/symlink before recursive fixture cleanup.
+            try { Directory.Delete(alias, recursive: false); }
+            catch (DirectoryNotFoundException) { } // Creation may have failed or been skipped.
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void CreateDirectoryAlias(string alias, string target, bool junction)
+    {
+        if (junction)
+        {
+            // mklink is a cmd.exe built-in. The fixture paths are temporary
+            // directories, not user-selected paths.
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "cmd.exe", $"/d /c mklink /J \"{alias}\" \"{target}\"")
+                { UseShellExecute = false, CreateNoWindow = true })
+                ?? throw new InvalidOperationException("Cannot start junction fixture command.");
+            process.WaitForExit();
+            Assert.That(process.ExitCode, Is.Zero, "mklink /J failed.");
+            return;
+        }
+        try { Directory.CreateSymbolicLink(alias, target); }
+        catch (Exception ex) when (OperatingSystem.IsWindows()
+            && (ex is UnauthorizedAccessException
+                || (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+        {
+            Assert.Ignore("Windows symbolic-link privilege unavailable: " + ex.Message);
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task OrdinaryMoveReportsCopyWhenNewSiblingReferenceAppearsDuringPicker()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-outcome-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
+            {
+                var sibling = new SongDocument();
+                sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Shared", original));
+                SongDocumentStorage.Save(Path.Combine(directory, "sibling.hm"), sibling);
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.True);
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(File.ReadAllBytes(original)));
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
+            Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task CopyCaptionExplainsMatchingMissingReferencesButIgnoresUnparseableSiblings()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-copy-reason-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            string siblingPath = Path.Combine(directory, "sibling.hm");
+            string otherPath = Path.Combine(directory, "unrelated.wav");
+            string original = sample.Asset!.FullPath;
+            string matchingPath = Path.Combine(directory, Path.GetFileName(original));
+            File.WriteAllBytes(otherPath, Wave());
+            File.WriteAllBytes(matchingPath, Wave());
+            var sibling = new SongDocument();
+            sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Unrelated", otherPath));
+            var matching = SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Matching", matchingPath);
+            sibling.Add(matching);
+            SongDocumentStorage.Save(siblingPath, sibling);
+            File.Delete(otherPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            File.Delete(matchingPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(ToolTip.GetTip(dialog._moveButton), Is.TypeOf<string>());
+            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!,
+                Does.Contain(siblingPath).And.Contain(matchingPath).And.Contain("Missing"));
+
+            // Save a sibling containing only an unrelated reference while
+            // its file exists; remove that file again before the Move.
+            sibling.Remove(matching.Id);
+            File.WriteAllBytes(otherPath, Wave());
+            SongDocumentStorage.Save(siblingPath, sibling);
+            File.Delete(otherPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
+                _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(File.Exists(destination), Is.True);
+            Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
+
+            File.WriteAllText(siblingPath, "not a package");
+            string brokenJson = Path.Combine(directory, "broken.hm.json");
+            File.WriteAllText(brokenJson, "not JSON");
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            File.WriteAllText(brokenJson, "{}");
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(brokenJson));
+
+            File.Delete(brokenJson);
+            File.Delete(siblingPath);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public async Task CopyCaptionCannotAuthorizeRetirementIfSiblingDisappearsDuringPicker()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-copy-caption-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest);
+            string original = sample.Asset!.FullPath;
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+
+            string siblingPath = Path.Combine(directory, "sibling.hm");
+            var sibling = new SongDocument();
+            sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Shared", original));
+            SongDocumentStorage.Save(siblingPath, sibling);
+            dialog.RefreshDiagnostics();
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+
+            Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
+            {
+                File.Delete(siblingPath);
+                Assert.That(work.CanRetireMoveSource(sample), Is.True);
+                return Task.FromResult<string?>(destination);
+            }, _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
+            Assert.That(File.Exists(original), Is.True);
+            Assert.That(File.ReadAllBytes(destination), Is.EqualTo(File.ReadAllBytes(original)));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -1052,6 +1477,90 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination)), Is.True);
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(work.IsModified, Is.False);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+
+    [Test]
+    public void CombinedManifestWarningListsEachPathOnceAndExplainsBothConsequences()
+    {
+        SampleManifestInspectionFailure[] failures =
+        [
+            new("first.hm", "Access denied"),
+            new("second.hm.json", "File is in use"),
+        ];
+        string message = SampleEditorDialog.FormatUninspectableManifestWarning(failures, failures);
+        Assert.That(message, Is.EqualTo(
+            "Before removing the original filename and overwriting the destination, Heresy needs to check other songs, but these files could not be inspected:\n\n"
+            + "first.hm: Access denied\nsecond.hm.json: File is in use"
+            + "\n\nIf other songs reference the original filename, those references will become broken."
+            + "\n\nOther songs referencing the destination may no longer load their Samples correctly."
+            + "\n\nProceed anyway?"));
+    }
+
+    [Test]
+    public void ManifestWarningRetainsDistinctScopesAndDiagnostics()
+    {
+        SampleManifestInspectionFailure[] retirement =
+        [
+            new("shared.hm", "Access denied"),
+            new("source.hm", "File is in use"),
+        ];
+        SampleManifestInspectionFailure[] overwrite =
+        [
+            new("shared.hm", "File is in use"),
+            new("target.hm", "Access denied"),
+        ];
+        string message = SampleEditorDialog.FormatUninspectableManifestWarning(retirement, overwrite);
+        Assert.That(message, Does.Contain("shared.hm: Access denied; File is in use\n")
+            .And.Contain("source.hm (original filename): File is in use\n")
+            .And.Contain("target.hm (destination): Access denied"));
+        Assert.That(message.Split("shared.hm", StringSplitOptions.None), Has.Length.EqualTo(2));
+        Assert.That(SampleEditorDialog.FormatUninspectableManifestWarning(retirement, Array.Empty<SampleManifestInspectionFailure>()),
+            Does.Contain("Before removing the original filename,").And.Not.Contain("overwriting the destination"));
+        Assert.That(SampleEditorDialog.FormatUninspectableManifestWarning(Array.Empty<SampleManifestInspectionFailure>(), overwrite),
+            Does.Contain("Before overwriting the destination,").And.Not.Contain("original filename"));
+    }
+
+    [AvaloniaTest]
+    public async Task UninspectableManifestConfirmationCanCancelOrAuthorizeMove()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) Assert.Ignore("Native source retirement unavailable.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-move-uncertainty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (_, sample, _, _, work) = Setup();
+            string manifest = Path.Combine(directory, "song.hm.json");
+            work.SaveAs(manifest, JsonAssetPathMode.Relative);
+            string original = sample.Asset!.FullPath;
+            string sibling = Path.Combine(directory, "unknown.hm.json");
+            File.WriteAllText(sibling, "{}");
+            var dialog = new SampleEditorDialog(work, sample);
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            string destination = Path.Combine(manifest + ".pcm", "moved.wav");
+            byte[] before = File.ReadAllBytes(manifest);
+            int prompts = 0;
+            Task<bool> Confirm(string message, bool yes)
+            {
+                prompts++;
+                Assert.That(message, Does.Contain(sibling).And.Contain("original filename").And.Contain("broken"));
+                Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+                Assert.That(File.Exists(original), Is.True);
+                Assert.That(File.Exists(destination), Is.False);
+                return Task.FromResult(yes);
+            }
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination),
+                confirmUninspectable: message => Confirm(message, false)), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(before));
+            Assert.That(await dialog.MoveWithNativeAuthorizationAsync((_, _) => Task.FromResult<string?>(destination),
+                confirmUninspectable: message => Confirm(message, true)), Is.True);
+            Assert.That(prompts, Is.EqualTo(2));
+            Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
+            Assert.That(File.Exists(original), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

@@ -41,10 +41,15 @@ public sealed record SampleStoragePlacement
             ? new(true, assetPath[prefix.Length..]) : new(false, assetPath);
     }
 
+    internal static SampleStoragePlacement FromLinkedPath(string assetPath)
+        => new(false, SongDocumentJson.ResolveLinkedPath(assetPath));
+
     public string Resolve(string manifestPath)
     {
+        if (!IsOwnedRelative)
+            return Path;
         var layout = new UnpackedSampleStorageLayout(manifestPath);
-        return IsOwnedRelative ? System.IO.Path.Combine(layout.OwnedDirectory, Path) : Path;
+        return System.IO.Path.Combine(layout.OwnedDirectory, Path);
     }
 }
 
