@@ -59,6 +59,19 @@ internal static class SongSaveFilePicker
 		};
 	}
 
+	/// <summary>AppKit adds the final extension when configuring the save
+	/// panel's content type. Avalonia's macOS adapter reduces *.hm.json to
+	/// json, so retain the .hm component in the suggested JSON name.
+	/// Do not supply DefaultExtension as an alternate selector: Avalonia
+	/// otherwise considers both JSON filters default and chooses the last.</summary>
+	internal static FilePickerSaveOptions CreateMacOptions(string? currentPath, JsonAssetPathMode? currentMode)
+	{
+		var options = CreateOptions(currentPath, currentMode);
+		options.SuggestedFileName = Path.GetFileNameWithoutExtension(options.SuggestedFileName!);
+		options.DefaultExtension = null;
+		return options;
+	}
+
 	internal sealed record Selection(string Path, FilePickerFileType? SelectedFileType);
 
 	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
@@ -82,6 +95,9 @@ internal static class SongSaveFilePicker
 				return new(native.Path, filters[index - 1]);
 			}
 		}
+
+		if (OperatingSystem.IsMacOS())
+			options = CreateMacOptions(currentPath, currentMode);
 
 		SaveFilePickerResult result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
 		if (result.File is null)

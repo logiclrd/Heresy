@@ -38,6 +38,23 @@ public sealed class SongSaveFilePickerTests
 		Assert.That(options.ShowOverwritePrompt, Is.True);
 	}
 
+	[TestCase(null, null, "song", SongSaveFilePicker.PackageName)]
+	[TestCase("empty.hm", null, "empty", SongSaveFilePicker.PackageName)]
+	[TestCase("mix.v2.hm", null, "mix.v2", SongSaveFilePicker.PackageName)]
+	[TestCase("song.hm.json", JsonAssetPathMode.Relative, "song.hm", SongSaveFilePicker.RelativeName)]
+	[TestCase("song.hm.json", JsonAssetPathMode.Absolute, "song.hm", SongSaveFilePicker.AbsoluteName)]
+	[TestCase("mix.v2.HM.JSON", JsonAssetPathMode.Absolute, "mix.v2.hm", SongSaveFilePicker.AbsoluteName)]
+	public void MacOptionsLeaveFinalExtensionToAppKitAndSelectByFilterIdentity(
+		string? path, JsonAssetPathMode? mode, string name, string filter)
+	{
+		var options = SongSaveFilePicker.CreateMacOptions(path, mode);
+		Assert.That(options.SuggestedFileName, Is.EqualTo(name));
+		Assert.That(options.DefaultExtension, Is.Null);
+		Assert.That(options.SuggestedFileType!.Name, Is.EqualTo(filter));
+		Assert.That(options.FileTypeChoices!.Single(type => type.Name == filter), Is.SameAs(options.SuggestedFileType));
+		Assert.That(options.ShowOverwritePrompt, Is.True);
+	}
+
 	[TestCase(JsonAssetPathMode.Relative, 1)]
 	[TestCase(JsonAssetPathMode.Absolute, 2)]
 	public void JsonFiltersHaveIdenticalGlobsDistinctMimeTypesAndStableOrder(JsonAssetPathMode mode, int index)
