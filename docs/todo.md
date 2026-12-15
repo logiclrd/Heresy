@@ -7,6 +7,17 @@ Do not reintroduce completed-task checklists here.
 
 ## Desktop and listening acceptance
 
+### macOS keyboard routing
+
+- [ ] **Investigate macOS application and editor accelerators.** Owner
+  reports File menu displays ^O but neither Control+O nor Command+O
+  invokes Open; Command+Q exits (possibly via the native application menu).
+  Capture actual logical/physical keys, modifier flags, focus and routed
+  event handling before changing mappings. Decide conventional application
+  Command shortcuts versus tracker-specific Control gestures; preserve
+  focused editor precedence, existing Windows/Linux behavior, and matching
+  displayed labels. See [keyboard diagnostic workflow](keyboard-diagnostics.md).
+
 ### Pattern editing
 
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
@@ -86,51 +97,11 @@ Do not reintroduce completed-task checklists here.
 
 ## Sample storage
 
-- [ ] **Optional linked Sample import (Add As Link).**
-  Path-mode conversion and explicit metadata completed in #113. The KDE
-  initial-filter issue is deferred to [Avalonia #23205](https://github.com/AvaloniaUI/Avalonia/pull/23205);
-  requalify after a compatible upstream release is adopted.
-
-  In every workspace, offer **Add As Copy** (default) and **Add As Link**
-  (retain an absolute local source reference; not an OS symlink/hard link).
-  Links are independent of container and owned-asset path mode; Save As
-  preserves them, including in packed and relative JSON songs. Both choices
-  decode PCM and retain immutable exact encoded bytes for playback/history.
-  Prefer direct platform interop for native picker affordances (owner
-  confirmed Visual Studio's split Add button with Add and Add As Link
-  menu entries in a screenshot):
-  - Windows: Visual Studio-style split Open/Add button using
-    [IFileDialogCustomize::EnableOpenDropDown](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialogcustomize-enableopendropdown),
-    AddControlItem and GetSelectedControlItem. Reuse/generalize the native
-    Common Item Dialog infrastructure introduced for Sample Move.
-  - Linux: investigate the XDG FileChooser portal's
-    [choices option](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html)
-    (combo box or checkbox, returned selected IDs; no split acceptance
-    button). Avalonia's public picker options do not expose this facility;
-    determine provider/backend support before extending the adapter.
-  - macOS: investigate NSOpenPanel accessory views.
-  If native integration is unavailable or fails (including future API/backend
-  changes), fall back to Avalonia's Open picker and a small owned
-  post-selection Add As Copy / Add As Link / Cancel dialog. Native
-  cancellation is cancellation, not
-  a reason to reopen a fallback picker. Keep interop behind a common adapter.
-  Linked Move is available in every saved storage form; it publishes
-  retained encoded bytes with linked provenance, never retires its
-  original source, and implicitly saves the song on Move and history
-  replay. Existing relative JSON Move of ordinary assets remains
-  restricted to representable destinations. Qualify these operations
-  before native import picker work.
-  Relink and Move pickers start in the current external asset's directory,
-  with existing-ancestor fallback if the path is missing.
-
-  Define explicit link ownership/provenance and semantics for duplicate,
-  shared references, Save As to relative JSON or packed storage, Move,
-  Relink, missing/changed linked file recovery, waveform edits, Undo/Redo
-  and cancellation. Never overwrite or retire an external linked source
-  merely because it was imported; no realtime file reads. Qualify source
-  retention and reference sharing, exact-byte persistence and cross-platform
-  picker behavior. This is independent follow-up work, not an expansion of
-  the completed #110 per-song PCM/Move contract.
+- [ ] **Requalify KDE Save As initial JSON filter selection after adopting
+  an Avalonia release containing [#23205](https://github.com/AvaloniaUI/Avalonia/pull/23205).**
+  Keep the two JSON mode identities distinct; do not infer the selected
+  path mode from the filename extension. Linked Sample import and its
+  native picker acceptance are complete in #114.
 
 - [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
   region of sample frames and provide Delete Selection (remove that region)

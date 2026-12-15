@@ -4206,6 +4206,8 @@ public sealed class MainWindow : Window
 	protected override void OnKeyDown(
 		KeyEventArgs e)
 	{
+		if (KeyboardDiagnosticTrace.IsEnabled)
+			KeyboardDiagnosticTrace.Write(this, e, "MainWindow.OnKeyDown");
 		if (e.Handled)
 		{
 			base.OnKeyDown(e);
@@ -4253,6 +4255,8 @@ public sealed class MainWindow : Window
 			e.Handled,
 			out FileMenuCommand command))
 		{
+			if (KeyboardDiagnosticTrace.IsEnabled)
+				KeyboardDiagnosticTrace.Write(this, e, $"file-command={command}");
 			e.Handled = true;
 			_ = HandleFileMenuCommandAsync(command);
 			return;
