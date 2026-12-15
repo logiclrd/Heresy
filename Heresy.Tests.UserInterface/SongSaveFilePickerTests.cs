@@ -90,6 +90,19 @@ public sealed class SongSaveFilePickerTests
 		Assert.That(SongSaveFilePicker.FileNameForTypeChange(name, index), Is.EqualTo(expected));
 	}
 
+	[TestCase("some.v4", 2, "some.v4.hm.json")]
+	[TestCase("some.v4", 1, "some.v4.hm")]
+	[TestCase("some.v4.hm", 3, "some.v4.hm.json")]
+	[TestCase("some.v4.hm.json", 1, "some.v4.hm")]
+	[TestCase("some.v4.hm.json", 2, null)]
+	[TestCase("some.v4.HM.JSON", 3, null)]
+	[TestCase("some.v4.HM", 1, null)]
+	public void SaveNameCorrectionRequiresConfirmationOnlyForChangedNames(
+		string name, int index, string? correction)
+	{
+		Assert.That(SongSaveFilePicker.RequiredFileNameCorrection(name, index), Is.EqualTo(correction));
+	}
+
 	[TestCase(SongSaveFilePicker.RelativeName, JsonAssetPathMode.Relative)]
 	[TestCase(SongSaveFilePicker.AbsoluteName, JsonAssetPathMode.Absolute)]
 	public void ReturnedNameDistinguishesIdenticalGlobs(string name, JsonAssetPathMode expected)

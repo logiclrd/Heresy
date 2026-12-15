@@ -148,6 +148,15 @@ internal static class SongSaveFilePicker
 		return name + suffix;
 	}
 
+	/// <summary>Return a proposed complete filename only if the selected
+	/// format requires a change. Preserve case for already valid names.
+	/// The caller must obtain approval for the proposal before saving.</summary>
+	internal static string? RequiredFileNameCorrection(string name, int typeIndex)
+	{
+		string corrected = FileNameForTypeChange(name, typeIndex);
+		return string.Equals(name, corrected, StringComparison.OrdinalIgnoreCase) ? null : corrected;
+	}
+
 	/// <summary>Validate the actual path returned by the picker. An unknown
 	/// filter with a JSON destination requires an explicit mode choice.
 	/// Never silently rewrite a path after the native overwrite prompt.</summary>

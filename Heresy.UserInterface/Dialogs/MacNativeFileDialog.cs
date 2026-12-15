@@ -50,10 +50,41 @@ internal static class MacNativeFileDialog
 			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
 			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
 		}
-		var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
-			options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
-			options.SuggestedFileName ?? "song.hm");
-		return result is null ? null : new SongSaveFilePicker.Selection(result.Paths[0], choices[result.FilterIndex]);
+		string title = options.Title ?? "Save Heresy song";
+		string name = options.SuggestedFileName ?? "song.hm";
+		bool ownerClosed = false;
+		void OwnerClosed(object? sender, EventArgs args) => ownerClosed = true;
+		owner.Closed += OwnerClosed;
+		try
+		{
+			while (!ownerClosed)
+			{
+				var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
+					title, false, filters, selected + 1), initialDirectory, name);
+				if (result is null || ownerClosed) return null;
+				string path = result.Paths[0];
+				selected = result.FilterIndex;
+				string? correction = SongSaveFilePicker.RequiredFileNameCorrection(
+					System.IO.Path.GetFileName(path), selected + 1);
+				if (correction is null)
+				{
+					SongSaveFilePicker.GetSelectedJsonMode(path, choices[selected]);
+					Console.Error.WriteLine($"macOS save panel: accepted path='{path}', format={selected + 1}.");
+					return new SongSaveFilePicker.Selection(path, choices[selected]);
+				}
+
+				// Modern AppKit may ignore a filename substitution or close
+				// the sheet despite a delegate veto. Never save to a different
+				// URL from the one approved by the user. Re-present the sheet
+				// with the complete name and the actual selected directory.
+				Console.Error.WriteLine($"macOS save panel: returned '{path}'; requesting confirmation of '{correction}'.");
+				name = correction;
+				initialDirectory = System.IO.Path.GetDirectoryName(path);
+				title = "Confirm complete Heresy filename";
+			}
+			return null;
+		}
+		finally { owner.Closed -= OwnerClosed; }
 	}
 
 	private static async Task<PanelSelection?> ShowCoreAsync(Window owner, nint window,
@@ -290,10 +321,23 @@ internal static class MacNativeFileDialog
 		{
 			if (!IsSave) return filename;
 			string? name = ReadString(filename);
-			// AppKit calls this before its extension and replace checks.
-			// Never normalize the returned URL after those checks.
-			return name is null ? filename : ToNSString(
-				SongSaveFilePicker.FileNameForTypeChange(name, SelectedIndex() + 1));
+			string? correction = name is null ? null :
+				SongSaveFilePicker.RequiredFileNameCorrection(name, SelectedIndex() + 1);
+			if (correction is null) return filename;
+			Console.Error.WriteLine($"macOS save panel: entered '{name}'; proposing '{correction}' before confirmation.");
+			// Since macOS 10.15 the delegate cannot substitute a filename.
+			// Request that the panel remain open, then update its field
+			// outside the native callback. A second Save confirms the name.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (!_started || Completion.Task.IsCompleted) return;
+				try
+				{
+					Send(_panel, "setNameFieldStringValue:", ToNSString(correction));
+				}
+				catch (Exception error) { Fail(error); }
+			});
+			return 0;
 		}
 
 		internal void RecordFilterFailure(Exception error) => _filterFailure ??= error;
@@ -314,13 +358,11 @@ internal static class MacNativeFileDialog
 				int index = SelectedIndex();
 				nint url = Get(_panel, "URL");
 				string? path = IsTrue(url, "isFileURL") ? ReadString(Get(url, "path")) : null;
-				if (string.IsNullOrEmpty(path) || !System.IO.Path.IsPathFullyQualified(path)
-					|| !MacImportFilter.Matches(options.Filters[index], path)
-					|| !string.Equals(System.IO.Path.GetFileName(path),
-						SongSaveFilePicker.FileNameForTypeChange(System.IO.Path.GetFileName(path), index + 1),
-						StringComparison.OrdinalIgnoreCase))
-					throw new InvalidOperationException("AppKit returned a filename inconsistent with the selected Heresy format.");
-				Console.Error.WriteLine($"macOS save panel: path='{path}', format={index + 1}.");
+				if (string.IsNullOrEmpty(path) || !System.IO.Path.IsPathFullyQualified(path))
+					throw new InvalidOperationException("AppKit returned a non-local save URL.");
+				// The save wrapper decides whether this exact native URL is
+				// acceptable or another native confirmation is necessary.
+				Console.Error.WriteLine($"macOS save panel: returned path='{path}', format={index + 1}.");
 				Completion.TrySetResult(new PanelSelection([path], null, index));
 				return;
 			}
@@ -344,7 +386,8 @@ internal static class MacNativeFileDialog
 
 		internal void Fail(Exception error)
 		{
-			Completion.TrySetException(new InvalidOperationException("The AppKit file panel failed.", error));
+			Console.Error.WriteLine($"AppKit file panel failed: {error}");
+			Completion.TrySetException(new InvalidOperationException($"The AppKit file panel failed: {error.Message}", error));
 			// If failure occurred inside an accessory callback, dismiss
 			// before the managed fallback is allowed to open.
 			if (_started)
