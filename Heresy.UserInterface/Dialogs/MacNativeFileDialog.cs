@@ -51,16 +51,23 @@ internal static class MacNativeFileDialog
 			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
 			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
 		}
-		var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
-			options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
-			options.SuggestedFileName ?? "song.hm");
-		if (result is null) return null;
-		string path = result.Paths[0];
-		SongSaveFilePicker.GetSelectedJsonMode(path, choices[result.FilterIndex]);
-		if (SongSaveFilePicker.RequiredFileNameCorrection(Path.GetFileName(path), result.FilterIndex + 1) is not null)
-			throw new InvalidOperationException("AppKit accepted an incomplete filename without a confirmed Heresy destination.");
-		Console.Error.WriteLine($"macOS save panel: accepted path='{path}', format={result.FilterIndex + 1}.");
-		return new SongSaveFilePicker.Selection(path, choices[result.FilterIndex]);
+		bool ownerClosed = false;
+		void OwnerClosed(object? sender, EventArgs args) => ownerClosed = true;
+		owner.Closed += OwnerClosed;
+		try
+		{
+			var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
+				options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
+				options.SuggestedFileName ?? "song.hm");
+			if (result is null || ownerClosed) return null;
+			string path = result.Paths[0];
+			if (SongSaveFilePicker.RequiredFileNameCorrection(Path.GetFileName(path), result.FilterIndex + 1) is not null)
+				throw new InvalidOperationException("AppKit accepted an incomplete filename without a confirmed Heresy destination.");
+			SongSaveFilePicker.GetSelectedJsonMode(path, choices[result.FilterIndex]);
+			Console.Error.WriteLine($"macOS save panel: accepted path='{path}', format={result.FilterIndex + 1}.");
+			return new SongSaveFilePicker.Selection(path, choices[result.FilterIndex]);
+		}
+		finally { owner.Closed -= OwnerClosed; }
 	}
 
 	private static async Task<PanelSelection?> ShowCoreAsync(Window owner, nint window,
@@ -339,7 +346,11 @@ internal static class MacNativeFileDialog
 		{
 			try
 			{
-				if (!IsCurrent(proposal)) return;
+				if (!IsCurrent(proposal))
+				{
+					Console.Error.WriteLine("macOS save panel: corrected selection no longer matches the visible panel.");
+					return;
+				}
 				var observed = MacSaveCorrection.Observe(proposal.Path);
 				if (observed.Exists && !ConfirmReplacement(proposal.Path)) return;
 				// A native modal alert runs a nested event loop. Do not
@@ -396,6 +407,8 @@ internal static class MacNativeFileDialog
 			{
 				if (response == 0 && approved is not null) // NSModalResponseCancel
 				{
+					if (_filterFailure is not null)
+						throw new InvalidOperationException("The AppKit file panel failed.", _filterFailure);
 					if (MacSaveCorrection.Observe(approved.Path) != approved.Observation)
 						throw new IOException("The corrected save destination changed before the dialog closed. Please retry.");
 					Completion.TrySetResult(new PanelSelection([approved.Path], null, approved.FilterIndex));
