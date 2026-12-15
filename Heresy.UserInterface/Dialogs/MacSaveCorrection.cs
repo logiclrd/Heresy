@@ -3,8 +3,8 @@ using System.IO;
 
 namespace Heresy.UserInterface.Dialogs;
 
-/// <summary>Exact corrected destination, independent of AppKit. The entered
-/// path is never probed for overwrite authorization: it will not be written.</summary>
+/// <summary>Exact intended destination, independent of AppKit's hidden
+/// extension interpretation. Only that destination is probed for overwrite.</summary>
 internal sealed record MacSaveCorrection(string Directory, string EnteredName, string Path, int FilterIndex,
 	MacSaveCorrection.DestinationObservation Observation = default)
 {
@@ -18,9 +18,19 @@ internal sealed record MacSaveCorrection(string Directory, string EnteredName, s
 			|| name.Contains('/') || name.Contains('\0')
 			|| System.IO.Path.GetFileName(name) != name)
 			throw new InvalidOperationException("The save panel did not supply a valid local filename.");
-		string correction = SongSaveFilePicker.RequiredFileNameCorrection(name, filterIndex + 1)
-			?? throw new InvalidOperationException("The filename does not require correction.");
-		return new(directory, name, System.IO.Path.Combine(directory, correction), filterIndex);
+		string completeName = SongSaveFilePicker.RequiredFileNameCorrection(name, filterIndex + 1) ?? name;
+		return new(directory, name, System.IO.Path.Combine(directory, completeName), filterIndex);
+	}
+
+	/// <summary>Native approval is sufficient only when AppKit's proposed
+	/// leaf is exactly the intended complete leaf. A hidden extension that
+	/// happens to be correct is harmless; any other divergence is vetoed.</summary>
+	internal static MacSaveCorrection? ForConfirmation(string directory, string fieldName,
+		string? callbackName, int filterIndex)
+	{
+		var proposal = Create(directory, fieldName, filterIndex);
+		return string.Equals(System.IO.Path.GetFileName(proposal.Path), callbackName,
+			StringComparison.Ordinal) ? null : proposal;
 	}
 
 	internal static DestinationObservation Observe(string path)

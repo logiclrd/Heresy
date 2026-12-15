@@ -53,13 +53,38 @@ public sealed class MacSaveCorrectionTests
 		finally { Directory.Delete(directory, true); }
 	}
 
+	[TestCase("song", "song.h", 1, "song.hm.json")]
+	[TestCase("song", "song", 1, "song.hm.json")]
+	[TestCase("song.h", "song.h", 1, "song.h.hm.json")]
+	[TestCase("some.v4", "some.v4.h", 1, "some.v4.hm.json")]
+	[TestCase("song.hm.json", "song.hm.json.h", 1, "song.hm.json")]
+	[TestCase("song.hm.json", "song.hm.json", 1, null)]
+	[TestCase("song.hm", "song.hm.json", 1, null)]
+	[TestCase("song", "song.hm", 0, null)]
+	[TestCase("song", "song.h", 0, "song.hm")]
+	[TestCase("song.HM.JSON", "song.HM.JSON", 2, null)]
+	public void ConfirmationUsesVisibleNameAndNativeApprovalOnlyForExactDestination(
+		string field, string callback, int index, string? expectedLeaf)
+	{
+		string directory = Path.GetTempPath();
+		var proposal = MacSaveCorrection.ForConfirmation(directory, field, callback, index);
+		if (expectedLeaf is null)
+			Assert.That(proposal, Is.Null);
+		else
+		{
+			Assert.That(proposal, Is.Not.Null);
+			Assert.That(proposal!.EnteredName, Is.EqualTo(field));
+			Assert.That(proposal.Path, Is.EqualTo(Path.Combine(directory, expectedLeaf)));
+			Assert.That(proposal.FilterIndex, Is.EqualTo(index));
+		}
+	}
+
 	[TestCase("../song")]
 	[TestCase("folder/song")]
 	[TestCase(".")]
 	[TestCase("..")]
 	[TestCase("")]
-	[TestCase("song.hm.json")]
-	public void CorrectionRejectsInvalidOrAlreadyCompleteLeaf(string name)
+	public void CorrectionRejectsInvalidLeaf(string name)
 	{
 		Assert.Throws<InvalidOperationException>(() => MacSaveCorrection.Create(Path.GetTempPath(), name, 1));
 	}

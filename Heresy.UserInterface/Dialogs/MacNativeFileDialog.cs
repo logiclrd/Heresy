@@ -164,7 +164,10 @@ internal static class MacNativeFileDialog
 		}
 		catch (Exception error)
 		{
-			session?.RecordFilterFailure(error);
+			// A rejected attempt must not fail silently. Unwind the
+			// native callback before dismissing and reporting the error.
+			if (session is not null)
+				session.ReportFilenameFailure(error);
 			return 0;
 		}
 		return filename;
@@ -328,17 +331,22 @@ internal static class MacNativeFileDialog
 			string? field = ReadString(Get(_panel, "nameFieldStringValue"));
 			bool hidden = IsTrue(_panel, "isExtensionHidden");
 			Console.Error.WriteLine($"macOS save panel: confirmed callback='{name ?? "(null)"}', name field='{field ?? "(null)"}', extension hidden={hidden}.");
-			if (name is null) return filename;
+			// AppKit can synthesize a hidden extension even when we did
+			// not request one. Derive the intended complete filename from
+			// the editable field, not the callback's interpreted filename.
+			// Delegate to native overwrite handling only if both agree
+			// on the actual destination leaf.
+			if (string.IsNullOrWhiteSpace(field))
+				throw new InvalidOperationException("The save panel did not supply an editable filename.");
 			int index = SelectedIndex();
-			string? correction = SongSaveFilePicker.RequiredFileNameCorrection(name, index + 1);
-			if (correction is null) return filename;
+			var proposal = MacSaveCorrection.ForConfirmation(CurrentDirectory(), field, name, index);
+			if (proposal is null) return filename;
 
 			// Veto the original save before AppKit performs an overwrite
-			// check on the uncorrected name. Work outside this callback,
+			// check on the wrong name. Work outside this callback,
 			// including the modal alert and deliberate cancellation.
-			var proposal = MacSaveCorrection.Create(CurrentDirectory(), name, index);
 			_correctionPending = true;
-			Console.Error.WriteLine($"macOS save panel: vetoing '{name}', proposed '{proposal.Path}'.");
+			Console.Error.WriteLine($"macOS save panel: vetoing '{name}', field='{field}', proposed '{proposal.Path}'.");
 			Dispatcher.UIThread.Post(() => ConfirmCorrectedDestination(proposal));
 			return 0;
 		}
@@ -414,6 +422,15 @@ internal static class MacNativeFileDialog
 				Release(alert);
 				Send(pool, "drain");
 			}
+		}
+
+		internal void ReportFilenameFailure(Exception error)
+		{
+			RecordFilterFailure(error);
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (_started && !Completion.Task.IsCompleted) Fail(error);
+			});
 		}
 
 		internal void RecordFilterFailure(Exception error) => _filterFailure ??= error;
