@@ -19,7 +19,10 @@ public static class ApplicationShortcutKeys
 	public static string RedoHint => $"{PrimaryLabel}+Y or {PrimaryLabel}+Shift+Z";
 
 	public static bool Matches(KeyEventArgs e, Key key, KeyModifiers additional = KeyModifiers.None)
-		=> e.Key == key && e.KeyModifiers == (PrimaryModifier | additional);
+		=> Matches(e, key, additional, OperatingSystem.IsMacOS());
+
+	internal static bool Matches(KeyEventArgs e, Key key, KeyModifiers additional, bool isMacOS)
+		=> e.Key == key && e.KeyModifiers == (PrimaryModifierForPlatform(isMacOS) | additional);
 
 	public static bool IsUndo(KeyEventArgs e) => Matches(e, Key.Z);
 

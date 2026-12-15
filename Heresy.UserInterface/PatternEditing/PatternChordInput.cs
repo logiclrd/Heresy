@@ -351,11 +351,15 @@ public static class PatternChordKeyboard
 		PhysicalKey key,
 		KeyModifiers modifiers,
 		out PatternChordCommand command)
+		=> TryGetCommand(key, modifiers, OperatingSystem.IsMacOS(), out command);
+
+	internal static bool TryGetCommand(PhysicalKey key, KeyModifiers modifiers, bool isMacOS,
+		out PatternChordCommand command)
 	{
 		// Chord types use physical letter positions; other chord commands
 		// deliberately retain literal Control, including digits and keypad.
 		KeyModifiers chordModifiers =
-			(TryGetChordType(key, out _) ? ApplicationShortcutKeys.PrimaryModifier : KeyModifiers.Control)
+			(TryGetChordType(key, out _) ? ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS) : KeyModifiers.Control)
 			| KeyModifiers.Alt;
 
 		if (modifiers == chordModifiers)
