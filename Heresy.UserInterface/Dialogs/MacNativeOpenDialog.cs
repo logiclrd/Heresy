@@ -130,9 +130,9 @@ internal static class MacNativeOpenDialog
 				if (Get(window, "attachedSheet") != 0)
 					throw new InvalidOperationException("The owner already has an attached sheet.");
 
-				Send(_panel, "setTitle:", String(options.Title));
-				Send(_panel, "setMessage:", String(options.Title));
-				Send(_panel, "setPrompt:", String("Import"));
+				Send(_panel, "setTitle:", ToNSString(options.Title));
+				Send(_panel, "setMessage:", ToNSString(options.Title));
+				Send(_panel, "setPrompt:", ToNSString("Import"));
 				Send(_panel, "setCanChooseFiles:", true);
 				Send(_panel, "setCanChooseDirectories:", false);
 				Send(_panel, "setAllowsMultipleSelection:", options.AllowMultiple);
@@ -144,17 +144,17 @@ internal static class MacNativeOpenDialog
 				else
 					Send(_panel, "setAllowedFileTypes:", (nint)0);
 				if (initialDirectory is not null)
-					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", String(initialDirectory)));
+					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", ToNSString(initialDirectory)));
 
 				_accessory = NewView("NSView", new Rect(0, 0, 400, 64));
 				_format = AddRow("File format:", 35);
 				foreach (var filter in options.Filters)
-					Send(_format, "addItemWithTitle:", String(filter.Name));
+					Send(_format, "addItemWithTitle:", ToNSString(filter.Name));
 				Send(_format, "selectItemAtIndex:", (nint)MacImportFilter.InitialIndex(options));
 
 				_mode = AddRow("Import mode:", 4);
 				foreach (var action in SampleImportPicker.NativeActions)
-					Send(_mode, "addItemWithTitle:", String(action.Label));
+					Send(_mode, "addItemWithTitle:", ToNSString(action.Label));
 				Send(_mode, "selectItemAtIndex:", (nint)0);
 
 				_target = Get(GetTargetClass(), "new");
@@ -181,7 +181,7 @@ internal static class MacNativeOpenDialog
 
 		private nint AddRow(string title, double y)
 		{
-			nint label = Get(Class("NSTextField"), "labelWithString:", String(title));
+			nint label = Get(Class("NSTextField"), "labelWithString:", ToNSString(title));
 			Send(label, "setFrame:", new Rect(12, y + 3, 105, 20));
 			Send(_accessory, "addSubview:", label);
 			nint popup = NewPopup(new Rect(122, y, 260, 26));

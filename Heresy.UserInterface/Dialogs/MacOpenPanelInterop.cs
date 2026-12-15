@@ -108,7 +108,7 @@ internal static class MacOpenPanelInterop
 	internal static void Send(nint target, string selector, nint first, nint second) => VoidTwo(target, Sel(selector), first, second);
 	internal static bool IsTrue(nint target, string selector) => BoolMsg(target, Sel(selector)) != 0;
 	internal static bool Responds(nint target, string selector) => BoolArg(target, Sel("respondsToSelector:"), Sel(selector)) != 0;
-	internal static nint String(string value) => MsgUtf8(Class("NSString"), Sel("stringWithUTF8String:"), value);
+	internal static nint ToNSString(string value) => MsgUtf8(Class("NSString"), Sel("stringWithUTF8String:"), value);
 	internal static string? ReadString(nint value) => value == 0 ? null : Marshal.PtrToStringUTF8(Get(value, "UTF8String"));
 	internal static nint NewView(string cls, Rect rect) => MsgRect(Get(Class(cls), "alloc"), Sel("initWithFrame:"), rect);
 	internal static nint NewPopup(Rect rect) => MsgPopup(Get(Class("NSPopUpButton"), "alloc"), Sel("initWithFrame:pullsDown:"), 0);
