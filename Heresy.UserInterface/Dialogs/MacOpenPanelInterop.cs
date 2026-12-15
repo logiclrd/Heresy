@@ -32,7 +32,7 @@ internal static class MacOpenPanelInterop
 	private struct BlockDescriptor
 	{
 		internal nuint Reserved, Size;
-		internal nint Signature;
+		internal nint Signature, Layout;
 	}
 
 	[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -132,8 +132,10 @@ internal static class MacOpenPanelInterop
 			_stackBlockClass = NativeLibrary.GetExport(library, "_NSConcreteStackBlock");
 			var descriptor = new BlockDescriptor
 			{
+				Reserved = 0,
 				Size = (nuint)Marshal.SizeOf<BlockLiteral>(),
 				Signature = Marshal.StringToCoTaskMemUTF8("v16@?0q8"),
+				Layout = 0,
 			};
 			_descriptor = Marshal.AllocHGlobal(Marshal.SizeOf<BlockDescriptor>());
 			Marshal.StructureToPtr(descriptor, _descriptor, false);
@@ -142,6 +144,7 @@ internal static class MacOpenPanelInterop
 		{
 			Isa = _stackBlockClass,
 			Flags = 1 << 30, // BLOCK_HAS_SIGNATURE
+			Reserved = 0,
 			Invoke = Marshal.GetFunctionPointerForDelegate(callback),
 			Descriptor = _descriptor,
 			Token = token,

@@ -136,6 +136,13 @@ internal static class MacNativeOpenDialog
 				Send(_panel, "setCanChooseFiles:", true);
 				Send(_panel, "setCanChooseDirectories:", false);
 				Send(_panel, "setAllowsMultipleSelection:", options.AllowMultiple);
+				// A panel may retain settings from an earlier invocation.
+				// Clear native content-type restrictions; the delegate is
+				// responsible for the selected filename suffix filter.
+				if (Responds(_panel, "setAllowedContentTypes:"))
+					Send(_panel, "setAllowedContentTypes:", Get(Class("NSArray"), "array"));
+				else
+					Send(_panel, "setAllowedFileTypes:", (nint)0);
 				if (initialDirectory is not null)
 					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", String(initialDirectory)));
 
@@ -160,7 +167,6 @@ internal static class MacNativeOpenDialog
 				Send(_panel, "setDelegate:", _target);
 				Send(_panel, "setAccessoryView:", _accessory);
 				Send(_panel, "setAccessoryViewDisclosed:", true);
-				Send(_panel, "validateVisibleColumns");
 
 				nint block = CreateCompletionBlock(token, CompletedCallback);
 				try
@@ -250,7 +256,8 @@ internal static class MacNativeOpenDialog
 			if (_started)
 			{
 				_started = false;
-				Send(_panel, "cancel:", _panel);
+				try { Send(_panel, "cancel:", _panel); }
+				catch (Exception error) { Console.Error.WriteLine(error); }
 			}
 		}
 
