@@ -25,6 +25,9 @@ public sealed class SampleLoopChangedEventArgs : EventArgs
 public sealed class SampleWaveformControl : Control
 {
 	private const double LoopHandleHitTolerance = 8.0;
+	private static readonly Cursor BoundaryCursor = new(StandardCursorType.SizeWestEast);
+	private double? _hoverX;
+	private (bool Loop, SampleLoopBoundary? Boundary) _hoverHit;
 
 	private SamplePcmData? _pcm;
 	private SampleWaveformEnvelope? _envelope;
@@ -34,6 +37,9 @@ public sealed class SampleWaveformControl : Control
 			SampleLoopMode.None,
 			0,
 			0);
+	private SampleRegion _region;
+	private SampleRegion _dragOriginalRegion;
+	private bool _dragLoop;
 	private SampleLoopBoundary? _dragBoundary;
 	private SampleLoop? _dragOriginalLoop;
 	private long? _dragAnchorFrame;
@@ -45,6 +51,9 @@ public sealed class SampleWaveformControl : Control
 		MinHeight = 120;
 		ClipToBounds = true;
 	}
+
+	public event EventHandler? RegionPreviewChanged;
+	public event EventHandler? RegionCommitted;
 
 	public event EventHandler<SampleLoopChangedEventArgs>? LoopPreviewChanged;
 
@@ -92,6 +101,15 @@ public sealed class SampleWaveformControl : Control
 	public SamplePcmData? PcmData => _pcm;
 
 	public SampleLoop Loop => _loop;
+	public SampleRegion Region => _region;
+
+	public void SetRegion(SampleRegion region)
+	{
+		if (_region == region) return;
+		_region = region;
+		CancelDrag();
+		InvalidateVisual();
+	}
 
 	public void SetPcmData(
 		SamplePcmData? pcm)
@@ -139,8 +157,13 @@ public sealed class SampleWaveformControl : Control
 
 		SampleLoop? displayLoop =
 			GetDisplayLoop();
+		var (regionStart, regionEnd) = _region.Resolve(_pcm.FrameCount);
 		if (displayLoop is not null)
-			DrawLoopRange(context, displayLoop);
+		{
+			long start = Math.Max(regionStart, displayLoop.StartFrame);
+			long end = Math.Min(regionEnd, displayLoop.EndFrameExclusive);
+			if (end > start) DrawLoopRange(context, new SampleLoop(displayLoop.Mode, start, end));
+		}
 
 		int columns =
 			Math.Max(
@@ -237,150 +260,137 @@ public sealed class SampleWaveformControl : Control
 			}
 		}
 
+		double sampleStartX = SampleLoopWaveformEditing.FrameToX(regionStart, Bounds.Width, _pcm.FrameCount);
+		double sampleEndX = SampleLoopWaveformEditing.FrameToX(regionEnd, Bounds.Width, _pcm.FrameCount);
+		var excluded = new SolidColorBrush(Color.FromArgb(150, 24, 24, 24));
+		context.FillRectangle(excluded, new Rect(0, 0, sampleStartX, Bounds.Height));
+		context.FillRectangle(excluded, new Rect(sampleEndX, 0, Bounds.Width - sampleEndX, Bounds.Height));
+		var samplePen = new Pen(new SolidColorBrush(Color.FromRgb(251, 189, 115)), 2);
+		for (int i = 0; i < 2; i++)
+		{
+			double x = i == 0 ? sampleStartX : sampleEndX;
+			double visible = Math.Clamp(x, 1, Math.Max(1, Bounds.Width - 1));
+			SampleLoopBoundary boundary = i == 0 ? SampleLoopBoundary.Start : SampleLoopBoundary.End;
+			bool highlighted = !_hoverHit.Loop && _hoverHit.Boundary == boundary;
+			context.DrawLine(highlighted ? new Pen(samplePen.Brush, 4) : samplePen,
+				new Point(visible, 0), new Point(visible, Bounds.Height));
+			context.FillRectangle(samplePen.Brush!, new Rect(
+				i == 0 ? visible : Math.Max(0, visible - 8), Math.Max(0, Bounds.Height - 8), 8, 8));
+		}
 		if (displayLoop is not null)
 			DrawLoopHandles(context, displayLoop);
 	}
 
-	protected override void OnPointerPressed(
-		PointerPressedEventArgs e)
+	protected override void OnPointerPressed(PointerPressedEventArgs e)
 	{
 		base.OnPointerPressed(e);
-
-		if (_pcm is null
-			|| _pcm.FrameCount == 0
-			|| Bounds.Width <= 0)
-		{
-			return;
-		}
-
-		PointerPoint point =
-			e.GetCurrentPoint(this);
-		if (!point.Properties.IsLeftButtonPressed)
-			return;
-
-		double x =
-			e.GetPosition(this).X;
+		if (e.Handled || _pcm is null || _pcm.FrameCount == 0 || Bounds.Width <= 0
+			|| !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+		double x = e.GetPosition(this).X;
 		_dragOriginalLoop = _loop;
-		if (SampleLoopWaveformEditing.TryHitBoundary(
-			_loop, _pcm.FrameCount, Bounds.Width, x,
-			LoopHandleHitTolerance, out SampleLoopBoundary boundary))
-		{
-			_dragBoundary = boundary;
-		}
-		else
-		{
-			_dragAnchorFrame = SampleLoopWaveformEditing.XToFrame(
-				x, Bounds.Width, _pcm.FrameCount);
-			_dragAnchorX = x;
-			_rangeDragged = false;
-		}
+		_dragOriginalRegion = _region;
+		_dragAnchorX = x;
+		_rangeDragged = false;
+		(_dragLoop, _dragBoundary) = SampleRegionWaveformEditing.Hit(
+			_region, _loop, _pcm.FrameCount, Bounds.Width, x, LoopHandleHitTolerance,
+			(e.KeyModifiers & KeyModifiers.Shift) != 0);
+		_hoverHit = (_dragLoop, _dragBoundary);
+		_dragAnchorFrame = SampleLoopWaveformEditing.XToFrame(x, Bounds.Width, _pcm.FrameCount);
+		InvalidateVisual();
 		e.Pointer.Capture(this);
 		e.Handled = true;
 	}
 
-	protected override void OnPointerMoved(
-		PointerEventArgs e)
+	protected override void OnPointerMoved(PointerEventArgs e)
 	{
 		base.OnPointerMoved(e);
-
-		if ((_dragBoundary is null && _dragAnchorFrame is null)
-			|| _pcm is null
-			|| _pcm.FrameCount == 0
-			|| Bounds.Width <= 0)
+		if (_pcm is null || _pcm.FrameCount == 0 || Bounds.Width <= 0) return;
+		if (_dragAnchorFrame is null)
 		{
+			_hoverX = e.GetPosition(this).X;
+			UpdateHoverModifiers(e.KeyModifiers);
 			return;
 		}
-
-		long frame =
-			SampleLoopWaveformEditing.XToFrame(
-				e.GetPosition(this).X,
-				Bounds.Width,
-				_pcm.FrameCount);
-		if (_dragAnchorFrame.HasValue
-			&& Math.Abs(e.GetPosition(this).X - _dragAnchorX) >= 3.0)
-			_rangeDragged = true;
-		if (_dragAnchorFrame.HasValue && !_rangeDragged)
-			return;
-		SampleLoop candidate = _dragBoundary is SampleLoopBoundary boundary
-			? SampleLoopWaveformEditing.MoveBoundary(
-				_loop, boundary, frame, _pcm.FrameCount)
-			: SampleLoopWaveformEditing.SelectRange(
-				_dragOriginalLoop!, _dragAnchorFrame!.Value, frame,
-				_pcm.FrameCount);
-		if (candidate == _loop)
-			return;
-
-		_loop = candidate;
-		InvalidateVisual();
-		LoopPreviewChanged?.Invoke(
-			this,
-			new SampleLoopChangedEventArgs(
-				candidate));
+		UpdateDrag(e.GetPosition(this).X);
 		e.Handled = true;
 	}
 
-	protected override void OnPointerReleased(
-		PointerReleasedEventArgs e)
+	internal void UpdateHoverModifiers(KeyModifiers modifiers)
+	{
+		if (_dragAnchorFrame.HasValue || _hoverX is not double x || _pcm is null
+			|| _pcm.FrameCount == 0 || Bounds.Width <= 0) return;
+		_hoverHit = SampleRegionWaveformEditing.Hit(_region, _loop, _pcm.FrameCount,
+			Bounds.Width, x, LoopHandleHitTolerance, (modifiers & KeyModifiers.Shift) != 0);
+		Cursor = _hoverHit.Boundary.HasValue ? BoundaryCursor : null;
+		InvalidateVisual();
+	}
+
+	protected override void OnPointerExited(PointerEventArgs e)
+	{
+		base.OnPointerExited(e);
+		_hoverX = null;
+		if (_dragAnchorFrame.HasValue) return;
+		_hoverHit = default;
+		Cursor = null;
+		InvalidateVisual();
+	}
+
+	private void UpdateDrag(double x)
+	{
+		if (_pcm is null || _pcm.FrameCount == 0 || Bounds.Width <= 0 || _dragAnchorFrame is not long anchor)
+			return;
+		if (Math.Abs(x - _dragAnchorX) >= (_dragBoundary.HasValue ? 1.0 : 3.0))
+			_rangeDragged = true;
+		if (!_rangeDragged) return;
+		long frame = SampleLoopWaveformEditing.XToFrame(x, Bounds.Width, _pcm.FrameCount);
+		if (_dragLoop)
+		{
+			SampleLoop candidate = _dragBoundary is SampleLoopBoundary boundary
+				? SampleLoopWaveformEditing.MoveBoundary(_dragOriginalLoop!, boundary, frame, _pcm.FrameCount)
+				: SampleLoopWaveformEditing.SelectRange(_dragOriginalLoop!, anchor, frame, _pcm.FrameCount);
+			if (candidate == _loop) return;
+			_loop = candidate;
+			InvalidateVisual();
+			LoopPreviewChanged?.Invoke(this, new SampleLoopChangedEventArgs(candidate));
+		}
+		else
+		{
+			SampleRegion candidate = SampleRegionWaveformEditing.Edit(_dragOriginalRegion,
+				_dragBoundary, anchor, frame, _pcm.FrameCount);
+			if (candidate == _region) return;
+			_region = candidate;
+			InvalidateVisual();
+			RegionPreviewChanged?.Invoke(this, EventArgs.Empty);
+		}
+	}
+
+	protected override void OnPointerReleased(PointerReleasedEventArgs e)
 	{
 		base.OnPointerReleased(e);
-
-		if (_dragBoundary is null && _dragAnchorFrame is null)
-			return;
-
-		SampleLoop? original = _dragOriginalLoop;
-		if (_pcm is not null && _pcm.FrameCount > 0 && Bounds.Width > 0
-			&& _dragAnchorFrame is long anchor)
-		{
-			// Pointer release may be the first update since the press.
-			double x = e.GetPosition(this).X;
-			if (Math.Abs(x - _dragAnchorX) >= 3.0)
-				_rangeDragged = true;
-			if (_rangeDragged)
-			{
-				_loop = SampleLoopWaveformEditing.SelectRange(
-					original!, anchor,
-					SampleLoopWaveformEditing.XToFrame(
-						x, Bounds.Width, _pcm.FrameCount),
-					_pcm.FrameCount);
-				InvalidateVisual();
-				LoopPreviewChanged?.Invoke(this,
-					new SampleLoopChangedEventArgs(_loop));
-			}
-		}
-		bool commit = _dragBoundary is not null || _rangeDragged;
+		if (_dragAnchorFrame is null) return;
+		UpdateDrag(e.GetPosition(this).X);
+		bool loopChanged = _dragLoop && _dragOriginalLoop != _loop;
+		bool regionChanged = !_dragLoop && _dragOriginalRegion != _region;
 		CancelDrag();
 		e.Pointer.Capture(null);
 		e.Handled = true;
-
-		if (commit && original != _loop)
-		{
-			LoopCommitted?.Invoke(
-				this,
-				new SampleLoopChangedEventArgs(
-					_loop));
-		}
+		if (loopChanged) LoopCommitted?.Invoke(this, new SampleLoopChangedEventArgs(_loop));
+		if (regionChanged) RegionCommitted?.Invoke(this, EventArgs.Empty);
+		UpdateHoverModifiers(e.KeyModifiers);
 	}
 
-	protected override void OnPointerCaptureLost(
-		PointerCaptureLostEventArgs e)
+	protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
 	{
 		base.OnPointerCaptureLost(e);
-
-		if (_dragBoundary is null && _dragAnchorFrame is null)
-			return;
-
-		SampleLoop? original = _dragOriginalLoop;
+		if (_dragAnchorFrame is null) return;
+		bool loopChanged = _dragOriginalLoop is not null && _dragOriginalLoop != _loop;
+		bool regionChanged = _dragOriginalRegion != _region;
+		if (loopChanged) _loop = _dragOriginalLoop!;
+		if (regionChanged) _region = _dragOriginalRegion;
 		CancelDrag();
-		if (original is not null
-			&& original != _loop)
-		{
-			_loop = original;
-			InvalidateVisual();
-			LoopPreviewChanged?.Invoke(
-				this,
-				new SampleLoopChangedEventArgs(
-					original));
-		}
+		InvalidateVisual();
+		if (loopChanged) LoopPreviewChanged?.Invoke(this, new SampleLoopChangedEventArgs(_loop));
+		if (regionChanged) RegionPreviewChanged?.Invoke(this, EventArgs.Empty);
 	}
 
 	private void DrawLoopRange(
@@ -439,11 +449,11 @@ public sealed class SampleWaveformControl : Control
 				Math.Max(1.0, Bounds.Width - 1.0));
 
 		context.DrawLine(
-			handlePen,
+			_hoverHit.Loop && _hoverHit.Boundary == SampleLoopBoundary.Start ? new Pen(LoopHandleBrush, 4) : handlePen,
 			new Point(startX, 0),
 			new Point(startX, Bounds.Height));
 		context.DrawLine(
-			handlePen,
+			_hoverHit.Loop && _hoverHit.Boundary == SampleLoopBoundary.End ? new Pen(LoopHandleBrush, 4) : handlePen,
 			new Point(endX, 0),
 			new Point(endX, Bounds.Height));
 
@@ -487,5 +497,6 @@ public sealed class SampleWaveformControl : Control
 		_dragOriginalLoop = null;
 		_dragAnchorFrame = null;
 		_rangeDragged = false;
+		_hoverHit = default;
 	}
 }

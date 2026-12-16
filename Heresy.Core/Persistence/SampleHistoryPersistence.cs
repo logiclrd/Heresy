@@ -281,7 +281,7 @@ public static class SampleHistoryPersistence
 	public static IReadOnlyList<SamplePlacementWarning> RestoreLocal(string manifestPath,
 		SongDocument document, SampleDefinition sample, SampleHistoryPayload payload,
 		string name, SampleLoop loop, IReadOnlyList<string> placementNames,
-		JsonAssetPathMode mode, IScriptObjectReferenceAnalyzer? analyzer = null)
+		JsonAssetPathMode mode, IScriptObjectReferenceAnalyzer? analyzer = null, SampleRegion? region = null)
 	{
 		ArgumentNullException.ThrowIfNull(placementNames);
 		if (!document.Objects.TryGetValue(sample.Id, out SongObject? obj) || !ReferenceEquals(obj, sample)
@@ -292,13 +292,15 @@ public static class SampleHistoryPersistence
 			throw new InvalidOperationException("Sample tree placements changed outside this session.");
 		bool sameAudio = sample.PcmData is SamplePcmData pcm && pcm.HasSameAudio(payload.Pcm)
 			&& sample.RetainedEncoding?.Sha256 == payload.Encoding.Sha256;
-		bool affectsAudio = !sameAudio || sample.Loop != loop;
+		SampleRegion restoredRegion = region ?? sample.Region;
+		bool affectsAudio = !sameAudio || sample.Loop != loop || sample.Region != restoredRegion;
 
 		var detached = SongHistorySnapshot.Capture(document, analyzer, manifestPath).Materialize(document);
 		var target = (SampleDefinition)detached.Objects[sample.Id];
 		payload.RestoreInto(target);
 		target.Name = name;
 		target.Loop = loop;
+		target.Region = restoredRegion;
 		var targetPlacements = TreePlacements(detached.Root, sample.Id).ToArray();
 		for (int index = 0; index < targetPlacements.Length; index++)
 			targetPlacements[index].Name = placementNames[index];
@@ -318,6 +320,7 @@ public static class SampleHistoryPersistence
 		sample.LinkedSourceEditId = target.LinkedSourceEditId;
 		sample.Name = name;
 		sample.Loop = loop;
+		sample.Region = restoredRegion;
 		for (int index = 0; index < livePlacements.Length; index++)
 			livePlacements[index].Name = placementNames[index];
 		foreach (SampleDefinition other in document.Objects.Values.OfType<SampleDefinition>())

@@ -201,6 +201,20 @@ public static class SampleDocumentEditor
 		workspace.Document.MarkChanged(affectsAudio: true);
 	}
 
+	public static void UpdateRegion(DocumentWorkspace workspace, SampleDefinition sample, SampleRegion region)
+	{
+		ValidateSample(workspace, sample);
+		if (sample.Region == region) return;
+		long count = sample.PcmData?.FrameCount ?? 0;
+		var resolved = region.Resolve(count);
+		if (region != default && (region.StartFrame != resolved.StartFrame
+			|| (region.EndFrameExclusive.HasValue && region.EndFrameExclusive != resolved.EndFrameExclusive)
+			|| resolved.EndFrameExclusive <= resolved.StartFrame))
+			throw new ArgumentException("Sample region must contain at least one frame within the decoded PCM.");
+		sample.Region = region;
+		workspace.Document.MarkChanged(affectsAudio: true);
+	}
+
 	internal static void ValidateLoop(SampleDefinition sample, SampleLoop loop)
 	{
 		ArgumentNullException.ThrowIfNull(loop);

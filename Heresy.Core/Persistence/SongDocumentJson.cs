@@ -531,6 +531,8 @@ public static class SongDocumentJson
 					result["asset"]!["linked"] = true;
 				result["loop"] =
 					JsonSerializer.SerializeToNode(sample.Loop, JsonOptions);
+				if (sample.Region != default)
+					result["region"] = JsonSerializer.SerializeToNode(sample.Region, JsonOptions);
 
 				JsonArray positions = [];
 				foreach (Vector3 position in sample.SourceChannelPositions)
@@ -708,6 +710,7 @@ public static class SongDocumentJson
 					SampleDefinition sample =
 						new(id, name, asset)
 						{
+							Region = node["region"] is null ? default : DeserializeRequired<SampleRegion>(node, "region"),
 							Loop =
 								DeserializeRequired<SampleLoop>(
 									node,

@@ -16,6 +16,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 {
 	private readonly SampleDefinition _definition;
 	private readonly ISampleData _data;
+	private readonly long _regionStart, _regionLength;
+	private readonly SampleLoop _loop;
 	private readonly Vector3[] _sourceChannelPositions;
 
 	public SampleSound(
@@ -34,6 +36,10 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 			throw new ArgumentException("Sample data has an invalid frame count.", nameof(data));
 
 		ValidateLoop(_definition.Loop, _data.FrameCount);
+		var region = definition.Region.Resolve(_data.FrameCount);
+		_regionStart = region.StartFrame;
+		_regionLength = region.EndFrameExclusive - region.StartFrame;
+		_loop = definition.Region.EffectiveLoop(definition.Loop, _data.FrameCount);
 		_sourceChannelPositions = ResolveSourceChannelPositions(
 			_definition,
 			_data.ChannelCount);
@@ -64,7 +70,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 			|| !ReferenceEquals(_definition.PcmData, next._definition.PcmData)
 			|| !ReferenceEquals(oldData.ImmutablePcm, _definition.PcmData)
 			|| !ReferenceEquals(nextData.ImmutablePcm, _definition.PcmData)
-			|| _definition.Loop != next._definition.Loop
+			|| _regionStart != next._regionStart || _regionLength != next._regionLength
+			|| _loop != next._loop
 			|| _data.SampleRate != next._data.SampleRate
 			|| _data.ChannelCount != next._data.ChannelCount
 			|| _data.FrameCount != next._data.FrameCount
@@ -159,14 +166,14 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 				context.Configuration.SampleRate)
 			: null;
 
-		if (_definition.Loop.Mode != SampleLoopMode.None)
+		if (_loop.Mode != SampleLoopMode.None)
 			return noteOffEnd;
 
 		double sourceOffsetFrames =
 			sampleState.SourceFrameOffset
 			+ sampleState.PlaybackOffset.TotalSeconds * _data.SampleRate;
 		var anchor = sampleState.SeekAnchor;
-		double remainingSourceFrames = _data.FrameCount - (anchor?.Target ?? sourceOffsetFrames);
+		double remainingSourceFrames = _regionLength - (anchor?.Target ?? sourceOffsetFrames);
 
 		if (!(remainingSourceFrames > 0.0))
 		{
@@ -216,9 +223,9 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		if (frameCount == 0)
 			return;
 
-		if (_data.FrameCount == 0)
+		if (_regionLength == 0)
 		{
-			if (_definition.Loop.Mode == SampleLoopMode.None)
+			if (_loop.Mode == SampleLoopMode.None)
 				sampleState.MarkNaturalEndReached(
 					sampleState.PlaybackOriginFrame);
 			return;
@@ -258,8 +265,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 
 			if (!IsSourcePositionActive(sourcePosition))
 			{
-				if (_definition.Loop.Mode == SampleLoopMode.None
-					&& sourcePosition >= _data.FrameCount)
+				if (_loop.Mode == SampleLoopMode.None
+					&& sourcePosition >= _regionLength)
 				{
 					sampleState.MarkNaturalEndReached(invocationFrame);
 					break;
@@ -340,10 +347,10 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		if (!(sourcePosition >= 0.0))
 			return false;
 
-		if (_definition.Loop.Mode != SampleLoopMode.None)
-			return _data.FrameCount != 0;
+		if (_loop.Mode != SampleLoopMode.None)
+			return _regionLength != 0;
 
-		return sourcePosition < _data.FrameCount;
+		return sourcePosition < _regionLength;
 	}
 
 	private float ReadInterpolated(double sourcePosition, int channel)
@@ -362,7 +369,7 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 
 	private double MapPosition(double sourcePosition)
 	{
-		SampleLoop loop = _definition.Loop;
+		SampleLoop loop = _loop;
 
 		if (loop.Mode == SampleLoopMode.None || sourcePosition < loop.EndFrameExclusive)
 			return sourcePosition;
@@ -395,29 +402,29 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 
 	private float ReadFrame(long frame, int channel)
 	{
-		SampleLoop loop = _definition.Loop;
+		SampleLoop loop = _loop;
 
 		if (loop.Mode == SampleLoopMode.None)
 		{
 			if (frame < 0)
 				return 0.0f;
-			if (frame >= _data.FrameCount)
-				return _data.FrameCount == 0
+			if (frame >= _regionLength)
+				return _regionLength == 0
 					? 0.0f
-					: _data.GetSample(_data.FrameCount - 1, channel);
-			return _data.GetSample(frame, channel);
+					: _data.GetSample(_regionStart + _regionLength - 1, channel);
+			return _data.GetSample(_regionStart + frame, channel);
 		}
 
 		if (frame < loop.EndFrameExclusive)
-			return _data.GetSample(frame, channel);
+			return _data.GetSample(_regionStart + frame, channel);
 
 		double mapped = MapPosition(frame);
 		long mappedFrame = (long)Math.Round(mapped);
 
-		if (mappedFrame < 0 || mappedFrame >= _data.FrameCount)
+		if (mappedFrame < 0 || mappedFrame >= _regionLength)
 			return 0.0f;
 
-		return _data.GetSample(mappedFrame, channel);
+		return _data.GetSample(_regionStart + mappedFrame, channel);
 	}
 
 	private static double PositiveModulo(double value, double modulus)

@@ -156,13 +156,13 @@ public sealed class DocumentWorkspace
 	}
 
 	internal void RestoreSamplePlacement(SampleDefinition sample, SampleHistoryPayload payload,
-		string name, SampleLoop loop, IReadOnlyList<string> placementNames)
+		string name, SampleLoop loop, IReadOnlyList<string> placementNames, SampleRegion? region = null)
 	{
 		if (FilePath is null)
 			throw new InvalidOperationException("Placement history replay requires a saved workspace.");
 		LastPlacementWarnings = SampleHistoryPersistence.RestoreLocal(FilePath, Document, sample, payload,
 			name, loop, placementNames, JsonPathMode ?? JsonAssetPathMode.Relative,
-			RoslynScriptObjectReferenceAnalyzer.Instance);
+			RoslynScriptObjectReferenceAnalyzer.Instance, region);
 		EstablishSavedBaseline();
 	}
 

@@ -30,6 +30,34 @@ namespace Heresy.Tests.UserInterface;
 public sealed class SampleAuditionLoopUpdateTests
 {
     [AvaloniaTest]
+    public void SampleRegionIsOneUndoEntryAndDoesNotChangeLoopOrPcm()
+    {
+        var (dialog, sample, playback, events, work) = Setup();
+        dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.Forward, 10, 30));
+        var loop = sample.Loop;
+        var pcm = sample.PcmData;
+        var audio = SampleHistoryPayload.Capture(sample);
+        playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+        events.Clear();
+        uint revision = work.Document.AudioRevision;
+        var region = new SampleRegion(35, 60);
+        dialog.CommitWaveformRegion(region);
+        Assert.That(sample.Region, Is.EqualTo(region));
+        Assert.That(sample.Loop, Is.EqualTo(loop));
+        Assert.That(sample.PcmData, Is.SameAs(pcm));
+        Assert.That(SampleHistoryPayload.Capture(sample).Encoding, Is.SameAs(audio.Encoding));
+        Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+        events.Should().ContainSingle();
+        dialog.ReplayHistory(false);
+        Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
+        Assert.That(sample.Loop, Is.EqualTo(loop));
+        dialog.ReplayHistory(true);
+        Assert.That(sample.Region, Is.EqualTo(region));
+        Assert.That(sample.PcmData, Is.SameAs(pcm));
+        Assert.That(sample.Loop, Is.EqualTo(loop));
+    }
+
+    [AvaloniaTest]
     public void WaveformCommitRestartsLatchedNoteAtItsOriginalPitch()
     {
         var (dialog, sample, playback, events, _) = Setup();

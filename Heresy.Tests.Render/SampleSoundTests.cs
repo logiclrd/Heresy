@@ -199,6 +199,48 @@ public sealed class SampleSoundTests
 			Is.Null);
 	}
 
+	[TestCase(SampleLoopMode.None)]
+	[TestCase(SampleLoopMode.Forward)]
+	[TestCase(SampleLoopMode.PingPong)]
+	public void RegionMatchesPhysicallyCroppedPcmAtFractionalRate(SampleLoopMode mode)
+	{
+		var definition = Definition();
+		definition.Region = new SampleRegion(2, 6);
+		definition.Loop = new SampleLoop(mode, 1, 5);
+		var sound = new SampleSound(definition, new MemorySampleData(4, 1,
+			new float[] { 99, 98, 1, 2, 3, 4, 97 }));
+		var reference = CreateSound(new float[] { 1, 2, 3, 4 }, 4,
+			new SampleLoop(mode, 0, 3));
+		var context = MonoContext(8);
+		var actual = new float[20];
+		var expected = new float[20];
+		var state = sound.CreateState();
+		var referenceState = reference.CreateState();
+		sound.Render(context, state, 0, 20, actual);
+		reference.Render(context, referenceState, 0, 20, expected);
+		Assert.That(actual, Is.EqualTo(expected));
+		Assert.That(sound.GetEndFrameExclusive(context, state),
+			Is.EqualTo(reference.GetEndFrameExclusive(context, referenceState)));
+	}
+
+	[Test]
+	public void DisjointLoopEndsNaturallyAndOffsetsAreRegionRelative()
+	{
+		var definition = Definition();
+		definition.Region = new SampleRegion(2, 5);
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 0, 2);
+		var sound = new SampleSound(definition, new MemorySampleData(4, 1,
+			new float[] { 99, 98, 1, 2, 3, 97 }));
+		var context = MonoContext(4);
+		var state = sound.CreateState();
+		sound.SetSourceFrameOffset(state, 1);
+		var actual = new float[4];
+		sound.Render(context, state, 0, 4, actual);
+		Assert.That(actual, Is.EqualTo(new float[] { 2, 3, 0, 0 }));
+		Assert.That(definition.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.Forward, 0, 2)));
+		Assert.That(sound.GetEndFrameExclusive(context, state), Is.EqualTo(2));
+	}
+
 	private static SampleSound CreateSound(
 		float[] monoSamples,
 		int sampleRate,

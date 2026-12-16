@@ -47,6 +47,8 @@ public sealed class SampleEditorDialog : Window
 	private readonly SampleDefinition _sample;
 	internal readonly TextBox _name;
 	internal readonly ComboBox _loopMode;
+	internal readonly TextBox _regionStart;
+	internal readonly TextBox _regionEnd;
 	internal readonly TextBox _loopStart;
 	internal readonly TextBox _loopEnd;
 	private readonly TextBox _loopAssistantRadiusMs;
@@ -72,15 +74,15 @@ public sealed class SampleEditorDialog : Window
 	private bool _refreshingHistory;
 	private bool _projectingLoop;
 	private bool _closed;
-	private enum EditTarget { Name, Loop, Audio, Placement }
+	private enum EditTarget { Name, Loop, Region, Audio, Placement }
 	private EditTarget _historyTarget;
-	private sealed record SampleHistoryState(string Name, SampleLoop Loop,
+	private sealed record SampleHistoryState(string Name, SampleLoop Loop, SampleRegion Region,
 		SampleHistoryPayload Audio, string[] PlacementNames, EditTarget Target);
 	private sealed class SampleHistoryComparer : IEqualityComparer<SampleHistoryState>
 	{
 		public bool Equals(SampleHistoryState? a, SampleHistoryState? b)
 			=> ReferenceEquals(a, b) || (a is not null && b is not null
-				&& a.Name == b.Name && a.Loop == b.Loop
+				&& a.Name == b.Name && a.Loop == b.Loop && a.Region == b.Region
 				&& a.PlacementNames.SequenceEqual(b.PlacementNames)
 				&& !a.Audio.CrossesPlacementBoundary(b.Audio)
 				&& a.Audio.HasSameLinkedSourceEdit(b.Audio)
@@ -112,6 +114,8 @@ public sealed class SampleEditorDialog : Window
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
 		_name = new TextBox { Text = sample.Name };
+		_regionStart = new TextBox { Text = sample.Region.StartFrame.ToString(CultureInfo.CurrentCulture) };
+		_regionEnd = new TextBox { Watermark = "Asset end", Text = sample.Region.EndFrameExclusive?.ToString(CultureInfo.CurrentCulture) ?? string.Empty };
 		_loopMode =
 			new ComboBox
 			{
@@ -151,6 +155,8 @@ public sealed class SampleEditorDialog : Window
 				Height = 180,
 				HorizontalAlignment = HorizontalAlignment.Stretch,
 			};
+		_waveform.RegionPreviewChanged += (_, _) => PreviewRegion(_waveform.Region);
+		_waveform.RegionCommitted += (_, _) => CommitWaveformRegion(_waveform.Region);
 		_waveform.LoopPreviewChanged +=
 			(_, e) => PreviewWaveformLoop(e.Loop);
 		_waveform.LoopCommitted +=
@@ -191,7 +197,13 @@ public sealed class SampleEditorDialog : Window
 		ToolTip.SetTip(_undo, ApplicationShortcutKeys.UndoHint);
 		ToolTip.SetTip(_redo, ApplicationShortcutKeys.RedoHint);
 		AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
+		AddHandler(InputElement.KeyDownEvent, (_, e) => _waveform.UpdateHoverModifiers(e.KeyModifiers), RoutingStrategies.Tunnel, handledEventsToo: true);
+		AddHandler(InputElement.KeyUpEvent, (_, e) => _waveform.UpdateHoverModifiers(e.KeyModifiers), RoutingStrategies.Tunnel, handledEventsToo: true);
 		_name.LostFocus += (_, _) => CommitNameField();
+		_regionStart.LostFocus += (_, _) => TryCommitRegionFields();
+		_regionEnd.LostFocus += (_, _) => TryCommitRegionFields();
+		_regionStart.TextChanged += (_, _) => RefreshHistoryActions();
+		_regionEnd.TextChanged += (_, _) => RefreshHistoryActions();
 		_loopStart.LostFocus += (_, _) => TryCommitLoopFields(editedBoundary: SampleLoopBoundary.Start);
 		_loopEnd.LostFocus += (_, _) => TryCommitLoopFields(editedBoundary: SampleLoopBoundary.End);
 		_name.TextChanged += (_, _) => RefreshHistoryActions();
@@ -210,7 +222,7 @@ public sealed class SampleEditorDialog : Window
 		};
 		// The waveform may not take focus itself. Commit typed values
 		// before it begins a gesture and overwrites its field projection.
-		_waveform.AddHandler(InputElement.PointerPressedEvent, (_, _) => CommitPendingFields(),
+		_waveform.AddHandler(InputElement.PointerPressedEvent, (_, e) => { if (!CommitPendingFields()) e.Handled = true; },
 			RoutingStrategies.Tunnel);
 		Closing += (_, e) =>
 		{
@@ -250,7 +262,7 @@ public sealed class SampleEditorDialog : Window
 	private SampleHistoryState CaptureHistory()
 	{
 		VerifyTarget();
-		return new(_sample.Name, _sample.Loop, SampleHistoryPayload.Capture(_sample, _workspace.FilePath),
+		return new(_sample.Name, _sample.Loop, _sample.Region, SampleHistoryPayload.Capture(_sample, _workspace.FilePath),
 			Placements(_sessionDocument.Root).Select(node => node.Name).ToArray(), _historyTarget);
 	}
 
@@ -263,18 +275,19 @@ public sealed class SampleEditorDialog : Window
 		var current = SampleHistoryPayload.Capture(_sample);
 		if (current.CrossesPlacementBoundary(state.Audio))
 		{
-			_workspace.RestoreSamplePlacement(_sample, state.Audio, state.Name, state.Loop, state.PlacementNames);
+			_workspace.RestoreSamplePlacement(_sample, state.Audio, state.Name, state.Loop, state.PlacementNames, state.Region);
 			_historyTarget = state.Target;
 			return;
 		}
 		bool audioChanged = !SameAudio(current, state.Audio);
-		bool affectsAudio = audioChanged || _sample.Loop != state.Loop;
+		bool affectsAudio = audioChanged || _sample.Loop != state.Loop || _sample.Region != state.Region;
 		// Only restore the payload on a real encoding/audio change. Metadata
 		// replay retains the current persisted asset location and marker.
 		if (audioChanged || !current.HasSameLinkedSourceEdit(state.Audio))
 			state.Audio.RestoreInto(_sample);
 		_sample.Name = state.Name;
 		_sample.Loop = state.Loop;
+		_sample.Region = state.Region;
 		for (int i = 0; i < placements.Length; i++) placements[i].Name = state.PlacementNames[i];
 		_historyTarget = state.Target;
 		_sessionDocument.MarkChanged(affectsAudio);
@@ -297,6 +310,7 @@ public sealed class SampleEditorDialog : Window
 
 	private bool HasPendingFields()
 		=> (_name.Text ?? string.Empty).Trim() != _sample.Name
+			|| RegionFieldsPending()
 			|| _loopMode.SelectedItem is not SampleLoopMode mode || mode != _sample.Loop.Mode
 			|| !long.TryParse(_loopStart.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long start)
 			|| start != _sample.Loop.StartFrame
@@ -327,7 +341,7 @@ public sealed class SampleEditorDialog : Window
 		{
 			// Capture the visible text before committing a still-focused edit.
 			// Replay may replace that text in the same command.
-			TextBox[] fields = [_name, _loopStart, _loopEnd, _relativePath,
+			TextBox[] fields = [_name, _regionStart, _regionEnd, _loopStart, _loopEnd, _relativePath,
 				_resolvedPath, _expectedHash, _actualHash];
 			var previousText = fields.ToDictionary(field => field, field => field.Text);
 			TextBox? focusedField = fields.FirstOrDefault(field => field.IsFocused);
@@ -366,6 +380,7 @@ public sealed class SampleEditorDialog : Window
 				focusedField.Focus();
 			else if (_historyTarget == EditTarget.Name) _name.Focus();
 			else if (_historyTarget == EditTarget.Loop) _loopStart.Focus();
+			else if (_historyTarget == EditTarget.Region) _regionStart.Focus();
 			else _name.Focus();
 			foreach (TextBox field in fields)
 				HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
@@ -409,6 +424,12 @@ public sealed class SampleEditorDialog : Window
 		AddFullWidth(form, ref row, BuildAuditionArea());
 
 		AddField(form, ref row, "Name", _name);
+		AddField(form, ref row, "Sample start frame", _regionStart);
+		AddField(form, ref row, "Sample end frame (exclusive)", _regionEnd);
+		Button resetRegion = new() { Content = "Reset Sample Region" };
+		resetRegion.Click += (_, _) => { if (CommitPendingFields()) CommitWaveformRegion(default); };
+		AddField(form, ref row, string.Empty, resetRegion);
+		AddFullWidth(form, ref row, new TextBlock { Text = "Drag waveform: Sample region. Shift+drag: Loop region. Drag either boundary directly; Shift selects Loop when both match.", TextWrapping = TextWrapping.Wrap });
 		AddField(form, ref row, "Loop mode", _loopMode);
 		AddField(form, ref row, "Loop start frame", _loopStart);
 		AddField(form, ref row, "Loop end frame (exclusive)", _loopEnd);
@@ -570,6 +591,84 @@ public sealed class SampleEditorDialog : Window
 		finally { RefreshHistoryActions(); }
 	}
 
+	private bool RegionFieldsPending()
+		=> !long.TryParse(_regionStart.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long start)
+			|| start != _sample.Region.StartFrame
+			|| (string.IsNullOrWhiteSpace(_regionEnd.Text)
+				? _sample.Region.EndFrameExclusive.HasValue
+				: !long.TryParse(_regionEnd.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long end)
+					|| end != _sample.Region.EndFrameExclusive);
+
+	private SampleRegion ReadRegion()
+	{
+		if (!long.TryParse(_regionStart.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long start))
+			throw new ArgumentException("Sample frame positions must be integers.");
+		long? end = null;
+		if (!string.IsNullOrWhiteSpace(_regionEnd.Text))
+		{
+			if (!long.TryParse(_regionEnd.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long parsed))
+				throw new ArgumentException("Sample frame positions must be integers.");
+			end = parsed;
+		}
+		return new SampleRegion(start, end);
+	}
+
+	private void PreviewRegion(SampleRegion region)
+	{
+		_regionStart.Text = region.StartFrame.ToString(CultureInfo.CurrentCulture);
+		_regionEnd.Text = region.EndFrameExclusive?.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
+	}
+
+	private void ProjectCommittedRegion()
+	{
+		_waveform.SetRegion(_sample.Region);
+		_regionEnd.Watermark = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
+		PreviewRegion(_sample.Region);
+		RefreshHistoryActions();
+	}
+
+	private bool TryCommitRegionFields(bool restartPreview = true)
+	{
+		if (_closed || _refreshingHistory || !RegionFieldsPending()) return true;
+		try
+		{
+			SampleRegion region = ReadRegion();
+			bool changed = EditHistory(EditTarget.Region,
+				() => SampleDocumentEditor.UpdateRegion(_workspace, _sample, region));
+			ProjectCommittedRegion();
+			if (changed && restartPreview) _ = RestartOngoingNotesAsync();
+			return true;
+		}
+		catch (Exception ex)
+		{
+			ProjectCommittedRegion();
+			_message.Text = ex.Message;
+			return false;
+		}
+		finally { RefreshHistoryActions(); }
+	}
+
+	internal void CommitWaveformRegion(SampleRegion region)
+	{
+		if (_closed || _refreshingHistory) return;
+		try
+		{
+			bool changed = EditHistory(EditTarget.Region,
+				() => SampleDocumentEditor.UpdateRegion(_workspace, _sample, region));
+			ProjectCommittedRegion();
+			if (changed)
+			{
+				_message.Text = "Sample region updated.";
+				_ = RestartOngoingNotesAsync();
+			}
+		}
+		catch (Exception ex)
+		{
+			ProjectCommittedRegion();
+			_message.Text = ex.Message;
+		}
+	}
+
 	private bool CommitPendingFields(bool restartPreview = true)
 	{
 		if (_closed || _refreshingHistory) return true;
@@ -579,7 +678,8 @@ public sealed class SampleEditorDialog : Window
 		SampleLoopBoundary? boundary = _loopStart.IsFocused ? SampleLoopBoundary.Start
 			: _loopEnd.IsFocused ? SampleLoopBoundary.End : null;
 		bool loopOk = TryCommitLoopFields(restartPreview, boundary);
-		return nameOk && loopOk;
+		bool regionOk = TryCommitRegionFields(restartPreview);
+		return nameOk && loopOk && regionOk;
 	}
 
 	/// <summary>Start from the actual external asset directory, even if
@@ -1114,6 +1214,7 @@ public sealed class SampleEditorDialog : Window
 	private void RefreshWaveform()
 	{
 		_waveform.SetPcmData(_sample.PcmData);
+		ProjectCommittedRegion();
 		ProjectCommittedLoop();
 
 		if (_sample.PcmData is not SamplePcmData pcm)

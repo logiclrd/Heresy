@@ -12,6 +12,29 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SampleLoopWaveformEditingTests
 {
+	[TestCase(20, false, false, SampleLoopBoundary.Start)]
+	[TestCase(20, true, true, SampleLoopBoundary.Start)]
+	[TestCase(60, false, true, SampleLoopBoundary.End)]
+	[TestCase(60, true, true, SampleLoopBoundary.End)]
+	[TestCase(80, true, false, SampleLoopBoundary.End)]
+	public void RegionAndLoopBoundaryPriority(int x, bool shift, bool loop, SampleLoopBoundary boundary)
+	{
+		var hit = SampleRegionWaveformEditing.Hit(new SampleRegion(20, 80),
+			new SampleLoop(SampleLoopMode.Forward, 20, 60), 100, 100, x, 3, shift);
+		Assert.That(hit, Is.EqualTo((loop, (SampleLoopBoundary?)boundary)));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NewRangeUsesShiftOnlyWhenNoBoundaryHit(bool shift)
+	{
+		var hit = SampleRegionWaveformEditing.Hit(new SampleRegion(20, 80),
+			new SampleLoop(SampleLoopMode.Forward, 10, 15), 100, 100, 50, 3, shift);
+		Assert.That(hit, Is.EqualTo((shift, (SampleLoopBoundary?)null)));
+		var result = SampleRegionWaveformEditing.Edit(new SampleRegion(20, 80), null, 70, 30, 100);
+		Assert.That(result, Is.EqualTo(new SampleRegion(30, 70)));
+	}
+
 	[TestCase(10L, 90L, 10L, 90L)]
 	[TestCase(90L, 10L, 10L, 90L)]
 	[TestCase(-20L, 250L, 0L, 100L)]

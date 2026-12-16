@@ -7,17 +7,6 @@ Do not reintroduce completed-task checklists here.
 
 ## Desktop and listening acceptance
 
-### macOS keyboard routing
-
-- [ ] **Investigate macOS application and editor accelerators.** Owner
-  reports File menu displays ^O but neither Control+O nor Command+O
-  invokes Open; Command+Q exits (possibly via the native application menu).
-  Capture actual logical/physical keys, modifier flags, focus and routed
-  event handling before changing mappings. Apply the agreed platform primary modifier to Control-letter
-  gestures; retain literal Control for non-letter gestures; preserve
-  focused editor precedence, existing Windows/Linux behavior, and matching
-  displayed labels. See [keyboard diagnostic workflow](keyboard-diagnostics.md).
-
 ### Pattern editing
 
 - [ ] **Finish physical Pattern row Insert/Delete acceptance on Windows and Linux.**
@@ -103,7 +92,10 @@ Do not reintroduce completed-task checklists here.
   path mode from the filename extension. Linked Sample import and its
   native picker acceptance are complete in #114.
 
-- [ ] **Basic waveform editing in the Sample Editor.** Allow selection of a
+- [ ] **Physical waveform editing in the Sample Editor (after W1).**
+  Implement physical Trim of the non-destructive Sample region; consider
+  lossless PCM/float WAVE and compressed-domain preservation separately.
+  See [Sample region design](sample-region-design.md). Allow selection of a
   region of sample frames and provide Delete Selection (remove that region)
   and Crop to Selection (retain only that region). Consider an automatic
   Select Silence operation to locate silence boundaries, particularly silent
