@@ -58,11 +58,12 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void WaveformCommitRestartsLatchedNoteAtItsOriginalPitch()
+    public void WaveformCommitUpdatesLatchedNoteWithoutNewStart()
     {
         var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
+        Assert.That(events.Single().Commands.Single(), Is.TypeOf<StartSamplePreviewCommand>());
         events.Clear();
 
         SampleLoop updated = new(SampleLoopMode.Forward, 12, 40);
@@ -71,19 +72,18 @@ public sealed class SampleAuditionLoopUpdateTests
         events.Should().ContainSingle();
         events[0].Target.Should().Be(
             ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase));
-        events[0].Commands.Should().Equal(
-            new NoteCutCommand(),
-            new StartNoteCommand(sample.Id, PitchMultiplier: 1.0));
+        Assert.That(events[0].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
+        Assert.That(((UpdateSamplePreviewCommand)events[0].Commands.Single()).Sound.SourceId, Is.EqualTo(sample.Id));
 
         dialog.CommitWaveformLoop(
             new SampleLoop(SampleLoopMode.Forward, 25, 45));
         events.Should().HaveCount(2,
-            "latched preview voices remain eligible for loop-edit restarts");
+            "latched preview voices remain eligible for loop-edit transitions");
         events[1].Target.Should().Be(events[0].Target);
     }
 
     [AvaloniaTest]
-    public void FocusLossCommitRestartsAllLatchedVoicesWithoutApply()
+    public void FocusLossCommitUpdatesAllLatchedVoicesWithoutApply()
     {
         var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
@@ -107,12 +107,10 @@ public sealed class SampleAuditionLoopUpdateTests
             ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase));
         events[1].Target.Should().Be(
             ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase + 1));
-        events[0].Commands.Should().Equal(
-            new NoteCutCommand(),
-            new StartNoteCommand(sample.Id, PitchMultiplier: 1));
-        events[1].Commands.Should().Equal(
-            new NoteCutCommand(),
-            new StartNoteCommand(sample.Id, PitchMultiplier: fifth));
+        Assert.That(events[0].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
+        Assert.That(events[1].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
+        Assert.That(((UpdateSamplePreviewCommand)events[0].Commands.Single()).Sound,
+            Is.SameAs(((UpdateSamplePreviewCommand)events[1].Commands.Single()).Sound));
     }
 
     [AvaloniaTest]
@@ -142,7 +140,7 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void LocalLoopUndoAndRedoRestartLatchedVoicesAndNoOpDoesNotRestart()
+    public void LocalLoopUndoAndRedoUpdateLatchedVoicesAndNoOpDoesNotUpdate()
     {
         var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
@@ -159,8 +157,7 @@ public sealed class SampleAuditionLoopUpdateTests
         undo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         sample.Loop.Should().Be(initial);
         events.Should().ContainSingle();
-        events[0].Commands.Should().Equal(new NoteCutCommand(),
-            new StartNoteCommand(sample.Id, PitchMultiplier: 1));
+        Assert.That(events[0].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
         undo.IsEnabled.Should().BeFalse();
         redo.IsEnabled.Should().BeTrue();
         events.Clear();

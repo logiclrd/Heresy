@@ -262,9 +262,12 @@ public sealed class SampleWaveformControl : Control
 
 		double sampleStartX = SampleLoopWaveformEditing.FrameToX(regionStart, Bounds.Width, _pcm.FrameCount);
 		double sampleEndX = SampleLoopWaveformEditing.FrameToX(regionEnd, Bounds.Width, _pcm.FrameCount);
+		SampleLoop effective = _region.EffectiveLoop(_loop, _pcm.FrameCount);
+		long reachableEnd = effective.Mode == SampleLoopMode.None ? regionEnd : regionStart + effective.EndFrameExclusive;
+		double reachableEndX = SampleLoopWaveformEditing.FrameToX(reachableEnd, Bounds.Width, _pcm.FrameCount);
 		var excluded = new SolidColorBrush(Color.FromArgb(150, 24, 24, 24));
 		context.FillRectangle(excluded, new Rect(0, 0, sampleStartX, Bounds.Height));
-		context.FillRectangle(excluded, new Rect(sampleEndX, 0, Bounds.Width - sampleEndX, Bounds.Height));
+		context.FillRectangle(excluded, new Rect(reachableEndX, 0, Bounds.Width - reachableEndX, Bounds.Height));
 		var samplePen = new Pen(new SolidColorBrush(Color.FromRgb(251, 189, 115)), 2);
 		for (int i = 0; i < 2; i++)
 		{

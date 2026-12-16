@@ -376,6 +376,42 @@ public sealed class LivePlaybackEventTests
 	{
 	}
 
+	[Test]
+	public void PreparedSamplePreviewUpdatesOnlyTargetedVoiceAndNewStartUsesPreparedRegion()
+	{
+		ObjectId id = (ObjectId)7U;
+		var definition = new SampleDefinition(id, "Sample", new ExternalAssetReference("sample.wav"));
+		var data = new MemorySampleData(4, 1, new float[] { 0,1,2,3,4,5,6,7 });
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 1, 5);
+		var old = new SampleSound(definition, data);
+		var context = new RenderContext(new RenderConfiguration(4,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		var session = new PlaybackSession(context, new NoteScheduleBuilder().Freeze(), new Resolver(id, old));
+		var first = ChannelTarget.Virtual(42);
+		var second = ChannelTarget.Virtual(43);
+		session.ApplyLiveEvent(first, [new StartSamplePreviewCommand(old, 1)]);
+		session.Render(0, 6, new float[6]); // next old actual position = 2
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 2, 6);
+		var next = new SampleSound(definition, data);
+		session.ApplyLiveEvent(first, [new UpdateSamplePreviewCommand(next)]);
+		var output = new float[2];
+		session.Render(6, 2, output);
+		Assert.That(output, Is.EqualTo(new float[] { 2, 3 }));
+		definition.Region = new SampleRegion(3, 7);
+		definition.Loop = new SampleLoop(SampleLoopMode.None, 0, 0);
+		var newStart = new SampleSound(definition, data);
+		session.ApplyLiveEvent(second, [new StartSamplePreviewCommand(newStart, 1)]);
+		output = new float[2];
+		session.Render(8, 2, output);
+		Assert.That(output, Is.EqualTo(new float[] { 7, 9 })); // first:4,5 + second:3,4
+		session.ApplyLiveEvent(first, [new NoteOffCommand()]);
+		session.Render(10, 3, new float[3]); // second naturally ends
+		session.ApplyLiveEvent(second, [new UpdateSamplePreviewCommand(next)]);
+		output = new float[2];
+		session.Render(13, 2, output);
+		Assert.That(output, Is.EqualTo(new float[] { 0,0 }));
+	}
+
 	private sealed class Resolver : ISoundResolver
 	{
 		private readonly ObjectId _id;

@@ -241,6 +241,94 @@ public sealed class SampleSoundTests
 		Assert.That(sound.GetEndFrameExclusive(context, state), Is.EqualTo(2));
 	}
 
+	[TestCase(SampleLoopMode.PingPong, 1, 8, 0, 10, false, 4, 3, 2, 1, 2)]
+	[TestCase(SampleLoopMode.PingPong, 5, 8, 0, 10, false, 4, 5, 6, 7, 6)]
+	[TestCase(SampleLoopMode.Forward, 1, 7, 0, 10, false, 4, 5, 6, 1, 2)]
+	[TestCase(SampleLoopMode.None, 1, 7, 0, 10, false, 4, 5, 6, 7, 8)]
+	[TestCase(SampleLoopMode.Forward, 1, 4, 0, 10, true, 0, 1, 2, 3, 1)]
+	[TestCase(SampleLoopMode.None, 1, 7, 5, 10, true, 5, 6, 7, 8, 9)]
+	[TestCase(SampleLoopMode.None, 1, 7, 0, 4, true, 0, 1, 2, 3, 0)]
+	[TestCase(SampleLoopMode.PingPong, 3, 9, 3, 10, false, 4, 3, 4, 5, 6)]
+	public void LiveRegionEditMapsActualPositionAndDirection(
+		SampleLoopMode mode, long loopStart, long loopEnd, long regionStart, long regionEnd,
+		bool restart, int a, int b, int c, int d, int e)
+	{
+		var definition = Definition();
+		definition.Loop = new SampleLoop(SampleLoopMode.PingPong, 2, 7);
+		var data = new MemorySampleData(4, 1, new float[] { 0,1,2,3,4,5,6,7,8,9 });
+		var old = new SampleSound(definition, data);
+		var state = (SampleSoundState)old.CreateState();
+		var context = MonoContext(4);
+		old.Render(context, state, 0, 8, new float[8]);
+		definition.Region = new SampleRegion(regionStart, regionEnd);
+		definition.Loop = new SampleLoop(mode, loopStart, loopEnd);
+		var next = new SampleSound(definition, data);
+		Assert.That(old.TryReanchorForRegionEdit(next, context, state, 8, out var restarted), Is.True);
+		Assert.That(restarted, Is.EqualTo(restart));
+		var output = new float[5];
+		next.Render(context, state, 8, 5, output);
+		Assert.That(output, Is.EqualTo(new float[] { a,b,c,d,e }));
+		Assert.That(state.PlaybackOriginFrame, Is.Zero, "note age is not restarted");
+	}
+
+	[Test]
+	public void LivePingPongEditPreservesFractionalReturnLegBeforeExclusiveBoundary()
+	{
+		var definition = Definition();
+		definition.Loop = new SampleLoop(SampleLoopMode.PingPong, 2, 7);
+		var data = new MemorySampleData(4, 1, new float[] { 0,1,2,3,4,5,6,7,8,9 });
+		var old = new SampleSound(definition, data);
+		var state = (SampleSoundState)old.CreateState();
+		var context = MonoContext(8);
+		old.Render(context, state, 0, 13, new float[13]);
+		definition.Loop = new SampleLoop(SampleLoopMode.PingPong, 1, 8);
+		var next = new SampleSound(definition, data);
+		Assert.That(old.TryReanchorForRegionEdit(next, context, state, 13, out var restarted), Is.True);
+		Assert.That(restarted, Is.False);
+		var output = new float[4];
+		next.Render(context, state, 13, 4, output);
+		Assert.That(output, Is.EqualTo(new float[] { 5.5f, 5f, 4.5f, 4f }));
+	}
+
+	[Test]
+	public void LiveForwardEditUsesMappedPositionAndNotAccumulatedLoopPhase()
+	{
+		var definition = Definition();
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 2, 7);
+		var data = new MemorySampleData(4, 1, new float[] { 0,1,2,3,4,5,6,7,8,9 });
+		var old = new SampleSound(definition, data);
+		var state = (SampleSoundState)old.CreateState();
+		var context = MonoContext(4);
+		old.Render(context, state, 0, 13, new float[13]);
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 1, 6);
+		var next = new SampleSound(definition, data);
+		Assert.That(old.TryReanchorForRegionEdit(next, context, state, 13, out var restarted), Is.True);
+		Assert.That(restarted, Is.False);
+		var output = new float[5];
+		next.Render(context, state, 13, 5, output);
+		Assert.That(output, Is.EqualTo(new float[] { 3,4,5,1,2 }));
+	}
+
+	[Test]
+	public void LiveEditRejectsExpiredReleasedAndDifferentPcm()
+	{
+		var definition = Definition();
+		var data = new MemorySampleData(4, 1, new float[] { 1,2,3,4 });
+		var old = new SampleSound(definition, data);
+		var context = MonoContext(4);
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 0, 4);
+		var next = new SampleSound(definition, data);
+		var state = (SampleSoundState)old.CreateState();
+		old.Render(context, state, 0, 4, new float[4]);
+		Assert.That(old.TryReanchorForRegionEdit(next, context, state, 4, out _), Is.False);
+		state = (SampleSoundState)old.CreateState();
+		state.NoteOffTime = TimeSpan.FromSeconds(0.25);
+		Assert.That(old.TryReanchorForRegionEdit(next, context, state, 1, out _), Is.False);
+		state = (SampleSoundState)old.CreateState();
+		var different = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 1,2,3,4 }));
+		Assert.That(old.TryReanchorForRegionEdit(different, context, state, 1, out _), Is.False);
+	}
+
 	private static SampleSound CreateSound(
 		float[] monoSamples,
 		int sampleRate,

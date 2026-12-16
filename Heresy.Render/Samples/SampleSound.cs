@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 
 using Heresy.Core.Samples;
+using Heresy.Core.Objects;
 using Heresy.Render.Configuration;
 using Heresy.Render.Sounds;
 using Heresy.Render.Spatial;
@@ -14,7 +15,8 @@ namespace Heresy.Render.Samples;
 /// </summary>
 public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSeekableSound
 {
-	private readonly SampleDefinition _definition;
+	private readonly SamplePcmData? _pcmIdentity;
+	public ObjectId SourceId { get; }
 	private readonly ISampleData _data;
 	private readonly long _regionStart, _regionLength;
 	private readonly SampleLoop _loop;
@@ -25,7 +27,9 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		ISampleData data,
 		NewNotePolicy? newNotePolicy = null)
 	{
-		_definition = definition ?? throw new ArgumentNullException(nameof(definition));
+		ArgumentNullException.ThrowIfNull(definition);
+		SourceId = definition.Id;
+		_pcmIdentity = definition.PcmData;
 		_data = data ?? throw new ArgumentNullException(nameof(data));
 
 		if (_data.SampleRate <= 0)
@@ -35,13 +39,13 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		if (_data.FrameCount < 0)
 			throw new ArgumentException("Sample data has an invalid frame count.", nameof(data));
 
-		ValidateLoop(_definition.Loop, _data.FrameCount);
+		ValidateLoop(definition.Loop, _data.FrameCount);
 		var region = definition.Region.Resolve(_data.FrameCount);
 		_regionStart = region.StartFrame;
 		_regionLength = region.EndFrameExclusive - region.StartFrame;
 		_loop = definition.Region.EffectiveLoop(definition.Loop, _data.FrameCount);
 		_sourceChannelPositions = ResolveSourceChannelPositions(
-			_definition,
+			definition,
 			_data.ChannelCount);
 
 		NewNotePolicy = newNotePolicy ?? Heresy.Render.Sounds.NewNotePolicy.Cut;
@@ -63,13 +67,13 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 	{
 		if (ReferenceEquals(this, next))
 			return true;
-		if (next is null || _definition.Id != next._definition.Id
-			|| _definition.PcmData is null
+		if (next is null || SourceId != next.SourceId
+			|| _pcmIdentity is null
 			|| _data is not IImmutableSamplePcmIdentity oldData
 			|| next._data is not IImmutableSamplePcmIdentity nextData
-			|| !ReferenceEquals(_definition.PcmData, next._definition.PcmData)
-			|| !ReferenceEquals(oldData.ImmutablePcm, _definition.PcmData)
-			|| !ReferenceEquals(nextData.ImmutablePcm, _definition.PcmData)
+			|| !ReferenceEquals(_pcmIdentity, next._pcmIdentity)
+			|| !ReferenceEquals(oldData.ImmutablePcm, _pcmIdentity)
+			|| !ReferenceEquals(nextData.ImmutablePcm, _pcmIdentity)
 			|| _regionStart != next._regionStart || _regionLength != next._regionLength
 			|| _loop != next._loop
 			|| _data.SampleRate != next._data.SampleRate
@@ -80,6 +84,81 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		for (int i = 0; i < _sourceChannelPositions.Length; i++)
 			if (_sourceChannelPositions[i] != next._sourceChannelPositions[i])
 				return false;
+		return true;
+	}
+
+	/// <summary>Adopt new geometry only for the same immutable PCM. The
+	/// caller owns the voice and swaps its renderer on this event boundary.
+	/// Return false for incompatible or already exhausted invocations.</summary>
+	internal bool TryReanchorForRegionEdit(SampleSound next, RenderContext context,
+		SampleSoundState state, long frame, out bool restarted)
+	{
+		restarted = false;
+		if (SourceId != next.SourceId
+			|| (!ReferenceEquals(_data, next._data)
+				&& (_data is not IImmutableSamplePcmIdentity a
+					|| next._data is not IImmutableSamplePcmIdentity b
+					|| !ReferenceEquals(a.ImmutablePcm, b.ImmutablePcm)))
+			|| _data.SampleRate != next._data.SampleRate
+			|| _data.ChannelCount != next._data.ChannelCount
+			|| _data.FrameCount != next._data.FrameCount
+			|| _sourceChannelPositions.Length != next._sourceChannelPositions.Length)
+			return false;
+		for (int i = 0; i < _sourceChannelPositions.Length; i++)
+			if (_sourceChannelPositions[i] != next._sourceChannelPositions[i]) return false;
+		if (state.HasNoteOffTime || state.NaturalEndFrameExclusive is long observed && observed <= frame
+			|| GetEndFrameExclusive(context, state) is long end && end <= frame)
+			return false;
+		if (_regionStart == next._regionStart && _regionLength == next._regionLength && _loop == next._loop)
+			return true;
+
+		double pitch = state.PitchTrajectory.GetPosition(frame);
+		double step = GetSourceFramesPerOutputFrame(context, state);
+		double unwrapped = state.SeekAnchor is { } anchor
+			? anchor.Target + (pitch - anchor.PitchPosition) * step
+			: state.SourceFrameOffset + state.PlaybackOffset.TotalSeconds * _data.SampleRate
+				+ (pitch - state.PlaybackOriginPitchPosition) * step;
+		if (!IsSourcePositionActive(unwrapped)) return false;
+
+		// PingPong reflects at the last actual sample, not the exclusive
+		// boundary. The fractional interpolation on the first return leg
+		// already has the reflected value even before the exclusive end.
+		double actual = MapPosition(unwrapped);
+		bool backward = false;
+		if (_loop.Mode == SampleLoopMode.Forward && _loop.EndFrameExclusive - _loop.StartFrame == 1
+			&& unwrapped >= _loop.StartFrame) actual = _loop.StartFrame;
+		if (_loop.Mode == SampleLoopMode.PingPong && unwrapped >= _loop.StartFrame)
+		{
+			double distance = _loop.EndFrameExclusive - _loop.StartFrame - 1;
+			if (distance == 0) actual = _loop.StartFrame;
+			else
+			{
+				double phase = PositiveModulo(unwrapped - _loop.StartFrame, 2 * distance);
+				backward = phase >= distance;
+				actual = _loop.StartFrame + (backward ? 2 * distance - phase : phase);
+			}
+		}
+		double target = _regionStart + actual - next._regionStart;
+		if (target < 0 || target >= next._regionLength
+			|| (next._loop.Mode != SampleLoopMode.None && target >= next._loop.EndFrameExclusive))
+		{
+			// No post-loop escape in Heresy's model. Restart the source
+			// without resetting pitch trajectory, note age or downstream DSP.
+			target = 0;
+			restarted = true;
+		}
+		else if (next._loop.Mode == SampleLoopMode.PingPong && target >= next._loop.StartFrame)
+		{
+			double distance = next._loop.EndFrameExclusive - next._loop.StartFrame - 1;
+			// A forward loop's fractional wrap interval may not exist in
+			// a PingPong loop. Use the nearest reachable turn in that case.
+			double offset = Math.Min(target - next._loop.StartFrame, distance);
+			target = next._loop.StartFrame + (backward ? 2 * distance - offset : offset);
+		}
+		// Pre-loop, Forward and None naturally advance in the forward direction.
+		state.PlaybackOffset = TimeSpan.Zero;
+		state.SourceFrameOffset = 0;
+		state.SeekAnchor = new SampleSoundState.PlayheadAnchor(target, frame, pitch);
 		return true;
 	}
 

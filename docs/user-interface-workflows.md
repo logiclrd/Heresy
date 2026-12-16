@@ -719,7 +719,8 @@ rechecks diagnostics, and acceptance rechecks before loading the bytes.
 Relink continues to import a replacement into song-owned memory.
 
 The waveform shows the whole decoded asset. The Sample region selects the
-audible interval; excluded data is dimmed. Ordinary drag defines a new
+audible interval; unreachable data is dimmed, including PCM after an
+active effective loop's end. Ordinary drag defines a new
 Sample region; Shift+drag defines a Loop region. Existing handles are
 directly draggable with either modifier; when both region types hit,
 normal drag selects Sample and Shift selects Loop. Target is fixed on
@@ -743,14 +744,16 @@ NoteOn event's policy flag, never by the Sample controller reading
 Caps Lock or Loop Mode.
 
 Editing region or loop frame fields and leaving focus commits the edit,
-as does waveform mouse release; in both cases the Sample editor restarts
-its tracked continuing voices at their *original* pitches using updated
-region/loop metadata and their existing distinct voice IDs. Notes are not
-restarted on provisional mouse movement. F8 stops playback, but does not falsely rearm still-held physical keys.
+as does waveform mouse release. For unchanged PCM the Sample editor sends
+ordered updates to continuing voices, preserving actual PCM position and
+PingPong direction wherever reachable; otherwise restart the source at the
+Sample start within the same voice. Pitch and note age are retained; retired
+voices are not recalled. Encoding replacement retains the explicit restart
+policy. Provisional mouse movement does not update sounding voices. F8 stops playback, but does not falsely rearm still-held physical keys.
 Deactivating the dialog releases its momentary notes; its latched voices
 continue while the user edits, and closing it cuts all remaining voices. Sample metadata,
 not a cached preview-only loop, remains the source of truth for every
-restart.
+transition.
 
 ## Sample storage relocation
 

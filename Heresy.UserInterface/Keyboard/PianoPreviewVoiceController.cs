@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
+using Heresy.Render.Samples;
 using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.Keyboard;
@@ -135,18 +136,21 @@ public sealed class PianoPreviewPlaybackController
     private readonly PatternLiveAuditionActions? _audition;
     private readonly Func<Task>? _globalStop;
     private readonly Action<string>? _onError;
+    private readonly Func<SampleSound>? _prepareSamplePreview;
     private Task _queue = Task.CompletedTask;
 
     public PianoPreviewPlaybackController(
         ObjectId sourceId, uint voiceIdBase,
         PatternLiveAuditionActions? audition,
-        Func<Task>? globalStop = null, Action<string>? onError = null)
+        Func<Task>? globalStop = null, Action<string>? onError = null,
+        Func<SampleSound>? prepareSamplePreview = null)
     {
         _sourceId = sourceId;
         _voices = new PianoPreviewVoiceController(voiceIdBase);
         _audition = audition;
         _globalStop = globalStop;
         _onError = onError;
+        _prepareSamplePreview = prepareSamplePreview;
     }
 
     public bool HasVoices => _voices.Voices.Count != 0;
@@ -165,8 +169,8 @@ public sealed class PianoPreviewPlaybackController
             await SendActionsAsync(actions);
         });
 
-    /// <summary>Used when Sample loop settings change while previews play.
-    /// The original pitch and unique voice IDs remain intact.</summary>
+    /// <summary>Explicit restart for incompatible Sample encoding replacement
+    /// (and legacy hosts). Metadata-only changes use UpdateSampleSoundingAsync.</summary>
     public Task RestartSoundingAsync()
         => Append(async () =>
         {
@@ -175,6 +179,17 @@ public sealed class PianoPreviewPlaybackController
             foreach (PianoPreviewVoice voice in _voices.SoundingNotes)
                 await _audition.SendEventAsync(
                     Compile(voice, PianoVoiceActionKind.Start, restart: true));
+        });
+
+    /// <summary>Send a frozen replacement to existing editor voices only.
+    /// Renderer ignores expired or incompatible voices.</summary>
+    public Task UpdateSampleSoundingAsync(SampleSound prepared)
+        => Append(async () =>
+        {
+            if (_audition is null) return;
+            foreach (PianoPreviewVoice voice in _voices.SoundingNotes)
+                await _audition.SendEventAsync(new LivePlaybackEvent(
+                    ChannelTarget.Virtual(voice.VoiceId), [new UpdateSamplePreviewCommand(prepared)]));
         });
 
     /// <summary>Closing a window cuts only its own voices. An F8 command
@@ -219,6 +234,9 @@ public sealed class PianoPreviewPlaybackController
     public LivePlaybackEvent Compile(PianoPreviewVoice voice,
         PianoVoiceActionKind kind, bool restart = false)
     {
+        if (kind == PianoVoiceActionKind.Start && !restart && _prepareSamplePreview is not null)
+            return new LivePlaybackEvent(ChannelTarget.Virtual(voice.VoiceId),
+                [new StartSamplePreviewCommand(_prepareSamplePreview(), voice.PitchMultiplier)]);
         NoteCommand[] commands = kind switch
         {
             PianoVoiceActionKind.Start when restart =>

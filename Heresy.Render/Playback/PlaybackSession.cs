@@ -14,6 +14,7 @@ using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
 using Heresy.Render.FmSynthesis;
 using Heresy.Render.Sounds;
+using Heresy.Render.Realtime;
 using Heresy.Render.Timing;
 
 namespace Heresy.Render.Playback;
@@ -1424,6 +1425,27 @@ public sealed class PlaybackSession
 	{
 		ArgumentNullException.ThrowIfNull(commands);
 
+		if (target.Kind == ChannelTargetKind.Virtual && commands.Count == 1)
+		{
+			// Dedicated editor commands never enter authored/scoped scheduling.
+			if (commands[0] is StartSamplePreviewCommand start)
+			{
+				StartVirtualNote(GetVirtualChannelState(target.VirtualIdentity),
+					new StartNoteCommand(start.Sound.SourceId, PitchMultiplier: start.PitchMultiplier),
+					_nextFrame, target.VirtualIdentity, null, start.Sound);
+				return;
+			}
+			if (commands[0] is UpdateSamplePreviewCommand update)
+			{
+				// No materialization of an absent channel, no retired-note recall.
+				if (_targetedVirtualChannels.TryGetValue(target.VirtualIdentity, out var channel))
+				{
+					CullFinishedCurrentVoice(channel, _nextFrame);
+					channel.CurrentVoice?.TryAdoptSamplePreview(update.Sound, _context, _nextFrame, channel.AntiClickTail);
+				}
+				return;
+			}
+		}
 		if (target.Kind == ChannelTargetKind.Virtual)
 		{
 			ApplyVirtualEvent(
@@ -2059,7 +2081,7 @@ public sealed class PlaybackSession
 		StartNoteCommand start,
 		long eventFrame,
 		VirtualChannelIdentity? virtualChannelId,
-		long? scopedOwner)
+		long? scopedOwner, ISound? preparedSound = null)
 	{
 		// Virtual channels have the same per-note NNA displacement as
 		// physical channels. Previous voices retain their original scope
@@ -2068,14 +2090,10 @@ public sealed class PlaybackSession
 
 		if (ParentSourceIsCut(start.ParentSourceScopes))
 			return;
-		if (!_soundResolver.TryResolve(
-			start.SourceId,
-			start.Mixdown,
-			out ISound? sound)
-			|| sound is null)
-		{
+		ISound? sound = preparedSound;
+		if (sound is null && (!_soundResolver.TryResolve(start.SourceId, start.Mixdown, out sound)
+			|| sound is null))
 			return;
-		}
 
 		double inheritedPitch = ReadInheritedPitchAt(eventFrame);
 		double enclosingPitch = ReadEnclosingSourcePitch(

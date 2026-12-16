@@ -499,6 +499,11 @@ public sealed class SongPlaybackTransport
 		{
 			if (timing.Cancellation.IsCancellationRequested)
 				return;
+			// Metadata changes are a no-op without the matching live session.
+			// Do not stop song playback or create an idle session just to edit a Sample.
+			if (commands.Count == 1 && commands[0] is UpdateSamplePreviewCommand
+				&& (!_liveAuditionActive || !ReferenceEquals(_liveAuditionDocument, document)))
+				return;
 			ResetManualAudition();
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
@@ -764,10 +769,14 @@ public sealed class SongPlaybackTransport
 		SongDocument document,
 		IReadOnlyList<NoteCommand> commands)
 	{
+		// Editor-owned prepared Sample starts bypass a stale frozen resolver
+		// without refreshing the session or affecting its unrelated voices.
+		if (commands.Count == 1 && commands[0] is StartSamplePreviewCommand
+			&& _liveAuditionActive && ReferenceEquals(_liveAuditionDocument, document)) return;
 		bool newNote = false;
 		foreach (NoteCommand command in commands)
 		{
-			if (command is StartNoteCommand)
+			if (command is StartNoteCommand or StartSamplePreviewCommand)
 			{
 				newNote = true;
 				break;

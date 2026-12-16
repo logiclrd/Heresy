@@ -16,6 +16,8 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 
 using Heresy.Core.Assets;
+using Heresy.Playback;
+using Heresy.Render.Samples;
 using Heresy.Core.Objects;
 using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
@@ -175,7 +177,8 @@ public sealed class SampleEditorDialog : Window
 		_previewPlayback = new PianoPreviewPlaybackController(
 			sample.Id, PianoPreviewPlaybackController.SampleVoiceIdBase,
 			liveAudition, globalStop: stopAuditionAsync,
-			onError: error => _message.Text = error);
+			onError: error => _message.Text = error,
+			prepareSamplePreview: PrepareSamplePreview);
 		_pianoTest = new PianoTestControl(
 			_previewPlayback.HandleAsync,
 			() => _previewPlayback.HasVoices,
@@ -357,7 +360,8 @@ public sealed class SampleEditorDialog : Window
 				// cursor did not move.
 				foreach (TextBox field in fields)
 					HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
-				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+				if (_sessionDocument.AudioRevision != audioRevision)
+					_ = ReferenceEquals(before.Pcm, _sample.PcmData) ? UpdateOngoingNotesAsync() : RestartOngoingNotesAsync();
 				return;
 			}
 			_refreshingHistory = true;
@@ -365,7 +369,8 @@ public sealed class SampleEditorDialog : Window
 			{
 				foreach (TextBox field in fields)
 					HistoryTextBoxCaret.MoveToEndIfChanged(field, previousText[field]);
-				if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+				if (_sessionDocument.AudioRevision != audioRevision)
+					_ = ReferenceEquals(before.Pcm, _sample.PcmData) ? UpdateOngoingNotesAsync() : RestartOngoingNotesAsync();
 				return;
 			}
 			_name.Text = _sample.Name;
@@ -387,7 +392,8 @@ public sealed class SampleEditorDialog : Window
 			_message.Text = redo ? "Redid Sample edit" : "Undid Sample edit";
 			if (placementChanged)
 				AppendPlacementWarnings();
-			if (_sessionDocument.AudioRevision != audioRevision) _ = RestartOngoingNotesAsync();
+			if (_sessionDocument.AudioRevision != audioRevision)
+					_ = ReferenceEquals(before.Pcm, _sample.PcmData) ? UpdateOngoingNotesAsync() : RestartOngoingNotesAsync();
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
 		finally { _refreshingHistory = false; RefreshHistoryActions(); }
@@ -534,8 +540,14 @@ public sealed class SampleEditorDialog : Window
 
 	private Control BuildAuditionArea() => _pianoTest;
 
-	/// <summary>Loop edits restart all currently sounding preview voices,
-	/// preserving their original pitch and distinct voice ID.</summary>
+	private SampleSound PrepareSamplePreview()
+		=> new(_sample, new InMemorySampleDataProvider().GetSampleData(_sample));
+
+	private Task UpdateOngoingNotesAsync()
+		=> _sample.PcmData is null ? Task.CompletedTask
+			: _previewPlayback.UpdateSampleSoundingAsync(PrepareSamplePreview());
+
+	// Encoding replacement still follows the existing explicit restart path.
 	private Task RestartOngoingNotesAsync()
 		=> _previewPlayback.RestartSoundingAsync();
 
@@ -578,7 +590,7 @@ public sealed class SampleEditorDialog : Window
 			if (changed)
 			{
 				_message.Text = "Sample loop updated.";
-				if (restartPreview) _ = RestartOngoingNotesAsync();
+				if (restartPreview) _ = UpdateOngoingNotesAsync();
 			}
 			return true;
 		}
@@ -636,7 +648,7 @@ public sealed class SampleEditorDialog : Window
 			bool changed = EditHistory(EditTarget.Region,
 				() => SampleDocumentEditor.UpdateRegion(_workspace, _sample, region));
 			ProjectCommittedRegion();
-			if (changed && restartPreview) _ = RestartOngoingNotesAsync();
+			if (changed && restartPreview) _ = UpdateOngoingNotesAsync();
 			return true;
 		}
 		catch (Exception ex)
@@ -659,7 +671,7 @@ public sealed class SampleEditorDialog : Window
 			if (changed)
 			{
 				_message.Text = "Sample region updated.";
-				_ = RestartOngoingNotesAsync();
+				_ = UpdateOngoingNotesAsync();
 			}
 		}
 		catch (Exception ex)
@@ -1164,7 +1176,7 @@ public sealed class SampleEditorDialog : Window
 			bool changed = EditHistory(EditTarget.Loop,
 				() => SampleDocumentEditor.UpdateMetadata(_workspace, _sample, result.SuggestedLoop));
 			ProjectCommittedLoop();
-			if (changed) _ = RestartOngoingNotesAsync();
+			if (changed) _ = UpdateOngoingNotesAsync();
 
 			string radiusDescription =
 				$"±{radiusMs:0.###} ms ({radiusFrames} frames)";
@@ -1278,7 +1290,7 @@ public sealed class SampleEditorDialog : Window
 			_message.Text =
 				$"Loop range updated to frames {loop.StartFrame}..{loop.EndFrameExclusive}.";
 			if (changed)
-				await RestartOngoingNotesAsync();
+				await UpdateOngoingNotesAsync();
 		}
 		catch (Exception ex)
 		{
