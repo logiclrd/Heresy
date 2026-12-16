@@ -58,6 +58,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
 	internal readonly Button _moveButton = new() { Content = "Move..." };
+	internal readonly Button _trimButton = new() { Content = "Trim...", IsEnabled = false };
 	private bool _movePreservesSource;
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
@@ -434,7 +435,12 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Sample end frame (exclusive)", _regionEnd);
 		Button resetRegion = new() { Content = "Reset Sample Region" };
 		resetRegion.Click += (_, _) => { if (CommitPendingFields()) CommitWaveformRegion(default); };
-		AddField(form, ref row, string.Empty, resetRegion);
+		_trimButton.Click += async (_, _) => await TrimAsync();
+		ToolTip.SetTip(_trimButton, "Remove PCM outside the Sample region. Keep all frames inside it, including any unreachable post-loop tail.");
+		StackPanel regionActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+		regionActions.Children.Add(resetRegion);
+		regionActions.Children.Add(_trimButton);
+		AddField(form, ref row, string.Empty, regionActions);
 		AddFullWidth(form, ref row, new TextBlock { Text = "Drag waveform: Sample region. Shift+drag: Loop region. Drag either boundary directly; Shift selects Loop when both match.", TextWrapping = TextWrapping.Wrap });
 		AddField(form, ref row, "Loop mode", _loopMode);
 		AddField(form, ref row, "Loop start frame", _loopStart);
@@ -635,6 +641,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		_waveform.SetRegion(_sample.Region);
 		_regionEnd.PlaceholderText = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
+		_trimButton.IsEnabled = CanTrim();
 		PreviewRegion(_sample.Region);
 		RefreshHistoryActions();
 	}
@@ -679,6 +686,60 @@ public sealed class SampleEditorDialog : Window
 			ProjectCommittedRegion();
 			_message.Text = ex.Message;
 		}
+	}
+
+	private bool CanTrim()
+	{
+		if (_sample.PcmData is not SamplePcmData pcm) return false;
+		var (start, end) = _sample.Region.Resolve(pcm.FrameCount);
+		return start < end && (start != 0 || end != pcm.FrameCount);
+	}
+
+	private async Task TrimAsync()
+	{
+		if (_closed || !CommitPendingFields() || !CanTrim()) return;
+		try
+		{
+			VerifyTarget();
+			SamplePcmData pcm = _sample.PcmData!;
+			SampleRegion region = _sample.Region;
+			SampleLoop loop = _sample.Loop;
+			uint revision = _sessionDocument.DocumentRevision;
+			var (start, end) = region.Resolve(pcm.FrameCount);
+			long bytes = checked(80 + (end - start) * pcm.ChannelCount * 4L);
+			string link = _sample.Asset?.IsLinked == true
+				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
+				: string.Empty;
+			if (!await MessageBox.AskOkCancel(this,
+				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
+				+ $"The retained {end - start:N0} frames will be stored as exact 32-bit floating-point WAVE ({bytes:N0} bytes). "
+				+ "The encoding may be larger than the original. Existing files will not be overwritten. "
+				+ "The Sample region will reset to the whole new asset, and loop boundaries will be rebased. You can Undo this edit."
+				+ link, "Trim Sample")) return;
+			if (_closed) return;
+			VerifyTarget();
+			if (_sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.PcmData, pcm)
+				|| _sample.Region != region || _sample.Loop != loop)
+				throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
+			CommitTrim();
+		}
+		catch (Exception ex) { _message.Text = ex.Message; }
+	}
+
+	internal bool CommitTrim()
+	{
+		if (_closed || _refreshingHistory || !CommitPendingFields() || !CanTrim()) return false;
+		try
+		{
+			if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Trim(_workspace, _sample)))
+				return false;
+			RefreshWaveform();
+			RefreshDiagnostics();
+			_message.Text = "Sample trimmed. New exact floating-point WAVE is pending save; original asset unchanged.";
+			_ = RestartOngoingNotesAsync();
+			return true;
+		}
+		catch (Exception ex) { _message.Text = ex.Message; return false; }
 	}
 
 	private bool CommitPendingFields(bool restartPreview = true)

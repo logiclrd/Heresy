@@ -181,6 +181,38 @@ public sealed class SampleDefinition : SongObject
 			pending);
 	}
 
+	/// <summary>Physical Trim is an ordinary unsaved audio edit. Prepare a
+	/// complete replacement before publishing; never mutate the original
+	/// immutable buffers or write/retire any existing asset.</summary>
+	public bool TrimToRegion()
+	{
+		SamplePcmData pcm = PcmData
+			?? throw new InvalidOperationException("No decoded PCM is available.");
+		var (start, end) = Region.Resolve(pcm.FrameCount);
+		if (start >= end)
+			throw new InvalidOperationException("Cannot trim an empty Sample region.");
+		if (start == 0 && end == pcm.FrameCount) return false;
+
+		SamplePcmData retained = pcm.Slice(start, end);
+		long loopStart = Math.Clamp(Loop.StartFrame, start, end) - start;
+		long loopEnd = Math.Clamp(Loop.EndFrameExclusive, start, end) - start;
+		SampleLoop loop = new(loopStart == loopEnd ? SampleLoopMode.None : Loop.Mode,
+			loopStart, loopEnd);
+		string originalName = RetainedEncoding?.FileName ?? PendingAsset?.FileName
+			?? Path.GetFileName(Asset?.FullPath) ?? $"sample-{Id.Value}";
+		string name = Path.GetFileNameWithoutExtension(originalName);
+		if (string.IsNullOrWhiteSpace(name)) name = $"sample-{Id.Value}";
+		var encoding = new PendingSampleAsset(name + "-trim.wav", SampleAudioCodec.EncodeFloatWave(retained));
+		bool wasLinked = Asset?.IsLinked == true;
+
+		SetImportedData(retained, encoding);
+		Region = default;
+		Loop = loop;
+		// A former link is an authored dependency change, not a Move.
+		if (wasLinked) LinkedSourceEditId = Guid.NewGuid();
+		return true;
+	}
+
 	internal void SetLoadedPcm(
 		SamplePcmData pcmData,
 		ExternalAssetReference asset,

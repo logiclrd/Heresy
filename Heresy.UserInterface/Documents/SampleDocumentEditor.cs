@@ -215,6 +215,14 @@ public static class SampleDocumentEditor
 		workspace.Document.MarkChanged(affectsAudio: true);
 	}
 
+	public static bool Trim(DocumentWorkspace workspace, SampleDefinition sample)
+	{
+		ValidateSample(workspace, sample);
+		if (!sample.TrimToRegion()) return false;
+		workspace.Document.MarkChanged(affectsAudio: true);
+		return true;
+	}
+
 	internal static void ValidateLoop(SampleDefinition sample, SampleLoop loop)
 	{
 		ArgumentNullException.ThrowIfNull(loop);

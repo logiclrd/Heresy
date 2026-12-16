@@ -734,6 +734,16 @@ None; existing Forward/PingPong modes remain unchanged. Effective looping
 uses the intersection of authored loop and Sample regions; an empty
 intersection behaves as None without changing authored fields.
 
+Trim... physically retains the Sample region (not merely the reachable
+loop interval). Confirmation gives the frame counts and new float WAVE
+size; Cancel leaves the payload unchanged. The exact decoded PCM becomes
+a new song-owned pending asset, with region reset and loop endpoints
+clipped/rebased. A collapsed loop becomes None. Original files and other
+Samples are not overwritten; a link becomes owned, with Undo restoring
+the dependency. Save persists the new encoding, which may be larger than
+a compressed source. Full-region Trim is disabled. Undo/Redo restores
+both audio and metadata as a single edit.
+
 Sample Test has the same Hold/Latch Caps Lock contract as Synth Test,
 including press-specific Note Off, neighbour suppression when latched,
 and independent voices even when repeatedly striking the same key. A

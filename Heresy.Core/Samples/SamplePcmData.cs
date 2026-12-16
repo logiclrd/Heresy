@@ -89,6 +89,18 @@ public sealed class SamplePcmData
 		return true;
 	}
 
+	/// <summary>Copy a nonempty interval of complete native PCM frames,
+	/// retaining every channel and every floating-point bit.</summary>
+	public SamplePcmData Slice(long startFrame, long endFrameExclusive)
+	{
+		if (startFrame < 0 || endFrameExclusive <= startFrame || endFrameExclusive > FrameCount)
+			throw new ArgumentOutOfRangeException(nameof(startFrame), "Invalid PCM slice.");
+		if (startFrame == 0 && endFrameExclusive == FrameCount) return this;
+		return new SamplePcmData(SampleRate, ChannelCount, _samples.AsSpan(
+			checked((int)(startFrame * ChannelCount)),
+			checked((int)((endFrameExclusive - startFrame) * ChannelCount))));
+	}
+
 	public float GetSample(long frame, int channel)
 	{
 		if ((ulong)frame >= (ulong)FrameCount)

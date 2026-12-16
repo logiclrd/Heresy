@@ -112,13 +112,57 @@ region brightness.
 - G7: shade after loop end and outside Sample; edit both region types
   during drag; disjoint/None restores reachable brightness.
 
-## Future W2/W3
+## W2a: physical Trim (exact float WAVE)
 
-Physical Trim creates a replacement immutable PCM/encoding pair, never
-silently overwrites linked/shared files. Rebase boundaries with a defined
-mapping from retained original PCM. Preserve playback timeline; undo
-retains original metadata and payload. Exact float WAVE or appropriate
-lossless encoding first. Later investigate MP3 frame dependencies/bit
+Trim retains the effective Sample interval, NOT just the reachable
+pre-loop/loop PCM. All channels, sample rate, order and every decoded
+IEEE-754 bit survive. Use a new immutable sliced PCM and a pending
+32-bit float extensible WAVE with an unspecified channel mask (spatial
+placement remains Sample metadata) and fact chunk. No clipping or
+quantization, including when the input was lossy. Output may exceed the
+original encoded size. Confirmation states the new format and estimated
+size. Original file metadata/chunks and compression are not preserved.
+Full asset is a no-op; empty region cannot be trimmed.
+
+Translate authored loop endpoints by clamping each to the retained
+interval and subtracting the old Sample start. If they coincide, set
+mode None; otherwise preserve authored mode (including None). Reset
+Sample region to default. The resulting effective playback geometry
+equals the pre-Trim geometry, including one-frame loops. Only discarded
+PCM is removed; dimmed post-loop data inside the Sample region remains.
+
+Trim is a single ordinary unsaved audio edit, with no filesystem writes
+or Move marker changes. New filename uses original stem plus -trim.wav.
+A linked Sample becomes owned pending audio; existing linked file and
+other references remain unchanged. Save uses normal collision-safe
+placement; no explicit retirement of old files. Undo/Redo retains exact
+old/new PCM and encoded buffers and restores original link dependency.
+Encoding replacement follows the existing Sample Test restart policy;
+unrelated playback snapshots retain their old immutable data.
+
+### W2a qualification
+
+- T1: full region disables Trim; choose nonempty subset, cancel confirmation
+  (no Trim edit), then accept. PCM frame count and Sample start/end reset;
+  original file unchanged. Leading only, trailing only, both, one frame.
+- T2: partial/complete/disjoint active loops and None; verify rebased
+  endpoints and mode; post-loop tail inside region remains. Same audible
+  playback before and after Trim, including PingPong and fractional pitch.
+- T3: stereo/multichannel, native rate and waveform preserved; repeat with
+  decoded MP3/Vorbis and FLAC. New exact float WAVE; size may increase.
+- T4: Undo/Redo Trim repeatedly, including after Save, restores exact
+  geometry/payload; no-op Trim does not add history; audition follows
+  existing audio replacement behavior.
+- T5: unsaved, packed, unpacked relative/absolute; save/reopen. Linked
+  source becomes owned copy; other Samples, original source and any
+  colliding file unchanged. Undo restores link.
+- T6: Trim after an explicit Move and Undo/Redo across that boundary;
+  ordinary Trim itself must not become an explicit relocation.
+
+## Future W2b/W3
+
+Add format-preserving or compact lossless encodings only when decoded
+PCM equivalence is qualified; do not silently quantize. Investigate MP3 frame dependencies/bit
 reservoir, Vorbis overlap/granule clipping, Opus pre-skip and preroll;
 retain compressed packets where qualified, with residual region metadata
 if needed. Do not assume exact PCM equality from integer FLAC or a lossy
