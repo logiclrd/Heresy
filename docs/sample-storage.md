@@ -129,6 +129,17 @@ History shares these buffers without rereading mutable files or decoding again.
 The retained encoding is not itself a pending save request. Playback snapshots
 need only the audio state; see [tiered Undo/Redo](tiered-undo-redo-design.md).
 
+## Non-destructive Sample region
+
+An optional authored region uses asset-native frame coordinates, start
+inclusive/end exclusive. A null end follows the asset end; absent metadata
+means the complete asset. See [Sample region design](sample-region-design.md).
+The effective region is a bounded view of immutable PCM, not a new asset.
+Loop parameters remain independent, and only their intersection is used
+for playback. Logical source offsets/seeks are relative to region start.
+Region changes are authored metadata, preserved by copies, history,
+persistence and frozen playback snapshots; they never rewrite audio files.
+
 ## Native PCM rate and musical tuning
 
 Decoded `SamplePcmData.SampleRate` is the **functional native sample

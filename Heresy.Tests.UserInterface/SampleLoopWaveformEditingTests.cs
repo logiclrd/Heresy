@@ -12,6 +12,57 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class SampleLoopWaveformEditingTests
 {
+	[TestCase(20, false, false, SampleLoopBoundary.Start)]
+	[TestCase(20, true, true, SampleLoopBoundary.Start)]
+	[TestCase(60, false, true, SampleLoopBoundary.End)]
+	[TestCase(60, true, true, SampleLoopBoundary.End)]
+	[TestCase(80, true, false, SampleLoopBoundary.End)]
+	public void RegionAndLoopBoundaryPriority(int x, bool shift, bool loop, SampleLoopBoundary boundary)
+	{
+		var hit = SampleRegionWaveformEditing.Hit(new SampleRegion(20, 80),
+			new SampleLoop(SampleLoopMode.Forward, 20, 60), 100, 100, x, 3, shift);
+		Assert.That(hit, Is.EqualTo((loop, (SampleLoopBoundary?)boundary)));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void NewRangeUsesShiftOnlyWhenNoBoundaryHit(bool shift)
+	{
+		var hit = SampleRegionWaveformEditing.Hit(new SampleRegion(20, 80),
+			new SampleLoop(SampleLoopMode.Forward, 10, 15), 100, 100, 50, 3, shift);
+		Assert.That(hit, Is.EqualTo((shift, (SampleLoopBoundary?)null)));
+		var result = SampleRegionWaveformEditing.Edit(new SampleRegion(20, 80), null, 70, 30, 100);
+		Assert.That(result, Is.EqualTo(new SampleRegion(30, 70)));
+	}
+
+	[TestCase(SampleLoopBoundary.Start, 90, 80, 90, SampleLoopBoundary.End)]
+	[TestCase(SampleLoopBoundary.Start, 80, 79, 80, SampleLoopBoundary.Start)]
+	[TestCase(SampleLoopBoundary.Start, 70, 70, 80, SampleLoopBoundary.Start)]
+	[TestCase(SampleLoopBoundary.End, 10, 10, 20, SampleLoopBoundary.Start)]
+	[TestCase(SampleLoopBoundary.End, 20, 20, 21, SampleLoopBoundary.End)]
+	[TestCase(SampleLoopBoundary.End, 40, 20, 40, SampleLoopBoundary.End)]
+	public void DragBoundaryInvertsAroundOriginalStationaryEndpoint(
+		SampleLoopBoundary grabbed, long pointer, long start, long end, SampleLoopBoundary moving)
+	{
+		var loop = new SampleLoop(SampleLoopMode.PingPong, 20, 80);
+		var edited = SampleLoopWaveformEditing.DragBoundary(loop, grabbed, pointer, 100, out var side);
+		Assert.That(edited, Is.EqualTo(new SampleLoop(SampleLoopMode.PingPong, start, end)));
+		Assert.That(side, Is.EqualTo(moving));
+		var region = SampleRegionWaveformEditing.Edit(new SampleRegion(20, 80),
+			grabbed, 0, pointer, 100, out var regionSide);
+		Assert.That(region, Is.EqualTo(new SampleRegion(start, end)));
+		Assert.That(regionSide, Is.EqualTo(moving));
+	}
+
+	[TestCase(SampleLoopBoundary.Start, 100, 99, 100)]
+	[TestCase(SampleLoopBoundary.End, 0, 0, 1)]
+	public void DragAtAssetEdgeKeepsOneFrame(SampleLoopBoundary grabbed, long pointer, long start, long end)
+	{
+		var loop = new SampleLoop(SampleLoopMode.Forward, 0, 100);
+		Assert.That(SampleLoopWaveformEditing.DragBoundary(loop, grabbed, pointer, 100, out _),
+			Is.EqualTo(new SampleLoop(SampleLoopMode.Forward, start, end)));
+	}
+
 	[TestCase(10L, 90L, 10L, 90L)]
 	[TestCase(90L, 10L, 10L, 90L)]
 	[TestCase(-20L, 250L, 0L, 100L)]

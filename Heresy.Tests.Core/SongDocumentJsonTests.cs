@@ -101,6 +101,22 @@ public sealed class SongDocumentJsonTests
 
 
 	[Test]
+	public void SampleRegionRoundTripsAndAbsentMetadataMeansWholeAsset()
+	{
+		SongDocument document = BuildMixedDocument();
+		var sample = (SampleDefinition)document.Objects[(ObjectId)1U];
+		string legacy = SongDocumentJson.Serialize(document, JsonContextPath);
+		Assert.That(JsonNode.Parse(legacy)!["objects"]!["1"]!["region"], Is.Null);
+		var restored = (SampleDefinition)SongDocumentJson.Deserialize(legacy, JsonContextPath).Objects[sample.Id];
+		Assert.That(restored.Region, Is.EqualTo(default(SampleRegion)));
+		sample.Region = new SampleRegion(0, 1);
+		string authored = SongDocumentJson.Serialize(document, JsonContextPath);
+		restored = (SampleDefinition)SongDocumentJson.Deserialize(authored, JsonContextPath).Objects[sample.Id];
+		Assert.That(restored.Region, Is.EqualTo(sample.Region));
+		Assert.That(restored.Loop, Is.EqualTo(sample.Loop));
+	}
+
+	[Test]
 	public void SequenceCallsiteProvenanceIsNeverSerializedInSongFiles()
 	{
 		SongDocument document = new();

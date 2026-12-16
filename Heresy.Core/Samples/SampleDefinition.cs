@@ -74,6 +74,7 @@ public sealed class SampleDefinition : SongObject
 				PendingAsset = pending,
 				RetainedEncoding = pending,
 				Loop = source.Loop,
+				Region = source.Region,
 			};
 		copy.SourceChannelPositions.AddRange(source.SourceChannelPositions);
 		copy.CopySourceColourFrom(source);
@@ -88,7 +89,7 @@ public sealed class SampleDefinition : SongObject
 		if (source.Asset is not { IsLinked: true } asset || source.PendingAsset is not null
 			|| source.PcmData is not SamplePcmData pcm || source.RetainedEncoding is not PendingSampleAsset encoding)
 			throw new InvalidOperationException("A linked duplicate requires a hydrated linked source.");
-		var copy = new SampleDefinition(id, source.Name, asset) { Loop = source.Loop };
+		var copy = new SampleDefinition(id, source.Name, asset) { Loop = source.Loop, Region = source.Region };
 		copy.SetLoadedPcm(pcm, asset, encoding);
 		copy.SourceChannelPositions.AddRange(source.SourceChannelPositions);
 		copy.CopySourceColourFrom(source);
@@ -217,6 +218,8 @@ public sealed class SampleDefinition : SongObject
 		RetainedEncoding ??= PendingAsset;
 		PendingAsset = null;
 	}
+
+	public SampleRegion Region { get; set; }
 
 	public SampleLoop Loop { get; set; } = new(SampleLoopMode.None, 0, 0);
 

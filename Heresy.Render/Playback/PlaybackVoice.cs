@@ -14,6 +14,7 @@ using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
 using Heresy.Core.Filters;
 using Heresy.Render.Sounds;
+using Heresy.Render.Samples;
 using Heresy.Render.Timing;
 
 namespace Heresy.Render.Playback;
@@ -379,6 +380,18 @@ public sealed class PlaybackVoice
 		_pendingLiveSynth = null;
 		if (Sound is FmSynthSound current)
 			current.CancelPendingMultiExpansion(SoundState);
+	}
+
+	internal void TryAdoptSamplePreview(SampleSound next, RenderContext context,
+		long absoluteFrame, AntiClickTail tail)
+	{
+		if (OriginSourceId != next.SourceId || Sound is not SampleSound current
+			|| SoundState is not SampleSoundState state || state.HasNoteOffTime) return;
+		SynchronizeNativeParametric(absoluteFrame);
+		if (!current.TryReanchorForRegionEdit(next, context, state, absoluteFrame - StartFrame,
+			out bool restarted)) return;
+		if (restarted) AddCutTo(tail);
+		Sound = next;
 	}
 
 	internal bool TryAdoptLiveSynth(ObjectId sourceId,

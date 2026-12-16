@@ -19,6 +19,7 @@ using Heresy.Core.Sequences;
 using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.Render.Sounds;
+using Heresy.Render.Samples;
 
 using NUnit.Framework;
 
@@ -806,6 +807,33 @@ public sealed class SongPlaybackTransportTests
 			ChannelTarget.Virtual(42),
 			[new StartNoteCommand((ObjectId)17U)]);
 		backend.OpenCount.Should().Be(2);
+	}
+
+	[Test]
+	public async Task PreparedSamplePreviewEditsAndNewNotesKeepOneAuditionSession()
+	{
+		SongDocument document = new();
+		var sample = new SampleDefinition(document.AllocateObjectId(), "Sample",
+			new ExternalAssetReference("audition.wav"));
+		document.Add(sample);
+		var data = new MemorySampleData(48000, 1, new float[] { 0,1,2,3 });
+		var old = new SampleSound(sample, data);
+		LiveFactory factory = new();
+		TestBackend backend = new();
+		using SongPlaybackTransport transport = new(backend, factory);
+		var first = ChannelTarget.Virtual(42);
+		await transport.SendLiveEventAsync(document, first, [new UpdateSamplePreviewCommand(old)]);
+		Assert.That(factory.Source.Events, Is.Empty);
+		await transport.SendLiveEventAsync(document, first, [new StartSamplePreviewCommand(old, 1)]);
+		uint frozen = transport.CurrentPlaybackSnapshot.AudioRevision;
+		sample.Loop = new SampleLoop(SampleLoopMode.Forward, 1, 3);
+		document.MarkChanged(affectsAudio: true);
+		var next = new SampleSound(sample, data);
+		await transport.SendLiveEventAsync(document, first, [new UpdateSamplePreviewCommand(next)]);
+		await transport.SendLiveEventAsync(document, ChannelTarget.Virtual(43), [new StartSamplePreviewCommand(next, 2)]);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(factory.Source.Events.Count, Is.EqualTo(3));
+		Assert.That(transport.CurrentPlaybackSnapshot.AudioRevision, Is.EqualTo(frozen));
 	}
 
 	[Test]

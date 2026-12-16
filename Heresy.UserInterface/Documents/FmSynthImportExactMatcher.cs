@@ -204,6 +204,7 @@ public static class FmSynthImportExactMatcher
         => source.PcmData is SamplePcmData pcm
             && local.PcmData is SamplePcmData candidate
             && source.Loop == local.Loop
+            && source.Region == local.Region
             && source.SourceChannelPositions.SequenceEqual(
                 local.SourceChannelPositions)
             && pcm.HasSameAudio(candidate);

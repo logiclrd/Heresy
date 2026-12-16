@@ -718,14 +718,21 @@ The displayed Full path is read-only. Returning from an external editor
 rechecks diagnostics, and acceptance rechecks before loading the bytes.
 Relink continues to import a replacement into song-owned memory.
 
-In the Sample editor, the decoded waveform supports both dragging an
-existing loop start/end handle and dragging across the waveform to select a
-new interval. A new selection uses the smaller frame position as its start
-regardless of drag direction, and a region must contain at least one decoded
-frame. When the current Loop Mode is None, finishing a selection sets it
-to Forward; existing Forward/PingPong modes remain unchanged. The waveform
-shows the provisional selection during the drag. Releasing the mouse commits
-the loop to the document and synchronizes the start/end text fields.
+The waveform shows the whole decoded asset. The Sample region selects the
+audible interval; unreachable data is dimmed, including PCM after an
+active effective loop's end. Ordinary drag defines a new
+Sample region; Shift+drag defines a Loop region. Existing handles are
+directly draggable with either modifier; when both region types hit,
+normal drag selects Sample and Shift selects Loop. Target is fixed on
+press. Dragging an endpoint past the other inverts the interval around
+its fixed opposite endpoint; the moving handle changes sides. At exact
+equality retain one frame. Release commits once; capture loss restores the preview. Numeric
+fields are in asset-native frames, end exclusive. A blank Sample end
+means asset end. Reset Sample Region restores the whole asset without
+altering Loop parameters. Loop selection enables Forward when mode was
+None; existing Forward/PingPong modes remain unchanged. Effective looping
+uses the intersection of authored loop and Sample regions; an empty
+intersection behaves as None without changing authored fields.
 
 Sample Test has the same Hold/Latch Caps Lock contract as Synth Test,
 including press-specific Note Off, neighbour suppression when latched,
@@ -736,15 +743,17 @@ as automatically persistent. The adjacent-note rule is driven by the
 NoteOn event's policy flag, never by the Sample controller reading
 Caps Lock or Loop Mode.
 
-Editing either loop-frame textbox and leaving focus commits the loop,
-as does waveform mouse release; in both cases the Sample editor restarts
-its tracked continuing voices at their *original* pitches using updated
-loop metadata and their existing distinct voice IDs. Notes are not
-restarted on provisional mouse movement. F8 stops playback, but does not falsely rearm still-held physical keys.
+Editing region or loop frame fields and leaving focus commits the edit,
+as does waveform mouse release. For unchanged PCM the Sample editor sends
+ordered updates to continuing voices, preserving actual PCM position and
+PingPong direction wherever reachable; otherwise restart the source at the
+Sample start within the same voice. Pitch and note age are retained; retired
+voices are not recalled. Encoding replacement retains the explicit restart
+policy. Provisional mouse movement does not update sounding voices. F8 stops playback, but does not falsely rearm still-held physical keys.
 Deactivating the dialog releases its momentary notes; its latched voices
 continue while the user edits, and closing it cuts all remaining voices. Sample metadata,
 not a cached preview-only loop, remains the source of truth for every
-restart.
+transition.
 
 ## Sample storage relocation
 
