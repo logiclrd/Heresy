@@ -413,3 +413,8 @@ authored Move boundary. All other editor/session boundaries are unchanged.
 See [Sample storage](sample-storage.md) and
 [PR #111](https://github.com/logiclrd/Heresy/pull/111) for transaction and
 qualification details.
+
+
+## Physical Sample optimization — irreversible boundary (#117, #118)
+
+Trim and Conversion are explicit exceptions to ordinary Save preserving history. On successful full-song commitment, reset editor-local and song-level cursors to a fresh baseline, discarding both preceding Undo and outstanding Redo checkpoints. Historical PCM and encoding must not be retained by these histories, nor may historical metadata be replayed against incompatible replacement PCM. Cancellation, no-op and precommit failure preserve both cursors. Subsequent ordinary edits accumulate history normally. This is not a Move marker or a partial historical restore.

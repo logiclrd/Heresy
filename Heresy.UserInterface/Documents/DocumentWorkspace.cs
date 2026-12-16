@@ -155,6 +155,29 @@ public sealed class DocumentWorkspace
 		return true;
 	}
 
+	internal SampleReplacementResult ReplaceSampleAsset(SampleDefinition sample,
+		Func<SampleDefinition, bool> prepare, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+	{
+		string path = FilePath ?? savePath
+			?? throw new InvalidOperationException("Save the song before optimizing a Sample.");
+		var result = SampleAssetReplacement.Commit(path, Document, sample, prepare,
+			JsonPathMode ?? mode ?? JsonAssetPathMode.Relative, FilePath,
+			RoslynScriptObjectReferenceAnalyzer.Instance, approvedExternalCopies);
+		if (!result.Committed) return result;
+		FilePath = Path.GetFullPath(path);
+		JsonPathMode = SongDocumentStorage.IsJsonPath(path) ? JsonPathMode ?? mode ?? JsonAssetPathMode.Relative : null;
+		// A committed physical replacement is a hard boundary, not a normal
+		// saved baseline advance. No historical payload may be resurrected.
+		SongHistorySnapshot baseline = CaptureCheckpoint(Document, FilePath);
+		_songHistory.Reset(new SongHistoryEntry(baseline, null));
+		LastPlacementWarnings = Array.Empty<SamplePlacementWarning>();
+		_savedBaseline = new(baseline.SavedContent, Placement: baseline.SavedPlacement);
+		CacheContent(baseline.SavedContent, baseline.SavedPlacement);
+		SavedBaselineEstablished?.Invoke(this, EventArgs.Empty);
+		return result;
+	}
+
 	internal void RestoreSamplePlacement(SampleDefinition sample, SampleHistoryPayload payload,
 		string name, SampleLoop loop, IReadOnlyList<string> placementNames, SampleRegion? region = null)
 	{

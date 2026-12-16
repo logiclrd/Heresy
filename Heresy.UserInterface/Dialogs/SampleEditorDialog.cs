@@ -705,37 +705,80 @@ public sealed class SampleEditorDialog : Window
 			SampleRegion region = _sample.Region;
 			SampleLoop loop = _sample.Loop;
 			uint revision = _sessionDocument.DocumentRevision;
+			string? originalSong = _workspace.FilePath;
 			var (start, end) = region.Resolve(pcm.FrameCount);
 			long bytes = checked(80 + (end - start) * pcm.ChannelCount * 4L);
 			string link = _sample.Asset?.IsLinked == true
 				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
 				: string.Empty;
-			if (!await MessageBox.AskOkCancel(this,
+			if (!await IrreversibleSampleOperationDialog.AskAsync(this, "Trim Sample", "Trim",
 				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
 				+ $"The retained {end - start:N0} frames will be stored as exact 32-bit floating-point WAVE ({bytes:N0} bytes). "
-				+ "The encoding may be larger than the original. Existing files will not be overwritten. "
-				+ "The Sample region will reset to the whole new asset, and loop boundaries will be rebased. You can Undo this edit."
-				+ link, "Trim Sample")) return;
+				+ "The encoding may be larger than the original. The Sample region will reset to the whole new asset, "
+				+ "and loop boundaries will be rebased. The original file will be retired only if it is safe to do so." + link))
+				return;
+			void VerifyUnchanged()
+			{
+				VerifyTarget();
+				if (_closed || _sessionDocument.DocumentRevision != revision || _workspace.FilePath != originalSong
+					|| !ReferenceEquals(_sample.PcmData, pcm) || _sample.Region != region || _sample.Loop != loop)
+					throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
+			}
 			if (_closed) return;
-			VerifyTarget();
-			if (_sessionDocument.DocumentRevision != revision || !ReferenceEquals(_sample.PcmData, pcm)
-				|| _sample.Region != region || _sample.Loop != loop)
-				throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
-			CommitTrim();
+			VerifyUnchanged();
+			string? savePath = null;
+			JsonAssetPathMode? mode = null;
+			IReadOnlySet<ObjectId>? approved = null;
+			if (originalSong is null)
+			{
+				if (!StorageProvider.CanSave)
+					throw new InvalidOperationException("This platform does not provide a save-file picker.");
+				var selection = await SongSaveFilePicker.PickAsync(this, null, null);
+				if (selection is null || _closed) return;
+				VerifyUnchanged();
+				savePath = selection.Path;
+				mode = SongSaveFilePicker.GetSelectedJsonMode(savePath, selection.SelectedFileType);
+				if (SongDocumentStorage.IsJsonPath(savePath) && mode is null)
+				{
+					mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowDialog<JsonAssetPathMode?>(this);
+					if (mode is null || _closed) return;
+					VerifyUnchanged();
+				}
+				if (mode == JsonAssetPathMode.Relative)
+				{
+					var copies = SongDocumentStorage.GetExternalCopyCandidates(savePath, _sessionDocument)
+						.Where(id => id != _sample.Id).ToHashSet();
+					if (copies.Count > 0 && !await MessageBox.AskYesNo(this,
+						$"{copies.Count} other Sample reference(s) must be copied into the local PCM directory. "
+						+ "Their original files will remain unchanged. Proceed?", "Copy Sample files?")) return;
+					approved = copies;
+				}
+			}
+			VerifyUnchanged();
+			if (CommitTrim(out var result, savePath, mode, approved) && result.RetainedOriginalPath is not null && !_closed)
+				await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
 		}
 		catch (Exception ex) { _message.Text = ex.Message; }
 	}
 
-	internal bool CommitTrim()
+	internal bool CommitTrim(string? savePath = null, JsonAssetPathMode? mode = null)
+		=> CommitTrim(out _, savePath, mode);
+
+	internal bool CommitTrim(out SampleReplacementResult result, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approved = null)
 	{
+		result = new(false);
 		if (_closed || _refreshingHistory || !CommitPendingFields() || !CanTrim()) return false;
 		try
 		{
-			if (!EditHistory(EditTarget.Audio, () => SampleDocumentEditor.Trim(_workspace, _sample)))
-				return false;
+			result = SampleDocumentEditor.Trim(_workspace, _sample, savePath, mode, approved);
+			if (!result.Committed) return false;
+			_historyTarget = EditTarget.Audio;
+			_history.ResetAfterIrreversibleCommit();
 			RefreshWaveform();
 			RefreshDiagnostics();
-			_message.Text = "Sample trimmed. New exact floating-point WAVE is pending save; original asset unchanged.";
+			RefreshHistoryActions();
+			_message.Text = "Sample trimmed and song saved. Undo/Redo history cleared.";
 			_ = RestartOngoingNotesAsync();
 			return true;
 		}

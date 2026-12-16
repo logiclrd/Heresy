@@ -1723,42 +1723,58 @@ public sealed class SampleAuditionLoopUpdateTests
     }
 
     [AvaloniaTest]
-    public void TrimIsOneAudioCheckpointAndRestoresExactPayloadAndMetadata()
+    public void TrimImplicitlySavesAndEstablishesBothHistoryBaselines()
     {
-        var (dialog, sample, playback, events, work) = Setup();
-        Assert.That(dialog._trimButton.IsEnabled, Is.False);
-        dialog.CommitWaveformRegion(new SampleRegion(10, 50));
-        dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.PingPong, 5, 40));
-        Assert.That(dialog._trimButton.IsEnabled, Is.True);
-        var before = SampleHistoryPayload.Capture(sample);
-        uint revision = work.Document.AudioRevision;
-        playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
-        events.Clear();
-        Assert.That(dialog.CommitTrim(), Is.True);
-        var after = SampleHistoryPayload.Capture(sample);
-        Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
-        Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
-        Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.PingPong, 0, 30)));
-        Assert.That(after.Pcm.FrameCount, Is.EqualTo(40));
-        Assert.That(sample.Asset, Is.Null);
-        Assert.That(dialog._trimButton.IsEnabled, Is.False);
-        Assert.That(events.Single().Commands.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo(sample.Id));
-        Assert.That(dialog.CommitTrim(), Is.False);
-        dialog.ReplayHistory(false);
-        Assert.That(sample.Region, Is.EqualTo(new SampleRegion(10, 50)));
-        Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.PingPong, 5, 40)));
-        Assert.That(sample.PcmData, Is.SameAs(before.Pcm));
-        Assert.That(SampleHistoryPayload.Capture(sample).Encoding, Is.SameAs(before.Encoding));
-        Assert.That(dialog._trimButton.IsEnabled, Is.True);
-        dialog.ReplayHistory(true);
-        Assert.That(sample.PcmData, Is.SameAs(after.Pcm));
-        Assert.That(SampleHistoryPayload.Capture(sample).Encoding, Is.SameAs(after.Encoding));
-        Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
-        Assert.That(dialog._trimButton.IsEnabled, Is.False);
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-trim-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, playback, events, work) = Setup();
+            Assert.That(dialog._trimButton.IsEnabled, Is.False);
+            work.RecordSongCheckpoint();
+            dialog.CommitWaveformRegion(new SampleRegion(10, 50));
+            dialog.CommitWaveformLoop(new SampleLoop(SampleLoopMode.PingPong, 5, 40));
+            Assert.That(dialog._trimButton.IsEnabled, Is.True);
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+            Assert.That(work.CanUndoSong, Is.True);
+            var before = SampleHistoryPayload.Capture(sample);
+            uint revision = work.Document.AudioRevision;
+            playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true)).GetAwaiter().GetResult();
+            events.Clear();
+            string path = Path.Combine(directory, "song.hm");
+            Assert.That(dialog.CommitTrim(path), Is.True);
+            Assert.That(work.FilePath, Is.EqualTo(path));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
+            Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
+            Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.PingPong, 0, 30)));
+            Assert.That(sample.PcmData!.HasSameAudio(before.Pcm.Slice(10,50)), Is.True);
+            Assert.That(sample.Asset, Is.Not.Null);
+            Assert.That(sample.PendingAsset, Is.Null);
+            Assert.That(dialog._trimButton.IsEnabled, Is.False);
+            Assert.That(events.Single().Commands.OfType<StartNoteCommand>().Single().SourceId, Is.EqualTo(sample.Id));
+            Assert.That(dialog.CommitTrim(), Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(dialog._redo.IsEnabled, Is.False);
+            Assert.That(work.CanUndoSong, Is.False);
+            Assert.That(work.CanRedoSong, Is.False);
+            Assert.That(work.TryUndoSong(), Is.False);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.PcmData.FrameCount, Is.EqualTo(40));
+            dialog.CommitWaveformRegion(new SampleRegion(1, 30));
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+            dialog.ReplayHistory(false);
+            Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
+            Assert.That(dialog._undo.IsEnabled, Is.False);
+            Assert.That(sample.PcmData.FrameCount, Is.EqualTo(40));
+            var restored = (SampleDefinition)SongDocumentStorage.Load(path).Objects[sample.Id];
+            Assert.That(restored.PcmData!.HasSameAudio(sample.PcmData), Is.True);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     [AvaloniaTest]
-    public void TrimLinkedSampleCreatesOwnedAssetAndRestoresLinkOnUndo()
+    public void TrimLinkedSampleCreatesOwnedAssetAndRetainsOriginalAndDuplicate()
     {
         string directory = Path.Combine(Path.GetTempPath(), "heresy-trim-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -1777,31 +1793,47 @@ public sealed class SampleAuditionLoopUpdateTests
             work.SaveAs(manifest, JsonAssetPathMode.Absolute);
             var dialog = new SampleEditorDialog(work, sample);
             var old = SampleHistoryPayload.Capture(sample);
-            byte[] saved = File.ReadAllBytes(manifest);
-            Assert.That(dialog.CommitTrim(), Is.True);
-            Assert.That(sample.Asset, Is.Null);
-            Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(saved));
+            Assert.That(dialog.CommitTrim(out var result), Is.True);
+            Assert.That(result.RetainedOriginalPath, Is.EqualTo(original));
+            Assert.That(result.Linked, Is.True);
             Assert.That(File.ReadAllBytes(original), Is.EqualTo(bytes));
             Assert.That(duplicate.PcmData, Is.SameAs(old.Pcm));
             Assert.That(duplicate.Asset!.IsLinked, Is.True);
-            work.Save();
             Assert.That(sample.Asset!.IsLinked, Is.False);
-            string owned = sample.Asset.FullPath;
-            Assert.That(owned, Is.Not.EqualTo(original));
-            Assert.That(File.ReadAllBytes(original), Is.EqualTo(bytes));
+            Assert.That(sample.Asset.FullPath, Is.Not.EqualTo(original));
+            Assert.That(work.IsModified, Is.False);
+            Assert.That(dialog._undo.IsEnabled, Is.False);
             var restored = (SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id];
             Assert.That(restored.PcmData!.HasSameAudio(sample.PcmData), Is.True);
             Assert.That(restored.Region, Is.EqualTo(default(SampleRegion)));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [AvaloniaTest]
+    public void TrimSaveFailurePreservesOriginalAndBothHistories()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-trim-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (dialog, sample, _, _, work) = Setup();
+            work.RecordSongCheckpoint();
+            dialog.CommitWaveformRegion(new SampleRegion(5, 40));
+            var before = SampleHistoryPayload.Capture(sample);
+            uint revision = work.Document.DocumentRevision;
+            string invalid = Path.Combine(directory, "not-a-song.txt");
+            Assert.That(dialog.CommitTrim(invalid), Is.False);
+            Assert.That(work.FilePath, Is.Null);
+            Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+            Assert.That(sample.PcmData, Is.SameAs(before.Pcm));
+            Assert.That(sample.PendingAsset, Is.SameAs(before.Encoding));
+            Assert.That(sample.Region, Is.EqualTo(new SampleRegion(5,40)));
+            Assert.That(dialog._undo.IsEnabled, Is.True);
+            Assert.That(work.CanUndoSong, Is.True);
+            Assert.That(File.Exists(invalid), Is.False);
             dialog.ReplayHistory(false);
-            Assert.That(sample.Asset!.FullPath, Is.EqualTo(original));
-            Assert.That(sample.Asset.IsLinked, Is.True);
-            Assert.That(sample.PcmData, Is.SameAs(old.Pcm));
-            dialog.ReplayHistory(true);
-            Assert.That(sample.PcmData!.FrameCount, Is.EqualTo(32));
-            Assert.That(sample.Asset?.IsLinked, Is.Not.True);
-            work.Save();
-            Assert.That(File.ReadAllBytes(original), Is.EqualTo(bytes));
-            Assert.That(File.Exists(owned), Is.True);
+            Assert.That(dialog._redo.IsEnabled, Is.True);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

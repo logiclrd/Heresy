@@ -737,12 +737,15 @@ intersection behaves as None without changing authored fields.
 Trim... physically retains the Sample region (not merely the reachable
 loop interval). Confirmation gives the frame counts and new float WAVE
 size; Cancel leaves the payload unchanged. The exact decoded PCM becomes
-a new song-owned pending asset, with region reset and loop endpoints
-clipped/rebased. A collapsed loop becomes None. Original files and other
-Samples are not overwritten; a link becomes owned, with Undo restoring
-the dependency. Save persists the new encoding, which may be larger than
-a compressed source. Full-region Trim is disabled. Undo/Redo restores
-both audio and metadata as a single edit.
+a new song-owned asset, with region reset and loop endpoints clipped/rebased.
+A collapsed loop becomes None. Trim saves the entire song and cannot be
+undone; confirmation warns that both Undo/Redo histories are cleared.
+A new song prompts for Save As. Eligible exclusive owned files are retired
+only after successful commitment; linked/shared/uncertain originals are
+retained and reported with a reveal-file link. Other Samples are not
+modified. The new encoding may be larger than a compressed source.
+Full-region Trim is disabled; cancellation and failed commitment preserve
+existing history.
 
 Sample Test has the same Hold/Latch Caps Lock contract as Synth Test,
 including press-specific Note Off, neighbour suppression when latched,

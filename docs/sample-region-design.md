@@ -131,33 +131,46 @@ Sample region to default. The resulting effective playback geometry
 equals the pre-Trim geometry, including one-frame loops. Only discarded
 PCM is removed; dimmed post-loop data inside the Sample region remains.
 
-Trim is a single ordinary unsaved audio edit, with no filesystem writes
-or Move marker changes. New filename uses original stem plus -trim.wav.
-A linked Sample becomes owned pending audio; existing linked file and
-other references remain unchanged. Save uses normal collision-safe
-placement; no explicit retirement of old files. Undo/Redo retains exact
-old/new PCM and encoded buffers and restores original link dependency.
-Encoding replacement follows the existing Sample Test restart policy;
-unrelated playback snapshots retain their old immutable data.
+Trim is an irreversible physical optimization, implicitly saving the
+whole song. Prepare the replacement on a detached graph; commit new
+encoding and manifest/package before publishing live state. New filename
+uses original stem plus -trim.wav. A linked Sample becomes owned audio;
+original link stays intact. Current unpacked exclusively owned originals
+may be retired only after native reservation, byte verification and
+reference revalidation before and after manifest commitment. Other
+references, uncertainty, unsupported retirement or failure retain the old
+file and produce a bounded retention notice with original path reveal.
+No Move marker change. For an untitled song use Save As as part of the
+transaction, not as a separate preliminary save. The shared confirmation
+warns that the operation cannot be undone and saves the whole song;
+Cancel is the safe default. Successful commitment establishes new
+editor-local and whole-song baselines, discarding all Undo and Redo
+checkpoints. Failure/cancel/no-op do not cross that boundary. Encoding
+replacement follows the existing Sample Test restart policy; unrelated
+playback snapshots may retain old immutable data until stopped.
 
 ### W2a qualification
 
 - T1: full region disables Trim; choose nonempty subset, cancel confirmation
   (no Trim edit), then accept. PCM frame count and Sample start/end reset;
-  original file unchanged. Leading only, trailing only, both, one frame.
+  eligible original retired only after save; otherwise retained. Leading only, trailing only, both, one frame.
 - T2: partial/complete/disjoint active loops and None; verify rebased
   endpoints and mode; post-loop tail inside region remains. Same audible
   playback before and after Trim, including PingPong and fractional pitch.
 - T3: stereo/multichannel, native rate and waveform preserved; repeat with
   decoded MP3/Vorbis and FLAC. New exact float WAVE; size may increase.
-- T4: Undo/Redo Trim repeatedly, including after Save, restores exact
-  geometry/payload; no-op Trim does not add history; audition follows
-  existing audio replacement behavior.
-- T5: unsaved, packed, unpacked relative/absolute; save/reopen. Linked
-  source becomes owned copy; other Samples, original source and any
-  colliding file unchanged. Undo restores link.
-- T6: Trim after an explicit Move and Undo/Redo across that boundary;
-  ordinary Trim itself must not become an explicit relocation.
+- T4: establish both Undo and Redo histories; commit Trim, verify both
+  tiers cannot traverse the boundary, subsequent edits undo normally.
+  Cancel/no-op/failed save retain prior payload and histories. Audition
+  follows existing audio replacement behavior.
+- T5: untitled Save As (including picker cancel), packed, unpacked
+  relative/absolute; immediately reopen saved song. Linked/shared/
+  uncertain source retained; exclusive eligible owned original retired.
+  Collision-safe replacement and unrelated edits committed.
+- T6: Trim after explicit Move; no historical placement replay across
+  the irreversible boundary. Verify retained reference list, natural
+  height/scroll overflow and original-file reveal. Platform ordering
+  cleanup is tracked separately in #119.
 
 ## Future W2b/W3
 
