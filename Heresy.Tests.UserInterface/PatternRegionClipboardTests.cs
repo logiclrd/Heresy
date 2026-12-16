@@ -13,6 +13,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -460,34 +462,33 @@ public sealed class PatternRegionClipboardTests
 		workspace.Document.AudioRevision.Should().Be(audioRevision + 1);
 	}
 
-	[TestCase(Key.C, KeyModifiers.Control, PatternRegionClipboardCommand.Copy)]
-	[TestCase(Key.X, KeyModifiers.Control, PatternRegionClipboardCommand.Cut)]
-	[TestCase(Key.V, KeyModifiers.Control, PatternRegionClipboardCommand.PasteMerge)]
-	[TestCase(Key.V, KeyModifiers.Control | KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)]
-	[TestCase(Key.Delete, KeyModifiers.Control, PatternRegionClipboardCommand.Clear)]
-	public void KeyboardMapsRegionClipboardCommands(
-		Key key,
-		KeyModifiers modifiers,
-		PatternRegionClipboardCommand expected)
-	{
-		PatternRegionClipboardKeyboard.TryGetCommand(
-			key,
-			modifiers,
-			out PatternRegionClipboardCommand actual).Should().BeTrue();
 
+
+
+	[TestCase(Key.C, KeyModifiers.None, PatternRegionClipboardCommand.Copy)]
+	[TestCase(Key.X, KeyModifiers.None, PatternRegionClipboardCommand.Cut)]
+	[TestCase(Key.V, KeyModifiers.None, PatternRegionClipboardCommand.PasteMerge)]
+	[TestCase(Key.V, KeyModifiers.Shift, PatternRegionClipboardCommand.PasteOverwrite)]
+	[TestCase(Key.Delete, KeyModifiers.None, PatternRegionClipboardCommand.Clear)]
+	public void PrimaryKeyboardMapsRegionClipboardCommands(
+		Key key, KeyModifiers additional, PatternRegionClipboardCommand expected)
+	{
+		PatternRegionClipboardKeyboard.TryGetCommand(key,
+			ApplicationShortcutKeys.PrimaryModifier | additional, out var actual).Should().BeTrue();
 		actual.Should().Be(expected);
 	}
+
 
 	[Test]
 	public void KeyboardLeavesAltAndUnassignedShiftVariantsAlone()
 	{
 		PatternRegionClipboardKeyboard.TryGetCommand(
 			Key.C,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out _).Should().BeFalse();
 		PatternRegionClipboardKeyboard.TryGetCommand(
 			Key.X,
-			KeyModifiers.Control | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift,
 			out _).Should().BeFalse();
 	}
 

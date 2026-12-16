@@ -1,4 +1,8 @@
+using System;
+
 using Avalonia.Input;
+
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.PatternEditing;
 
@@ -12,16 +16,14 @@ public static class PatternRowBoundaryNavigationKeyboard
 		Key key,
 		KeyModifiers modifiers,
 		out bool first)
+		=> TryGetFirst(key, modifiers, OperatingSystem.IsMacOS(), out first);
+
+	internal static bool TryGetFirst(Key key, KeyModifiers modifiers, bool isMacOS,
+		out bool first)
 	{
 		first = false;
 
-		KeyModifiers required = KeyModifiers.Control;
-		KeyModifiers blocked =
-			KeyModifiers.Shift
-				| KeyModifiers.Alt
-				| KeyModifiers.Meta;
-		if ((modifiers & required) == 0
-			|| (modifiers & blocked) != 0)
+		if (modifiers != ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS))
 		{
 			return false;
 		}

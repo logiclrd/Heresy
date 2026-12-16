@@ -7,6 +7,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -114,7 +116,7 @@ public sealed class PatternSourceNavigationTests
 	{
 		PatternSourceNavigationKeyboard.TryGetDelta(
 				key,
-				KeyModifiers.Control,
+				ApplicationShortcutKeys.PrimaryModifier,
 				out int delta)
 			.Should().BeTrue();
 
@@ -138,7 +140,7 @@ public sealed class PatternSourceNavigationTests
 	{
 		PatternSourceNavigationKeyboard.TryGetDelta(
 				Key.Down,
-				KeyModifiers.Control | KeyModifiers.Shift,
+				ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift,
 				out int delta)
 			.Should().BeFalse();
 
@@ -150,7 +152,7 @@ public sealed class PatternSourceNavigationTests
 	{
 		PatternSourceNavigationKeyboard.TryGetDelta(
 				Key.Down,
-				KeyModifiers.Control | KeyModifiers.Alt,
+				ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 				out int delta)
 			.Should().BeFalse();
 

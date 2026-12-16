@@ -15,6 +15,7 @@ using Heresy.Render.SDL;
 using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Startup;
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy;
 
@@ -73,6 +74,10 @@ public sealed class App : Application
 	{
 		if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
 		{
+			var keyboardTrace = KeyboardDiagnosticTrace.StartIfEnabled();
+			if (keyboardTrace is not null)
+				desktop.Exit += (_, _) => keyboardTrace.Dispose();
+
 			// Realtime and export both capture immutable configuration from
 			// the same UI-owned selection when a new render starts.
 			AudioOutputSettings settings = new(

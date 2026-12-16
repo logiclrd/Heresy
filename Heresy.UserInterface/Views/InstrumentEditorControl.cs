@@ -256,9 +256,8 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled || GridDropDownOpen) return;
-		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		bool undo = ApplicationShortcutKeys.IsUndo(e);
+		bool redo = ApplicationShortcutKeys.IsRedo(e);
 		if (!undo && !redo) return;
 		e.Handled = true;
 		ReplayHistory(redo);
@@ -402,7 +401,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 				+ "A selected range covers complete rows; editing any field applies it to all selected tones. "
 				+ "The nearby-note dropdown snaps Pitch only when selected. "
 				+ "Shift+Up/Down or Shift+click extends selected rows; click a row label to select just that row. Tab or edit controls inside a range preserve it. "
-				+ "Ctrl+A selects all tone rows (not the insertion draft). "
+				+ $"{ApplicationShortcutKeys.PrimaryLabel}+A selects all tone rows (not the insertion draft). "
 				+ "Up/Down navigate cells, Left/Right leave text at the caret boundary. "
 				+ "Focus a tone cell and press Delete to remove its row.",
 			TextWrapping = TextWrapping.Wrap,
@@ -1187,8 +1186,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		// Never interpret popup keys as tone-grid navigation.
 		if (e.Handled || GridDropDownOpen)
 			return;
-		if (e.Key == Key.A
-			&& e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+		if (ApplicationShortcutKeys.Matches(e, Key.A))
 		{
 			_selection.SelectAll(_projectedRows);
 			RefreshSelectionVisuals();
@@ -1484,13 +1482,15 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 
 	internal bool HandleGridNavigation(KeyEventArgs e)
 	{
+		KeyModifiers primary = ApplicationShortcutKeys.PrimaryModifier;
+		KeyModifiers other = (KeyModifiers.Control | KeyModifiers.Meta) & ~primary;
 		bool rowBoundary = e.Key is Key.Home or Key.End
-			&& (e.KeyModifiers & KeyModifiers.Control) != 0;
-		bool focusOnly = e.KeyModifiers == KeyModifiers.Control
+			&& (e.KeyModifiers & primary) != 0;
+		bool focusOnly = e.KeyModifiers == primary
 			&& e.Key is Key.Up or Key.Down or Key.Left or Key.Right;
 		if (GridDropDownOpen
-			|| (e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Meta)) != 0
-			|| ((e.KeyModifiers & KeyModifiers.Control) != 0 && !rowBoundary && !focusOnly)
+			|| (e.KeyModifiers & (KeyModifiers.Alt | other)) != 0
+			|| ((e.KeyModifiers & primary) != 0 && !rowBoundary && !focusOnly)
 			|| _projectedRows.Length == 0)
 			return false;
 
@@ -1588,7 +1588,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 		try
 		{
 			// Park focus before changing the selection/scroll position:
-			// Ctrl+Home/End can recycle the focused row synchronously.
+			// Primary+Home/End can recycle the focused row synchronously.
 			// A deferred focus request alone is too late in that case.
 			if (rowDelta != 0 && _rows.IsKeyboardFocusWithin)
 				_rows.Focus();

@@ -7,6 +7,13 @@ For focused controls see [the documentation index](README.md) and
 [todo.md](todo.md). The [October 10 redesign snapshot](ui-editor-redesign.md)
 is historical; source code and current tests win over dated prose.
 
+Keyboard notation: Heresy-authored Ctrl-modified shortcuts and pointer
+gestures use Command on macOS; additional modifiers and existing
+logical/physical key identity are preserved. Ctrl+Tab/Ctrl+Shift+Tab
+focus traversal and IBM CUA clipboard aliases remain literal. All chord
+commands use primary+Alt; physical top-row 0 exits chord mode. See [keyboard diagnostics](keyboard-diagnostics.md)
+for the current policy and native qualification.
+
 
 ## Document identity and six panes
 
@@ -1421,7 +1428,7 @@ stack-editing commands.
 
 Effect copy/paste treats the complete ordered effect list of one pattern cell as
 the clipboard unit; note, Source and Volume data are never included or replaced.
-`Ctrl+C` (or the platform Meta modifier) while the tracker cursor is in either
+`Ctrl+C` (Command+C on macOS) while the tracker cursor is in either
 effect field copies the stack, and `Ctrl+V` replaces only the destination
 cell's effects. The same commands are available as **Copy Effect Stack** and
 **Paste Effect Stack** in effect-strip context menus; an empty strip still

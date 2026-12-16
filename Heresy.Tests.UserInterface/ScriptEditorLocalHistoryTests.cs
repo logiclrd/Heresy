@@ -15,6 +15,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -64,26 +66,26 @@ public sealed class ScriptEditorLocalHistoryTests
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(pattern.Source, Is.EqualTo(initial));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
-            Press(window, Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control);
+            Press(window, Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(source.Text, Is.EqualTo(initial));
             Assert.That(source.SelectionStart, Is.Zero);
             Assert.That(source.SelectionLength, Is.EqualTo(2));
             Assert.That(source.CaretOffset, Is.EqualTo(2));
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
-            Press(window, Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control | RawInputModifiers.Shift);
+            Press(window, Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier | RawInputModifiers.Shift);
             Assert.That(source.Text, Is.EqualTo(draft));
             Assert.That(source.SelectionLength, Is.EqualTo(5));
             Assert.That(source.CaretOffset, Is.EqualTo(draft.Length));
             Assert.That(editor.TrySaveScriptSource(), Is.True);
             Assert.That(pattern.Source, Is.EqualTo(draft));
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
-            Press(window, Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control);
+            Press(window, Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(pattern.Source, Is.EqualTo(initial));
             Assert.That(source.Text, Is.EqualTo(draft));
             Assert.That(editor.HasUnsavedScriptSource, Is.True);
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 2));
-            Press(window, Key.Y, PhysicalKey.Y, "y", RawInputModifiers.Control);
+            Press(window, Key.Y, PhysicalKey.Y, "y", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(pattern.Source, Is.EqualTo(draft));
             Assert.That(editor.HasUnsavedScriptSource, Is.False);
             Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 3));
@@ -123,7 +125,7 @@ public sealed class ScriptEditorLocalHistoryTests
             Assert.That(source.Text, Is.EqualTo(second));
             Assert.That(rows.Focus(), Is.True);
             rows.Text = "96";
-            Press(window, Key.Z, PhysicalKey.Z, "z", RawInputModifiers.Control);
+            Press(window, Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(rows.Text, Is.EqualTo(pattern.RowCount.ToString()));
             Assert.That(rows.CaretIndex, Is.EqualTo(rows.Text!.Length));
             Assert.That(source.Text, Is.EqualTo(second));

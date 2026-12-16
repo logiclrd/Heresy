@@ -253,9 +253,8 @@ public sealed class FilterEditorControl : UserControl, IEditorHistoryCommands
 	private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
 	{
 		if (e.Handled) return;
-		bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-		bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-			|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+		bool undo = ApplicationShortcutKeys.IsUndo(e);
+		bool redo = ApplicationShortcutKeys.IsRedo(e);
 		if (!undo && !redo) return;
 		e.Handled = true;
 		ReplayHistory(redo);

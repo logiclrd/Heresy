@@ -20,6 +20,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -53,8 +55,8 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            void Undo() => Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            void Redo() => Press(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            void Undo() => Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+            void Redo() => Press(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
             Constant().Focus();
             Constant().Text = "7";
             Press(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");

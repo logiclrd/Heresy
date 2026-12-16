@@ -14,6 +14,8 @@ using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.EnvelopeEditing;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.Views;
 
 /// <summary>Shared envelope polyline, sustain guides and endpoint matching.</summary>
@@ -274,7 +276,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 	private bool _blockedDrag;
 	private Point _press;
 	private Point _dragPointer;
-	private bool _dragControlHeld;
+	private bool _dragPrimaryHeld;
 	private Point? _hoverPointer;
 	private NodeEnvelopeGraphGeometry? _fixedLayout;
 	private long _timeDomainTicks;
@@ -400,7 +402,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		_dragNode = -1;
 		_dragGuide = -1;
 		_dragMoved = false;
-		_dragControlHeld = false;
+		_dragPrimaryHeld = false;
 		_fixedLayout = null;
 		if (capture is not null && ReferenceEquals(capture.Captured, this))
 			capture.Capture(null);
@@ -713,8 +715,8 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 			_originalSustainEnd = _previewSustainEnd;
 			_press = pointer;
 			_dragPointer = pointer;
-			_dragControlHeld =
-				(e.KeyModifiers & KeyModifiers.Control) != 0;
+			_dragPrimaryHeld =
+				(e.KeyModifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 			_dragMoved = false;
 			_blockedDrag = false;
 			_fixedLayout = graph;
@@ -739,8 +741,8 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		if (IsDragging)
 		{
 			_dragPointer = pointer;
-			_dragControlHeld =
-				(e.KeyModifiers & KeyModifiers.Control) != 0;
+			_dragPrimaryHeld =
+				(e.KeyModifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 		}
 		if (!IsDragging || _fixedLayout is null)
 		{
@@ -793,7 +795,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		{
 			EnvelopeNode moved = NodeEnvelopeGraphGeometry.Move(
 				_previewNodes, _dragNode, _fixedLayout,
-				pointer.X, pointer.Y, bypassValueClamp: _dragControlHeld);
+				pointer.X, pointer.Y, bypassValueClamp: _dragPrimaryHeld);
 			if (moved != _previewNodes[_dragNode])
 			{
 				_previewNodes[_dragNode] = moved;
@@ -846,8 +848,8 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		Point pointer = e.GetPosition(this);
 		_hoverPointer = pointer;
 		_dragPointer = pointer;
-		_dragControlHeld =
-			(e.KeyModifiers & KeyModifiers.Control) != 0;
+		_dragPrimaryHeld =
+			(e.KeyModifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 		UpdateDraggedPosition(pointer);
 		int dragged = _dragNode;
 		bool changed = _dragMoved
@@ -860,7 +862,7 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		_dragNode = -1;
 		_dragGuide = -1;
 		_dragMoved = false;
-		_dragControlHeld = false;
+		_dragPrimaryHeld = false;
 		_fixedLayout = null;
 		_dragCapture = null;
 		e.Pointer.Capture(null);
@@ -956,12 +958,12 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 		InvalidateVisual();
 	}
 
-	private void UpdateDragControlHeld(bool held)
+	private void UpdateDragPrimaryHeld(bool held)
 	{
 		if (_dragNode < 0 || _fixedLayout is null
-			|| _dragControlHeld == held)
+			|| _dragPrimaryHeld == held)
 			return;
-		_dragControlHeld = held;
+		_dragPrimaryHeld = held;
 		// Key transitions have no accompanying pointer event. Reproject the
 		// last captured position immediately without starting a new edit.
 		UpdateDraggedPosition(_dragPointer);
@@ -969,8 +971,8 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 
 	protected override void OnKeyDown(KeyEventArgs e)
 	{
-		if (e.Key is Key.LeftCtrl or Key.RightCtrl)
-			UpdateDragControlHeld(true);
+		if (ApplicationShortcutKeys.IsPrimaryModifierKey(e.Key, OperatingSystem.IsMacOS()))
+			UpdateDragPrimaryHeld(true);
 		if (HandleGraphKey(e.Key, e.KeyModifiers, e.PhysicalKey))
 		{
 			e.Handled = true;
@@ -981,8 +983,8 @@ internal sealed class NodeEnvelopeGraphSurface : Control
 
 	protected override void OnKeyUp(KeyEventArgs e)
 	{
-		if (e.Key is Key.LeftCtrl or Key.RightCtrl)
-			UpdateDragControlHeld(false);
+		if (ApplicationShortcutKeys.IsPrimaryModifierKey(e.Key, OperatingSystem.IsMacOS()))
+			UpdateDragPrimaryHeld(false);
 		if (_nudgeKey is { } active
 			&& (SameDirectionKey(e.Key, e.PhysicalKey, active.Key, active.Physical)
 				|| (e.KeyModifiers & active.Modifiers) == 0))

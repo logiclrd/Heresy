@@ -30,11 +30,11 @@ Changes are committed once on pointer release, with live visual
 feedback and cancellation on capture loss. Drag rendering uses the
 current preview nodes, not cached node locations. During **node-value
 pointer dragging**, the preview defaults to the inclusive authored
-Vmin/Vmax limits; **holding Ctrl** permits values outside those limits.
-Pressing or releasing Ctrl during an already active node drag
+Vmin/Vmax limits; **holding the primary modifier (Ctrl on Windows/Linux, Command on macOS)** permits values outside those limits.
+Pressing or releasing the primary modifier during an already active node drag
 immediately reprojects the current captured pointer position, even
-without pointer movement. Releasing Ctrl snaps an out-of-range preview
-to the nearest bound; pressing Ctrl restores the unrestricted value
+without pointer movement. Releasing the primary modifier snaps an out-of-range preview
+to the nearest bound; pressing the primary modifier restores the unrestricted value
 under the same pointer. This affects **pointer node-value drags only**:
 time neighbour-crossing limits, keyboard nudging, raw numeric node
 editing, guide dragging, and existing saved out-of-range values retain

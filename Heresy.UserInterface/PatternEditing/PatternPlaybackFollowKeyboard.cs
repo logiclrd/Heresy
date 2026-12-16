@@ -1,4 +1,8 @@
+using System;
+
 using Avalonia.Input;
+
+using Heresy.UserInterface.Keyboard;
 
 namespace Heresy.UserInterface.PatternEditing;
 
@@ -12,12 +16,15 @@ public static class PatternPlaybackFollowKeyboard
 	public static bool IsToggle(
 		PhysicalKey key,
 		KeyModifiers modifiers)
+		=> IsToggle(key, modifiers, OperatingSystem.IsMacOS());
+
+	internal static bool IsToggle(PhysicalKey key, KeyModifiers modifiers, bool isMacOS)
 		=> (key == PhysicalKey.NumPadDecimal
 				&& modifiers == KeyModifiers.None)
 			|| (key == PhysicalKey.ScrollLock
 				&& modifiers == KeyModifiers.None)
 			|| (key == PhysicalKey.F
-				&& modifiers == KeyModifiers.Control);
+				&& modifiers == ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS));
 
 	public static bool IsNumpadDecimalText(
 		bool numpadDecimalHeld,

@@ -14,6 +14,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -158,7 +160,7 @@ public sealed class PatternChordInputTests
 	{
 		PatternChordKeyboard.TryGetCommand(
 			key,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand command).Should().BeTrue();
 
 		command.Kind.Should().Be(PatternChordCommandKind.Select);
@@ -170,33 +172,33 @@ public sealed class PatternChordInputTests
 	{
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.Minus,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand minus).Should().BeTrue();
 		minus.Kind.Should().Be(
 			PatternChordCommandKind.RotateFirstToEnd);
 
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.Equal,
-			KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt | KeyModifiers.Shift,
 			out PatternChordCommand plus).Should().BeTrue();
 		plus.Kind.Should().Be(
 			PatternChordCommandKind.RotateLastToBeginning);
 
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.NumPadMultiply,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand add).Should().BeTrue();
 		add.Kind.Should().Be(PatternChordCommandKind.AddTone);
 
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.NumPadDivide,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand remove).Should().BeTrue();
 		remove.Kind.Should().Be(PatternChordCommandKind.RemoveTone);
 
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.Equal,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand all).Should().BeTrue();
 		all.Kind.Should().Be(PatternChordCommandKind.EnableAll);
 	}
@@ -210,13 +212,13 @@ public sealed class PatternChordInputTests
 	[TestCase(PhysicalKey.Digit7, 6)]
 	[TestCase(PhysicalKey.Digit8, 7)]
 	[TestCase(PhysicalKey.Digit9, 8)]
-	public void CtrlAltDigitsToggleChordTone(
+	public void PrimaryAltDigitsToggleChordTone(
 		PhysicalKey key,
 		int expectedIndex)
 	{
 		PatternChordKeyboard.TryGetCommand(
 			key,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand command).Should().BeTrue();
 
 		command.Kind.Should().Be(PatternChordCommandKind.ToggleTone);
@@ -228,16 +230,16 @@ public sealed class PatternChordInputTests
 	{
 		PatternChordKeyboard.TryGetCommand(
 			PhysicalKey.Z,
-			KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt | KeyModifiers.Shift,
 			out _).Should().BeFalse();
 	}
 
 	[Test]
-	public void CtrlAltEscapeExitsChordMode()
+	public void PrimaryAltZeroExitsChordMode()
 	{
 		PatternChordKeyboard.TryGetCommand(
-			PhysicalKey.Escape,
-			KeyModifiers.Control | KeyModifiers.Alt,
+			PhysicalKey.Digit0,
+			ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Alt,
 			out PatternChordCommand command).Should().BeTrue();
 		command.Kind.Should().Be(PatternChordCommandKind.Exit);
 

@@ -8,6 +8,8 @@ using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.PatternEditing;
 
 public enum PatternChordType
@@ -349,14 +351,18 @@ public static class PatternChordKeyboard
 		PhysicalKey key,
 		KeyModifiers modifiers,
 		out PatternChordCommand command)
+		=> TryGetCommand(key, modifiers, OperatingSystem.IsMacOS(), out command);
+
+	internal static bool TryGetCommand(PhysicalKey key, KeyModifiers modifiers, bool isMacOS,
+		out PatternChordCommand command)
 	{
+		// All chord commands share the primary modifier and physical key identity.
 		KeyModifiers chordModifiers =
-			KeyModifiers.Control
-				| KeyModifiers.Alt;
+			ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS) | KeyModifiers.Alt;
 
 		if (modifiers == chordModifiers)
 		{
-			if (key == PhysicalKey.Escape)
+			if (key == PhysicalKey.Digit0)
 			{
 				command =
 					new PatternChordCommand(

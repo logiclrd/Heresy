@@ -19,6 +19,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -61,8 +63,8 @@ public sealed class EnvelopeEditorHistoryTests
             Assert.That(moved[2].Value, Is.Not.EqualTo(original[2].Value));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
             Assert.That(undo.IsEnabled, Is.True);
-            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(envelope.Nodes, Is.EqualTo(original));
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
@@ -80,16 +82,16 @@ public sealed class EnvelopeEditorHistoryTests
             Assert.That(vmin.Focus(), Is.True);
             vmin.Text = "-345";
             vmin.CaretIndex = 1;
-            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(envelope.Vmin, Is.EqualTo(-12));
             Assert.That(vmin.IsFocused, Is.True);
             Assert.That(vmin.CaretIndex, Is.EqualTo(vmin.Text!.Length));
             Assert.That(vmin.SelectionStart, Is.EqualTo(vmin.Text.Length));
             Assert.That(vmin.SelectionEnd, Is.EqualTo(vmin.Text.Length));
             vmin.Text = "bad";
-            window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-            window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+            window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(vmin.Text, Is.EqualTo("-12"));
             Assert.That(vmin.CaretIndex, Is.EqualTo(vmin.Text!.Length));
             Assert.That(envelope.Vmin, Is.EqualTo(-12));

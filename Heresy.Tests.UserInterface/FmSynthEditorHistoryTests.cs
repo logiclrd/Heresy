@@ -14,6 +14,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -51,11 +53,11 @@ public sealed class FmSynthEditorHistoryTests
             Assert.That(Current(), Is.EqualTo(1234));
             Assert.That(undo.IsEnabled, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 1));
-            Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(Current(), Is.Zero);
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
-            Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(work.Document.Objects[synth.Id], Is.SameAs(synth));
             redo.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             window.UpdateLayout();
@@ -64,18 +66,18 @@ public sealed class FmSynthEditorHistoryTests
             Value().Text = "bad";
             Value().CaretIndex = 1;
             uint beforeBad = work.Document.AudioRevision;
-            Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(Current(), Is.EqualTo(1234));
             Assert.That(Value().Text, Is.EqualTo("1234"));
             Assert.That(Value().CaretIndex, Is.EqualTo(4));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(beforeBad));
             Value().Text = "56";
-            Press(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+            Press(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
             Assert.That(Current(), Is.EqualTo(1234), "pending valid edit is committed and undone in one chord");
             Assert.That(Value().Text, Is.EqualTo("1234"));
             Assert.That(redo.IsEnabled, Is.True);
             Assert.That(work.Document.AudioRevision, Is.EqualTo(beforeBad + 2));
-            Press(Key.Y, RawInputModifiers.Control, PhysicalKey.Y, "y");
+            Press(Key.Y, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Y, "y");
             Assert.That(Current(), Is.EqualTo(56));
         }
         finally { window.Close(); }

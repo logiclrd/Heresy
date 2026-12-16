@@ -637,7 +637,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_New",
-				InputGesture = new KeyGesture(Key.N, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.N),
 			};
 		newItem.Click += async (_, _) => await NewDocumentAsync();
 
@@ -645,7 +645,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_Open...",
-				InputGesture = new KeyGesture(Key.O, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.O),
 			};
 		openItem.Click += async (_, _) => await OpenDocumentAsync();
 
@@ -653,7 +653,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "_Save",
-				InputGesture = new KeyGesture(Key.S, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.S),
 			};
 		saveItem.Click += async (_, _) => await SaveDocumentAsync();
 
@@ -671,7 +671,7 @@ public sealed class MainWindow : Window
 			new()
 			{
 				Header = "E_xit",
-				InputGesture = new KeyGesture(Key.Q, KeyModifiers.Control),
+				InputGesture = ApplicationShortcutKeys.Gesture(Key.Q),
 			};
 		exitItem.Click += (_, _) => Close();
 
@@ -700,7 +700,7 @@ public sealed class MainWindow : Window
 		};
 		undoImport.Click += (_, _) => ReplayActiveHistory(redo: false);
 		ToolTip.SetTip(undoImport,
-			"Ctrl+Z in the active song view or history-enabled editor");
+			$"{ApplicationShortcutKeys.UndoHint} in the active song view or history-enabled editor");
 		_undoSongMenuItem = undoImport;
 		MenuItem redoImport = new()
 		{
@@ -709,7 +709,7 @@ public sealed class MainWindow : Window
 		};
 		redoImport.Click += (_, _) => ReplayActiveHistory(redo: true);
 		ToolTip.SetTip(redoImport,
-			"Ctrl+Y or Ctrl+Shift+Z in the active song view or history-enabled editor");
+			$"{ApplicationShortcutKeys.RedoHint} in the active song view or history-enabled editor");
 		_redoSongMenuItem = redoImport;
 		// These menu items have no InputGesture: an application-global
 		// gesture would steal Ctrl+Z from the individual editors.
@@ -4131,9 +4131,8 @@ public sealed class MainWindow : Window
 		if (_mainContent.Content is IEditorHistoryCommands
 			|| ReferenceEquals(_mainContent.Content, _documentView))
 		{
-			bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-			bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-				|| (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+			bool undo = ApplicationShortcutKeys.IsUndo(e);
+			bool redo = ApplicationShortcutKeys.IsRedo(e);
 			if (undo || redo)
 			{
 				e.Handled = true;
@@ -4181,7 +4180,7 @@ public sealed class MainWindow : Window
 			if (e.Handled) return;
 		}
 
-		if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control
+		if (ApplicationShortcutKeys.Matches(e, Key.S)
 			&& CurrentScriptSourceEditor is IScriptSourceShortcutTarget script)
 		{
 			ScriptSourceSaveShortcutRoute route =
@@ -4206,6 +4205,8 @@ public sealed class MainWindow : Window
 	protected override void OnKeyDown(
 		KeyEventArgs e)
 	{
+		if (KeyboardDiagnosticTrace.IsEnabled)
+			KeyboardDiagnosticTrace.Write(this, e, "MainWindow.OnKeyDown");
 		if (e.Handled)
 		{
 			base.OnKeyDown(e);
@@ -4253,6 +4254,8 @@ public sealed class MainWindow : Window
 			e.Handled,
 			out FileMenuCommand command))
 		{
+			if (KeyboardDiagnosticTrace.IsEnabled)
+				KeyboardDiagnosticTrace.Write(this, e, $"file-command={command}");
 			e.Handled = true;
 			_ = HandleFileMenuCommandAsync(command);
 			return;

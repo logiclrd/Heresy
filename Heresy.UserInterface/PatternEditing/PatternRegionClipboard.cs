@@ -12,6 +12,8 @@ using Heresy.Core.Patterns;
 using Heresy.Core.Persistence;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.UserInterface.PatternEditing;
 
 public sealed record PatternRegionClipboardCell(
@@ -571,15 +573,16 @@ public static class PatternRegionClipboardKeyboard
 		Key key,
 		KeyModifiers modifiers,
 		out PatternRegionClipboardCommand command)
-	{
-		KeyModifiers primary =
-			modifiers & (KeyModifiers.Control | KeyModifiers.Meta);
-		KeyModifiers remaining =
-			modifiers
-				& ~(KeyModifiers.Control | KeyModifiers.Meta);
+		=> TryGetCommand(key, modifiers, OperatingSystem.IsMacOS(), out command);
 
-		if (primary == 0
-			|| (remaining & KeyModifiers.Alt) != 0)
+	internal static bool TryGetCommand(Key key, KeyModifiers modifiers, bool isMacOS,
+		out PatternRegionClipboardCommand command)
+	{
+		KeyModifiers primary = ApplicationShortcutKeys.PrimaryModifierForPlatform(isMacOS);
+		KeyModifiers remaining = modifiers & ~primary;
+
+		if ((modifiers & primary) == 0
+			|| (remaining & ~KeyModifiers.Shift) != 0)
 		{
 			command = default;
 			return false;

@@ -19,6 +19,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -27,8 +29,8 @@ public sealed class ScriptInstrumentLocalHistoryTests
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void Undo(Window window)
     {
-        window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
-        window.KeyRelease(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, "z");
+        window.KeyPress(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
+        window.KeyRelease(Key.Z, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Z, "z");
     }
 
     [AvaloniaTest]

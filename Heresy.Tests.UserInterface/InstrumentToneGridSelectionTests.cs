@@ -14,6 +14,7 @@ using Avalonia.Media;
 using AwesomeAssertions;
 
 using Heresy.Core.Instruments;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.Views;
@@ -328,9 +329,9 @@ public sealed class InstrumentToneGridSelectionTests
 			uint revision = workspace.Document.AudioRevision;
 			async Task Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
 			{
-				bool ctrl = (modifiers & KeyModifiers.Control) != 0;
+				bool ctrl = (modifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 				if (ctrl)
-					window.KeyPress(Key.LeftCtrl, RawInputModifiers.Control, PhysicalKey.ControlLeft, null);
+					window.KeyPress((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, (OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 				Control focused = (Control)window.FocusManager!.GetFocusedElement()!;
 				KeyEventArgs e = new()
 				{
@@ -343,7 +344,7 @@ public sealed class InstrumentToneGridSelectionTests
 				window.UpdateLayout();
 				if (ctrl)
 				{
-					window.KeyRelease(Key.LeftCtrl, RawInputModifiers.None, PhysicalKey.ControlLeft, null);
+					window.KeyRelease((OperatingSystem.IsMacOS() ? Key.LWin : Key.LeftCtrl), RawInputModifiers.None, (OperatingSystem.IsMacOS() ? PhysicalKey.MetaLeft : PhysicalKey.ControlLeft), null);
 					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 					Assert.That(menu.IsKeyboardFocusWithin, Is.False);
 					Assert.That(menu.IsOpen, Is.False);
@@ -371,9 +372,9 @@ public sealed class InstrumentToneGridSelectionTests
 			AssertCell(2, InstrumentToneGridSelection.ColumnCount - 1);
 			await Press(Key.Home);
 			AssertCell(2, 0);
-			await Press(Key.End, KeyModifiers.Control);
+			await Press(Key.End, ApplicationShortcutKeys.PrimaryModifier);
 			AssertCell(rows.Count - 1, 0);
-			await Press(Key.Home, KeyModifiers.Control);
+			await Press(Key.Home, ApplicationShortcutKeys.PrimaryModifier);
 			AssertCell(0, 0);
 			list.SelectedIndex = 3;
 			list.ScrollIntoView(3);
@@ -501,8 +502,8 @@ public sealed class InstrumentToneGridSelectionTests
 			editor.SelectionForTesting.Extent.Should().Be(new InstrumentToneGridSelection.Row(82));
 			editor.SelectionContainsForTesting(new(83, 8), projected).Should().BeTrue(
 				"Shift-click should include intervening complete rows");
-			window.KeyPress(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
-			window.KeyRelease(Key.A, RawInputModifiers.Control, PhysicalKey.A, "a");
+			window.KeyPress(Key.A, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.A, "a");
+			window.KeyRelease(Key.A, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.A, "a");
 			editor.SelectionContainsForTesting(new(0, 9), projected).Should().BeTrue();
 			editor.SelectionContainsForTesting(new(84, 9), projected).Should().BeTrue();
 			editor.SelectionContainsForTesting(new(null, 0), projected).Should().BeFalse();

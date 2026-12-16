@@ -10,6 +10,7 @@ using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
@@ -26,7 +27,7 @@ public sealed class ScriptCtrlSDocumentForwardingTests
         {
             RoutedEvent = InputElement.KeyDownEvent,
             Key = Key.S,
-            KeyModifiers = KeyModifiers.Control,
+            KeyModifiers = ApplicationShortcutKeys.PrimaryModifier,
         };
         origin.RaiseEvent(args);
         return args;

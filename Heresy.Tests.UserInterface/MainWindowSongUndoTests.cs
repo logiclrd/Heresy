@@ -22,6 +22,8 @@ using Heresy.UserInterface.Views;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -47,14 +49,14 @@ public sealed class MainWindowSongUndoTests
             Assert.That(redo.InputGesture, Is.Null);
 
             Control documentView = DocumentView(window);
-            KeyEventArgs ctrlZ = Press(documentView, Key.Z, KeyModifiers.Control);
+            KeyEventArgs ctrlZ = Press(documentView, Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(ctrlZ.Handled, Is.True);
             Assert.That(workspace.Document.Objects, Is.Empty);
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.True);
 
             KeyEventArgs ctrlShiftZ = Press(documentView, Key.Z,
-                KeyModifiers.Control | KeyModifiers.Shift);
+                ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift);
             Assert.That(ctrlShiftZ.Handled, Is.True);
             Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
             Assert.That(undo.IsEnabled, Is.True);
@@ -67,12 +69,12 @@ public sealed class MainWindowSongUndoTests
             UpdateMenu(window);
             Assert.That(undo.IsEnabled, Is.False);
             Assert.That(redo.IsEnabled, Is.False);
-            KeyEventArgs editorKey = Press(editor, Key.Z, KeyModifiers.Control);
+            KeyEventArgs editorKey = Press(editor, Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             // TextBox may handle Ctrl+Z itself; only the song state matters.
             Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
 
             // A stale routed event on an inactive document tree is also inert.
-            KeyEventArgs orphan = Press(documentView, Key.Z, KeyModifiers.Control);
+            KeyEventArgs orphan = Press(documentView, Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(orphan.Handled, Is.False);
             Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
         }
@@ -98,13 +100,13 @@ public sealed class MainWindowSongUndoTests
                 receipt.ImportedObjectIds.Single()];
             copied.Name = "Later editor change without document MarkChanged";
             KeyEventArgs undo = Press(DocumentView(window),
-                Key.Z, KeyModifiers.Control);
+                Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(undo.Handled, Is.True);
             Assert.That(workspace.Document.Objects, Has.Count.EqualTo(1));
             Assert.That(workspace.Document.Objects[copied.Id].Name, Is.EqualTo("Imported"));
             Assert.That(workspace.CanUndoSong, Is.True);
             Assert.That(workspace.CanRedoSong, Is.True);
-            Press(DocumentView(window), Key.Y, KeyModifiers.Control);
+            Press(DocumentView(window), Key.Y, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(workspace.Document.Objects[copied.Id].Name,
                 Is.EqualTo("Later editor change without document MarkChanged"));
         }
@@ -144,17 +146,17 @@ public sealed class MainWindowSongUndoTests
             pattern.Name = "Renamed";
             song.MarkChanged(false);
             Refresh(window, "Returned", occurrence);
-            Assert.That(Press(documentView, Key.Z, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(documentView, Key.Z, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(workspace.Document.Objects[id].Name, Is.EqualTo("Pattern"));
             Assert.That(((Heresy.Core.Patterns.DataPatternDefinition)workspace.Document.Objects[id]).RowCount,
                 Is.EqualTo(32));
             SongTreeNode? selected = workspace.ResolveSongCheckpointSelection();
             Assert.That(selected, Is.SameAs(workspace.Document.GetSectionRoot(SongTreeSection.Patterns)
                 .Children.OfType<SongTreeFolder>().Single().Children.Single()));
-            Press(documentView, Key.Z, KeyModifiers.Control);
+            Press(documentView, Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(((Heresy.Core.Patterns.DataPatternDefinition)workspace.Document.Objects[id]).RowCount,
                 Is.Not.EqualTo(32));
-            Press(documentView, Key.Z, KeyModifiers.Control);
+            Press(documentView, Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(workspace.Document.Objects, Is.Empty);
         }
         finally
@@ -195,8 +197,8 @@ public sealed class MainWindowSongUndoTests
             {
                 Key key = forward ? Key.Y : Key.Z;
                 PhysicalKey physical = forward ? PhysicalKey.Y : PhysicalKey.Z;
-                window.KeyPress(key, RawInputModifiers.Control, physical, forward ? "y" : "z");
-                window.KeyRelease(key, RawInputModifiers.Control, physical, forward ? "y" : "z");
+                window.KeyPress(key, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, physical, forward ? "y" : "z");
+                window.KeyRelease(key, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, physical, forward ? "y" : "z");
             }
             async Task Save()
             {
@@ -253,7 +255,7 @@ public sealed class MainWindowSongUndoTests
             window.SetPlaybackSnapshotForTesting(new PlaybackSnapshotInfo(1, original, original.AudioRevision));
             // Root/menu focus is not in the six tree controls; the active
             // song view nevertheless owns the keyboard shortcut.
-            Assert.That(Press(window, Key.Z, KeyModifiers.Control).Handled, Is.True);
+            Assert.That(Press(window, Key.Z, ApplicationShortcutKeys.PrimaryModifier).Handled, Is.True);
             Assert.That(work.Document, Is.Not.SameAs(original));
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[a]).Source, Is.EqualTo("0.25"));
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[b]).Source, Is.EqualTo("1.0"));
@@ -276,12 +278,12 @@ public sealed class MainWindowSongUndoTests
             await Save(); // also preserves a song-level Redo branch
             Assert.That(redo.IsEnabled, Is.True);
             Assert.That(Press(DocumentView(window), Key.Z,
-                KeyModifiers.Control | KeyModifiers.Shift).Handled, Is.True);
+                ApplicationShortcutKeys.PrimaryModifier | KeyModifiers.Shift).Handled, Is.True);
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[b]).Source, Is.EqualTo("0.75"));
             Assert.That(work.IsModified, Is.True);
-            Press(DocumentView(window), Key.Z, KeyModifiers.Control);
+            Press(DocumentView(window), Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(work.IsModified, Is.False);
-            Press(DocumentView(window), Key.Z, KeyModifiers.Control);
+            Press(DocumentView(window), Key.Z, ApplicationShortcutKeys.PrimaryModifier);
             Assert.That(((ScriptEnvelopeDefinition)work.Document.Objects[a]).Source, Is.EqualTo("1.0"));
             Assert.That(work.IsModified, Is.True);
             Assert.That(work.FilePath, Is.EqualTo(path));
@@ -373,10 +375,10 @@ public sealed class MainWindowSongUndoTests
             window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             Assert.That(work.IsModified, Is.True);
-            window.KeyPress(Key.S, RawInputModifiers.Control, PhysicalKey.S, "s");
-            window.KeyRelease(Key.S, RawInputModifiers.Control, PhysicalKey.S, "s");
+            window.KeyPress(Key.S, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.S, "s");
+            window.KeyRelease(Key.S, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.S, "s");
             Assert.That(work.IsModified, Is.False);
-            window.KeyPress(Key.Q, RawInputModifiers.Control, PhysicalKey.Q, "q");
+            window.KeyPress(Key.Q, (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier, PhysicalKey.Q, "q");
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(closed, Is.True);
             // A late physical event targeting the old cell is harmless.

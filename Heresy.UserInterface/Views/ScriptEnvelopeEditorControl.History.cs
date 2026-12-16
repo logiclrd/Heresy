@@ -318,9 +318,8 @@ public sealed partial class ScriptEnvelopeEditorControl
     private void OnEnvelopeHistoryKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || _hostEdit is not null) return;
-        bool undo = e.Key == Key.Z && e.KeyModifiers == KeyModifiers.Control;
-        bool redo = (e.Key == Key.Y && e.KeyModifiers == KeyModifiers.Control)
-            || (e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift));
+        bool undo = ApplicationShortcutKeys.IsUndo(e);
+        bool redo = ApplicationShortcutKeys.IsRedo(e);
         if (undo || redo)
         {
             e.Handled = true;

@@ -6,6 +6,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
+using Heresy.UserInterface.Keyboard;
+
 namespace Heresy.Tests.UserInterface;
 
 [TestFixture]
@@ -19,7 +21,7 @@ public sealed class PatternRowBoundaryNavigationKeyboardTests
 	{
 		PatternRowBoundaryNavigationKeyboard.TryGetFirst(
 				key,
-				KeyModifiers.Control,
+				ApplicationShortcutKeys.PrimaryModifier,
 				out bool first)
 			.Should().BeTrue();
 
