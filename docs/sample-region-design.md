@@ -29,7 +29,11 @@ Loop handles green, with effective loop fill and authored loop handles
 even outside the sample interval. Pointer hit both: Sample without Shift,
 Loop with Shift; only one type hit: manipulate it regardless of Shift.
 Neither: normal new Sample range, Shift new Loop range. Nearest boundary
-within each type. Capture choice at pointer-down. One commit at release;
+within each type. Capture choice at pointer-down. A dragged endpoint may
+cross the opposite endpoint, which remains anchored at its original frame;
+the moving handle switches sides, retaining at least one frame at equality.
+Compute each preview from the original interval so repeated crossings do
+not shift the anchor. One commit at release;
 lost capture restores preview. Existing loop assistant remains an authored
 loop operation. Region fields use asset coordinates; blank end means asset
 end. Reset Sample Region restores default without changing loop. Invalid
@@ -43,7 +47,10 @@ except existing explicit Move transaction boundaries. No physical Trim in W1.
   one-frame interval. Reset restores whole asset.
 - W1-B: Shift-drag creates loop; both boundary types directly draggable,
   Shift resolves overlapping hit tolerances; change Shift during capture
-  without changing target; capture loss restores preview. Both endpoint
+  without changing target; capture loss restores preview. Cross each endpoint
+past the other and back repeatedly, with the opposite endpoint fixed;
+verify one-frame equality and asset edges, highlight follows moving side.
+Both endpoint
   directions, no-op click/drag, hover feedback and all channels.
 - W1-C: partial/full/disjoint loop intersection; Forward/PingPong and
   one-frame overlap. Move Sample region away and back, authored loop

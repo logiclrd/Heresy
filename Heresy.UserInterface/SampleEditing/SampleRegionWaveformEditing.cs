@@ -21,13 +21,25 @@ public static class SampleRegionWaveformEditing
 
     public static SampleRegion Edit(SampleRegion region, SampleLoopBoundary? boundary,
         long anchor, long frame, long count)
+        => Edit(region, boundary, anchor, frame, count, out _);
+
+    public static SampleRegion Edit(SampleRegion region, SampleLoopBoundary? boundary,
+        long anchor, long frame, long count, out SampleLoopBoundary? movingBoundary)
     {
         var (start, end) = region.Resolve(count);
         var current = new SampleLoop(SampleLoopMode.Forward,
             start < count ? start : count - 1, end > start ? end : count);
-        var result = boundary is SampleLoopBoundary b
-            ? SampleLoopWaveformEditing.MoveBoundary(current, b, frame, count)
-            : SampleLoopWaveformEditing.SelectRange(current, anchor, frame, count);
+        SampleLoop result;
+        if (boundary is SampleLoopBoundary b)
+        {
+            result = SampleLoopWaveformEditing.DragBoundary(current, b, frame, count, out var moving);
+            movingBoundary = moving;
+        }
+        else
+        {
+            result = SampleLoopWaveformEditing.SelectRange(current, anchor, frame, count);
+            movingBoundary = null;
+        }
         return new SampleRegion(result.StartFrame, result.EndFrameExclusive);
     }
 }

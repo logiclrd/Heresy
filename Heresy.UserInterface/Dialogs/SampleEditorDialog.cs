@@ -115,7 +115,7 @@ public sealed class SampleEditorDialog : Window
 
 		_name = new TextBox { Text = sample.Name };
 		_regionStart = new TextBox { Text = sample.Region.StartFrame.ToString(CultureInfo.CurrentCulture) };
-		_regionEnd = new TextBox { Watermark = "Asset end", Text = sample.Region.EndFrameExclusive?.ToString(CultureInfo.CurrentCulture) ?? string.Empty };
+		_regionEnd = new TextBox { PlaceholderText = "Asset end", Text = sample.Region.EndFrameExclusive?.ToString(CultureInfo.CurrentCulture) ?? string.Empty };
 		_loopMode =
 			new ComboBox
 			{
@@ -622,7 +622,7 @@ public sealed class SampleEditorDialog : Window
 	private void ProjectCommittedRegion()
 	{
 		_waveform.SetRegion(_sample.Region);
-		_regionEnd.Watermark = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
+		_regionEnd.PlaceholderText = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
 		PreviewRegion(_sample.Region);
 		RefreshHistoryActions();
 	}

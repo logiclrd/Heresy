@@ -723,7 +723,9 @@ audible interval; excluded data is dimmed. Ordinary drag defines a new
 Sample region; Shift+drag defines a Loop region. Existing handles are
 directly draggable with either modifier; when both region types hit,
 normal drag selects Sample and Shift selects Loop. Target is fixed on
-press. Release commits once; capture loss restores the preview. Numeric
+press. Dragging an endpoint past the other inverts the interval around
+its fixed opposite endpoint; the moving handle changes sides. At exact
+equality retain one frame. Release commits once; capture loss restores the preview. Numeric
 fields are in asset-native frames, end exclusive. A blank Sample end
 means asset end. Reset Sample Region restores the whole asset without
 altering Loop parameters. Loop selection enables Forward when mode was

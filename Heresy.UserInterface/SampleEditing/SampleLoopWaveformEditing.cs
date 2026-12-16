@@ -65,6 +65,38 @@ public static class SampleLoopWaveformEditing
 		};
 	}
 
+	/// <summary>Drag from the original interval for the entire gesture. The
+	/// opposite endpoint remains fixed, and the moving endpoint changes
+	/// role when it crosses that anchor. At equality retain one PCM frame.</summary>
+	public static SampleLoop DragBoundary(SampleLoop original,
+		SampleLoopBoundary boundary, long requestedFrame, long frameCount,
+		out SampleLoopBoundary movingBoundary)
+	{
+		ArgumentNullException.ThrowIfNull(original);
+		if (frameCount <= 0 || original.Mode == SampleLoopMode.None)
+			throw new InvalidOperationException("An active sample loop requires decoded PCM frames.");
+		long start = Math.Clamp(original.StartFrame, 0, frameCount - 1);
+		long end = Math.Clamp(original.EndFrameExclusive, start + 1, frameCount);
+		long anchor = boundary switch
+		{
+			SampleLoopBoundary.Start => end,
+			SampleLoopBoundary.End => start,
+			_ => throw new ArgumentOutOfRangeException(nameof(boundary)),
+		};
+		long moving = Math.Clamp(requestedFrame, 0, frameCount);
+		movingBoundary = moving < anchor ? SampleLoopBoundary.Start
+			: moving > anchor ? SampleLoopBoundary.End : boundary;
+		// Prefer the original side at exact equality. At an asset edge,
+		// only the inward-facing one-frame interval is representable.
+		if (moving == anchor)
+		{
+			if (anchor == 0) movingBoundary = SampleLoopBoundary.End;
+			else if (anchor == frameCount) movingBoundary = SampleLoopBoundary.Start;
+			moving = movingBoundary == SampleLoopBoundary.Start ? anchor - 1 : anchor + 1;
+		}
+		return new SampleLoop(original.Mode, Math.Min(anchor, moving), Math.Max(anchor, moving));
+	}
+
 	/// <summary>Select a fresh loop interval from two arbitrary waveform
 	/// positions. Reversed drags are symmetric and even a tiny nonzero drag
 	/// selects at least one decoded PCM frame.</summary>

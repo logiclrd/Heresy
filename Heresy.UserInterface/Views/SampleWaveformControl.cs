@@ -345,10 +345,15 @@ public sealed class SampleWaveformControl : Control
 		long frame = SampleLoopWaveformEditing.XToFrame(x, Bounds.Width, _pcm.FrameCount);
 		if (_dragLoop)
 		{
-			SampleLoop candidate = _dragBoundary is SampleLoopBoundary boundary
-				? SampleLoopWaveformEditing.MoveBoundary(_dragOriginalLoop!, boundary, frame, _pcm.FrameCount)
-				: SampleLoopWaveformEditing.SelectRange(_dragOriginalLoop!, anchor, frame, _pcm.FrameCount);
-			if (candidate == _loop) return;
+			SampleLoop candidate;
+			if (_dragBoundary is SampleLoopBoundary boundary)
+			{
+				candidate = SampleLoopWaveformEditing.DragBoundary(_dragOriginalLoop!, boundary, frame,
+					_pcm.FrameCount, out var moving);
+				_hoverHit = (true, moving);
+			}
+			else candidate = SampleLoopWaveformEditing.SelectRange(_dragOriginalLoop!, anchor, frame, _pcm.FrameCount);
+			if (candidate == _loop) { InvalidateVisual(); return; }
 			_loop = candidate;
 			InvalidateVisual();
 			LoopPreviewChanged?.Invoke(this, new SampleLoopChangedEventArgs(candidate));
@@ -356,8 +361,9 @@ public sealed class SampleWaveformControl : Control
 		else
 		{
 			SampleRegion candidate = SampleRegionWaveformEditing.Edit(_dragOriginalRegion,
-				_dragBoundary, anchor, frame, _pcm.FrameCount);
-			if (candidate == _region) return;
+				_dragBoundary, anchor, frame, _pcm.FrameCount, out var moving);
+			_hoverHit = (false, moving);
+			if (candidate == _region) { InvalidateVisual(); return; }
 			_region = candidate;
 			InvalidateVisual();
 			RegionPreviewChanged?.Invoke(this, EventArgs.Empty);
