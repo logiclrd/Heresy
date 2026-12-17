@@ -230,7 +230,7 @@ pending-memory exception and original-file retirement policy are unchanged.
 - W2b-T3: AIFF/AIFF-C integer and float variants; verify actual format,
   COMM/SSND frame/chunk counts, FVER and correct endian bytes, re-open.
   Automated raw bytes, exact decoded PCM and padded chunk qualification.
-- W2b-T4: compressed FLAC/Vorbis/MP3 and ambiguous PCM layout use exact
+- W2b-T4: compressed Vorbis/MP3, unqualified FLAC (see W3a) and ambiguous PCM layout use exact
   32-bit float WAVE fallback, with actual size in confirmation (including
   warning if larger); compare persisted/reloaded decoded PCM exactly.
 - W2b-T5: repeat native vs fallback Trim across pending-memory and
@@ -238,9 +238,56 @@ pending-memory exception and original-file retirement policy are unchanged.
   original retention/retirement, filename collision safety and history
   reset. Cancel confirmation and verify unchanged source and histories.
 
-## Future W2b/W3
+## W3a: compressed-frame FLAC Trim
 
-Subsequently add compact lossless encodings only when decoded PCM
+Native FLAC is a frame-addressable compressed representation. A physical Trim
+retains precisely the complete FLAC frames intersecting the effective Sample
+region. Excluded PCM within the first and last surviving frame remains available
+in the new asset but outside its editable region. Rebase the Sample region and
+loop endpoints by the physical leading removal, clipping authored loops only to
+the actual surviving PCM. The effective loop and the playback interval remain
+unchanged. An already block-minimal region is a no-op, including a partial region
+within a one-frame FLAC: no conversion, confirmation of irreversibility, save,
+retirement or history reset. The Trim command explains this when invoked.
+
+Parse the native FLAC metadata and every frame's header, subframe structure,
+Rice-coded or escaped residual and CRCs; do not scan for apparent sync words.
+Require contiguous frame/sample numbering, consistent channel/rate/precision,
+valid block geometry and agreement with the original decoded PCM. Copy the
+selected compressed subframes and padding byte-for-byte, renumber frame/sample
+headers, regenerate CRC-8 and CRC-16, retain the STREAMINFO block-size bounds,
+recompute total sample count and frame-size bounds, and clear the obsolete MD5
+(FLAC defines all zero as unknown). Drop optional metadata, including seek tables
+and comments. Output is native .flac. Independently decode the entire candidate
+and compare every canonical PCM bit, including both residual regions, before
+commit. Any structurally unqualified compressed layout uses the existing exact
+float WAVE plan; a failure verifying an approved FLAC output aborts the operation.
+The confirmation distinguishes physical removal from residual exclusion and
+reports the exact planned byte count. All W2 transaction rules remain in effect.
+
+### W3a qualification
+
+- W3a-T1: long mono/stereo FLAC, choose a middle interval with neither boundary
+  aligned to FLAC blocks. Confirmation reports physical leading/trailing removal,
+  residual excluded PCM, FLAC format and exact output size. Save/reopen; verify
+  playback region and effective loop relative to the new physical asset. Use
+  ffprobe to inspect codec, sample rate, channel count, and packet durations.
+- W3a-T2: trim at aligned boundaries, including leading-only/trailing-only and
+  a short last block. Exact alignment resets the region to the whole new asset.
+  A repeated Trim without a newly removable complete frame explains the no-op;
+  neither histories nor saved files change. Narrow further across a complete
+  block, Trim again, verify the stable filename and correct rebasing.
+- W3a-T3: compare exact original and candidate PCM bits and compressed subframe
+  bytes in automated fixed- and variable-block tests, including stereo
+  decorrelation and multi-byte rebased sample numbers. Corrupt CRC does not
+  qualify for compressed copy. A partial single-frame FLAC is a no-op.
+- W3a-T4: pending owned FLAC (no forced save), persisted packed/unpacked owned,
+  linked and shared sources (owned replacement; linked/shared original intact),
+  cancel and failed-save paths. Normal history barrier only on actual commit.
+
+## Future W3
+
+Subsequently add other compact lossless encodings only when decoded PCM
 equivalence is qualified; do not silently quantize. Investigate MP3 frame
 dependencies/bit reservoir, Vorbis overlap/granule clipping, Opus pre-skip
 and preroll; retain compressed packets where qualified, with residual

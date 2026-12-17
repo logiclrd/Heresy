@@ -6,7 +6,8 @@ namespace Heresy.Core.Samples;
 
 /// <summary>Format and exact encoded size of the proposed Trim output.</summary>
 public sealed record SampleTrimOutput(string Format, long ByteCount,
-	long? SourceByteCount, bool PreservesSourceRepresentation);
+	long? SourceByteCount, bool PreservesSourceRepresentation,
+	long LeadingResidualFrames = 0, long TrailingResidualFrames = 0, bool CanRemoveFrames = true);
 
 public static partial class SampleAudioCodec
 {
@@ -25,7 +26,7 @@ public static partial class SampleAudioCodec
 		TrimContainer Container, TrimChunk FormatChunk, TrimChunk? VersionChunk,
 		int SourceOffset, int ByteCount, int FrameCount, bool WriteFact);
 
-	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct);
+	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct, FlacTrim? Flac = null);
 
 	internal static TrimPlan PlanTrim(PendingSampleAsset? source, SamplePcmData pcm, long start, long end)
 	{
@@ -34,6 +35,8 @@ public static partial class SampleAudioCodec
 
 		if (source is not null)
 		{
+			var flac = TryPlanFlacTrim(source.Bytes.Span, pcm, start, end);
+			if (flac is not null) return flac;
 			var direct = TryPlanDirectTrim(source.Bytes.Span, pcm, start, end);
 			if (direct is not null)
 				return direct;
@@ -220,6 +223,15 @@ public static partial class SampleAudioCodec
 
 	internal static byte[] EncodeTrim(TrimPlan plan, PendingSampleAsset? source, SamplePcmData retained)
 	{
+		if (plan.Flac is FlacTrim flac)
+		{
+			if (source is null || !plan.Output.CanRemoveFrames || flac.End - flac.Start != retained.FrameCount)
+				throw new InvalidOperationException("The FLAC Trim plan no longer matches the retained PCM.");
+			byte[] candidate = EncodeFlacTrim(plan, flac, source);
+			if (!retained.HasSameAudio(Decode(candidate, "trim.flac")))
+				throw new InvalidOperationException("The FLAC Trim encoding did not reproduce the retained PCM exactly.");
+			return candidate;
+		}
 		if (plan.Direct is not DirectTrim direct)
 			return EncodeFloatWave(retained);
 
