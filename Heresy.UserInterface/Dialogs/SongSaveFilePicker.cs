@@ -99,19 +99,29 @@ internal static class SongSaveFilePicker
 		if (OperatingSystem.IsMacOS())
 		{
 			var handle = owner.TryGetPlatformHandle();
+			Console.Error.WriteLine($"macOS song picker: owner={owner.GetType().Name}, handle='{handle?.HandleDescriptor ?? "(none)"}', nonzero={handle is not null && handle.Handle != IntPtr.Zero}, current='{currentPath ?? "(untitled)"}'.");
 			if (handle is not null && handle.Handle != IntPtr.Zero
 				&& string.Equals(handle.HandleDescriptor, "NSWindow", StringComparison.Ordinal))
+			{
+				Console.Error.WriteLine("macOS song picker: using custom AppKit save sheet.");
 				return await MacNativeFileDialog.ShowSaveAsync(owner, handle.Handle, options,
 					currentPath is null ? null : Path.GetDirectoryName(currentPath));
+			}
 
+			Console.Error.WriteLine("macOS song picker: using portable Avalonia fallback (no usable NSWindow handle).");
 			options = CreateMacOptions(currentPath, currentMode);
 		}
 
 		SaveFilePickerResult result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
 		if (result.File is null)
+		{
+			if (OperatingSystem.IsMacOS()) Console.Error.WriteLine("macOS song picker: portable picker cancelled.");
 			return null;
+		}
 		string path = result.File.TryGetLocalPath()
 			?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+		if (OperatingSystem.IsMacOS())
+			Console.Error.WriteLine($"macOS song picker: portable returned path='{path}', filter='{result.SelectedFileType?.Name ?? "(unreported)"}'.");
 		// A portable provider may also return the bare name. Never
 		// reuse an overwrite approval for a different, corrected leaf.
 		int typeIndex = result.SelectedFileType?.Name switch
