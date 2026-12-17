@@ -308,7 +308,7 @@ public static partial class SampleAudioCodec
 			return new(new(format, candidate.Length, bytes.Length, true,
 				start - physicalStart, physicalEnd - end), ".mp3", null, Mp3: new(candidate, decoded));
 		}
-		catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or InvalidOperationException)
+		catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or NotSupportedException or InvalidOperationException)
 		{
 			return null;
 		}

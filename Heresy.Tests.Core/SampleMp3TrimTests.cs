@@ -155,6 +155,20 @@ public sealed class SampleMp3TrimTests
 	}
 
 	[Test]
+	public void StructurallyValidButDifferentRetainedAudioCannotQualify()
+	{
+		byte[] source = Fixture("mpeg1-stereo-vbr.mp3");
+		var pcm = SampleAudioCodec.Decode(source, "tone.mp3");
+		// Change main-data slots of a retained VBR packet without
+		// changing its header, side information or physical boundaries.
+		source.AsSpan(2907 + 36, 80).Fill(0);
+		var plan = SampleAudioCodec.PlanTrim(new PendingSampleAsset("tone.mp3", source),
+			pcm, 8 * 1152 + 137, 17 * 1152 - 211);
+		Assert.That(plan.Output.PreservesSourceRepresentation, Is.False);
+		Assert.That(plan.Extension, Is.EqualTo(".wav"));
+	}
+
+	[Test]
 	public void UnqualifiedTruncatedFrameUsesExactFloatFallback()
 	{
 		byte[] source = Fixture("mpeg1-stereo-vbr.mp3");

@@ -127,7 +127,7 @@ public static partial class SampleAudioCodec
 			var adjusted = TryDecodeMultiFrameMp3Delay(encoded);
 			if (adjusted is not null) return adjusted;
 		}
-		catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or InvalidOperationException)
+		catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or NotSupportedException or InvalidOperationException)
 		{
 			// The raw stream was not a qualified gapless candidate.
 		}
