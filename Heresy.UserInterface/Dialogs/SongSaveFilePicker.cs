@@ -112,6 +112,27 @@ internal static class SongSaveFilePicker
 			return null;
 		string path = result.File.TryGetLocalPath()
 			?? throw new InvalidOperationException("The selected destination does not expose a local filesystem path.");
+		// A portable provider may also return the bare name. Never
+		// reuse an overwrite approval for a different, corrected leaf.
+		int typeIndex = result.SelectedFileType?.Name switch
+		{
+			PackageName => 1,
+			RelativeName => 2,
+			AbsoluteName => 3,
+			_ => 0,
+		};
+		if (typeIndex != 0
+			&& NativeSaveDialogSession.CorrectedPath(path, typeIndex, FileNameForTypeChange) is string corrected)
+		{
+			var observed = SaveDestinationObservation.Capture(corrected);
+			if (observed.Exists && !await MessageBox.AskYesNo(owner,
+				$"The file already exists:\n\n{corrected}\n\nDo you want to replace it?",
+				"Replace existing file?"))
+				return null;
+			if (SaveDestinationObservation.Capture(corrected) != observed)
+				throw new IOException("The corrected save destination changed during confirmation. Please retry.");
+			path = corrected;
+		}
 		return new(path, result.SelectedFileType);
 	}
 

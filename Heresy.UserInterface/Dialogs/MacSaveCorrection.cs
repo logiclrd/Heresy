@@ -6,11 +6,8 @@ namespace Heresy.UserInterface.Dialogs;
 /// <summary>Exact intended destination, independent of AppKit's hidden
 /// extension interpretation. Only that destination is probed for overwrite.</summary>
 internal sealed record MacSaveCorrection(string Directory, string EnteredName, string Path, int FilterIndex,
-	MacSaveCorrection.DestinationObservation Observation = default)
+	SaveDestinationObservation Observation = default)
 {
-	internal readonly record struct DestinationObservation(bool Exists, FileAttributes Attributes,
-		long Length, DateTime LastWriteTimeUtc, DateTime CreationTimeUtc);
-
 	internal static MacSaveCorrection Create(string directory, string name, int filterIndex)
 	{
 		if (!System.IO.Path.IsPathFullyQualified(directory)
@@ -33,7 +30,15 @@ internal sealed record MacSaveCorrection(string Directory, string EnteredName, s
 			StringComparison.Ordinal) ? null : proposal;
 	}
 
-	internal static DestinationObservation Observe(string path)
+	internal static SaveDestinationObservation Observe(string path) => SaveDestinationObservation.Capture(path);
+}
+
+/// <summary>Fail closed when a corrected destination is inaccessible or
+/// not an ordinary file; approval is only valid for the observed destination.</summary>
+internal readonly record struct SaveDestinationObservation(bool Exists, FileAttributes Attributes,
+	long Length, DateTime LastWriteTimeUtc, DateTime CreationTimeUtc)
+{
+	internal static SaveDestinationObservation Capture(string path)
 	{
 		FileAttributes attributes;
 		try { attributes = File.GetAttributes(path); }

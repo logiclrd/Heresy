@@ -138,7 +138,9 @@ of the saved-content baseline. It remains pending for the next ordinary
 save. Otherwise, implicitly save the whole song. Prepare the replacement
 on a detached graph in either case; for persisted assets, commit new
 encoding and manifest/package before publishing live state. New filename
-uses original stem plus -trim.wav. A linked Sample becomes owned audio;
+uses original stem plus -trim.wav, normalizing previous -trim and its
+collision suffixes so repeated physical Trim does not accumulate markers.
+A linked Sample becomes owned audio;
 original link stays intact. Current unpacked exclusively owned originals
 may be retired only after native reservation, byte verification and
 reference revalidation before and after manifest commitment. Other
@@ -162,12 +164,16 @@ playback snapshots may retain old immutable data until stopped.
 - T2: partial/complete/disjoint active loops and None; verify rebased
   endpoints and mode; post-loop tail inside region remains. Same audible
   playback before and after Trim, including PingPong and fractional pitch.
-- T3: stereo/multichannel, native rate and waveform preserved; repeat with
-  decoded MP3/Vorbis and FLAC. New exact float WAVE; size may increase.
+- T3: automated exact-bit qualification: compare each channel and frame of
+  persisted/reloaded Trim output with the corresponding original decoded
+  PCM for stereo WAVE, MPEG Layer III, Vorbis and FLAC. Check native rate
+  and retained frame count. New exact float WAVE; size may increase.
+  Listening is only a supplemental check, not evidence of numerical equality.
 - T4: establish both Undo and Redo histories; commit Trim, verify both
   tiers cannot traverse the boundary, subsequent edits undo normally.
-  Cancel/no-op/failed save retain prior payload and histories. Audition
-  follows existing audio replacement behavior.
+  Cancel/no-op/failed save retain prior payload and histories. A failed
+  save must display an owned error acknowledgement, not merely an
+  offscreen status text. Audition follows existing audio replacement behavior.
 - T5: untitled linked Sample requiring Save As (including picker cancel),
   packed, unpacked relative/absolute; immediately reopen saved song.
   Linked/shared/uncertain source retained; exclusive eligible owned original
@@ -184,8 +190,15 @@ playback snapshots may retain old immutable data until stopped.
 
 ## Future W2b/W3
 
-Add format-preserving or compact lossless encodings only when decoded
-PCM equivalence is qualified; do not silently quantize. Investigate MP3 frame dependencies/bit
+First W2b candidate: for supported uncompressed PCM containers, retain
+the original sample representation by copying complete encoded sample
+frames and rebuilding the container header/lengths (including padding).
+Do not round-trip an integer or float64 source through canonical float32;
+the original bits may retain precision beyond the decoded float32 model.
+Verify the output decodes bit-identically to the original selected range,
+and report the actual format and size in confirmation. Subsequently add
+compact lossless encodings only when decoded PCM equivalence is qualified;
+do not silently quantize. Investigate MP3 frame dependencies/bit
 reservoir, Vorbis overlap/granule clipping, Opus pre-skip and preroll;
 retain compressed packets where qualified, with residual region metadata
 if needed. Do not assume exact PCM equality from integer FLAC or a lossy

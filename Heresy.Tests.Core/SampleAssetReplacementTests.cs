@@ -65,6 +65,38 @@ public sealed class SampleAssetReplacementTests
     }
 
     [Test]
+    public void RepeatedPersistedTrimUsesStableStemAcrossReload()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+            Assert.Ignore("Native deletion identity required.");
+        string directory = Path.Combine(Path.GetTempPath(), "heresy-repeated-trim-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var document = new SongDocument();
+            var sample = Add(document, "tone");
+            var id = sample.Id;
+            string manifest = Path.Combine(directory, "song.hm.json");
+            SongDocumentStorage.Save(manifest, document);
+            for (int i = 0; i < 3; i++)
+            {
+                string original = sample.Asset!.FullPath;
+                sample.Region = new SampleRegion(1, null);
+                var result = SampleAssetReplacement.Commit(manifest, document, sample,
+                    target => target.TrimToRegion(), JsonAssetPathMode.Relative, manifest);
+                Assert.That(result.Committed, Is.True);
+                Assert.That(sample.Asset!.FullPath, Is.Not.EqualTo(original));
+                Assert.That(Path.GetFileName(sample.Asset.FullPath), Does.Match(@"^tone-trim(?:-[0-9]+)?\.wav$"));
+                Assert.That(File.Exists(original), Is.False);
+                document = SongDocumentStorage.Load(manifest);
+                sample = (SampleDefinition)document.Objects[id];
+                Assert.That(sample.PcmData!.FrameCount, Is.EqualTo(5 - i));
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Test]
     public void PendingReplacementStagesWithoutSavingAndPreservesStateOnFailure()
     {
         var doc = new SongDocument();

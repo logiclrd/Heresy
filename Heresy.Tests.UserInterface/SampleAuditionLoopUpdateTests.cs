@@ -1956,7 +1956,10 @@ public sealed class SampleAuditionLoopUpdateTests
             var before = SampleHistoryPayload.Capture(sample);
             uint revision = work.Document.DocumentRevision;
             string invalid = Path.Combine(directory, "not-a-song.txt");
-            Assert.That(dialog.CommitTrim(invalid), Is.False);
+            Assert.That(dialog.CommitTrim(out var result, out var failure, invalid), Is.False);
+            Assert.That(result.Committed, Is.False);
+            Assert.That(failure, Is.Not.Null, "the UI must receive the failure for its acknowledgement dialog");
+            Assert.That(failure!.Message, Is.Not.Empty);
             Assert.That(work.FilePath, Is.Null);
             Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
             Assert.That(sample.PcmData, Is.SameAs(before.Pcm));

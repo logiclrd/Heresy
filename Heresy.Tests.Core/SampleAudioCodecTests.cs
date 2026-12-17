@@ -4,6 +4,8 @@ using System.IO;
 
 using AwesomeAssertions;
 
+using Heresy.Core.Objects;
+using Heresy.Core.Persistence;
 using Heresy.Core.Samples;
 
 using NUnit.Framework;
@@ -165,6 +167,59 @@ public sealed class SampleAudioCodecTests
 			32767.0f / 32768.0f,
 			1e-6f);
 		data.GetSample(1, 1).Should().BeApproximately(0.5f, 1e-6f);
+	}
+
+	// W2-T3: compare each actual float bit, not an approximate waveform
+	// or another call to Slice (which could share an indexing defect).
+	[TestCase("stereo.wav")]
+	[TestCase("sample.flac")]
+	[TestCase("sample.ogg")]
+	[TestCase("sample.mp3")]
+	public void PhysicalTrimPreservesEveryDecodedSampleBitAfterSaveAndReload(string fileName)
+	{
+		byte[] encoded = fileName switch
+		{
+			"stereo.wav" => CreateWave(1, 2, 48000, 16,
+				[0,128,255,127, 1,0,2,0, 3,0,4,0, 0,64,0,192, 61,0,13,0, 22,0,11,0]),
+			"sample.flac" => Convert.FromBase64String(FlacFixture),
+			"sample.ogg" => Convert.FromBase64String(OggVorbisFixture),
+			"sample.mp3" => File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory,
+				"Fixtures", "layer3-continuous-mono.mp3")),
+			_ => throw new ArgumentOutOfRangeException(nameof(fileName)),
+		};
+		var doc = new SongDocument();
+		var sample = SampleDefinition.CreateImported(doc.AllocateObjectId(), "Tone", fileName, encoded);
+		doc.Add(sample);
+		SamplePcmData original = sample.PcmData!;
+		long start = original.FrameCount / 4;
+		long end = original.FrameCount - original.FrameCount / 4;
+		Assert.That(start, Is.GreaterThan(0));
+		Assert.That(end, Is.LessThan(original.FrameCount));
+		sample.Region = new SampleRegion(start, end);
+
+		string directory = Path.Combine(Path.GetTempPath(), "heresy-trim-bits-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		try
+		{
+			string manifest = Path.Combine(directory, "song.hm");
+			SongDocumentStorage.Save(manifest, doc);
+			var result = SampleAssetReplacement.Commit(manifest, doc, sample,
+				candidate => candidate.TrimToRegion(), JsonAssetPathMode.Relative, manifest);
+			Assert.That(result.Committed, Is.True);
+			Assert.That(result.SongSaved, Is.True);
+			var loaded = (SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id];
+			Assert.That(loaded.Region, Is.EqualTo(default(SampleRegion)));
+			SamplePcmData actual = loaded.PcmData!;
+			Assert.That(actual.SampleRate, Is.EqualTo(original.SampleRate));
+			Assert.That(actual.ChannelCount, Is.EqualTo(original.ChannelCount));
+			Assert.That(actual.FrameCount, Is.EqualTo(end - start));
+			for (long frame = 0; frame < actual.FrameCount; frame++)
+				for (int channel = 0; channel < actual.ChannelCount; channel++)
+					Assert.That(BitConverter.SingleToInt32Bits(actual.GetSample(frame, channel)),
+						Is.EqualTo(BitConverter.SingleToInt32Bits(original.GetSample(start + frame, channel))),
+						$"Frame {frame}, channel {channel}");
+		}
+		finally { Directory.Delete(directory, recursive: true); }
 	}
 
 	[Test]

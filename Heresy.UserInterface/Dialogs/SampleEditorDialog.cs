@@ -761,10 +761,27 @@ public sealed class SampleEditorDialog : Window
 				}
 			}
 			VerifyUnchanged();
-			if (CommitTrim(out var result, savePath, mode, approved) && result.RetainedOriginalPath is not null && !_closed)
-				await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
+			if (CommitTrim(out var result, out var failure, savePath, mode, approved))
+			{
+				if (result.RetainedOriginalPath is not null && !_closed)
+					await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
+			}
+			else if (failure is not null && !_closed)
+				await ReportTrimFailureAsync(failure);
 		}
-		catch (Exception ex) { _message.Text = ex.Message; }
+		catch (Exception ex)
+		{
+			if (!_closed) await ReportTrimFailureAsync(ex);
+		}
+	}
+
+	private async Task ReportTrimFailureAsync(Exception failure)
+	{
+		string diagnostic = $"Trim failed: {failure.Message}";
+		_message.Text = diagnostic;
+		// The scrollable status text may be outside the visible area. A
+		// failed irreversible command must give an owned acknowledgement.
+		await MessageBox.Show(this, diagnostic, "Trim Sample");
 	}
 
 	internal bool CommitTrim(string? savePath = null, JsonAssetPathMode? mode = null)
@@ -772,8 +789,13 @@ public sealed class SampleEditorDialog : Window
 
 	internal bool CommitTrim(out SampleReplacementResult result, string? savePath = null,
 		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approved = null)
+		=> CommitTrim(out result, out _, savePath, mode, approved);
+
+	internal bool CommitTrim(out SampleReplacementResult result, out Exception? failure, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approved = null)
 	{
 		result = new(false);
+		failure = null;
 		if (_closed || _refreshingHistory || !CommitPendingFields() || !CanTrim()) return false;
 		try
 		{
@@ -790,7 +812,12 @@ public sealed class SampleEditorDialog : Window
 			_ = RestartOngoingNotesAsync();
 			return true;
 		}
-		catch (Exception ex) { _message.Text = ex.Message; return false; }
+		catch (Exception ex)
+		{
+			failure = ex;
+			_message.Text = $"Trim failed: {ex.Message}";
+			return false;
+		}
 	}
 
 	private bool CommitPendingFields(bool restartPreview = true)

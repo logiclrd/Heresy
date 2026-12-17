@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using System.Text.RegularExpressions;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -201,6 +202,11 @@ public sealed class SampleDefinition : SongObject
 		string originalName = RetainedEncoding?.FileName ?? PendingAsset?.FileName
 			?? Path.GetFileName(Asset?.FullPath) ?? $"sample-{Id.Value}";
 		string name = Path.GetFileNameWithoutExtension(originalName);
+		// Treat the suffix as an operation marker rather than part of a
+		// growing history. Collision suffixes added by ordinary placement
+		// do not become a new stem when a saved Sample is reopened.
+		name = Regex.Replace(name, @"(?:-trim(?:-[0-9]+)?)+$", string.Empty,
+			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 		if (string.IsNullOrWhiteSpace(name)) name = $"sample-{Id.Value}";
 		var encoding = new PendingSampleAsset(name + "-trim.wav", SampleAudioCodec.EncodeFloatWave(retained));
 		bool wasLinked = Asset?.IsLinked == true;

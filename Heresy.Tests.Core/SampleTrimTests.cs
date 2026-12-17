@@ -54,6 +54,23 @@ public sealed class SampleTrimTests
         Assert.That(sample.TrimToRegion(), Is.False);
     }
 
+    [TestCase("tone.wav")]
+    [TestCase("tone-trim.wav")]
+    [TestCase("tone-trim-2.wav")]
+    [TestCase("tone-trim-trim-trim.wav")]
+    [TestCase("tone-trim-2-trim-3.wav")]
+    public void RepeatedTrimKeepsStableSuggestedStem(string originalName)
+    {
+        var pcm = new SamplePcmData(8000, 1, new float[] { 1, 2, 3, 4, 5 });
+        var sample = SampleDefinition.CreateImported((ObjectId)1U, "Tone", originalName, SampleAudioCodec.EncodeFloatWave(pcm));
+        sample.Region = new SampleRegion(1, 4);
+        Assert.That(sample.TrimToRegion(), Is.True);
+        Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-trim.wav"));
+        sample.Region = new SampleRegion(0, 2);
+        Assert.That(sample.TrimToRegion(), Is.True);
+        Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-trim.wav"));
+    }
+
     [Test]
     public void EmptyRegionFailsWithoutChangingPayloadAndOpenEndTrims()
     {
