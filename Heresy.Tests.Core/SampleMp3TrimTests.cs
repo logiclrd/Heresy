@@ -149,6 +149,9 @@ public sealed class SampleMp3TrimTests
 		Assert.That(sample.PendingAsset!.FileName, Does.EndWith(".mp3"));
 		Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
 		Assert.That(sample.PcmData!.HasSameAudio(original.Slice(retainedStart * 1152L, retainedEnd * 1152L)), Is.True);
+		var bytes = sample.PendingAsset!.Bytes.Span;
+		int padding = ((bytes[36 + 38] & 15) << 8) | bytes[36 + 39];
+		Assert.That(padding, Is.GreaterThanOrEqualTo(529));
 	}
 
 	[Test]

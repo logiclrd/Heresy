@@ -303,7 +303,10 @@ filter history. If copied frames borrow earlier main-data bytes, prepend
 a valid silent carrier frame whose final main-data slots contain the
 exact required reservoir suffix. No copied frame, including warm-up
 and postroll, has any byte changed. Retain a native postroll frame when
-possible for players with synthesis-delay compensation. Use a new
+possible for players with synthesis-delay compensation. If an original
+endpoint has less than 529 frames of padding, append a valid silent
+postroll frame and account for it in the padding field, preserving the
+logical length even in players that compensate that decoder delay. Use a new
 Xing/LAME tag with actual frame and byte counts, delay and padding to
 hide only the codec context from decoded PCM, and recalculate tag/music
 CRCs. Drop old tags, seek tables and encoding-specific metadata.

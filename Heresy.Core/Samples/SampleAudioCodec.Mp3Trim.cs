@@ -277,13 +277,26 @@ public static partial class SampleAudioCodec
 			}
 			if (left != 0) return null;
 		}
-		int size = checked(tag.Length + seed.Length + audioSize);
+		// A gapless-aware decoder may compensate its 529-PCM-frame
+		// synthesis delay at both ends. If the original stream ends with
+		// insufficient padding, append one valid silent postroll frame.
+		// This preserves the declared audible length in those players
+		// too, without changing any original compressed audio frame.
+		const int synthesisDelay = 529;
+		byte[] postroll = Array.Empty<byte>();
+		if (outputPadding < synthesisDelay)
+		{
+			postroll = CreateMp3SyntheticFrame(source.Header, 1, bytes[source.Frames[last - 1].Offset + 3]);
+			outputPadding += block;
+		}
+		int size = checked(tag.Length + seed.Length + audioSize + postroll.Length);
 		byte[] candidate = new byte[size];
 		tag.CopyTo(candidate, 0);
 		seed.CopyTo(candidate, tag.Length);
 		bytes.Slice(source.Frames[first].Offset, audioSize).CopyTo(candidate.AsSpan(tag.Length + seed.Length));
+		postroll.CopyTo(candidate, tag.Length + seed.Length + audioSize);
 		WriteMp3Xing(candidate.AsSpan(0, tag.Length), candidate.AsSpan(tag.Length),
-			source.Header, last - first + seedCount, outputDelay, outputPadding);
+			source.Header, last - first + seedCount + (postroll.Length == 0 ? 0 : 1), outputDelay, outputPadding);
 
 		try
 		{
