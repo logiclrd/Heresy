@@ -201,8 +201,9 @@ bits, including integer and float64 precision beyond canonical float32.
 Rebuild container and chunk lengths, even-byte padding, float WAVE fact
 frame count, AIFF COMM frame count and zero-offset SSND. Keep required
 AIFF-C FVER; incidental metadata (including source marker/loop chunks)
-is not carried forward. AIFF and AIFF-C output both use .aiff (the existing
-AIFF file filter accepts both forms); WAVE uses .wav.
+is not carried forward. AIFF output uses .aiff, AIFF-C uses .aifc,
+and WAVE uses .wav. Import, Relink and asset recovery share the same
+supported audio file filter, including .aifc.
 
 Use the existing exact float WAVE fallback for compressed formats or
 unsupported/ambiguous PCM layouts (e.g. duplicate data chunks, wavl,

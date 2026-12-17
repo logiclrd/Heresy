@@ -29,6 +29,14 @@ internal sealed record NativeSampleImportOptions(string Title, bool AllowMultipl
 /// audio selection in any workspace.</summary>
 internal static class SampleImportPicker
 {
+	// One supported audio filter for Import, asset recovery and Relink.
+	// AIFF-C is decoded by the same core path as AIFF, including files
+	// bearing its conventional .aifc extension.
+	internal static FilePickerFileType AudioFileType { get; } = new("Audio sample")
+	{
+		Patterns = new[] { "*.wav", "*.flac", "*.mp3", "*.ogg", "*.aif", "*.aiff", "*.aifc" },
+	};
+
 	internal static IReadOnlyList<(uint Id, string Label, SampleImportMode Mode)> NativeActions { get; } =
 		Array.AsReadOnly(new (uint, string, SampleImportMode)[]
 		{

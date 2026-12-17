@@ -18,10 +18,8 @@ public sealed class SampleImportPickerTests
 	[Test]
 	public void CombinedSupportedFilterIsThirdAndSuggestedAndDerivedFromBothTypes()
 	{
-		var audio = new FilePickerFileType("Audio sample")
-		{
-			Patterns = new[] { "*.wav", "*.flac", "*.mp3", "*.ogg", "*.aif", "*.aiff" },
-		};
+		var audio = SampleImportPicker.AudioFileType;
+		Assert.That(audio.Patterns, Does.Contain("*.aifc"));
 		var song = new FilePickerFileType("Heresy song")
 		{
 			Patterns = new[] { "*.hm", "*.hm.json" },
@@ -37,6 +35,10 @@ public sealed class SampleImportPickerTests
 		Assert.That(filters[2].Patterns, Is.EqualTo(audio.Patterns!.Concat(song.Patterns!)));
 		Assert.That(filters[3], Is.SameAs(FilePickerFileTypes.All));
 		Assert.That(options.SuggestedFileType, Is.SameAs(filters[2]));
+		Assert.That(filters[2].Patterns, Does.Contain("*.aifc"));
+		var native = SampleImportPicker.CreateNativeOptions(options);
+		Assert.That(native.Filters[0].Pattern.Split(';'), Does.Contain("*.aifc"));
+		Assert.That(native.Filters[2].Pattern.Split(';'), Does.Contain("*.aifc"));
 	}
 
 	[Test]

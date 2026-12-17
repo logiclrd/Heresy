@@ -169,8 +169,7 @@ public static partial class SampleAudioCodec
 				sourceOffset = samples.Offset + 8;
 				sourceSize = samples.Length - 8;
 				description = $"{bits}-bit {compression} {(kind == TrimContainer.Aiff ? "AIFF" : "AIFF-C")}";
-				// Both forms are accepted by the existing AIFF import filter.
-				extension = ".aiff";
+				extension = kind == TrimContainer.Aiff ? ".aiff" : ".aifc";
 			}
 
 			if (blockAlign <= 0 || sourceSize != checked(pcm.FrameCount * blockAlign))

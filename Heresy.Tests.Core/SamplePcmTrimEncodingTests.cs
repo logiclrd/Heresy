@@ -89,7 +89,8 @@ public sealed class SamplePcmTrimEncodingTests
 		byte[] source = aifc
 			? Container("FORM", "AIFC", true, ("FVER", version), ("COMM", common), ("SSND", sound))
 			: Container("FORM", "AIFF", true, ("COMM", common), ("SSND", sound));
-		var sample = SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone.aiff", source);
+		string extension = aifc ? ".aifc" : ".aiff";
+		var sample = SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone" + extension, source);
 		var pcm = sample.PcmData!;
 		Assert.That(pcm.FrameCount, Is.EqualTo(7));
 		sample.Region = new SampleRegion(2, 5);
@@ -98,7 +99,7 @@ public sealed class SamplePcmTrimEncodingTests
 		Assert.That(preview.PreservesSourceRepresentation, Is.True);
 		Assert.That(preview.Format, Does.Contain(aifc ? "AIFF-C" : "AIFF"));
 		Assert.That(sample.TrimToRegion(), Is.True);
-		Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-trim.aiff"));
+		Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-trim" + extension));
 		byte[] output = sample.PendingAsset!.Bytes.ToArray();
 		Assert.That(output.Length, Is.EqualTo(preview.ByteCount));
 		Assert.That(BinaryPrimitives.ReadUInt32BigEndian(output.AsSpan(4)), Is.EqualTo((uint)(output.Length - 8)));
@@ -109,7 +110,7 @@ public sealed class SamplePcmTrimEncodingTests
 		Assert.That(retainedSound.AsSpan(0, 8).ToArray(), Is.EqualTo(new byte[8]));
 		Assert.That(retainedSound.AsSpan(8).ToArray(), Is.EqualTo(original.AsSpan(2 * blockAlign, 3 * blockAlign).ToArray()));
 		if (aifc) Assert.That(Chunk(output, "FVER", true), Is.EqualTo(version));
-		AssertExactPcm(pcm, SampleAudioCodec.Decode(output, "tone.aiff"), 2, 5);
+		AssertExactPcm(pcm, SampleAudioCodec.Decode(output, "tone" + extension), 2, 5);
 	}
 
 	[Test]

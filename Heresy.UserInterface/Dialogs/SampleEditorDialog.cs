@@ -31,20 +31,6 @@ namespace Heresy.UserInterface.Dialogs;
 
 public sealed class SampleEditorDialog : Window
 {
-	private static readonly FilePickerFileType SampleFileType =
-		new("Audio sample")
-		{
-			Patterns = new[]
-			{
-				"*.wav",
-				"*.flac",
-				"*.mp3",
-				"*.ogg",
-				"*.aif",
-				"*.aiff",
-			},
-		};
-
 	private readonly DocumentWorkspace _workspace;
 	private readonly SampleDefinition _sample;
 	internal readonly TextBox _name;
@@ -888,7 +874,7 @@ public sealed class SampleEditorDialog : Window
 					Title = "Relink sample asset",
 					SuggestedStartLocation = folder,
 					AllowMultiple = false,
-					FileTypeFilter = new[] { SampleFileType, FilePickerFileTypes.All },
+					FileTypeFilter = new[] { SampleImportPicker.AudioFileType, FilePickerFileTypes.All },
 				});
 		}
 		catch (Exception ex)
