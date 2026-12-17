@@ -55,6 +55,24 @@ public sealed class SongSaveFilePickerTests
 		Assert.That(options.ShowOverwritePrompt, Is.True);
 	}
 
+	[TestCase(null, null, "song", SongSaveFilePicker.PackageName)]
+	[TestCase("empty.hm", null, "empty", SongSaveFilePicker.PackageName)]
+	[TestCase("mix.v2.hm", null, "mix.v2", SongSaveFilePicker.PackageName)]
+	[TestCase("song.hm.json", JsonAssetPathMode.Relative, "song", SongSaveFilePicker.RelativeName)]
+	[TestCase("song.hm.json", JsonAssetPathMode.Absolute, "song", SongSaveFilePicker.AbsoluteName)]
+	[TestCase("mix.v2.HM.JSON", JsonAssetPathMode.Absolute, "mix.v2", SongSaveFilePicker.AbsoluteName)]
+	[TestCase("mix.json.hm.json", JsonAssetPathMode.Relative, "mix.json", SongSaveFilePicker.RelativeName)]
+	public void CustomMacOptionsKeepTheBaseNameAndFormatSeparate(
+		string? path, JsonAssetPathMode? mode, string name, string filter)
+	{
+		var options = SongSaveFilePicker.CreateMacNativeOptions(path, mode);
+		Assert.That(options.SuggestedFileName, Is.EqualTo(name));
+		Assert.That(options.DefaultExtension, Is.Null);
+		Assert.That(options.SuggestedFileType!.Name, Is.EqualTo(filter));
+		Assert.That(options.FileTypeChoices!.Single(type => type.Name == filter), Is.SameAs(options.SuggestedFileType));
+		Assert.That(options.ShowOverwritePrompt, Is.True);
+	}
+
 	[TestCase(JsonAssetPathMode.Relative, 1)]
 	[TestCase(JsonAssetPathMode.Absolute, 2)]
 	public void JsonFiltersHaveIdenticalGlobsDistinctMimeTypesAndStableOrder(JsonAssetPathMode mode, int index)
@@ -84,6 +102,11 @@ public sealed class SongSaveFilePickerTests
 	[TestCase("mix.v2", 1, "mix.v2.hm")]
 	[TestCase("mix.v2.hm.json", 3, "mix.v2.hm.json")]
 	[TestCase("mix.v2", 3, "mix.v2.hm.json")]
+	// A bare .json suffix can be a legitimate dotted basename, not
+	// evidence that a native picker shortened our compound suffix.
+	[TestCase("trimtest.json", 3, "trimtest.json.hm.json")]
+	[TestCase("trimtest.json.hm.json", 1, "trimtest.json.hm")]
+	[TestCase("trimtest.hm.json", 3, "trimtest.hm.json")]
 	[TestCase("", 1, "")]
 	public void TypeChangeReplacesCompleteSuffixWithoutDamagingBasename(string name, int index, string expected)
 	{

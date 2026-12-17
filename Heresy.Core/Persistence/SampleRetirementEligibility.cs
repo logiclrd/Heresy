@@ -76,12 +76,24 @@ internal static class SampleRetirementEligibility
 			intent.TargetAsset.FullPath, intent.AuthorizedRetirementManifests);
 	}
 
+	// Physical replacement uses the same source/alias/reference policy as
+	// Move, but the committed target has different bytes and a new name.
+	internal static SampleRetirementAssessment AssessReplacement(
+		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
+		string originalPath, List<SampleRetainedReference> references,
+		NativeDeletionReservation? reservation = null, uint initialLinkCount = 0,
+		bool committed = false, IReadOnlyList<SamplePlacement>? planned = null)
+		=> AssessCore(layout, document, sample, originalPath, null, reservation,
+			publishedDestination: null, linked: false, committed: committed,
+			planned: planned, initialLinkCount: initialLinkCount,
+			logicalDestination: committed ? sample.Asset!.FullPath : null, references: references);
+
 	private static SampleRetirementAssessment AssessCore(
 		UnpackedSampleStorageLayout layout, SongDocument document, SampleDefinition sample,
 		string source, IEnumerable<string>? additionalKnownManifests,
 		NativeDeletionReservation? reservation, string? publishedDestination, bool linked, bool committed,
 		IReadOnlyList<SamplePlacement>? planned = null, uint initialLinkCount = 0, string? logicalDestination = null,
-		IReadOnlyCollection<string>? authorized = null)
+		IReadOnlyCollection<string>? authorized = null, List<SampleRetainedReference>? references = null)
 	{
 		// Exact root spelling is deliberately stricter than Windows lexical
 		// placement classification: case-sensitive directories are possible.
@@ -165,7 +177,10 @@ internal static class SampleRetirementEligibility
 				if (other.Id == sample.Id || other.Asset is null)
 					continue;
 				if (CheckReference(other.Asset.FullPath, $"Live Sample {other.Id} references the source.") is { } blocked)
-					return blocked;
+				{
+					if (references is null || blocked.Status != SampleRetirementStatus.Shared) return blocked;
+					references.Add(new(other.Id, other.Name, null));
+				}
 			}
 
 			// The detached target graph may restore a reference absent from
@@ -178,7 +193,10 @@ internal static class SampleRetirementEligibility
 						continue;
 					if (CheckReference(placement.TargetAsset.FullPath,
 						$"Planned Sample {placement.SampleId} references the source.") is { } blocked)
-						return blocked;
+					{
+						if (references is null || blocked.Status != SampleRetirementStatus.Shared) return blocked;
+						references.Add(new(placement.SampleId, document.Objects.TryGetValue(placement.SampleId, out var obj) ? obj.Name : null, null));
+					}
 				}
 
 			string manifest = Physical(layout.ManifestPath);
@@ -221,7 +239,11 @@ internal static class SampleRetirementEligibility
 						continue; // only this one reference is replaced by the transaction
 					}
 					if (CheckReference(reference.Path, $"Saved Sample {reference.Id} in '{path}' references the source.") is { } blocked)
-						return blocked;
+					{
+						if (references is null || blocked.Status != SampleRetirementStatus.Shared) return blocked;
+						string? name = ownManifest && document.Objects.TryGetValue(reference.Id, out var obj) ? obj.Name : null;
+						references.Add(new(reference.Id, name, ownManifest ? null : path));
+					}
 				}
 			}
 
@@ -231,6 +253,7 @@ internal static class SampleRetirementEligibility
 			if (unresolved.Length != 0)
 				return new(SampleRetirementStatus.Uncertain, physical, info.Identity,
 					SampleManifestInspection.Describe(unresolved), info.LinkCount, Array.AsReadOnly(unresolved));
+			if (references is { Count: > 0 }) return new(SampleRetirementStatus.Shared, physical, info.Identity, "Other Sample references retain the original.", info.LinkCount);
 			return new(SampleRetirementStatus.Eligible, physical, info.Identity, InitialLinkCount: info.LinkCount);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException

@@ -58,6 +58,7 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _resolvedPath;
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
 	internal readonly Button _moveButton = new() { Content = "Move..." };
+	internal readonly Button _trimButton = new() { Content = "Trim...", IsEnabled = false };
 	private bool _movePreservesSource;
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
@@ -434,7 +435,12 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Sample end frame (exclusive)", _regionEnd);
 		Button resetRegion = new() { Content = "Reset Sample Region" };
 		resetRegion.Click += (_, _) => { if (CommitPendingFields()) CommitWaveformRegion(default); };
-		AddField(form, ref row, string.Empty, resetRegion);
+		_trimButton.Click += async (_, _) => await TrimAsync();
+		ToolTip.SetTip(_trimButton, "Remove PCM outside the Sample region. Keep all frames inside it, including any unreachable post-loop tail.");
+		StackPanel regionActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+		regionActions.Children.Add(resetRegion);
+		regionActions.Children.Add(_trimButton);
+		AddField(form, ref row, string.Empty, regionActions);
 		AddFullWidth(form, ref row, new TextBlock { Text = "Drag waveform: Sample region. Shift+drag: Loop region. Drag either boundary directly; Shift selects Loop when both match.", TextWrapping = TextWrapping.Wrap });
 		AddField(form, ref row, "Loop mode", _loopMode);
 		AddField(form, ref row, "Loop start frame", _loopStart);
@@ -635,6 +641,7 @@ public sealed class SampleEditorDialog : Window
 	{
 		_waveform.SetRegion(_sample.Region);
 		_regionEnd.PlaceholderText = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
+		_trimButton.IsEnabled = CanTrim();
 		PreviewRegion(_sample.Region);
 		RefreshHistoryActions();
 	}
@@ -678,6 +685,138 @@ public sealed class SampleEditorDialog : Window
 		{
 			ProjectCommittedRegion();
 			_message.Text = ex.Message;
+		}
+	}
+
+	private bool CanTrim()
+	{
+		if (_sample.PcmData is not SamplePcmData pcm) return false;
+		var (start, end) = _sample.Region.Resolve(pcm.FrameCount);
+		return start < end && (start != 0 || end != pcm.FrameCount);
+	}
+
+	private async Task TrimAsync()
+	{
+		if (_closed || !CommitPendingFields() || !CanTrim()) return;
+		try
+		{
+			VerifyTarget();
+			SamplePcmData pcm = _sample.PcmData!;
+			SampleRegion region = _sample.Region;
+			SampleLoop loop = _sample.Loop;
+			uint revision = _sessionDocument.DocumentRevision;
+			string? originalSong = _workspace.FilePath;
+			bool songWillBeSaved = SampleAssetReplacement.RequiresSongSave(_sample);
+			var originalAsset = _sample.Asset;
+			var originalPending = _sample.PendingAsset;
+			var (start, end) = region.Resolve(pcm.FrameCount);
+			long bytes = checked(80 + (end - start) * pcm.ChannelCount * 4L);
+			string link = _sample.Asset?.IsLinked == true
+				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
+				: string.Empty;
+			if (!await IrreversibleSampleOperationDialog.AskAsync(this, "Trim Sample", "Trim",
+				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
+				+ $"The retained {end - start:N0} frames will be stored as exact 32-bit floating-point WAVE ({bytes:N0} bytes). "
+				+ "The encoding may be larger than the original. The Sample region will reset to the whole new asset, "
+				+ "and loop boundaries will be rebased."
+				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
+				+ link, songWillBeSaved))
+				return;
+			void VerifyUnchanged()
+			{
+				VerifyTarget();
+				if (_closed || _sessionDocument.DocumentRevision != revision || _workspace.FilePath != originalSong
+					|| !ReferenceEquals(_sample.PcmData, pcm) || _sample.Region != region || _sample.Loop != loop
+					|| _sample.Asset != originalAsset || !ReferenceEquals(_sample.PendingAsset, originalPending))
+					throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
+			}
+			if (_closed) return;
+			VerifyUnchanged();
+			string? savePath = null;
+			JsonAssetPathMode? mode = null;
+			IReadOnlySet<ObjectId>? approved = null;
+			if (songWillBeSaved && originalSong is null)
+			{
+				if (!StorageProvider.CanSave)
+					throw new InvalidOperationException("This platform does not provide a save-file picker.");
+				var selection = await SongSaveFilePicker.PickAsync(this, null, null);
+				if (selection is null || _closed) return;
+				VerifyUnchanged();
+				savePath = selection.Path;
+				mode = SongSaveFilePicker.GetSelectedJsonMode(savePath, selection.SelectedFileType);
+				if (SongDocumentStorage.IsJsonPath(savePath) && mode is null)
+				{
+					mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowDialog<JsonAssetPathMode?>(this);
+					if (mode is null || _closed) return;
+					VerifyUnchanged();
+				}
+				if (mode == JsonAssetPathMode.Relative)
+				{
+					var copies = SongDocumentStorage.GetExternalCopyCandidates(savePath, _sessionDocument)
+						.Where(id => id != _sample.Id).ToHashSet();
+					if (copies.Count > 0 && !await MessageBox.AskYesNo(this,
+						$"{copies.Count} other Sample reference(s) must be copied into the local PCM directory. "
+						+ "Their original files will remain unchanged. Proceed?", "Copy Sample files?")) return;
+					approved = copies;
+				}
+			}
+			VerifyUnchanged();
+			if (CommitTrim(out var result, out var failure, savePath, mode, approved))
+			{
+				if (result.RetainedOriginalPath is not null && !_closed)
+					await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
+			}
+			else if (failure is not null && !_closed)
+				await ReportTrimFailureAsync(failure);
+		}
+		catch (Exception ex)
+		{
+			if (!_closed) await ReportTrimFailureAsync(ex);
+		}
+	}
+
+	private async Task ReportTrimFailureAsync(Exception failure)
+	{
+		string diagnostic = $"Trim failed: {failure.Message}";
+		_message.Text = diagnostic;
+		// The scrollable status text may be outside the visible area. A
+		// failed irreversible command must give an owned acknowledgement.
+		await MessageBox.Show(this, diagnostic, "Trim Sample");
+	}
+
+	internal bool CommitTrim(string? savePath = null, JsonAssetPathMode? mode = null)
+		=> CommitTrim(out _, savePath, mode);
+
+	internal bool CommitTrim(out SampleReplacementResult result, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approved = null)
+		=> CommitTrim(out result, out _, savePath, mode, approved);
+
+	internal bool CommitTrim(out SampleReplacementResult result, out Exception? failure, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approved = null)
+	{
+		result = new(false);
+		failure = null;
+		if (_closed || _refreshingHistory || !CommitPendingFields() || !CanTrim()) return false;
+		try
+		{
+			result = SampleDocumentEditor.Trim(_workspace, _sample, savePath, mode, approved);
+			if (!result.Committed) return false;
+			_historyTarget = EditTarget.Audio;
+			_history.ResetAfterIrreversibleCommit();
+			RefreshWaveform();
+			RefreshDiagnostics();
+			RefreshHistoryActions();
+			_message.Text = result.SongSaved
+				? "Sample trimmed and song saved. Undo/Redo history cleared."
+				: "Sample trimmed. Pending song save. Undo/Redo history cleared.";
+			_ = RestartOngoingNotesAsync();
+			return true;
+		}
+		catch (Exception ex)
+		{
+			failure = ex;
+			_message.Text = $"Trim failed: {ex.Message}";
+			return false;
 		}
 	}
 

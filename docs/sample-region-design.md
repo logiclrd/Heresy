@@ -112,13 +112,93 @@ region brightness.
 - G7: shade after loop end and outside Sample; edit both region types
   during drag; disjoint/None restores reachable brightness.
 
-## Future W2/W3
+## W2a: physical Trim (exact float WAVE)
 
-Physical Trim creates a replacement immutable PCM/encoding pair, never
-silently overwrites linked/shared files. Rebase boundaries with a defined
-mapping from retained original PCM. Preserve playback timeline; undo
-retains original metadata and payload. Exact float WAVE or appropriate
-lossless encoding first. Later investigate MP3 frame dependencies/bit
+Trim retains the effective Sample interval, NOT just the reachable
+pre-loop/loop PCM. All channels, sample rate, order and every decoded
+IEEE-754 bit survive. Use a new immutable sliced PCM and a pending
+32-bit float extensible WAVE with an unspecified channel mask (spatial
+placement remains Sample metadata) and fact chunk. No clipping or
+quantization, including when the input was lossy. Output may exceed the
+original encoded size. Confirmation states the new format and estimated
+size. Original file metadata/chunks and compression are not preserved.
+Full asset is a no-op; empty region cannot be trimmed.
+
+Translate authored loop endpoints by clamping each to the retained
+interval and subtracting the old Sample start. If they coincide, set
+mode None; otherwise preserve authored mode (including None). Reset
+Sample region to default. The resulting effective playback geometry
+equals the pre-Trim geometry, including one-frame loops. Only discarded
+PCM is removed; dimmed post-loop data inside the Sample region remains.
+
+Trim is an irreversible physical optimization. A Sample with a pending
+owned encoding and no persisted reference is replaced entirely in memory:
+no implicit Save or Save As, no source-file operations, and no advance
+of the saved-content baseline. It remains pending for the next ordinary
+save. Otherwise, implicitly save the whole song. Prepare the replacement
+on a detached graph in either case; for persisted assets, commit new
+encoding and manifest/package before publishing live state. New filename
+uses original stem plus -trim.wav, normalizing previous -trim and its
+collision suffixes so repeated physical Trim does not accumulate markers.
+A linked Sample becomes owned audio;
+original link stays intact. Current unpacked exclusively owned originals
+may be retired only after native reservation, byte verification and
+reference revalidation before and after manifest commitment. Other
+references, uncertainty, unsupported retirement or failure retain the old
+file and produce a bounded retention notice with original path reveal.
+No Move marker change. For an untitled song with a persisted reference
+(e.g. a link), use Save As as part of the transaction, not as a separate
+preliminary save. The shared confirmation warns that the operation
+cannot be undone and whether the whole song will be saved;
+Cancel is the safe default. Successful commitment establishes new
+editor-local and whole-song baselines, discarding all Undo and Redo
+checkpoints. Failure/cancel/no-op do not cross that boundary. Encoding
+replacement follows the existing Sample Test restart policy; unrelated
+playback snapshots may retain old immutable data until stopped.
+
+### W2a qualification
+
+- T1: full region disables Trim; choose nonempty subset, cancel confirmation
+  (no Trim edit), then accept. PCM frame count and Sample start/end reset;
+  eligible original retired only after save; otherwise retained. Leading only, trailing only, both, one frame.
+- T2: partial/complete/disjoint active loops and None; verify rebased
+  endpoints and mode; post-loop tail inside region remains. Same audible
+  playback before and after Trim, including PingPong and fractional pitch.
+- T3: automated exact-bit qualification: compare each channel and frame of
+  persisted/reloaded Trim output with the corresponding original decoded
+  PCM for stereo WAVE, MPEG Layer III, Vorbis and FLAC. Check native rate
+  and retained frame count. New exact float WAVE; size may increase.
+  Listening is only a supplemental check, not evidence of numerical equality.
+- T4: establish both Undo and Redo histories; commit Trim, verify both
+  tiers cannot traverse the boundary, subsequent edits undo normally.
+  Cancel/no-op/failed save retain prior payload and histories. A failed
+  save must display an owned error acknowledgement, not merely an
+  offscreen status text. Audition follows existing audio replacement behavior.
+- T5: untitled linked Sample requiring Save As (including picker cancel),
+  packed, unpacked relative/absolute; immediately reopen saved song.
+  Linked/shared/uncertain source retained; exclusive eligible owned original
+  retired. Collision-safe replacement and unrelated edits committed.
+  T5f: pending Sample in an untitled song; no Save As, trimmed pending PCM,
+  dirty state retained, both histories reset; ordinary Save As/reopen later.
+  T5g: newly imported pending Sample in a previously saved song; no save
+  or source-file changes, saved baseline unchanged, dirty state retained,
+  both histories reset; ordinary Save/reopen later.
+- T6: Trim after explicit Move; no historical placement replay across
+  the irreversible boundary. Verify retained reference list, natural
+  height/scroll overflow and original-file reveal. Platform ordering
+  cleanup is tracked separately in #119.
+
+## Future W2b/W3
+
+First W2b candidate: for supported uncompressed PCM containers, retain
+the original sample representation by copying complete encoded sample
+frames and rebuilding the container header/lengths (including padding).
+Do not round-trip an integer or float64 source through canonical float32;
+the original bits may retain precision beyond the decoded float32 model.
+Verify the output decodes bit-identically to the original selected range,
+and report the actual format and size in confirmation. Subsequently add
+compact lossless encodings only when decoded PCM equivalence is qualified;
+do not silently quantize. Investigate MP3 frame dependencies/bit
 reservoir, Vorbis overlap/granule clipping, Opus pre-skip and preroll;
 retain compressed packets where qualified, with residual region metadata
 if needed. Do not assume exact PCM equality from integer FLAC or a lossy

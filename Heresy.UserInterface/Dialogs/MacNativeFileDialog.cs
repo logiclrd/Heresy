@@ -48,7 +48,8 @@ internal static class MacNativeFileDialog
 		for (int i = 0; i < choices.Count; i++)
 		{
 			var choice = choices[i];
-			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
+			string patterns = string.Join(";", choice.Patterns ?? Array.Empty<string>());
+			filters.Add(new($"{choice.Name} ({patterns})", patterns));
 			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
 		}
 		bool ownerClosed = false;
@@ -58,7 +59,7 @@ internal static class MacNativeFileDialog
 		{
 			var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
 				options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
-				options.SuggestedFileName ?? "song.hm");
+				options.SuggestedFileName ?? "song");
 			if (result is null || ownerClosed) return null;
 			string path = result.Paths[0];
 			if (SongSaveFilePicker.RequiredFileNameCorrection(Path.GetFileName(path), result.FilterIndex + 1) is not null)
@@ -136,6 +137,8 @@ internal static class MacNativeFileDialog
 		{
 			if (Targets.TryGetValue(self, out session))
 				session.FilterChanged();
+			else
+				Console.Error.WriteLine("macOS file panel: received filter action for no active target.");
 		}
 		catch (Exception error) { session?.Fail(error); }
 	}
@@ -159,8 +162,11 @@ internal static class MacNativeFileDialog
 		Session? session = null;
 		try
 		{
-			if (confirmed != 0 && Targets.TryGetValue(self, out session))
-				return session.ConfirmedFilename(filename);
+			if (Targets.TryGetValue(self, out session))
+			{
+				if (confirmed != 0) return session.ConfirmedFilename(filename);
+				session.TraceUnconfirmedFilename(filename);
+			}
 		}
 		catch (Exception error)
 		{
@@ -182,6 +188,8 @@ internal static class MacNativeFileDialog
 		private bool _started;
 		private Exception? _filterFailure;
 		private bool _correctionPending;
+		private int _lastFormatIndex;
+		private long _formatChangeSerial;
 		private MacSaveCorrection? _approvedDismissal;
 
 		internal void Begin(nint window, string? initialDirectory)
@@ -202,6 +210,7 @@ internal static class MacNativeFileDialog
 				Send(_panel, "setPrompt:", ToNSString(IsSave ? "Save" : "Import"));
 				if (IsSave)
 				{
+					Send(_panel, "setNameFieldLabel:", ToNSString("Base name:"));
 					Send(_panel, "setAllowsOtherFileTypes:", true);
 					Send(_panel, "setCanSelectHiddenExtension:", false);
 					Send(_panel, "setExtensionHidden:", false);
@@ -223,11 +232,12 @@ internal static class MacNativeFileDialog
 				if (initialDirectory is not null)
 					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", ToNSString(initialDirectory)));
 
-				_accessory = NewView("NSView", new Rect(0, 0, 400, IsSave ? 33 : 64));
+				_accessory = NewView("NSView", new Rect(0, 0, IsSave ? 480 : 400, IsSave ? 33 : 64));
 				_format = AddRow("File format:", IsSave ? 4 : 35);
 				foreach (var filter in options.Filters)
 					Send(_format, "addItemWithTitle:", ToNSString(filter.Name));
 				Send(_format, "selectItemAtIndex:", (nint)MacImportFilter.InitialIndex(options));
+				_lastFormatIndex = SelectedIndex();
 
 				if (!IsSave)
 				{
@@ -256,7 +266,8 @@ internal static class MacNativeFileDialog
 					Send(_panel, "setNameFieldStringValue:", ToNSString(saveName!));
 					Console.Error.WriteLine($"macOS save panel: initial name='{saveName}', "
 						+ $"field='{ReadString(Get(_panel, "nameFieldStringValue"))}', "
-						+ $"extension hidden={IsTrue(_panel, "isExtensionHidden")}.");
+						+ $"format={_lastFormatIndex + 1}, extension hidden={IsTrue(_panel, "isExtensionHidden")}, "
+						+ $"allows other types={IsTrue(_panel, "allowsOtherFileTypes")}.");
 				}
 
 				nint block = CreateCompletionBlock(token, CompletedCallback);
@@ -275,7 +286,7 @@ internal static class MacNativeFileDialog
 			nint label = Get(Class("NSTextField"), "labelWithString:", ToNSString(title));
 			Send(label, "setFrame:", new Rect(12, y + 3, 105, 20));
 			Send(_accessory, "addSubview:", label);
-			nint popup = NewPopup(new Rect(122, y, 260, 26));
+			nint popup = NewPopup(new Rect(122, y, IsSave ? 340 : 260, 26));
 			Send(popup, "setAutoenablesItems:", false);
 			Send(popup, "setAutoresizingMask:", (nint)2); // NSViewWidthSizable
 			Send(_accessory, "addSubview:", popup);
@@ -298,12 +309,41 @@ internal static class MacNativeFileDialog
 		{
 			if (IsSave)
 			{
+				int index = SelectedIndex();
+				long serial = ++_formatChangeSerial;
+				int previous = _lastFormatIndex;
+				_lastFormatIndex = index;
 				string? name = ReadString(Get(_panel, "nameFieldStringValue"));
-				if (name is not null)
-					Send(_panel, "setNameFieldStringValue:", ToNSString(
-						SongSaveFilePicker.FileNameForTypeChange(name, SelectedIndex() + 1)));
+				Console.Error.WriteLine($"macOS save panel: format change #{serial}, {previous + 1} -> {index + 1}, "
+					+ $"base name='{name ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
+				// The native panel can reinterpret a programmatically set
+				// compound suffix even with extension hiding disabled.
+				// Change the file filter only; the base name is user-owned.
+				// Complete the full leaf in ConfirmedFilename, before
+				// authorizing any destination or overwrite.
+				Send(_panel, "validateVisibleColumns");
+				TraceFormatField(serial, "after validateVisibleColumns (no name assignment)");
+				return;
 			}
 			Send(_panel, "validateVisibleColumns");
+		}
+
+		internal void TraceUnconfirmedFilename(nint filename)
+		{
+			if (!IsSave) return;
+			// Diagnostic only: this callback may report either user edits
+			// or native changes; don't assume it distinguishes the two.
+			try
+			{
+				Console.Error.WriteLine($"macOS save panel: unconfirmed filename callback='{ReadString(filename) ?? "(null)"}'.");
+			}
+			catch (Exception error) { Console.Error.WriteLine($"macOS save panel: unconfirmed filename trace failed: {error.Message}"); }
+		}
+
+		private void TraceFormatField(long serial, string stage)
+		{
+			Console.Error.WriteLine($"macOS save panel: format change #{serial}, {stage}, current format={SelectedIndex() + 1}, "
+				+ $"field='{ReadString(Get(_panel, "nameFieldStringValue")) ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
 		}
 
 		private int SelectedIndex()

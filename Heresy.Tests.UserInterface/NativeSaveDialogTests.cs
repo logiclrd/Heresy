@@ -96,6 +96,79 @@ public sealed class NativeSaveDialogTests
 		Assert.Throws<InvalidOperationException>(() => session.Complete("new.wav"));
 	}
 
+	[TestCase("song", 1, "song.hm")]
+	[TestCase("song", 2, "song.hm.json")]
+	[TestCase("song", 3, "song.hm.json")]
+	[TestCase("mix.v2", 3, "mix.v2.hm.json")]
+	[TestCase("song.hm", 2, "song.hm.json")]
+	[TestCase("song.hm.json", 1, "song.hm")]
+	[TestCase("song.HM.JSON", 3, null)]
+	[TestCase("song.hm", 1, null)]
+	public void CorrectedPathUsesCompleteSuffix(string leaf, int typeIndex, string? expected)
+	{
+		string directory = Path.GetTempPath();
+		Assert.That(NativeSaveDialogSession.CorrectedPath(Path.Combine(directory, leaf), typeIndex,
+			SongSaveFilePicker.FileNameForTypeChange),
+			Is.EqualTo(expected is null ? null : Path.Combine(directory, expected)));
+	}
+
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	public void CorrectedDestinationDoesNotInheritAnUnrelatedOverwrite(bool bareExists, bool correctedExists)
+	{
+		string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		try
+		{
+			string bare = Path.Combine(directory, "song");
+			string corrected = Path.Combine(directory, "song.hm");
+			if (bareExists) File.WriteAllText(bare, "unrelated");
+			if (correctedExists) File.WriteAllText(corrected, "existing");
+			var session = new NativeSaveDialogSession(path => new(File.Exists(path)));
+			session.OnOverwrite(bare);
+			session.OnFileOk(bare);
+			int prompts = 0;
+			var approved = session.ConfirmCorrected(corrected, path =>
+			{
+				prompts++;
+				Assert.That(path, Is.EqualTo(corrected));
+				return true;
+			});
+			Assert.That(approved!.Complete().Path, Is.EqualTo(corrected));
+			Assert.That(prompts, Is.EqualTo(correctedExists ? 1 : 0));
+			Assert.Throws<InvalidOperationException>(() => session.Complete(bare));
+			Assert.That(File.Exists(bare), Is.EqualTo(bareExists));
+			Assert.That(File.Exists(corrected), Is.EqualTo(correctedExists));
+		}
+		finally { Directory.Delete(directory, true); }
+	}
+
+	[Test]
+	public void CorrectedOverwriteMayBeDeclinedAndChangedDestinationIsRejected()
+	{
+		string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		try
+		{
+			string path = Path.Combine(directory, "song.hm.json");
+			File.WriteAllText(path, "existing");
+			var session = new NativeSaveDialogSession(candidate => new(File.Exists(candidate)));
+			Assert.That(session.ConfirmCorrected(path, _ => false), Is.Null);
+			Assert.That(File.ReadAllText(path), Is.EqualTo("existing"));
+			Assert.Throws<IOException>(() => session.ConfirmCorrected(path, _ =>
+			{
+				File.AppendAllText(path, " changed");
+				return true;
+			}));
+			var approved = session.ConfirmCorrected(path, _ => true)!;
+			File.AppendAllText(path, " changed again");
+			Assert.Throws<IOException>(() => approved.Complete());
+		}
+		finally { Directory.Delete(directory, true); }
+	}
+
 	[Test]
 	public void WindowsNativeDialogConfigurationAndEventRegistration()
 	{

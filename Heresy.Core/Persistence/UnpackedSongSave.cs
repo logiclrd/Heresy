@@ -29,12 +29,13 @@ internal static class UnpackedSongSave
 		Action? beforeRetirementForTesting = null,
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
 		Action? afterDestinationTruncateForTesting = null,
-		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null,
+		SampleReplacementRetirement? replacement = null)
 	{
 		return ExecuteBatch(path, document, mode, analyzer, sourceManifestPath,
 			relocation is null ? Array.Empty<SampleRelocationIntent>() : new[] { relocation },
 			beforeManifestCommitForTesting, additionalKnownManifests, createHardLinkForTesting,
-			beforeRetirementForTesting, deleteForTesting, afterDestinationTruncateForTesting, approvedExternalCopies);
+			beforeRetirementForTesting, deleteForTesting, afterDestinationTruncateForTesting, approvedExternalCopies, replacement);
 	}
 
 	internal static UnpackedSaveResult ExecuteBatch(string path, SongDocument document, JsonAssetPathMode mode,
@@ -46,7 +47,8 @@ internal static class UnpackedSongSave
 		Action? beforeRetirementForTesting = null,
 		Func<NativeDeletionReservation, NativeDeletionResult>? deleteForTesting = null,
 		Action? afterDestinationTruncateForTesting = null,
-		IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+		IReadOnlySet<ObjectId>? approvedExternalCopies = null,
+		SampleReplacementRetirement? replacement = null)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		var layout = new UnpackedSampleStorageLayout(path);
@@ -174,6 +176,7 @@ internal static class UnpackedSongSave
 			foreach (SampleRelocationIntent intent in relocations)
 				publications[intent.Sample.Id].RevalidateBeforeCommit(layout, document, plan.Placements);
 
+			replacement?.RevalidateBeforeCommit(plan.Placements);
 			if (!string.Equals(StorageDirectoryAnchor.Resolve(layout.ManifestDirectory), physicalDirectory,
 				StringComparison.Ordinal))
 				throw new IOException("Manifest directory changed during save.");
@@ -202,7 +205,8 @@ internal static class UnpackedSongSave
 		var outcomes = relocations.Select(intent => new SampleRelocationOutcome(intent.Sample.Id,
 			publications[intent.Sample.Id].RetireAfterCommit(layout, document, manifest, committedHash,
 				beforeRetirementForTesting, deleteForTesting))).ToArray();
-		return new(Committed: true, Retirement: outcomes.Length == 1 ? outcomes[0].Retirement : null,
+		var replacementOutcome = replacement?.RetireAfterCommit(document, manifest, committedHash);
+		return new(Committed: true, Retirement: replacementOutcome ?? (outcomes.Length == 1 ? outcomes[0].Retirement : null),
 			Relocations: Array.AsReadOnly(outcomes));
 	}
 

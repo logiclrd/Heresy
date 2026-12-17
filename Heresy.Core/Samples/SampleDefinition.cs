@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using System.Text.RegularExpressions;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -179,6 +180,43 @@ public sealed class SampleDefinition : SongObject
 				pending.Bytes.Span,
 				pending.FileName),
 			pending);
+	}
+
+	/// <summary>Prepare physical Trim as a complete pending replacement;
+	/// never mutate the original immutable buffers or write/retire files.
+	/// The authoring transaction owns persistence and the history boundary.</summary>
+	public bool TrimToRegion()
+	{
+		SamplePcmData pcm = PcmData
+			?? throw new InvalidOperationException("No decoded PCM is available.");
+		var (start, end) = Region.Resolve(pcm.FrameCount);
+		if (start >= end)
+			throw new InvalidOperationException("Cannot trim an empty Sample region.");
+		if (start == 0 && end == pcm.FrameCount) return false;
+
+		SamplePcmData retained = pcm.Slice(start, end);
+		long loopStart = Math.Clamp(Loop.StartFrame, start, end) - start;
+		long loopEnd = Math.Clamp(Loop.EndFrameExclusive, start, end) - start;
+		SampleLoop loop = new(loopStart == loopEnd ? SampleLoopMode.None : Loop.Mode,
+			loopStart, loopEnd);
+		string originalName = RetainedEncoding?.FileName ?? PendingAsset?.FileName
+			?? Path.GetFileName(Asset?.FullPath) ?? $"sample-{Id.Value}";
+		string name = Path.GetFileNameWithoutExtension(originalName);
+		// Treat the suffix as an operation marker rather than part of a
+		// growing history. Collision suffixes added by ordinary placement
+		// do not become a new stem when a saved Sample is reopened.
+		name = Regex.Replace(name, @"(?:-trim(?:-[0-9]+)?)+$", string.Empty,
+			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+		if (string.IsNullOrWhiteSpace(name)) name = $"sample-{Id.Value}";
+		var encoding = new PendingSampleAsset(name + "-trim.wav", SampleAudioCodec.EncodeFloatWave(retained));
+		bool wasLinked = Asset?.IsLinked == true;
+
+		SetImportedData(retained, encoding);
+		Region = default;
+		Loop = loop;
+		// A former link is an authored dependency change, not a Move.
+		if (wasLinked) LinkedSourceEditId = Guid.NewGuid();
+		return true;
 	}
 
 	internal void SetLoadedPcm(

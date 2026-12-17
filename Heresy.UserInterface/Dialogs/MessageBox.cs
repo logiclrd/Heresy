@@ -59,10 +59,9 @@ public static class MessageBox
 			if (platform is not null && platform.Handle != IntPtr.Zero
 				&& string.Equals(platform.HandleDescriptor, "HWND", StringComparison.Ordinal))
 			{
-				// MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
-				int result = MessageBoxW(platform.Handle, message, caption, 0x124);
-				if (result != 0)
-					return Task.FromResult(result == 6); // IDYES
+				bool? result = AskYesNoWindows(platform.Handle, message, caption);
+				if (result.HasValue)
+					return Task.FromResult(result.Value);
 			}
 		}
 		return new ErrorMessageDialog(caption, message, confirm: true).ShowDialog<bool>(owner);
@@ -94,6 +93,16 @@ public static class MessageBox
 	internal static bool TryShowWindows(IntPtr owner, string message, string caption,
 		MessageBoxIcon icon = MessageBoxIcon.Error)
 		=> MessageBoxW(owner, message, caption, WindowsAcknowledgementFlags(icon)) != 0;
+
+	// Native dialog event sinks need confirmation owned by the active HWND,
+	// rather than by a disabled Avalonia parent.
+	[SupportedOSPlatform("windows")]
+	internal static bool? AskYesNoWindows(IntPtr owner, string message, string caption)
+	{
+		// MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
+		int result = MessageBoxW(owner, message, caption, 0x124);
+		return result == 0 ? null : result == 6; // IDYES
+	}
 
 	// MB_OK is zero; only the icon bits differ for acknowledgements.
 	internal static uint WindowsAcknowledgementFlags(MessageBoxIcon icon) => icon switch

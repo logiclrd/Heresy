@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -138,7 +139,7 @@ internal static class WindowsNativeSaveDialog
 				if (options.FileNameForTypeChange is not null)
 					Console.Error.WriteLine($"Native Save As: Show returned 0x{hr:X8}.");
 				if (hr == Cancelled)
-					return null;
+					return events.CorrectedSelection?.Complete(); // Deliberate dismissal or ordinary cancellation.
 				Marshal.ThrowExceptionForHR(hr);
 				dialog.GetFileTypeIndex(out uint selectedIndex);
 				string path = ResultPath(dialog);
@@ -183,6 +184,54 @@ internal static class WindowsNativeSaveDialog
 	{
 		private int _typeIndex = options.SuggestedTypeIndex;
 		private bool _handlingTypeChange;
+		private bool _handlingCorrection;
+		internal NativeCorrectedSaveSelection? CorrectedSelection { get; private set; }
+
+		// Explicit suffix handling is necessary for multipart extensions.
+		// OnTypeChange alone cannot catch typing a new filename after
+		// selecting the format. Veto the native, uncorrected acceptance.
+		private bool HandleCorrection(IFileDialog dialog, string path)
+		{
+			if (options.FileNameForTypeChange is null) return false;
+			if (_handlingCorrection || CorrectedSelection is not null) return true;
+			dialog.GetFileTypeIndex(out uint rawIndex);
+			int index = checked((int)rawIndex);
+			if (index < 1 || index > options.FileTypes.Count)
+				throw new InvalidOperationException("Invalid native file type index.");
+			string? corrected = NativeSaveDialogSession.CorrectedPath(path, index, options.FileNameForTypeChange);
+			if (corrected is null) return false;
+
+			_handlingCorrection = true;
+			try
+			{
+				string visibleName = FileName(dialog);
+				var approved = session.ConfirmCorrected(corrected, destination =>
+					MessageBox.AskYesNoWindows(DialogOwner(dialog),
+						$"The file already exists:\n\n{destination}\n\nDo you want to replace it?",
+						"Replace existing file?") ?? throw new InvalidOperationException("Could not show overwrite confirmation."));
+				dialog.GetFileTypeIndex(out uint confirmedIndex);
+				if (confirmedIndex != rawIndex || !string.Equals(FileName(dialog), visibleName, StringComparison.Ordinal))
+					throw new IOException("The save selection changed during confirmation. Please retry.");
+				if (approved is null)
+				{
+					// Leave the corrected name visible for a deliberate retry.
+					dialog.SetFileName(Path.GetFileName(corrected));
+					return true;
+				}
+				CorrectedSelection = approved with { Selection = approved.Selection with { FileTypeIndex = index } };
+				// GetResult is authoritative only for a normal native
+				// success. Deliberately dismiss and use the separately
+				// validated corrected selection instead.
+				dialog.Close(Cancelled);
+				return true;
+			}
+			catch
+			{
+				CorrectedSelection = null;
+				throw;
+			}
+			finally { _handlingCorrection = false; }
+		}
 
 		public int OnFileOk(IFileDialog dialog)
 		{
@@ -190,6 +239,7 @@ internal static class WindowsNativeSaveDialog
 			{
 				string path = ResultPath(dialog);
 				Console.Error.WriteLine($"Native save dialog '{options.Title}': OnFileOk result='{path}'.");
+				if (HandleCorrection(dialog, path)) return S_FALSE;
 				session.OnFileOk(path);
 				return S_OK;
 			}
@@ -207,15 +257,17 @@ internal static class WindowsNativeSaveDialog
 			{
 				string path = ItemPath(item);
 				Console.Error.WriteLine($"Native save dialog '{options.Title}': OnOverwrite item='{path}'.");
+				// OnOverwrite may precede OnFileOk. Never allow the
+				// shell to confirm replacement of the uncorrected file.
+				if (HandleCorrection(dialog, path)) return S_OK;
 				response = session.OnOverwrite(path);
 			}
 			catch (Exception error) { Reject(dialog, error); }
 			return S_OK;
 		}
 
-		private void Reject(IFileDialog dialog, Exception error)
+		private IntPtr DialogOwner(IFileDialog dialog)
 		{
-			session.Reset();
 			IntPtr parent = owner;
 			try
 			{
@@ -226,6 +278,14 @@ internal static class WindowsNativeSaveDialog
 					parent = hwnd;
 			}
 			catch (Exception) { /* Parent fallback still displays the diagnostic. */ }
+			return parent;
+		}
+
+		private void Reject(IFileDialog dialog, Exception error)
+		{
+			session.Reset();
+			CorrectedSelection = null;
+			IntPtr parent = DialogOwner(dialog);
 			Console.Error.WriteLine($"Native save dialog '{options.Title}': rejecting, parent=0x{parent.ToInt64():X}: {error}");
 			bool shown = MessageBox.TryShowWindows(parent, error.Message, options.Title);
 			Console.Error.WriteLine($"Native save dialog '{options.Title}': rejection message returned, shown={shown}.");

@@ -579,3 +579,8 @@ Focused native tests on Windows (Release; Linux-specific cases skip):
 dotnet test Heresy.Tests.Core/Heresy.Tests.Core.csproj -c Release --filter "FullyQualifiedName~NativeStorageFileTests|FullyQualifiedName~SampleRetirementEligibilityTests|FullyQualifiedName~StoragePathInspectionTests|FullyQualifiedName~SampleRelocationTransactionTests|FullyQualifiedName~AcquiredSampleDestinationTests"
 dotnet test Heresy.Tests.UserInterface/Heresy.Tests.UserInterface.csproj -c Release --filter "FullyQualifiedName~NativeSaveDialogTests|FullyQualifiedName~SampleAuditionLoopUpdateTests|FullyQualifiedName~MessageBoxTests"
 ```
+
+
+## Physical Sample optimization
+
+Trim and future Conversion (#118) use detached replacement and, when the target Sample has a persisted reference, implicit save, unlike ordinary region editing. With a pending owned encoding and no persisted reference, replace the pending payload entirely in memory, leaving the saved baseline and filesystem unchanged; the song remains pending ordinary save. Independent pending encoding is published without overwriting the old file; only after manifest commitment may a native-reserved, byte-verified, revalidated exclusively owned original be retired. Reuse Move's reference/alias rules without hard-linking different encodings. Retain linked/shared/uncertain files and report actual outcome. The irreversible operation clears both editor and whole-song history, but other live Samples and frozen playback snapshots can retain shared immutable PCM. See [Sample region design](sample-region-design.md).

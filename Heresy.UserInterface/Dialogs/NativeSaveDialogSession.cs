@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 
 namespace Heresy.UserInterface.Dialogs;
 
@@ -10,6 +11,17 @@ internal sealed record NativeSaveDestinationDecision(bool RequiresOverwritePromp
 internal sealed record NativeSaveDialogSelection(string Path, NativeSaveDestinationDecision Decision)
 {
 	public int FileTypeIndex { get; init; } = 1;
+}
+
+internal sealed record NativeCorrectedSaveSelection(NativeSaveDialogSelection Selection,
+	SaveDestinationObservation Observation)
+{
+	internal NativeSaveDialogSelection Complete()
+	{
+		if (SaveDestinationObservation.Capture(Selection.Path) != Observation)
+			throw new IOException("The corrected save destination changed before the dialog closed. Please retry.");
+		return Selection;
+	}
 }
 
 internal enum NativeSaveOverwriteResponse
@@ -75,6 +87,34 @@ internal sealed class NativeSaveDialogSession
 			_candidate = Inspect(path);
 		}
 		_acceptedPath = path;
+	}
+
+	/// <summary>Derive a complete leaf from the exact native result. Do
+	/// not inherit overwrite authorization from the uncorrected path.</summary>
+	internal static string? CorrectedPath(string path, int typeIndex, Func<string, int, string> correctName)
+	{
+		string leaf = Path.GetFileName(path);
+		string corrected = correctName(leaf, typeIndex);
+		if (string.Equals(leaf, corrected, StringComparison.OrdinalIgnoreCase))
+			return null;
+		if (!Path.IsPathFullyQualified(path) || string.IsNullOrWhiteSpace(corrected)
+			|| corrected is "." or ".." || Path.GetFileName(corrected) != corrected)
+			throw new InvalidOperationException("The save dialog did not supply a valid local filename.");
+		return Path.Combine(Path.GetDirectoryName(path)!, corrected);
+	}
+
+	/// <summary>Explicitly authorize the actual corrected destination;
+	/// confirmation is required only when the corrected leaf exists.</summary>
+	internal NativeCorrectedSaveSelection? ConfirmCorrected(string path, Func<string, bool> confirmOverwrite)
+	{
+		Reset();
+		var observed = SaveDestinationObservation.Capture(path);
+		var candidate = Inspect(path);
+		if ((observed.Exists || candidate.Decision.RequiresOverwritePrompt) && !confirmOverwrite(path))
+			return null;
+		if (SaveDestinationObservation.Capture(path) != observed)
+			throw new IOException("The corrected save destination changed during confirmation. Please retry.");
+		return new(candidate, observed);
 	}
 
 	public NativeSaveDialogSelection Complete(string path)

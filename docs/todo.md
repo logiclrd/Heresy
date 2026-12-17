@@ -92,12 +92,10 @@ Do not reintroduce completed-task checklists here.
   path mode from the filename extension. Linked Sample import and its
   native picker acceptance are complete in #114.
 
-- [ ] **Physical waveform editing in the Sample Editor (after W1).**
-  Implement physical Trim of the non-destructive Sample region; consider
-  lossless PCM/float WAVE and compressed-domain preservation separately.
-  See [Sample region design](sample-region-design.md). Allow selection of a
-  region of sample frames and provide Delete Selection (remove that region)
-  and Crop to Selection (retain only that region). Consider an automatic
+- [ ] **Further physical waveform editing in the Sample Editor.**
+  Exact float WAVE Trim is W2a; format-preserving/compact lossless and
+  compressed-domain Trim remain follow-ups. See [Sample region design](sample-region-design.md).
+  Allow interior Delete Selection (remove that region). Consider an automatic
   Select Silence operation to locate silence boundaries, particularly silent
   lead-in or trailing silence, so trimming attacks is straightforward.
   Motivation: a bell Sample had about 66 ms of leading silence, masking

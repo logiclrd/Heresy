@@ -177,6 +177,19 @@ public sealed class EditorHistorySession<TState> : IDisposable where TState : no
             _history.RefreshCurrentMetadata(_mergeMetadata(previous, captured));
     }
 
+    /// <summary>Establish a new baseline after an externally committed,
+    /// irreversible domain operation. Call only after successful commit.</summary>
+    public void ResetAfterIrreversibleCommit()
+    {
+        ThrowIfDisposed();
+        if (_editing || _restoring) throw new InvalidOperationException("Cannot reset active editor history.");
+        TState baseline = _capture();
+        _history.Reset(baseline);
+        _pending = null;
+        CancelTimer();
+        _guard?.AcknowledgeOwnedChange();
+    }
+
     public bool TryUndo() => Replay(redo: false);
     public bool TryRedo() => Replay(redo: true);
 
