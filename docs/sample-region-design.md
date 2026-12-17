@@ -188,20 +188,62 @@ playback snapshots may retain old immutable data until stopped.
   height/scroll overflow and original-file reveal. Platform ordering
   cleanup is tracked separately in #119.
 
+## W2b: format-preserving PCM Trim
+
+Use the retained immutable encoded payload, not a fresh filesystem read.
+For supported, structurally unambiguous WAVE (8/16/24/32-bit integer PCM,
+32/64-bit IEEE float, including WAVE_FORMAT_EXTENSIBLE), AIFF integer
+PCM and uncompressed AIFF-C (NONE, twos, sowt, fl32/FL32, fl64/FL64),
+copy the exact retained interleaved encoded frames. Preserve the original
+format descriptor (including extensible valid bits/channel mask or AIFF-C
+compression/endian representation), sample rate and all original sample
+bits, including integer and float64 precision beyond canonical float32.
+Rebuild container and chunk lengths, even-byte padding, float WAVE fact
+frame count, AIFF COMM frame count and zero-offset SSND. Keep required
+AIFF-C FVER; incidental metadata (including source marker/loop chunks)
+is not carried forward. AIFF and AIFF-C output both use .aiff (the existing
+AIFF file filter accepts both forms); WAVE uses .wav.
+
+Use the existing exact float WAVE fallback for compressed formats or
+unsupported/ambiguous PCM layouts (e.g. duplicate data chunks, wavl,
+nonstandard format descriptors, AIFF block/offset layouts). Never guess
+compressed frame boundaries or requantize through integer PCM. Decode
+the directly sliced candidate and compare its exact canonical PCM with
+the retained original range before permitting publication; a mismatch
+fails before commitment, rather than silently changing the approved
+output format. The confirmation reports chosen actual format and exact
+encoded byte count, original byte count and whether size increases.
+The existing W2a irreversible transaction, naming, history barriers,
+pending-memory exception and original-file retirement policy are unchanged.
+
+### W2b PCM qualification
+
+- W2b-T1: import 16-bit stereo PCM WAVE, trim a nonempty middle
+  interval. Confirmation identifies 16-bit integer PCM WAVE, exact
+  smaller byte count (44-byte conventional header + retained PCM bytes).
+  Save/reopen and verify unchanged rate/channels and rebased loop.
+- W2b-T2: 8/24-bit mono WAVE, retain an odd number of frames; correct
+  data length and padding. 32-bit integer, float32/64 and extensible
+  multichannel WAVE: preserve format and frame bytes, including bits
+  beyond canonical float32. Automated raw-byte and decoded-bit checks.
+- W2b-T3: AIFF/AIFF-C integer and float variants; verify actual format,
+  COMM/SSND frame/chunk counts, FVER and correct endian bytes, re-open.
+  Automated raw bytes, exact decoded PCM and padded chunk qualification.
+- W2b-T4: compressed FLAC/Vorbis/MP3 and ambiguous PCM layout use exact
+  32-bit float WAVE fallback, with actual size in confirmation (including
+  warning if larger); compare persisted/reloaded decoded PCM exactly.
+- W2b-T5: repeat native vs fallback Trim across pending-memory and
+  persisted owned/linked Samples; verify normal W2a transaction policy,
+  original retention/retirement, filename collision safety and history
+  reset. Cancel confirmation and verify unchanged source and histories.
+
 ## Future W2b/W3
 
-First W2b candidate: for supported uncompressed PCM containers, retain
-the original sample representation by copying complete encoded sample
-frames and rebuilding the container header/lengths (including padding).
-Do not round-trip an integer or float64 source through canonical float32;
-the original bits may retain precision beyond the decoded float32 model.
-Verify the output decodes bit-identically to the original selected range,
-and report the actual format and size in confirmation. Subsequently add
-compact lossless encodings only when decoded PCM equivalence is qualified;
-do not silently quantize. Investigate MP3 frame dependencies/bit
-reservoir, Vorbis overlap/granule clipping, Opus pre-skip and preroll;
-retain compressed packets where qualified, with residual region metadata
-if needed. Do not assume exact PCM equality from integer FLAC or a lossy
-decoder restart. Automatic silence detection is a future non-destructive
-region-selection operation. Interior deletion/cropping beyond region Trim
-remain separate work.
+Subsequently add compact lossless encodings only when decoded PCM
+equivalence is qualified; do not silently quantize. Investigate MP3 frame
+dependencies/bit reservoir, Vorbis overlap/granule clipping, Opus pre-skip
+and preroll; retain compressed packets where qualified, with residual
+region metadata if needed. Do not assume exact PCM equality from integer
+FLAC or a lossy decoder restart. Automatic silence detection is a future
+non-destructive region-selection operation. Interior deletion/cropping
+beyond region Trim remain separate work.

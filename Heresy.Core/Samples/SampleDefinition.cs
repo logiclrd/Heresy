@@ -182,6 +182,16 @@ public sealed class SampleDefinition : SongObject
 			pending);
 	}
 
+	/// <summary>Describe the same encoding decision used by physical Trim,
+	/// without preparing a replacement buffer or altering the Sample.</summary>
+	public SampleTrimOutput DescribeTrimOutput()
+	{
+		SamplePcmData pcm = PcmData
+			?? throw new InvalidOperationException("No decoded PCM is available.");
+		var (start, end) = Region.Resolve(pcm.FrameCount);
+		return SampleAudioCodec.PlanTrim(RetainedEncoding ?? PendingAsset, pcm, start, end).Output;
+	}
+
 	/// <summary>Prepare physical Trim as a complete pending replacement;
 	/// never mutate the original immutable buffers or write/retire files.
 	/// The authoring transaction owns persistence and the history boundary.</summary>
@@ -208,7 +218,10 @@ public sealed class SampleDefinition : SongObject
 		name = Regex.Replace(name, @"(?:-trim(?:-[0-9]+)?)+$", string.Empty,
 			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 		if (string.IsNullOrWhiteSpace(name)) name = $"sample-{Id.Value}";
-		var encoding = new PendingSampleAsset(name + "-trim.wav", SampleAudioCodec.EncodeFloatWave(retained));
+		PendingSampleAsset? source = RetainedEncoding ?? PendingAsset;
+		var plan = SampleAudioCodec.PlanTrim(source, pcm, start, end);
+		var encoding = new PendingSampleAsset(name + "-trim" + plan.Extension,
+			SampleAudioCodec.EncodeTrim(plan, source, retained));
 		bool wasLinked = Asset?.IsLinked == true;
 
 		SetImportedData(retained, encoding);

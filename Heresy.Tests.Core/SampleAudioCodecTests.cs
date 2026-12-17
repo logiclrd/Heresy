@@ -172,6 +172,7 @@ public sealed class SampleAudioCodecTests
 	// W2-T3: compare each actual float bit, not an approximate waveform
 	// or another call to Slice (which could share an indexing defect).
 	[TestCase("stereo.wav")]
+	[TestCase("stereo.aiff")]
 	[TestCase("sample.flac")]
 	[TestCase("sample.ogg")]
 	[TestCase("sample.mp3")]
@@ -181,6 +182,7 @@ public sealed class SampleAudioCodecTests
 		{
 			"stereo.wav" => CreateWave(1, 2, 48000, 16,
 				[0,128,255,127, 1,0,2,0, 3,0,4,0, 0,64,0,192, 61,0,13,0, 22,0,11,0]),
+			"stereo.aiff" => CreateAiff(8000, 2, [short.MinValue, short.MaxValue, 1, 2, 3, 4, 16384, -16384, 61, 13, 22, 11]),
 			"sample.flac" => Convert.FromBase64String(FlacFixture),
 			"sample.ogg" => Convert.FromBase64String(OggVorbisFixture),
 			"sample.mp3" => File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory,
@@ -196,6 +198,8 @@ public sealed class SampleAudioCodecTests
 		Assert.That(start, Is.GreaterThan(0));
 		Assert.That(end, Is.LessThan(original.FrameCount));
 		sample.Region = new SampleRegion(start, end);
+		var preview = sample.DescribeTrimOutput();
+		Assert.That(preview.PreservesSourceRepresentation, Is.EqualTo(fileName is "stereo.wav" or "stereo.aiff"));
 
 		string directory = Path.Combine(Path.GetTempPath(), "heresy-trim-bits-" + Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(directory);
@@ -209,6 +213,10 @@ public sealed class SampleAudioCodecTests
 			Assert.That(result.SongSaved, Is.True);
 			var loaded = (SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id];
 			Assert.That(loaded.Region, Is.EqualTo(default(SampleRegion)));
+			var loadedEncoding = loaded.RetainedEncoding!;
+			Assert.That(loadedEncoding.Bytes.Length, Is.EqualTo(preview.ByteCount));
+			Assert.That(Path.GetExtension(loadedEncoding.FileName),
+				Is.EqualTo(fileName == "stereo.aiff" ? ".aiff" : ".wav"));
 			SamplePcmData actual = loaded.PcmData!;
 			Assert.That(actual.SampleRate, Is.EqualTo(original.SampleRate));
 			Assert.That(actual.ChannelCount, Is.EqualTo(original.ChannelCount));
