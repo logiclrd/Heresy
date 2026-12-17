@@ -17,14 +17,20 @@ public sealed record SampleRetainedReference(ObjectId SampleId, string? SampleNa
 
 public sealed record SampleReplacementResult(bool Committed, string? RetainedOriginalPath = null,
     string? Diagnostic = null, IReadOnlyList<SampleRetainedReference>? References = null,
-    bool Uncertain = false, bool Linked = false);
+    bool Uncertain = false, bool Linked = false, bool SongSaved = false);
 
 /// <summary>Physical optimization of a single Sample. The preparation callback
 /// receives a detached definition; the live graph remains unchanged until the
-/// replacement encoding and full song are committed. Callers own history barriers.</summary>
+/// replacement encoding is ready and, for persisted assets, the full song is committed.
+/// A pending owned payload requires no filesystem transaction. Callers own history barriers.</summary>
 public static class SampleAssetReplacement
 {
-    public static SampleReplacementResult Commit(string path, SongDocument document,
+    /// <summary>Only an owned, pending payload without a persisted reference can
+    /// be replaced entirely in memory.</summary>
+    public static bool RequiresSongSave(SampleDefinition sample)
+        => sample.Asset is not null || sample.PendingAsset is null;
+
+    public static SampleReplacementResult Commit(string? path, SongDocument document,
         SampleDefinition sample, Func<SampleDefinition, bool> prepare,
         JsonAssetPathMode mode, string? sourceManifestPath,
         IScriptObjectReferenceAnalyzer? analyzer = null,
@@ -33,15 +39,27 @@ public static class SampleAssetReplacement
         ArgumentNullException.ThrowIfNull(prepare);
         if (!document.Objects.TryGetValue(sample.Id, out var obj) || !ReferenceEquals(obj, sample))
             throw new InvalidOperationException("Sample is not part of the active song.");
-        string fullPath = Path.GetFullPath(path);
+        string? fullPath = RequiresSongSave(sample)
+            ? Path.GetFullPath(path ?? throw new InvalidOperationException("Save the song before optimizing a persisted Sample."))
+            : null;
         // Replacement is not authority to overwrite the original linked file
         // merely because the detached graph no longer references it.
-        LinkedSampleDestinationProtection.RequireDistinct(fullPath, document);
+        if (fullPath is not null)
+            LinkedSampleDestinationProtection.RequireDistinct(fullPath, document);
         var detached = SongHistorySnapshot.Capture(document, analyzer, sourceManifestPath).Materialize(document);
         var target = (SampleDefinition)detached.Objects[sample.Id];
         if (!prepare(target)) return new(false);
         if (target.PendingAsset is null || target.PcmData is null || target.Asset is not null)
             throw new InvalidOperationException("A physical replacement must prepare a new owned payload.");
+
+        if (fullPath is null)
+        {
+            // The current payload exists only in memory. Publish the prepared
+            // pending encoding, without saving any other edits or retiring files.
+            PublishReplacement(sample, target);
+            document.MarkChanged(affectsAudio: true);
+            return new(true);
+        }
 
         var original = sample.Asset;
         string? retained = original is not null && (original.IsLinked
@@ -67,11 +85,7 @@ public static class SampleAssetReplacement
             SongDocumentStorage.Save(fullPath, detached, mode, analyzer, sourceManifestPath, approvedExternalCopies);
 
         // Same live object identities, as with local Move-history replay.
-        sample.SetLoadedPcm(target.PcmData!, target.Asset!, target.RetainedEncoding!);
-        sample.Region = target.Region;
-        sample.Loop = target.Loop;
-        sample.AuthoredPlacement = target.AuthoredPlacement;
-        sample.LinkedSourceEditId = target.LinkedSourceEditId;
+        PublishReplacement(sample, target);
         foreach (SampleDefinition other in document.Objects.Values.OfType<SampleDefinition>())
             if (other.Id != sample.Id)
                 other.MarkAssetPersisted(((SampleDefinition)detached.Objects[other.Id]).Asset!);
@@ -82,7 +96,19 @@ public static class SampleAssetReplacement
         return new(true, retained, retirement?.Diagnostic,
             references, retirement?.Eligibility == SampleRetirementStatus.Uncertain
                 || retirement?.Kind is SampleRetirementOutcomeKind.DeferredWarning or SampleRetirementOutcomeKind.RetainedWarning,
-            original?.IsLinked == true);
+            original?.IsLinked == true, SongSaved: true);
+    }
+
+    private static void PublishReplacement(SampleDefinition sample, SampleDefinition target)
+    {
+        if (target.Asset is { } asset)
+            sample.SetLoadedPcm(target.PcmData!, asset, target.RetainedEncoding!);
+        else
+            sample.SetImportedData(target.PcmData!, target.PendingAsset!);
+        sample.Region = target.Region;
+        sample.Loop = target.Loop;
+        sample.AuthoredPlacement = target.AuthoredPlacement;
+        sample.LinkedSourceEditId = target.LinkedSourceEditId;
     }
 }
 

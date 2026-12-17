@@ -706,6 +706,9 @@ public sealed class SampleEditorDialog : Window
 			SampleLoop loop = _sample.Loop;
 			uint revision = _sessionDocument.DocumentRevision;
 			string? originalSong = _workspace.FilePath;
+			bool songWillBeSaved = SampleAssetReplacement.RequiresSongSave(_sample);
+			var originalAsset = _sample.Asset;
+			var originalPending = _sample.PendingAsset;
 			var (start, end) = region.Resolve(pcm.FrameCount);
 			long bytes = checked(80 + (end - start) * pcm.ChannelCount * 4L);
 			string link = _sample.Asset?.IsLinked == true
@@ -715,13 +718,16 @@ public sealed class SampleEditorDialog : Window
 				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
 				+ $"The retained {end - start:N0} frames will be stored as exact 32-bit floating-point WAVE ({bytes:N0} bytes). "
 				+ "The encoding may be larger than the original. The Sample region will reset to the whole new asset, "
-				+ "and loop boundaries will be rebased. The original file will be retired only if it is safe to do so." + link))
+				+ "and loop boundaries will be rebased."
+				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
+				+ link, songWillBeSaved))
 				return;
 			void VerifyUnchanged()
 			{
 				VerifyTarget();
 				if (_closed || _sessionDocument.DocumentRevision != revision || _workspace.FilePath != originalSong
-					|| !ReferenceEquals(_sample.PcmData, pcm) || _sample.Region != region || _sample.Loop != loop)
+					|| !ReferenceEquals(_sample.PcmData, pcm) || _sample.Region != region || _sample.Loop != loop
+					|| _sample.Asset != originalAsset || !ReferenceEquals(_sample.PendingAsset, originalPending))
 					throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
 			}
 			if (_closed) return;
@@ -729,7 +735,7 @@ public sealed class SampleEditorDialog : Window
 			string? savePath = null;
 			JsonAssetPathMode? mode = null;
 			IReadOnlySet<ObjectId>? approved = null;
-			if (originalSong is null)
+			if (songWillBeSaved && originalSong is null)
 			{
 				if (!StorageProvider.CanSave)
 					throw new InvalidOperationException("This platform does not provide a save-file picker.");
@@ -778,7 +784,9 @@ public sealed class SampleEditorDialog : Window
 			RefreshWaveform();
 			RefreshDiagnostics();
 			RefreshHistoryActions();
-			_message.Text = "Sample trimmed and song saved. Undo/Redo history cleared.";
+			_message.Text = result.SongSaved
+				? "Sample trimmed and song saved. Undo/Redo history cleared."
+				: "Sample trimmed. Pending song save. Undo/Redo history cleared.";
 			_ = RestartOngoingNotesAsync();
 			return true;
 		}

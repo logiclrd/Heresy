@@ -738,9 +738,11 @@ Trim... physically retains the Sample region (not merely the reachable
 loop interval). Confirmation gives the frame counts and new float WAVE
 size; Cancel leaves the payload unchanged. The exact decoded PCM becomes
 a new song-owned asset, with region reset and loop endpoints clipped/rebased.
-A collapsed loop becomes None. Trim saves the entire song and cannot be
-undone; confirmation warns that both Undo/Redo histories are cleared.
-A new song prompts for Save As. Eligible exclusive owned files are retired
+A collapsed loop becomes None. Trim cannot be undone; confirmation warns
+that both Undo/Redo histories are cleared. A pending owned Sample with no
+persisted reference is trimmed entirely in memory, with no Save or Save As;
+the song remains modified. Otherwise Trim saves the entire song; an untitled
+song with a linked Sample prompts for Save As. Eligible exclusive owned files are retired
 only after successful commitment; linked/shared/uncertain originals are
 retained and reported with a reveal-file link. Other Samples are not
 modified. The new encoding may be larger than a compressed source.

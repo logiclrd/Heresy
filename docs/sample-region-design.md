@@ -131,8 +131,12 @@ Sample region to default. The resulting effective playback geometry
 equals the pre-Trim geometry, including one-frame loops. Only discarded
 PCM is removed; dimmed post-loop data inside the Sample region remains.
 
-Trim is an irreversible physical optimization, implicitly saving the
-whole song. Prepare the replacement on a detached graph; commit new
+Trim is an irreversible physical optimization. A Sample with a pending
+owned encoding and no persisted reference is replaced entirely in memory:
+no implicit Save or Save As, no source-file operations, and no advance
+of the saved-content baseline. It remains pending for the next ordinary
+save. Otherwise, implicitly save the whole song. Prepare the replacement
+on a detached graph in either case; for persisted assets, commit new
 encoding and manifest/package before publishing live state. New filename
 uses original stem plus -trim.wav. A linked Sample becomes owned audio;
 original link stays intact. Current unpacked exclusively owned originals
@@ -140,9 +144,10 @@ may be retired only after native reservation, byte verification and
 reference revalidation before and after manifest commitment. Other
 references, uncertainty, unsupported retirement or failure retain the old
 file and produce a bounded retention notice with original path reveal.
-No Move marker change. For an untitled song use Save As as part of the
-transaction, not as a separate preliminary save. The shared confirmation
-warns that the operation cannot be undone and saves the whole song;
+No Move marker change. For an untitled song with a persisted reference
+(e.g. a link), use Save As as part of the transaction, not as a separate
+preliminary save. The shared confirmation warns that the operation
+cannot be undone and whether the whole song will be saved;
 Cancel is the safe default. Successful commitment establishes new
 editor-local and whole-song baselines, discarding all Undo and Redo
 checkpoints. Failure/cancel/no-op do not cross that boundary. Encoding
@@ -163,10 +168,15 @@ playback snapshots may retain old immutable data until stopped.
   tiers cannot traverse the boundary, subsequent edits undo normally.
   Cancel/no-op/failed save retain prior payload and histories. Audition
   follows existing audio replacement behavior.
-- T5: untitled Save As (including picker cancel), packed, unpacked
-  relative/absolute; immediately reopen saved song. Linked/shared/
-  uncertain source retained; exclusive eligible owned original retired.
-  Collision-safe replacement and unrelated edits committed.
+- T5: untitled linked Sample requiring Save As (including picker cancel),
+  packed, unpacked relative/absolute; immediately reopen saved song.
+  Linked/shared/uncertain source retained; exclusive eligible owned original
+  retired. Collision-safe replacement and unrelated edits committed.
+  T5f: pending Sample in an untitled song; no Save As, trimmed pending PCM,
+  dirty state retained, both histories reset; ordinary Save As/reopen later.
+  T5g: newly imported pending Sample in a previously saved song; no save
+  or source-file changes, saved baseline unchanged, dirty state retained,
+  both histories reset; ordinary Save/reopen later.
 - T6: Trim after explicit Move; no historical placement replay across
   the irreversible boundary. Verify retained reference list, natural
   height/scroll overflow and original-file reveal. Platform ordering

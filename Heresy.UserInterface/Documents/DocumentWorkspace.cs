@@ -159,22 +159,27 @@ public sealed class DocumentWorkspace
 		Func<SampleDefinition, bool> prepare, string? savePath = null,
 		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{
-		string path = FilePath ?? savePath
-			?? throw new InvalidOperationException("Save the song before optimizing a Sample.");
+		string? path = FilePath ?? savePath;
 		var result = SampleAssetReplacement.Commit(path, Document, sample, prepare,
 			JsonPathMode ?? mode ?? JsonAssetPathMode.Relative, FilePath,
 			RoslynScriptObjectReferenceAnalyzer.Instance, approvedExternalCopies);
 		if (!result.Committed) return result;
-		FilePath = Path.GetFullPath(path);
-		JsonPathMode = SongDocumentStorage.IsJsonPath(path) ? JsonPathMode ?? mode ?? JsonAssetPathMode.Relative : null;
-		// A committed physical replacement is a hard boundary, not a normal
-		// saved baseline advance. No historical payload may be resurrected.
+		if (result.SongSaved)
+		{
+			FilePath = Path.GetFullPath(path!);
+			JsonPathMode = SongDocumentStorage.IsJsonPath(FilePath) ? JsonPathMode ?? mode ?? JsonAssetPathMode.Relative : null;
+		}
+		// Both persisted and pending physical replacement establish a hard
+		// history boundary, independent of the persisted (dirty-state) baseline.
 		SongHistorySnapshot baseline = CaptureCheckpoint(Document, FilePath);
 		_songHistory.Reset(new SongHistoryEntry(baseline, null));
-		LastPlacementWarnings = Array.Empty<SamplePlacementWarning>();
-		_savedBaseline = new(baseline.SavedContent, Placement: baseline.SavedPlacement);
 		CacheContent(baseline.SavedContent, baseline.SavedPlacement);
-		SavedBaselineEstablished?.Invoke(this, EventArgs.Empty);
+		if (result.SongSaved)
+		{
+			LastPlacementWarnings = Array.Empty<SamplePlacementWarning>();
+			_savedBaseline = new(baseline.SavedContent, Placement: baseline.SavedPlacement);
+			SavedBaselineEstablished?.Invoke(this, EventArgs.Empty);
+		}
 		return result;
 	}
 

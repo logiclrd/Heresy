@@ -46,6 +46,7 @@ public sealed class SampleAssetReplacementTests
             var result = SampleAssetReplacement.Commit(manifest, doc, sample, candidate => candidate.TrimToRegion(),
                 JsonAssetPathMode.Relative, manifest);
             Assert.That(result.Committed, Is.True);
+            Assert.That(result.SongSaved, Is.True);
             Assert.That(sample.Asset!.FullPath, Is.Not.EqualTo(original));
             Assert.That(sample.PendingAsset, Is.Null);
             Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
@@ -61,6 +62,40 @@ public sealed class SampleAssetReplacementTests
             else Assert.That(result.RetainedOriginalPath, Is.Null);
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Test]
+    public void PendingReplacementStagesWithoutSavingAndPreservesStateOnFailure()
+    {
+        var doc = new SongDocument();
+        var sample = Add(doc, "tone");
+        sample.Region = new SampleRegion(1, 4);
+        var before = SampleHistoryPayload.Capture(sample);
+        uint revision = doc.DocumentRevision;
+        Assert.That(SampleAssetReplacement.RequiresSongSave(sample), Is.False);
+        Assert.Throws<InvalidOperationException>(() => SampleAssetReplacement.Commit(null, doc, sample, candidate =>
+        {
+            candidate.TrimToRegion();
+            throw new InvalidOperationException("Preparation failed.");
+        }, JsonAssetPathMode.Relative, null));
+        Assert.That(doc.DocumentRevision, Is.EqualTo(revision));
+        Assert.That(sample.PcmData, Is.SameAs(before.Pcm));
+        Assert.That(sample.PendingAsset, Is.SameAs(before.Encoding));
+        Assert.That(sample.Region, Is.EqualTo(new SampleRegion(1, 4)));
+
+        var result = SampleAssetReplacement.Commit(null, doc, sample,
+            candidate => candidate.TrimToRegion(), JsonAssetPathMode.Relative, null);
+        Assert.That(result.Committed, Is.True);
+        Assert.That(result.SongSaved, Is.False);
+        Assert.That(result.RetainedOriginalPath, Is.Null);
+        Assert.That(sample.Asset, Is.Null);
+        Assert.That(sample.PendingAsset, Is.Not.Null);
+        Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
+        Assert.That(sample.PcmData!.HasSameAudio(before.Pcm.Slice(1, 4)), Is.True);
+        Assert.That(doc.DocumentRevision, Is.EqualTo(revision + 1));
+        Assert.That(SampleAssetReplacement.Commit(null, doc, sample,
+            candidate => candidate.TrimToRegion(), JsonAssetPathMode.Relative, null).Committed, Is.False);
+        Assert.That(doc.DocumentRevision, Is.EqualTo(revision + 1));
     }
 
     [Test]
@@ -81,7 +116,7 @@ public sealed class SampleAssetReplacementTests
             var pcm = sample.PcmData;
             sample.Region = new SampleRegion(1,4);
             File.Delete(other.Asset!.FullPath);
-            Assert.Throws<IOException>(() => SampleAssetReplacement.Commit(manifest, doc, sample, candidate => candidate.TrimToRegion(),
+            Assert.Catch<IOException>(() => SampleAssetReplacement.Commit(manifest, doc, sample, candidate => candidate.TrimToRegion(),
                 JsonAssetPathMode.Relative, manifest));
             Assert.That(sample.PcmData, Is.SameAs(pcm));
             Assert.That(sample.Region, Is.EqualTo(new SampleRegion(1,4)));

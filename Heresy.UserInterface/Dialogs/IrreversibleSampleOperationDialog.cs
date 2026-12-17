@@ -12,10 +12,10 @@ namespace Heresy.UserInterface.Dialogs;
 /// Button ordering follows the current managed messagebox convention until #119.</summary>
 internal sealed class IrreversibleSampleOperationDialog : Window
 {
-    internal static Task<bool> AskAsync(Window owner, string title, string affirmative, string details)
-        => new IrreversibleSampleOperationDialog(title, affirmative, details).ShowDialog<bool>(owner);
+    internal static Task<bool> AskAsync(Window owner, string title, string affirmative, string details, bool songWillBeSaved)
+        => new IrreversibleSampleOperationDialog(title, affirmative, details, songWillBeSaved).ShowDialog<bool>(owner);
 
-    internal IrreversibleSampleOperationDialog(string title, string affirmative, string details)
+    internal IrreversibleSampleOperationDialog(string title, string affirmative, string details, bool songWillBeSaved)
     {
         Title = title;
         Width = 540;
@@ -32,7 +32,9 @@ internal sealed class IrreversibleSampleOperationDialog : Window
         buttons.Children.Add(cancel);
         var text = new StackPanel { Spacing = 12 };
         text.Children.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap });
-        text.Children.Add(new TextBlock { Text = "The entire song will be saved, and all existing Undo/Redo history will be cleared.",
+        text.Children.Add(new TextBlock { Text = songWillBeSaved
+            ? "The entire song will be saved, and all existing Undo/Redo history will be cleared."
+            : "The song will not be saved. All existing Undo/Redo history will be cleared.",
             TextWrapping = TextWrapping.Wrap });
         text.Children.Add(new TextBlock { Text = "This operation cannot be undone.", FontWeight = FontWeight.Bold,
             TextWrapping = TextWrapping.Wrap });

@@ -181,9 +181,9 @@ public sealed class SampleDefinition : SongObject
 			pending);
 	}
 
-	/// <summary>Physical Trim is an ordinary unsaved audio edit. Prepare a
-	/// complete replacement before publishing; never mutate the original
-	/// immutable buffers or write/retire any existing asset.</summary>
+	/// <summary>Prepare physical Trim as a complete pending replacement;
+	/// never mutate the original immutable buffers or write/retire files.
+	/// The authoring transaction owns persistence and the history boundary.</summary>
 	public bool TrimToRegion()
 	{
 		SamplePcmData pcm = PcmData
