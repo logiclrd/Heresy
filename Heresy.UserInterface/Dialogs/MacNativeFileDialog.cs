@@ -161,8 +161,11 @@ internal static class MacNativeFileDialog
 		Session? session = null;
 		try
 		{
-			if (confirmed != 0 && Targets.TryGetValue(self, out session))
-				return session.ConfirmedFilename(filename);
+			if (Targets.TryGetValue(self, out session))
+			{
+				if (confirmed != 0) return session.ConfirmedFilename(filename);
+				session.TraceUnconfirmedFilename(filename);
+			}
 		}
 		catch (Exception error)
 		{
@@ -309,25 +312,85 @@ internal static class MacNativeFileDialog
 				int previous = _lastFormatIndex;
 				_lastFormatIndex = index;
 				string? name = ReadString(Get(_panel, "nameFieldStringValue"));
-				string? requested = name is null ? null : SongSaveFilePicker.FileNameForTypeChange(name, index + 1);
 				Console.Error.WriteLine($"macOS save panel: format change #{serial}, {previous + 1} -> {index + 1}, "
-					+ $"field='{name ?? "(null)"}', requested='{requested ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
-				if (requested is not null)
-					Send(_panel, "setNameFieldStringValue:", ToNSString(requested));
-				TraceFormatField(serial, "after setter");
-				Send(_panel, "validateVisibleColumns");
-				TraceFormatField(serial, "after validateVisibleColumns");
-				// Diagnostic only: AppKit may apply its own name/extension
-				// updates after the accessory action has returned.
-				Dispatcher.UIThread.Post(() =>
-				{
-					if (!_started || Completion.Task.IsCompleted) return;
-					try { TraceFormatField(serial, "deferred readback"); }
-					catch (Exception error) { Console.Error.WriteLine($"macOS save panel: deferred readback failed: {error.Message}"); }
-				});
+					+ $"field='{name ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
+				// The native action can run while the name field's editor
+				// is still active. Commit any editor normally and perform
+				// the filename assignment after leaving the popup callback.
+				Dispatcher.UIThread.Post(() => ApplyFormatChange(serial, index, name));
 				return;
 			}
 			Send(_panel, "validateVisibleColumns");
+		}
+
+		private void ApplyFormatChange(long serial, int index, string? observedName)
+		{
+			if (!_started || Completion.Task.IsCompleted || _correctionPending || _approvedDismissal is not null
+				|| serial != _formatChangeSerial) return;
+			try
+			{
+				if (SelectedIndex() != index) return;
+				string? currentName = ReadString(Get(_panel, "nameFieldStringValue"));
+				if (!string.Equals(observedName, currentName, StringComparison.Ordinal))
+				{
+					// Never overwrite a newer edit or native selection
+					// made while the format-action dispatch was pending.
+					Console.Error.WriteLine($"macOS save panel: format change #{serial}, intervening field change "
+						+ $"from '{observedName ?? "(null)"}' to '{currentName ?? "(null)"}'; leaving name unchanged.");
+					Send(_panel, "validateVisibleColumns");
+					return;
+				}
+
+				nint responder = Get(_panel, "firstResponder");
+				bool editing = responder != 0 && Responds(responder, "isFieldEditor")
+					&& IsTrue(responder, "isFieldEditor");
+				if (editing)
+				{
+					// Apple's documented normal field-editor resignation.
+					// Do not force an invalid value out of an active editor.
+					bool ended = MakeFirstResponder(_panel, _panel);
+					Console.Error.WriteLine($"macOS save panel: format change #{serial}, active field editor resignation={ended}.");
+					if (!ended)
+					{
+						Send(_panel, "validateVisibleColumns");
+						return;
+					}
+				}
+				else
+					Console.Error.WriteLine($"macOS save panel: format change #{serial}, no active AppKit field editor.");
+
+				// Use the committed name, not the before-resignation
+				// property or a guessed interpretation of .json.
+				currentName = ReadString(Get(_panel, "nameFieldStringValue"));
+				string? requested = currentName is null ? null
+					: SongSaveFilePicker.FileNameForTypeChange(currentName, index + 1);
+				Console.Error.WriteLine($"macOS save panel: format change #{serial}, committed field='{currentName ?? "(null)"}', requested='{requested ?? "(null)"}'.");
+				Send(_panel, "validateVisibleColumns");
+				TraceFormatField(serial, "after validateVisibleColumns");
+				string? afterValidation = ReadString(Get(_panel, "nameFieldStringValue"));
+				if (requested is not null && !string.Equals(afterValidation, requested, StringComparison.Ordinal))
+					Send(_panel, "setNameFieldStringValue:", ToNSString(requested));
+				TraceFormatField(serial, "after deferred setter");
+				Dispatcher.UIThread.Post(() =>
+				{
+					if (!_started || Completion.Task.IsCompleted || serial != _formatChangeSerial) return;
+					try { TraceFormatField(serial, "later readback"); }
+					catch (Exception error) { Console.Error.WriteLine($"macOS save panel: later readback failed: {error.Message}"); }
+				});
+			}
+			catch (Exception error) { Fail(error); }
+		}
+
+		internal void TraceUnconfirmedFilename(nint filename)
+		{
+			if (!IsSave) return;
+			// Diagnostic only: this callback may report either user edits
+			// or native changes; don't assume it distinguishes the two.
+			try
+			{
+				Console.Error.WriteLine($"macOS save panel: unconfirmed filename callback='{ReadString(filename) ?? "(null)"}'.");
+			}
+			catch (Exception error) { Console.Error.WriteLine($"macOS save panel: unconfirmed filename trace failed: {error.Message}"); }
 		}
 
 		private void TraceFormatField(long serial, string stage)

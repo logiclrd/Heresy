@@ -84,6 +84,11 @@ public sealed class SongSaveFilePickerTests
 	[TestCase("mix.v2", 1, "mix.v2.hm")]
 	[TestCase("mix.v2.hm.json", 3, "mix.v2.hm.json")]
 	[TestCase("mix.v2", 3, "mix.v2.hm.json")]
+	// A bare .json suffix can be a legitimate dotted basename, not
+	// evidence that a native picker shortened our compound suffix.
+	[TestCase("trimtest.json", 3, "trimtest.json.hm.json")]
+	[TestCase("trimtest.json.hm.json", 1, "trimtest.json.hm")]
+	[TestCase("trimtest.hm.json", 3, "trimtest.hm.json")]
 	[TestCase("", 1, "")]
 	public void TypeChangeReplacesCompleteSuffixWithoutDamagingBasename(string name, int index, string expected)
 	{
