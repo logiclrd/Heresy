@@ -207,7 +207,7 @@ public static partial class SampleAudioCodec
 			bytes[i] = (byte)(128 | (number & 63));
 			number >>= 6;
 		}
-		bytes[0] = (byte)((length == 1 ? 0 : (255 << (8 - length)) & 255) | number);
+		bytes[0] = (byte)((length == 1 ? 0 : (255 << (8 - length)) & 255) | (int)number);
 		return length;
 	}
 
