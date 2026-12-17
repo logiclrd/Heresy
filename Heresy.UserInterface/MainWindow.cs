@@ -55,20 +55,6 @@ public sealed class MainWindow : Window
 			Patterns = new[] { "*.hm", "*.hm.json" },
 		};
 
-	private static readonly FilePickerFileType SampleFileType =
-		new("Audio sample")
-		{
-			Patterns = new[]
-			{
-				"*.wav",
-				"*.flac",
-				"*.mp3",
-				"*.ogg",
-				"*.aif",
-				"*.aiff",
-			},
-		};
-
 	private static readonly FilePickerFileType FlacRenderFileType =
 		new("FLAC audio")
 		{
@@ -910,7 +896,7 @@ public sealed class MainWindow : Window
 						{
 							Title = $"Locate sample: {request.SampleName}",
 							AllowMultiple = false,
-							FileTypeFilter = new[] { SampleFileType, FilePickerFileTypes.All },
+							FileTypeFilter = new[] { SampleImportPicker.AudioFileType, FilePickerFileTypes.All },
 						});
 				if (choices.Count == 0)
 					continue;
@@ -2002,7 +1988,7 @@ public sealed class MainWindow : Window
 		try
 		{
 			selection = await SampleImportPicker.PickAsync(this,
-				SampleImportPicker.CreateOptions(SampleFileType, SongFileType));
+				SampleImportPicker.CreateOptions(SampleImportPicker.AudioFileType, SongFileType));
 			if (selection is null)
 				return;
 			context.RequireCurrent(_workspace);

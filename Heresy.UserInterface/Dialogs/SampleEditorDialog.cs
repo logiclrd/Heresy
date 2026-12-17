@@ -31,20 +31,6 @@ namespace Heresy.UserInterface.Dialogs;
 
 public sealed class SampleEditorDialog : Window
 {
-	private static readonly FilePickerFileType SampleFileType =
-		new("Audio sample")
-		{
-			Patterns = new[]
-			{
-				"*.wav",
-				"*.flac",
-				"*.mp3",
-				"*.ogg",
-				"*.aif",
-				"*.aiff",
-			},
-		};
-
 	private readonly DocumentWorkspace _workspace;
 	private readonly SampleDefinition _sample;
 	internal readonly TextBox _name;
@@ -710,14 +696,22 @@ public sealed class SampleEditorDialog : Window
 			var originalAsset = _sample.Asset;
 			var originalPending = _sample.PendingAsset;
 			var (start, end) = region.Resolve(pcm.FrameCount);
-			long bytes = checked(80 + (end - start) * pcm.ChannelCount * 4L);
+			var output = _sample.DescribeTrimOutput();
+			string encodingNotice = output.PreservesSourceRepresentation
+				? "The original sample representation will be preserved without requantization. "
+				: "The retained decoded PCM will be stored exactly, without further quantization. ";
+			string sizeNotice = output.SourceByteCount is long originalBytes
+				? $"The original encoding is {originalBytes:N0} bytes."
+					+ (output.ByteCount > originalBytes ? " The new encoding is larger. " : " ")
+				: string.Empty;
 			string link = _sample.Asset?.IsLinked == true
 				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
 				: string.Empty;
 			if (!await IrreversibleSampleOperationDialog.AskAsync(this, "Trim Sample", "Trim",
 				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
-				+ $"The retained {end - start:N0} frames will be stored as exact 32-bit floating-point WAVE ({bytes:N0} bytes). "
-				+ "The encoding may be larger than the original. The Sample region will reset to the whole new asset, "
+				+ $"The retained {end - start:N0} frames will be stored as {output.Format} ({output.ByteCount:N0} bytes). "
+				+ encodingNotice + sizeNotice
+				+ "The Sample region will reset to the whole new asset, "
 				+ "and loop boundaries will be rebased."
 				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
 				+ link, songWillBeSaved))
@@ -880,7 +874,7 @@ public sealed class SampleEditorDialog : Window
 					Title = "Relink sample asset",
 					SuggestedStartLocation = folder,
 					AllowMultiple = false,
-					FileTypeFilter = new[] { SampleFileType, FilePickerFileTypes.All },
+					FileTypeFilter = new[] { SampleImportPicker.AudioFileType, FilePickerFileTypes.All },
 				});
 		}
 		catch (Exception ex)

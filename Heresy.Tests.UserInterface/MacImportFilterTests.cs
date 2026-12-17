@@ -14,7 +14,7 @@ public sealed class MacImportFilterTests
 {
 	private static NativeSampleImportOptions Options()
 		=> SampleImportPicker.CreateNativeOptions(SampleImportPicker.CreateOptions(
-			new FilePickerFileType("Audio sample") { Patterns = ["*.wav", "*.flac"] },
+			SampleImportPicker.AudioFileType,
 			new FilePickerFileType("Heresy song") { Patterns = ["*.hm", "*.hm.json"] }));
 
 	[Test]
@@ -32,6 +32,8 @@ public sealed class MacImportFilterTests
 
 	[TestCase("sample.wav", true, false, true)]
 	[TestCase("sample.FLAC", true, false, true)]
+	[TestCase("sample.aifc", true, false, true)]
+	[TestCase("sample.AIFC", true, false, true)]
 	[TestCase("song.hm", false, true, true)]
 	[TestCase("song.HM.JSON", false, true, true)]
 	[TestCase("song.json", false, false, false)]

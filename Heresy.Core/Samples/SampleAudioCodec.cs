@@ -16,7 +16,7 @@ namespace Heresy.Core.Samples;
 /// Load/import-time decoder for encoded sample assets. Realtime playback must
 /// never invoke this layer.
 /// </summary>
-public static class SampleAudioCodec
+public static partial class SampleAudioCodec
 {
 	public static SamplePcmData Decode(
 		ReadOnlySpan<byte> encoded,
