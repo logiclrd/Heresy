@@ -255,8 +255,12 @@ public static partial class SampleAudioCodec
 		int outputPadding = checked((int)((long)last * block - (source.Delay + physicalEnd)));
 		if (outputDelay is < 0 or > 4095 || outputPadding is < 0 or > 4095) return null;
 		int audioSize = source.Frames[last - 1].End - source.Frames[first].Offset;
-		var tag = CreateMp3SyntheticFrame(source.Header, 52);
-		var seed = seedCount != 0 ? CreateMp3SyntheticFrame(source.Header, borrowed) : Array.Empty<byte>();
+		// Some demuxers use the mode and low header flags as part of
+		// the initial synchronization mask. Match the first copied frame
+		// so they do not skip the valid reservoir carrier as junk.
+		byte modeAndFlags = bytes[source.Frames[first].Offset + 3];
+		var tag = CreateMp3SyntheticFrame(source.Header, 52, modeAndFlags);
+		var seed = seedCount != 0 ? CreateMp3SyntheticFrame(source.Header, borrowed, modeAndFlags) : Array.Empty<byte>();
 		if (seedCount != 0)
 		{
 			// The silent carrier has zero side information. Fill only
@@ -297,7 +301,7 @@ public static partial class SampleAudioCodec
 		}
 	}
 
-	private static byte[] CreateMp3SyntheticFrame(Mp3Header model, int slots)
+	private static byte[] CreateMp3SyntheticFrame(Mp3Header model, int slots, byte modeAndFlags)
 	{
 		int dataOffset = 4 + model.SideBytes; // no protection CRC
 		int bitrateIndex = 1;
@@ -309,7 +313,7 @@ public static partial class SampleAudioCodec
 		frame[0] = 255;
 		frame[1] = (byte)(224 | (model.Version << 3) | 3); // sync, Layer III, no CRC
 		frame[2] = (byte)((bitrateIndex << 4) | (rateIndex << 2));
-		frame[3] = (byte)(model.Channels == 1 ? 192 : 0);
+		frame[3] = (byte)(modeAndFlags & 0xCF); // same mode and flags, no stereo extension
 		return frame;
 	}
 

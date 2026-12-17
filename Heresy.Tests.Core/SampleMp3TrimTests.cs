@@ -53,6 +53,11 @@ public sealed class SampleMp3TrimTests
 		int copiedLength = byteEnd - byteStart;
 		Assert.That(encoded.AsSpan(encoded.Length - copiedLength).ToArray(),
 			Is.EqualTo(source.AsSpan(byteStart, copiedLength).ToArray()));
+		// Preserve the first copied frame's sync-relevant flags in the
+		// synthetic header and carrier (not its stereo extension).
+		int tagLength = block == 1152 || name.StartsWith("mpeg25", StringComparison.Ordinal) ? 104 : 78;
+		Assert.That(encoded[3], Is.EqualTo(source[byteStart + 3] & 0xCF));
+		Assert.That(encoded[tagLength + 3], Is.EqualTo(source[byteStart + 3] & 0xCF));
 		int xing = block == 1152 ? 36 : 13;
 		Assert.That(encoded.AsSpan(xing, 4).ToArray(), Is.EqualTo("Xing"u8.ToArray()));
 		Assert.That(BinaryPrimitives.ReadUInt32BigEndian(encoded.AsSpan(xing + 12)), Is.EqualTo(encoded.Length));
