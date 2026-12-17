@@ -117,8 +117,24 @@ public static partial class SampleAudioCodec
 			eightBitUnsigned: true);
 	}
 
-	private static SamplePcmData DecodeMp3(
-		ReadOnlySpan<byte> encoded)
+	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded)
+	{
+		// Correct the decoder's single-frame limitation for native
+		// multi-frame gapless delay. Unqualified streams retain its ordinary
+		// permissive import behavior.
+		try
+		{
+			var adjusted = TryDecodeMultiFrameMp3Delay(encoded);
+			if (adjusted is not null) return adjusted;
+		}
+		catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or InvalidOperationException)
+		{
+			// The raw stream was not a qualified gapless candidate.
+		}
+		return DecodeMp3Core(encoded);
+	}
+
+	private static SamplePcmData DecodeMp3Core(ReadOnlySpan<byte> encoded)
 	{
 		// MP3 Layer III frames can borrow compressed main-data from
 		// earlier frames; synthesis, bit reservoir and overlap history

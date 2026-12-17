@@ -230,7 +230,7 @@ pending-memory exception and original-file retirement policy are unchanged.
 - W2b-T3: AIFF/AIFF-C integer and float variants; verify actual format,
   COMM/SSND frame/chunk counts, FVER and correct endian bytes, re-open.
   Automated raw bytes, exact decoded PCM and padded chunk qualification.
-- W2b-T4: compressed Vorbis/MP3, unqualified FLAC (see W3a) and ambiguous PCM layout use exact
+- W2b-T4: compressed Vorbis, unqualified FLAC/MP3 (see W3a/W3b) and ambiguous PCM layout use exact
   32-bit float WAVE fallback, with actual size in confirmation (including
   warning if larger); compare persisted/reloaded decoded PCM exactly.
 - W2b-T5: repeat native vs fallback Trim across pending-memory and
@@ -285,11 +285,70 @@ reports the exact planned byte count. All W2 transaction rules remain in effect.
   linked and shared sources (owned replacement; linked/shared original intact),
   cancel and failed-save paths. Normal history barrier only on actual commit.
 
+## W3b: compressed-frame MP3 Trim
+
+Qualify contiguous non-free-format MPEG-1/2/2.5 Layer III streams with
+consistent version, sample rate and channel count. Parse frame headers,
+side information (including main_data_begin), protected-frame CRCs,
+ordinary leading ID3v2/trailing ID3v1 and first Xing/Info frame.
+Require frame counts, reservoir geometry and canonical PCM length to
+agree. Unsupported layouts (including Layer I/II, VBRI, free format,
+interleaved tags, inconsistent format and unqualified gapless metadata)
+retain the exact float WAVE fallback.
+
+A selected interval intersects complete MPEG audio frames, but the
+first such frame is not independently decodable. Copy preceding real
+warm-up frames (two granules) to establish hybrid overlap and synthesis
+filter history. If copied frames borrow earlier main-data bytes, prepend
+a valid silent carrier frame whose final main-data slots contain the
+exact required reservoir suffix. No copied frame, including warm-up
+and postroll, has any byte changed. Retain a native postroll frame when
+possible for players with synthesis-delay compensation. Use a new
+Xing/LAME tag with actual frame and byte counts, delay and padding to
+hide only the codec context from decoded PCM, and recalculate tag/music
+CRCs. Drop old tags, seek tables and encoding-specific metadata.
+
+NLayer 3.0.0 applies delay only if it fits in the first decoded frame.
+For structurally qualified native Xing/LAME streams without leading ID3,
+decode the raw audio and apply the full multi-frame gapless delay/padding.
+Do not override ID3-derived gapless metadata. The MP3 file retains all
+decoder context intrinsically; no hidden Heresy decode window or new
+manifest field is needed. Its exposed PCM is an exact contiguous interval
+of the original canonical decoded data. The ordinary editable region
+retains sub-frame exclusion, and authored loop endpoints are rebased by
+the actual physical PCM removal. If no complete encoded frame can be
+eliminated after accounting for required context, leave the asset and
+region unchanged without save or history reset. If structural or
+decoded-bit equivalence cannot be proved, offer the float WAVE fallback
+before confirmation. No silent requantization or fallback after approval.
+
+### W3b qualification
+
+- W3b-T1: long stereo MPEG-1 Layer III MP3 (CBR or VBR) with a nonempty
+  middle region. Choose boundaries neither aligned to decoded packet
+  boundaries. Confirm compressed-frame MP3 output, smaller byte count,
+  residual region and exact intended playback/effective loop. Reopen.
+  Inspect codec, sample rate and channels with ffprobe.
+- W3b-T2: leading-only and trailing-only trims; repeat an already minimal
+  region (no-op), then choose a narrower region excluding additional
+  complete frames and trim again. Verify stable name, rebasing and that
+  no-op leaves histories and files intact. Boundary alignment is relative
+  to native decoded PCM, accounting for source gapless delay.
+- W3b-T3: automated exact decoded bit and source frame byte comparisons
+  for real MPEG-1 stereo VBR, MPEG-2/2.5 mono CBR with reservoir borrowing,
+  native gapless delay/padding, repeated Trim, packed persistence/reopen,
+  and structurally truncated input fallback.
+- W3b-T4: pending owned, persisted owned, linked and shared MP3 sources;
+  normal W2 ownership, transaction and history rules. In particular,
+  pending memory-only Trim does not force a song save, linked original
+  bytes remain intact, and cancellation/failure leaves state unchanged.
+- W3b-T5: unqualified input (e.g. MPEG Layer II) is still trimmed as
+  exact float WAVE, with format and size specified before confirmation.
+
 ## Future W3
 
 Subsequently add other compact lossless encodings only when decoded PCM
-equivalence is qualified; do not silently quantize. Investigate MP3 frame
-dependencies/bit reservoir, Vorbis overlap/granule clipping, Opus pre-skip
+equivalence is qualified; do not silently quantize. Investigate Vorbis overlap/granule clipping, Opus pre-skip
 and preroll; retain compressed packets where qualified, with residual
 region metadata if needed. Do not assume exact PCM equality from integer
 FLAC or a lossy decoder restart. Automatic silence detection is a future

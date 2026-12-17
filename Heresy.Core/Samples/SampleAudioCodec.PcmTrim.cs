@@ -26,7 +26,7 @@ public static partial class SampleAudioCodec
 		TrimContainer Container, TrimChunk FormatChunk, TrimChunk? VersionChunk,
 		int SourceOffset, int ByteCount, int FrameCount, bool WriteFact);
 
-	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct, FlacTrim? Flac = null);
+	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct, FlacTrim? Flac = null, Mp3Trim? Mp3 = null);
 
 	internal static TrimPlan PlanTrim(PendingSampleAsset? source, SamplePcmData pcm, long start, long end)
 	{
@@ -37,6 +37,8 @@ public static partial class SampleAudioCodec
 		{
 			var flac = TryPlanFlacTrim(source.Bytes.Span, pcm, start, end);
 			if (flac is not null) return flac;
+			var mp3 = TryPlanMp3Trim(source.Bytes.Span, pcm, start, end);
+			if (mp3 is not null) return mp3;
 			var direct = TryPlanDirectTrim(source.Bytes.Span, pcm, start, end);
 			if (direct is not null)
 				return direct;
@@ -223,6 +225,12 @@ public static partial class SampleAudioCodec
 
 	internal static byte[] EncodeTrim(TrimPlan plan, PendingSampleAsset? source, SamplePcmData retained)
 	{
+		if (plan.Mp3 is Mp3Trim mp3)
+		{
+			if (!ReferenceEquals(mp3.Pcm, retained))
+				throw new InvalidOperationException("The MP3 Trim plan no longer matches the verified PCM.");
+			return mp3.Encoding;
+		}
 		if (plan.Flac is FlacTrim flac)
 		{
 			if (source is null || !plan.Output.CanRemoveFrames || flac.End - flac.Start != retained.FrameCount)
