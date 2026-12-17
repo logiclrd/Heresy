@@ -39,6 +39,9 @@ public static class SampleAssetReplacement
         ArgumentNullException.ThrowIfNull(prepare);
         if (!document.Objects.TryGetValue(sample.Id, out var obj) || !ReferenceEquals(obj, sample))
             throw new InvalidOperationException("Sample is not part of the active song.");
+        var detached = SongHistorySnapshot.Capture(document, analyzer, sourceManifestPath).Materialize(document);
+        var target = (SampleDefinition)detached.Objects[sample.Id];
+        if (!prepare(target)) return new(false);
         string? fullPath = RequiresSongSave(sample)
             ? Path.GetFullPath(path ?? throw new InvalidOperationException("Save the song before optimizing a persisted Sample."))
             : null;
@@ -46,9 +49,6 @@ public static class SampleAssetReplacement
         // merely because the detached graph no longer references it.
         if (fullPath is not null)
             LinkedSampleDestinationProtection.RequireDistinct(fullPath, document);
-        var detached = SongHistorySnapshot.Capture(document, analyzer, sourceManifestPath).Materialize(document);
-        var target = (SampleDefinition)detached.Objects[sample.Id];
-        if (!prepare(target)) return new(false);
         if (target.PendingAsset is null || target.PcmData is null || target.Asset is not null)
             throw new InvalidOperationException("A physical replacement must prepare a new owned payload.");
 

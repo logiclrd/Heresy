@@ -697,6 +697,19 @@ public sealed class SampleEditorDialog : Window
 			var originalPending = _sample.PendingAsset;
 			var (start, end) = region.Resolve(pcm.FrameCount);
 			var output = _sample.DescribeTrimOutput();
+			if (!output.CanRemoveFrames)
+			{
+				const string noOp = "No complete FLAC frames can be removed. The Sample region already excludes only PCM within retained boundary frames.";
+				_message.Text = noOp;
+				await MessageBox.Show(this, noOp, "Trim Sample");
+				return;
+			}
+			long leading = start - output.LeadingResidualFrames;
+			long trailing = pcm.FrameCount - end - output.TrailingResidualFrames;
+			bool residual = output.LeadingResidualFrames != 0 || output.TrailingResidualFrames != 0;
+			string regionNotice = residual
+				? $"The Sample region will retain its exact playback boundaries, leaving {output.LeadingResidualFrames:N0} leading and {output.TrailingResidualFrames:N0} trailing excluded PCM frames in the compressed boundary blocks. "
+				: "The Sample region will reset to the whole new asset, ";
 			string encodingNotice = output.PreservesSourceRepresentation
 				? "The original sample representation will be preserved without requantization. "
 				: "The retained decoded PCM will be stored exactly, without further quantization. ";
@@ -708,11 +721,11 @@ public sealed class SampleEditorDialog : Window
 				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
 				: string.Empty;
 			if (!await IrreversibleSampleOperationDialog.AskAsync(this, "Trim Sample", "Trim",
-				$"Remove {start:N0} leading and {pcm.FrameCount - end:N0} trailing PCM frames?\n\n"
-				+ $"The retained {end - start:N0} frames will be stored as {output.Format} ({output.ByteCount:N0} bytes). "
+				$"Remove {leading:N0} leading and {trailing:N0} trailing PCM frames?\n\n"
+				+ $"The retained {pcm.FrameCount - leading - trailing:N0} frames will be stored as {output.Format} ({output.ByteCount:N0} bytes). "
 				+ encodingNotice + sizeNotice
-				+ "The Sample region will reset to the whole new asset, "
-				+ "and loop boundaries will be rebased."
+				+ regionNotice
+				+ (residual ? "Loop boundaries will be rebased." : "and loop boundaries will be rebased.")
 				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
 				+ link, songWillBeSaved))
 				return;

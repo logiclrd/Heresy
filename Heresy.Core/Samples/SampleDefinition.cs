@@ -204,9 +204,16 @@ public sealed class SampleDefinition : SongObject
 			throw new InvalidOperationException("Cannot trim an empty Sample region.");
 		if (start == 0 && end == pcm.FrameCount) return false;
 
-		SamplePcmData retained = pcm.Slice(start, end);
-		long loopStart = Math.Clamp(Loop.StartFrame, start, end) - start;
-		long loopEnd = Math.Clamp(Loop.EndFrameExclusive, start, end) - start;
+		PendingSampleAsset? source = RetainedEncoding ?? PendingAsset;
+		var plan = SampleAudioCodec.PlanTrim(source, pcm, start, end);
+		if (!plan.Output.CanRemoveFrames) return false;
+		long physicalStart = start - plan.Output.LeadingResidualFrames;
+		long physicalEnd = end + plan.Output.TrailingResidualFrames;
+		SamplePcmData retained = pcm.Slice(physicalStart, physicalEnd);
+		// Keep authored endpoints wherever their PCM still exists. The region
+		// continues to clip effective playback exactly as it did before Trim.
+		long loopStart = Math.Clamp(Loop.StartFrame, physicalStart, physicalEnd) - physicalStart;
+		long loopEnd = Math.Clamp(Loop.EndFrameExclusive, physicalStart, physicalEnd) - physicalStart;
 		SampleLoop loop = new(loopStart == loopEnd ? SampleLoopMode.None : Loop.Mode,
 			loopStart, loopEnd);
 		string originalName = RetainedEncoding?.FileName ?? PendingAsset?.FileName
@@ -218,14 +225,12 @@ public sealed class SampleDefinition : SongObject
 		name = Regex.Replace(name, @"(?:-trim(?:-[0-9]+)?)+$", string.Empty,
 			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 		if (string.IsNullOrWhiteSpace(name)) name = $"sample-{Id.Value}";
-		PendingSampleAsset? source = RetainedEncoding ?? PendingAsset;
-		var plan = SampleAudioCodec.PlanTrim(source, pcm, start, end);
 		var encoding = new PendingSampleAsset(name + "-trim" + plan.Extension,
 			SampleAudioCodec.EncodeTrim(plan, source, retained));
 		bool wasLinked = Asset?.IsLinked == true;
 
 		SetImportedData(retained, encoding);
-		Region = default;
+		Region = new SampleRegion(start - physicalStart, end == physicalEnd ? null : end - physicalStart);
 		Loop = loop;
 		// A former link is an authored dependency change, not a Move.
 		if (wasLinked) LinkedSourceEditId = Guid.NewGuid();

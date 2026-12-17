@@ -105,6 +105,25 @@ public sealed class SampleAudioCodecTests
 	}
 
 	[Test]
+	public void SingleFrameFlacTrimDoesNotExpandOrReplaceTheAsset()
+	{
+		var sample = SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone.flac",
+			Convert.FromBase64String(FlacFixture));
+		var pcm = sample.PcmData!;
+		var original = sample.PendingAsset;
+		sample.Region = new SampleRegion(10, pcm.FrameCount - 10);
+		var output = sample.DescribeTrimOutput();
+		Assert.That(output.CanRemoveFrames, Is.False);
+		Assert.That(output.PreservesSourceRepresentation, Is.True);
+		Assert.That(output.LeadingResidualFrames, Is.EqualTo(10));
+		Assert.That(output.TrailingResidualFrames, Is.EqualTo(10));
+		Assert.That(sample.TrimToRegion(), Is.False);
+		Assert.That(sample.PendingAsset, Is.SameAs(original));
+		Assert.That(sample.PcmData, Is.SameAs(pcm));
+		Assert.That(sample.Region, Is.EqualTo(new SampleRegion(10, pcm.FrameCount - 10)));
+	}
+
+	[Test]
 	public void DecodesMp3AtLoadTime()
 	{
 		byte[] encoded =
@@ -173,7 +192,6 @@ public sealed class SampleAudioCodecTests
 	// or another call to Slice (which could share an indexing defect).
 	[TestCase("stereo.wav")]
 	[TestCase("stereo.aiff")]
-	[TestCase("sample.flac")]
 	[TestCase("sample.ogg")]
 	[TestCase("sample.mp3")]
 	public void PhysicalTrimPreservesEveryDecodedSampleBitAfterSaveAndReload(string fileName)
@@ -183,7 +201,6 @@ public sealed class SampleAudioCodecTests
 			"stereo.wav" => CreateWave(1, 2, 48000, 16,
 				[0,128,255,127, 1,0,2,0, 3,0,4,0, 0,64,0,192, 61,0,13,0, 22,0,11,0]),
 			"stereo.aiff" => CreateAiff(8000, 2, [short.MinValue, short.MaxValue, 1, 2, 3, 4, 16384, -16384, 61, 13, 22, 11]),
-			"sample.flac" => Convert.FromBase64String(FlacFixture),
 			"sample.ogg" => Convert.FromBase64String(OggVorbisFixture),
 			"sample.mp3" => File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory,
 				"Fixtures", "layer3-continuous-mono.mp3")),
