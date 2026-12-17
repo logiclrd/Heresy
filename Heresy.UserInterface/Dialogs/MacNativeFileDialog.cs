@@ -48,7 +48,8 @@ internal static class MacNativeFileDialog
 		for (int i = 0; i < choices.Count; i++)
 		{
 			var choice = choices[i];
-			filters.Add(new(choice.Name, string.Join(";", choice.Patterns ?? Array.Empty<string>())));
+			string patterns = string.Join(";", choice.Patterns ?? Array.Empty<string>());
+			filters.Add(new($"{choice.Name} ({patterns})", patterns));
 			if (ReferenceEquals(choice, options.SuggestedFileType)) selected = i;
 		}
 		bool ownerClosed = false;
@@ -58,7 +59,7 @@ internal static class MacNativeFileDialog
 		{
 			var result = await ShowCoreAsync(owner, window, new NativeSampleImportOptions(
 				options.Title ?? "Save Heresy song", false, filters, selected + 1), initialDirectory,
-				options.SuggestedFileName ?? "song.hm");
+				options.SuggestedFileName ?? "song");
 			if (result is null || ownerClosed) return null;
 			string path = result.Paths[0];
 			if (SongSaveFilePicker.RequiredFileNameCorrection(Path.GetFileName(path), result.FilterIndex + 1) is not null)
@@ -209,6 +210,7 @@ internal static class MacNativeFileDialog
 				Send(_panel, "setPrompt:", ToNSString(IsSave ? "Save" : "Import"));
 				if (IsSave)
 				{
+					Send(_panel, "setNameFieldLabel:", ToNSString("Base name:"));
 					Send(_panel, "setAllowsOtherFileTypes:", true);
 					Send(_panel, "setCanSelectHiddenExtension:", false);
 					Send(_panel, "setExtensionHidden:", false);
@@ -230,7 +232,7 @@ internal static class MacNativeFileDialog
 				if (initialDirectory is not null)
 					Send(_panel, "setDirectoryURL:", Get(Class("NSURL"), "fileURLWithPath:", ToNSString(initialDirectory)));
 
-				_accessory = NewView("NSView", new Rect(0, 0, 400, IsSave ? 33 : 64));
+				_accessory = NewView("NSView", new Rect(0, 0, IsSave ? 480 : 400, IsSave ? 33 : 64));
 				_format = AddRow("File format:", IsSave ? 4 : 35);
 				foreach (var filter in options.Filters)
 					Send(_format, "addItemWithTitle:", ToNSString(filter.Name));
@@ -284,7 +286,7 @@ internal static class MacNativeFileDialog
 			nint label = Get(Class("NSTextField"), "labelWithString:", ToNSString(title));
 			Send(label, "setFrame:", new Rect(12, y + 3, 105, 20));
 			Send(_accessory, "addSubview:", label);
-			nint popup = NewPopup(new Rect(122, y, 260, 26));
+			nint popup = NewPopup(new Rect(122, y, IsSave ? 340 : 260, 26));
 			Send(popup, "setAutoenablesItems:", false);
 			Send(popup, "setAutoresizingMask:", (nint)2); // NSViewWidthSizable
 			Send(_accessory, "addSubview:", popup);
@@ -313,72 +315,17 @@ internal static class MacNativeFileDialog
 				_lastFormatIndex = index;
 				string? name = ReadString(Get(_panel, "nameFieldStringValue"));
 				Console.Error.WriteLine($"macOS save panel: format change #{serial}, {previous + 1} -> {index + 1}, "
-					+ $"field='{name ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
-				// The native action can run while the name field's editor
-				// is still active. Commit any editor normally and perform
-				// the filename assignment after leaving the popup callback.
-				Dispatcher.UIThread.Post(() => ApplyFormatChange(serial, index, name));
+					+ $"base name='{name ?? "(null)"}', hidden={IsTrue(_panel, "isExtensionHidden")}.");
+				// The native panel can reinterpret a programmatically set
+				// compound suffix even with extension hiding disabled.
+				// Change the file filter only; the base name is user-owned.
+				// Complete the full leaf in ConfirmedFilename, before
+				// authorizing any destination or overwrite.
+				Send(_panel, "validateVisibleColumns");
+				TraceFormatField(serial, "after validateVisibleColumns (no name assignment)");
 				return;
 			}
 			Send(_panel, "validateVisibleColumns");
-		}
-
-		private void ApplyFormatChange(long serial, int index, string? observedName)
-		{
-			if (!_started || Completion.Task.IsCompleted || _correctionPending || _approvedDismissal is not null
-				|| serial != _formatChangeSerial) return;
-			try
-			{
-				if (SelectedIndex() != index) return;
-				string? currentName = ReadString(Get(_panel, "nameFieldStringValue"));
-				if (!string.Equals(observedName, currentName, StringComparison.Ordinal))
-				{
-					// Never overwrite a newer edit or native selection
-					// made while the format-action dispatch was pending.
-					Console.Error.WriteLine($"macOS save panel: format change #{serial}, intervening field change "
-						+ $"from '{observedName ?? "(null)"}' to '{currentName ?? "(null)"}'; leaving name unchanged.");
-					Send(_panel, "validateVisibleColumns");
-					return;
-				}
-
-				nint responder = Get(_panel, "firstResponder");
-				bool editing = responder != 0 && Responds(responder, "isFieldEditor")
-					&& IsTrue(responder, "isFieldEditor");
-				if (editing)
-				{
-					// Apple's documented normal field-editor resignation.
-					// Do not force an invalid value out of an active editor.
-					bool ended = MakeFirstResponder(_panel, _panel);
-					Console.Error.WriteLine($"macOS save panel: format change #{serial}, active field editor resignation={ended}.");
-					if (!ended)
-					{
-						Send(_panel, "validateVisibleColumns");
-						return;
-					}
-				}
-				else
-					Console.Error.WriteLine($"macOS save panel: format change #{serial}, no active AppKit field editor.");
-
-				// Use the committed name, not the before-resignation
-				// property or a guessed interpretation of .json.
-				currentName = ReadString(Get(_panel, "nameFieldStringValue"));
-				string? requested = currentName is null ? null
-					: SongSaveFilePicker.FileNameForTypeChange(currentName, index + 1);
-				Console.Error.WriteLine($"macOS save panel: format change #{serial}, committed field='{currentName ?? "(null)"}', requested='{requested ?? "(null)"}'.");
-				Send(_panel, "validateVisibleColumns");
-				TraceFormatField(serial, "after validateVisibleColumns");
-				string? afterValidation = ReadString(Get(_panel, "nameFieldStringValue"));
-				if (requested is not null && !string.Equals(afterValidation, requested, StringComparison.Ordinal))
-					Send(_panel, "setNameFieldStringValue:", ToNSString(requested));
-				TraceFormatField(serial, "after deferred setter");
-				Dispatcher.UIThread.Post(() =>
-				{
-					if (!_started || Completion.Task.IsCompleted || serial != _formatChangeSerial) return;
-					try { TraceFormatField(serial, "later readback"); }
-					catch (Exception error) { Console.Error.WriteLine($"macOS save panel: later readback failed: {error.Message}"); }
-				});
-			}
-			catch (Exception error) { Fail(error); }
 		}
 
 		internal void TraceUnconfirmedFilename(nint filename)

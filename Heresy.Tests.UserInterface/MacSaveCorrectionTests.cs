@@ -53,6 +53,14 @@ public sealed class MacSaveCorrectionTests
 		finally { Directory.Delete(directory, true); }
 	}
 
+	[TestCase("trimtest", "trimtest", 0, "trimtest.hm")]
+	[TestCase("trimtest", "trimtest", 1, "trimtest.hm.json")]
+	[TestCase("trimtest", "trimtest", 2, "trimtest.hm.json")]
+	[TestCase("trimtest", "trimtest.json", 2, "trimtest.hm.json")]
+	[TestCase("trimtest.json", "trimtest.json", 0, "trimtest.json.hm")]
+	[TestCase("trimtest.json", "trimtest.json", 1, "trimtest.json.hm.json")]
+	[TestCase("trimtest.json", "trimtest.json", 2, "trimtest.json.hm.json")]
+	[TestCase("mix.v2", "mix.v2", 2, "mix.v2.hm.json")]
 	[TestCase("song", "song.h", 1, "song.hm.json")]
 	[TestCase("song", "song", 1, "song.hm.json")]
 	[TestCase("song.h", "song.h", 1, "song.h.hm.json")]

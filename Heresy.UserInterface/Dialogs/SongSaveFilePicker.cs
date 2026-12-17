@@ -72,6 +72,17 @@ internal static class SongSaveFilePicker
 		return options;
 	}
 
+	/// <summary>The custom AppKit sheet edits only the base name. The
+	/// selected format supplies the full suffix at destination confirmation;
+	/// never feed a compound suffix back into AppKit on format changes.</summary>
+	internal static FilePickerSaveOptions CreateMacNativeOptions(string? currentPath, JsonAssetPathMode? currentMode)
+	{
+		var options = CreateOptions(currentPath, currentMode);
+		options.SuggestedFileName = SongDocumentStorage.GetSongBaseName(currentPath);
+		options.DefaultExtension = null;
+		return options;
+	}
+
 	internal sealed record Selection(string Path, FilePickerFileType? SelectedFileType);
 
 	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
@@ -104,7 +115,8 @@ internal static class SongSaveFilePicker
 				&& string.Equals(handle.HandleDescriptor, "NSWindow", StringComparison.Ordinal))
 			{
 				Console.Error.WriteLine("macOS song picker: using custom AppKit save sheet.");
-				return await MacNativeFileDialog.ShowSaveAsync(owner, handle.Handle, options,
+				return await MacNativeFileDialog.ShowSaveAsync(owner, handle.Handle,
+					CreateMacNativeOptions(currentPath, currentMode),
 					currentPath is null ? null : Path.GetDirectoryName(currentPath));
 			}
 
