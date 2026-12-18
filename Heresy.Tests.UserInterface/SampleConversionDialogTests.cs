@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Avalonia.Headless.NUnit;
+using Heresy.Core.Objects;
+using Heresy.Core.Samples;
+using Heresy.Core.Sequencing;
+using Heresy.Render.Realtime;
+using Heresy.UserInterface.Dialogs;
+using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.PatternEditing;
+using NUnit.Framework;
+
+namespace Heresy.Tests.UserInterface;
+
+[TestFixture]
+public sealed class SampleConversionDialogTests
+{
+	private static SampleConversionOption Option(SampleConversionEncoding encoding) =>
+		SampleAudioCodec.ConversionOptions.Single(o => o.Encoding == encoding);
+
+	private static SampleDefinition Add(SongDocument doc)
+	{
+		var pcm = new SamplePcmData(8000, 1, [0.1234567f, -0.5f, 0.25f]);
+		var sample = SampleDefinition.CreateImported(doc.AllocateObjectId(), "Tone", "tone.wav",
+			SampleAudioCodec.EncodeFloatWave(pcm));
+		doc.Add(sample);
+		return sample;
+	}
+
+	[AvaloniaTest]
+	public async Task LateOrFailedCandidateCannotReplaceCurrentSelection()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var first = Option(SampleConversionEncoding.WavePcm8);
+		var second = Option(SampleConversionEncoding.WaveFloat32);
+		var fail = Option(SampleConversionEncoding.WavePcm24);
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var gate = new ManualResetEventSlim(false);
+		SampleConversionCandidate? late = null;
+		var dialog = new SampleConversionDialog(sample, source, null, null, (s, option, ct, progress) =>
+		{
+			if (option == first)
+			{
+				started.SetResult();
+				if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+				// Simulate an encoder that finishes despite cancellation.
+				return late = SampleAudioCodec.PrepareConversion(s, option);
+			}
+			if (option == fail) throw new InvalidOperationException("Test encoder failure.");
+			return SampleAudioCodec.PrepareConversion(s, option, ct, progress);
+		});
+		dialog.Show();
+		Task old = dialog.SelectAsync(first);
+		try
+		{
+			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			await dialog.SelectAsync(second);
+			Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(second));
+			Assert.That(dialog._ok.IsEnabled, Is.True);
+			gate.Set();
+			await old;
+			Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(second));
+			Assert.That(() => sample.CreateConversionPreview(late!), Throws.TypeOf<ObjectDisposedException>());
+			var qualified = dialog.CurrentCandidate;
+			await dialog.SelectAsync(fail);
+			Assert.That(dialog.CurrentCandidate, Is.Null);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(() => sample.CreateConversionPreview(qualified!), Throws.TypeOf<ObjectDisposedException>());
+			Assert.That(sample.PcmData, Is.SameAs(source.Pcm));
+		}
+		finally
+		{
+			gate.Set();
+			await old;
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task ConversionRetainsLatchedVoicesAndPublishesOnlyQualifiedCurrentPcm()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var first = Option(SampleConversionEncoding.WavePcm8);
+		var slow = Option(SampleConversionEncoding.WavePcm16);
+		var latest = Option(SampleConversionEncoding.WaveFloat32);
+		var fail = Option(SampleConversionEncoding.WavePcm24);
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var gate = new ManualResetEventSlim(false);
+		List<LivePlaybackEvent> events = [];
+		var dialog = new SampleConversionDialog(sample, source, new PatternLiveAuditionActions(e =>
+		{
+			events.Add(e);
+			return Task.CompletedTask;
+		}), null, (s, option, ct, progress) =>
+		{
+			if (option == slow)
+			{
+				started.SetResult();
+				if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+				return SampleAudioCodec.PrepareConversion(s, option); // late despite cancellation
+			}
+			if (option == fail) throw new InvalidOperationException("Failed encoder");
+			return SampleAudioCodec.PrepareConversion(s, option, ct, progress);
+		});
+		dialog.Show();
+		Task pending = Task.CompletedTask;
+		try
+		{
+			await dialog.SelectAsync(first);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(1, 0, 1, true));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(2, 7, 1.5, true));
+			Assert.That(events.Select(e => e.Commands.Single()), Is.All.TypeOf<StartSamplePreviewCommand>());
+			uint[] originalIds = events.Select(e => e.Target.VirtualChannelId).ToArray();
+			Assert.That(originalIds.Length, Is.EqualTo(2));
+			var firstSound = ((StartSamplePreviewCommand)events[0].Commands.Single()).Sound;
+			events.Clear();
+
+			pending = dialog.SelectAsync(slow);
+			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(3, 12, 2, true));
+			Assert.That(events, Is.Empty, "no cuts, new starts or unqualified PCM during conversion");
+			await dialog.SelectAsync(latest);
+			Assert.That(events.Count, Is.EqualTo(1));
+			Assert.That(events[0].Target, Is.EqualTo(ChannelTarget.AllVirtual));
+			var replace = (ReplaceSamplePreviewPcmCommand)events[0].Commands.Single();
+			Assert.That(replace.VoiceIds, Is.EqualTo(originalIds));
+			Assert.That(replace.Sound, Is.Not.SameAs(firstSound));
+			gate.Set();
+			await pending;
+			Assert.That(events.Count, Is.EqualTo(1), "the obsolete conversion cannot publish");
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 12, 2, true));
+			Assert.That(((StartSamplePreviewCommand)events[1].Commands.Single()).Sound, Is.SameAs(replace.Sound));
+
+			events.Clear();
+			await dialog.SelectAsync(fail);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(events, Is.Empty, "failure retains the last qualified audition");
+			await dialog.HandleAuditionAsync(new PianoPreviewStopAll());
+			Assert.That(events.Count, Is.EqualTo(3));
+			Assert.That(events.Select(e => e.Commands.Single()), Is.All.TypeOf<NoteCutCommand>());
+			events.Clear();
+			await dialog.SelectAsync(first);
+			Assert.That(events, Is.Empty, "stopped notes cannot be revived by conversion");
+		}
+		finally
+		{
+			gate.Set();
+			await pending;
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public void PendingConversionIsHistoryBoundaryButIdenticalEncodingIsNot()
+	{
+		var workspace = new DocumentWorkspace();
+		var sample = Add(workspace.Document);
+		workspace.RecordSongCheckpoint();
+		var dialog = new SampleEditorDialog(workspace, sample);
+		dialog.Show();
+		try
+		{
+			dialog.CommitWaveformRegion(new SampleRegion(1, 3));
+			using var identical = SampleAudioCodec.PrepareConversion(SampleHistoryPayload.Capture(sample),
+				Option(SampleConversionEncoding.WaveFloat32));
+			Assert.That(dialog.CommitConversion(identical, out _, out var noOpError), Is.False);
+			Assert.That(noOpError, Is.Null);
+			Assert.That(sample.Region, Is.EqualTo(new SampleRegion(1, 3)));
+			using var changed = SampleAudioCodec.PrepareConversion(SampleHistoryPayload.Capture(sample),
+				Option(SampleConversionEncoding.WavePcm8));
+			Assert.That(dialog.CommitConversion(changed, out var result, out var failure), Is.True);
+			Assert.That(failure, Is.Null);
+			Assert.That(result.SongSaved, Is.False);
+			Assert.That(workspace.TryUndoSong(), Is.False);
+			Assert.That(workspace.TryRedoSong(), Is.False);
+			Assert.That(sample.Region, Is.EqualTo(new SampleRegion(1, 3)));
+			Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-converted.wav"));
+		}
+		finally { dialog.Close(); }
+	}
+}

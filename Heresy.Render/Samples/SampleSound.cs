@@ -67,13 +67,22 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 	{
 		if (ReferenceEquals(this, next))
 			return true;
-		if (next is null || SourceId != next.SourceId
-			|| _pcmIdentity is null
-			|| _data is not IImmutableSamplePcmIdentity oldData
-			|| next._data is not IImmutableSamplePcmIdentity nextData
-			|| !ReferenceEquals(_pcmIdentity, next._pcmIdentity)
-			|| !ReferenceEquals(oldData.ImmutablePcm, _pcmIdentity)
-			|| !ReferenceEquals(nextData.ImmutablePcm, _pcmIdentity)
+		return next is not null
+			&& _pcmIdentity is not null
+			&& _data is IImmutableSamplePcmIdentity oldData
+			&& next._data is IImmutableSamplePcmIdentity nextData
+			&& ReferenceEquals(_pcmIdentity, next._pcmIdentity)
+			&& ReferenceEquals(oldData.ImmutablePcm, _pcmIdentity)
+			&& ReferenceEquals(nextData.ImmutablePcm, _pcmIdentity)
+			&& HasSamePlaybackTimeline(next);
+	}
+
+	/// <summary>Explicit editor-only PCM replacement can change audio values
+	/// but never the playback coordinate system. Identical geometry means the
+	/// existing unwrapped pitch/seek state also preserves the PingPong leg.</summary>
+	internal bool HasSamePlaybackTimeline(SampleSound next)
+	{
+		if (SourceId != next.SourceId
 			|| _regionStart != next._regionStart || _regionLength != next._regionLength
 			|| _loop != next._loop
 			|| _data.SampleRate != next._data.SampleRate

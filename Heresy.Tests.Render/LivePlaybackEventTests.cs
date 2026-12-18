@@ -412,6 +412,62 @@ public sealed class LivePlaybackEventTests
 		Assert.That(output, Is.EqualTo(new float[] { 0,0 }));
 	}
 
+	[Test]
+	public void ExplicitPreviewPcmBatchPreservesPingPongPhasePitchAndOtherVoices()
+	{
+		ObjectId id = (ObjectId)7U;
+		var definition = new SampleDefinition(id, "Sample", new ExternalAssetReference("sample.wav"));
+		definition.Loop = new SampleLoop(SampleLoopMode.PingPong, 1, 5);
+		var old = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 0,1,2,3,4,5,6,7 }));
+		var next = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 100,101,102,103,104,105,106,107 }));
+		var context = new RenderContext(new RenderConfiguration(4,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		var session = new PlaybackSession(context, new NoteScheduleBuilder().Freeze(), new Resolver(id, old));
+		session.ApplyLiveEvent(ChannelTarget.Virtual(42), [new StartSamplePreviewCommand(old, 1)]);
+		session.ApplyLiveEvent(ChannelTarget.Virtual(43), [new StartSamplePreviewCommand(old, 2)]);
+		session.ApplyLiveEvent(ChannelTarget.Virtual(44), [new StartSamplePreviewCommand(old, 1)]);
+		session.Render(0, 4, new float[4]);
+		// Ordinary region/loop updates still reject replacing the immutable data.
+		session.ApplyLiveEvent(ChannelTarget.Virtual(42), [new UpdateSamplePreviewCommand(next)]);
+		var oldFrame = new float[1];
+		session.Render(4, 1, oldFrame);
+		Assert.That(oldFrame, Is.EqualTo(new float[] { 10 })); // 4 + 2 + 4
+
+		// First voice is on the backward leg at frame 5. Second voice
+		// has twice its pitch; third is deliberately not part of the batch.
+		session.ApplyLiveEvent(ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(next, new uint[] { 42, 43, 99 })]);
+		var output = new float[4];
+		session.Render(5, 4, output);
+		Assert.That(output, Is.EqualTo(new float[] { 210, 206, 204, 208 }));
+		// An incompatible coordinate system cannot be adopted.
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 1, 5);
+		var incompatible = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 200,201,202,203,204,205,206,207 }));
+		session.ApplyLiveEvent(ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(incompatible, new uint[] { 42, 43 })]);
+		output = new float[1];
+		session.Render(9, 1, output);
+		Assert.That(output, Is.EqualTo(new float[] { 208 })); // 103 + 102 + 3
+	}
+
+	[Test]
+	public void ExplicitPreviewPcmBatchDoesNotRecallExpiredOrCutNotes()
+	{
+		ObjectId id = (ObjectId)7U;
+		var definition = new SampleDefinition(id, "Sample", new ExternalAssetReference("sample.wav"));
+		var old = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 0, 1, 2, 3 }));
+		var next = new SampleSound(definition, new MemorySampleData(4, 1, new float[] { 100,101,102,103 }));
+		var context = new RenderContext(new RenderConfiguration(4,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]));
+		var session = new PlaybackSession(context, new NoteScheduleBuilder().Freeze(), new Resolver(id, old));
+		session.ApplyLiveEvent(ChannelTarget.Virtual(42), [new StartSamplePreviewCommand(old, 1)]);
+		session.ApplyLiveEvent(ChannelTarget.Virtual(43), [new StartSamplePreviewCommand(old, 1)]);
+		session.Render(0, 4, new float[4]);
+		session.ApplyLiveEvent(ChannelTarget.Virtual(43), [new NoteCutCommand()]);
+		session.ApplyLiveEvent(ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(next, new uint[] { 42, 43, 44 })]);
+		var output = new float[2];
+		session.Render(4, 2, output);
+		Assert.That(output, Is.EqualTo(new float[] { 0, 0 }));
+	}
+
 	private sealed class Resolver : ISoundResolver
 	{
 		private readonly ObjectId _id;

@@ -394,6 +394,21 @@ public sealed class PlaybackVoice
 		Sound = next;
 	}
 
+	internal void TryAdoptSamplePreviewPcm(SampleSound next, RenderContext context, long absoluteFrame)
+	{
+		if (OriginSourceId != next.SourceId || Sound is not SampleSound current
+			|| SoundState is not SampleSoundState state || state.HasNoteOffTime
+			|| !current.HasSamePlaybackTimeline(next)) return;
+		SynchronizeNativeParametric(absoluteFrame);
+		long frame = absoluteFrame - StartFrame;
+		if (state.NaturalEndFrameExclusive is long observed && observed <= frame
+			|| current.GetEndFrameExclusive(context, state) is long end && end <= frame) return;
+		// The candidate has the same native timeline, region and loop.
+		// Do not seek, restart, cut, or re-anchor: the same unwrapped
+		// trajectory preserves both fractional position and loop direction.
+		Sound = next;
+	}
+
 	internal bool TryAdoptLiveSynth(ObjectId sourceId,
 		ISound previousSound, ISound nextSound)
 	{

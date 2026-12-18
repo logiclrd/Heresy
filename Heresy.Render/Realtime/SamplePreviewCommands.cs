@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 using Heresy.Core.Sequencing;
 using Heresy.Render.Samples;
 
@@ -10,3 +12,8 @@ public sealed record StartSamplePreviewCommand(SampleSound Sound, double PitchMu
 /// <summary>Target an existing direct Sample Test voice at an ordered PCM
 /// boundary, never recall a retired note or update a shared renderer.</summary>
 public sealed record UpdateSamplePreviewCommand(SampleSound Sound) : NoteCommand;
+
+/// <summary>Replace the PCM in an explicit set of existing direct Test voices
+/// at one render boundary. This is not a general virtual-channel broadcast:
+/// no unlisted voice, absent channel or retired note is touched.</summary>
+public sealed record ReplaceSamplePreviewPcmCommand(SampleSound Sound, IReadOnlyList<uint> VoiceIds) : NoteCommand;

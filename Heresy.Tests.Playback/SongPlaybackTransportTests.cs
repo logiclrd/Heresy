@@ -823,6 +823,8 @@ public sealed class SongPlaybackTransportTests
 		using SongPlaybackTransport transport = new(backend, factory);
 		var first = ChannelTarget.Virtual(42);
 		await transport.SendLiveEventAsync(document, first, [new UpdateSamplePreviewCommand(old)]);
+		await transport.SendLiveEventAsync(document, ChannelTarget.AllVirtual,
+			[new ReplaceSamplePreviewPcmCommand(old, new uint[] { 42 })]);
 		Assert.That(factory.Source.Events, Is.Empty);
 		await transport.SendLiveEventAsync(document, first, [new StartSamplePreviewCommand(old, 1)]);
 		uint frozen = transport.CurrentPlaybackSnapshot.AudioRevision;
@@ -830,9 +832,12 @@ public sealed class SongPlaybackTransportTests
 		document.MarkChanged(affectsAudio: true);
 		var next = new SampleSound(sample, data);
 		await transport.SendLiveEventAsync(document, first, [new UpdateSamplePreviewCommand(next)]);
-		await transport.SendLiveEventAsync(document, ChannelTarget.Virtual(43), [new StartSamplePreviewCommand(next, 2)]);
+		var encoded = new SampleSound(sample, new MemorySampleData(48000, 1, new float[] { 4,5,6,7 }));
+		await transport.SendLiveEventAsync(document, ChannelTarget.AllVirtual,
+			[new ReplaceSamplePreviewPcmCommand(encoded, new uint[] { 42 })]);
+		await transport.SendLiveEventAsync(document, ChannelTarget.Virtual(43), [new StartSamplePreviewCommand(encoded, 2)]);
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
-		Assert.That(factory.Source.Events.Count, Is.EqualTo(3));
+		Assert.That(factory.Source.Events.Count, Is.EqualTo(4));
 		Assert.That(transport.CurrentPlaybackSnapshot.AudioRevision, Is.EqualTo(frozen));
 	}
 

@@ -20,6 +20,8 @@ public sealed class ClassicCompilationProgressBar : Control
 	private const int InnerMargin = 2;
 	private int _completed;
 	private int _total;
+	private int? _indeterminatePhase;
+	private int _indeterminateEnd;
 
 	private sealed record Palette(IBrush Background, IBrush Block, IBrush TopLeft, IBrush BottomRight);
 	private static readonly Palette LightPalette = new(
@@ -67,10 +69,25 @@ public sealed class ClassicCompilationProgressBar : Control
 	{
 		total = Math.Max(total, 0);
 		completed = Math.Clamp(completed, 0, total);
-		if (_completed == completed && _total == total)
+		if (_completed == completed && _total == total && _indeterminatePhase is null)
 			return;
+		_indeterminatePhase = null;
 		_completed = completed;
 		_total = total;
+		InvalidateVisual();
+	}
+
+	public void SetIndeterminatePhase(int phase)
+		=> SetIndeterminatePhase(phase, 0, 1, 1);
+
+	/// <summary>Keep completed ticks filled and animate only the current
+	/// weighted phase, leaving subsequent phases empty.</summary>
+	public void SetIndeterminatePhase(int phase, int completed, int end, int total)
+	{
+		_total = Math.Max(total, 1);
+		_completed = Math.Clamp(completed, 0, _total);
+		_indeterminateEnd = Math.Clamp(end, _completed, _total);
+		_indeterminatePhase = phase;
 		InvalidateVisual();
 	}
 
@@ -100,7 +117,15 @@ public sealed class ClassicCompilationProgressBar : Control
 		Paint(palette.TopLeft, new Rect(0, 1, 1, height - 1));
 		Paint(palette.BottomRight, new Rect(width - 1, 1, 1, height - 1));
 		Paint(palette.BottomRight, new Rect(1, height - 1, width - 1, 1));
-		for (int i = 0; i < FilledTicks; i++)
+		int filled = FilledTicks;
+		for (int i = 0; i < filled; i++)
 			Paint(palette.Block, TickBounds(i));
+		if (_indeterminatePhase is int phase)
+		{
+			int end = (int)((long)_indeterminateEnd * TickCount / _total);
+			int start = filled + (int)((uint)phase % (uint)(end - filled + 3)) - 2;
+			for (int i = Math.Max(filled, start); i < Math.Min(end, start + 3); i++)
+				Paint(palette.Block, TickBounds(i));
+		}
 	}
 }

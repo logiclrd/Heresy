@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -212,6 +213,82 @@ public sealed class PianoPreviewCapsLockModeTests
             events.Should().ContainSingle()
                 .Which.Should().BeOfType<PianoPreviewNoteOn>()
                 .Which.SuppressNeighbours.Should().BeFalse();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task AdditionalListFocusUsesSamePianoWithoutCapturingNavigation()
+    {
+        Query native = new() { Value = false };
+        List<PianoPreviewEvent> events = [];
+        ListBoxItem first = new() { Content = "First" };
+        ListBoxItem second = new() { Content = "Second" };
+        ListBox list = new() { ItemsSource = new[] { first, second } };
+        PianoTestControl test = new(evt =>
+        {
+            events.Add(evt);
+            return Task.CompletedTask;
+        }, () => false, () => Task.CompletedTask, native, additionalAuditionTarget: list);
+        TextBox otherField = new();
+        StackPanel stack = new();
+        stack.Children.Add(list);
+        stack.Children.Add(test);
+        stack.Children.Add(otherField);
+        Window window = new() { Content = stack };
+        try
+        {
+            window.Show();
+            list.SelectedIndex = 0;
+            first.Focus();
+            list.IsKeyboardFocusWithin.Should().BeTrue();
+
+            KeyEventArgs note = KeyEvent(InputElement.KeyDownEvent, PhysicalKey.Z, Key.Z);
+            first.RaiseEvent(note);
+            note.Handled.Should().BeTrue();
+            list.SelectedIndex.Should().Be(0);
+            PianoPreviewNoteOn started = events.Should().ContainSingle()
+                .Which.Should().BeOfType<PianoPreviewNoteOn>().Subject;
+            started.SuppressNeighbours.Should().BeFalse();
+
+            first.RaiseEvent(KeyEvent(InputElement.KeyDownEvent, PhysicalKey.ArrowDown, Key.Down));
+            list.SelectedIndex.Should().Be(1, "arrow keys still navigate the options");
+            events.Should().ContainSingle("moving within the alternate surface is not a focus loss");
+
+            // Hold: leaving the list releases notes, including those started
+            // by a focused ListBoxItem rather than the ListBox itself.
+            otherField.Focus();
+            events.Should().Equal(started, new PianoPreviewNoteOff(started.PressId));
+            events.Clear();
+
+            second.Focus();
+            test.IsEnabled = false;
+            KeyEventArgs busy = KeyEvent(InputElement.KeyDownEvent, PhysicalKey.X, Key.X);
+            second.RaiseEvent(busy);
+            busy.Handled.Should().BeTrue();
+            test.IsEnabled = true;
+            second.RaiseEvent(KeyEvent(InputElement.KeyDownEvent, PhysicalKey.X, Key.X));
+            events.Should().BeEmpty("a held press from conversion must not start when ready");
+            second.RaiseEvent(KeyEvent(InputElement.KeyUpEvent, PhysicalKey.X, Key.X));
+            await Task.Delay(HeldPhysicalKeyRepeatState.ReleaseGraceMilliseconds + 60);
+            second.RaiseEvent(KeyEvent(InputElement.KeyDownEvent, PhysicalKey.X, Key.X));
+            events.Should().ContainSingle().Which.Should().BeOfType<PianoPreviewNoteOn>();
+
+            otherField.Focus();
+            events.Clear();
+            native.Value = true;
+            second.Focus();
+            second.RaiseEvent(KeyEvent(InputElement.KeyDownEvent, PhysicalKey.C, Key.C));
+            events.Should().ContainSingle().Which.Should().BeOfType<PianoPreviewNoteOn>()
+                .Which.SuppressNeighbours.Should().BeTrue();
+            otherField.Focus();
+            events.Should().ContainSingle("Latch does not release on focus loss");
+            second.Focus();
+            second.RaiseEvent(KeyEvent(InputElement.KeyDownEvent, PhysicalKey.F8, Key.F8));
+            events.Last().Should().BeOfType<PianoPreviewStopAll>();
         }
         finally
         {

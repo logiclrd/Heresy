@@ -33,6 +33,8 @@ public sealed class SampleEditorDialog : Window
 {
 	private readonly DocumentWorkspace _workspace;
 	private readonly SampleDefinition _sample;
+	private readonly PatternLiveAuditionActions? _liveAudition;
+	private readonly Func<Task>? _stopAuditionAsync;
 	internal readonly TextBox _name;
 	internal readonly ComboBox _loopMode;
 	internal readonly TextBox _regionStart;
@@ -45,6 +47,7 @@ public sealed class SampleEditorDialog : Window
 	internal readonly Button _relinkButton = new() { Content = "Relink..." };
 	internal readonly Button _moveButton = new() { Content = "Move..." };
 	internal readonly Button _trimButton = new() { Content = "Trim...", IsEnabled = false };
+	internal readonly Button _convertButton = new() { Content = "Convert...", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Left };
 	private bool _movePreservesSource;
 	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
@@ -92,6 +95,8 @@ public sealed class SampleEditorDialog : Window
 		_workspace = workspace
 			?? throw new ArgumentNullException(nameof(workspace));
 		_sessionDocument = _workspace.Document;
+		_liveAudition = liveAudition;
+		_stopAuditionAsync = stopAuditionAsync;
 		_sample = sample
 			?? throw new ArgumentNullException(nameof(sample));
 
@@ -483,6 +488,9 @@ public sealed class SampleEditorDialog : Window
 		storageButtons.Children.Add(_moveButton);
 		storageButtons.Children.Add(_refreshHashButton);
 		AddField(form, ref row, string.Empty, storageButtons);
+		_convertButton.Click += async (_, _) => await ConvertAsync();
+		ToolTip.SetTip(_convertButton, "Re-encode the entire audio asset, preserving Sample and Loop coordinates.");
+		AddField(form, ref row, string.Empty, _convertButton);
 		AddField(form, ref row, "Integrity", _integrityStatus);
 		AddField(form, ref row, "Expected SHA-256", _expectedHash);
 		AddField(form, ref row, "Actual SHA-256", _actualHash);
@@ -628,6 +636,7 @@ public sealed class SampleEditorDialog : Window
 		_waveform.SetRegion(_sample.Region);
 		_regionEnd.PlaceholderText = $"Asset end ({_sample.PcmData?.FrameCount ?? 0})";
 		_trimButton.IsEnabled = CanTrim();
+		_convertButton.IsEnabled = _sample.PcmData is { FrameCount: > 0 };
 		PreviewRegion(_sample.Region);
 		RefreshHistoryActions();
 	}
@@ -720,16 +729,14 @@ public sealed class SampleEditorDialog : Window
 			string link = _sample.Asset?.IsLinked == true
 				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
 				: string.Empty;
-			if (!await IrreversibleSampleOperationDialog.AskAsync(this, "Trim Sample", "Trim",
-				$"Remove {leading:N0} leading and {trailing:N0} trailing PCM frames?\n\n"
+			string message = $"Remove {leading:N0} leading and {trailing:N0} trailing PCM frames?\n\n"
 				+ $"The retained {pcm.FrameCount - leading - trailing:N0} frames will be stored as {output.Format} ({output.ByteCount:N0} bytes). "
 				+ encodingNotice + sizeNotice
 				+ (output.Format.Contains("Layer III", StringComparison.Ordinal) ? "Native MP3 gapless metadata excludes required decoder-only context. " : string.Empty)
 				+ regionNotice
 				+ (residual ? "Loop boundaries will be rebased." : "and loop boundaries will be rebased.")
 				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
-				+ link, songWillBeSaved))
-				return;
+				+ link;
 			void VerifyUnchanged()
 			{
 				VerifyTarget();
@@ -738,44 +745,8 @@ public sealed class SampleEditorDialog : Window
 					|| _sample.Asset != originalAsset || !ReferenceEquals(_sample.PendingAsset, originalPending))
 					throw new InvalidOperationException("Sample changed while confirming Trim. Try again.");
 			}
-			if (_closed) return;
-			VerifyUnchanged();
-			string? savePath = null;
-			JsonAssetPathMode? mode = null;
-			IReadOnlySet<ObjectId>? approved = null;
-			if (songWillBeSaved && originalSong is null)
-			{
-				if (!StorageProvider.CanSave)
-					throw new InvalidOperationException("This platform does not provide a save-file picker.");
-				var selection = await SongSaveFilePicker.PickAsync(this, null, null);
-				if (selection is null || _closed) return;
-				VerifyUnchanged();
-				savePath = selection.Path;
-				mode = SongSaveFilePicker.GetSelectedJsonMode(savePath, selection.SelectedFileType);
-				if (SongDocumentStorage.IsJsonPath(savePath) && mode is null)
-				{
-					mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowDialog<JsonAssetPathMode?>(this);
-					if (mode is null || _closed) return;
-					VerifyUnchanged();
-				}
-				if (mode == JsonAssetPathMode.Relative)
-				{
-					var copies = SongDocumentStorage.GetExternalCopyCandidates(savePath, _sessionDocument)
-						.Where(id => id != _sample.Id).ToHashSet();
-					if (copies.Count > 0 && !await MessageBox.AskYesNo(this,
-						$"{copies.Count} other Sample reference(s) must be copied into the local PCM directory. "
-						+ "Their original files will remain unchanged. Proceed?", "Copy Sample files?")) return;
-					approved = copies;
-				}
-			}
-			VerifyUnchanged();
-			if (CommitTrim(out var result, out var failure, savePath, mode, approved))
-			{
-				if (result.RetainedOriginalPath is not null && !_closed)
-					await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
-			}
-			else if (failure is not null && !_closed)
-				await ReportTrimFailureAsync(failure);
+			await ConfirmPhysicalOperationAsync("Trim", message, songWillBeSaved, originalSong, VerifyUnchanged, CommitTrim);
+
 		}
 		catch (Exception ex)
 		{
@@ -783,13 +754,124 @@ public sealed class SampleEditorDialog : Window
 		}
 	}
 
-	private async Task ReportTrimFailureAsync(Exception failure)
+	// Shared confirmation, untitled Save As and approved external-copy
+	// policy for both physical operations. No publication before approval.
+	private delegate bool CommitPhysical(out SampleReplacementResult result, out Exception? failure,
+		string? savePath, JsonAssetPathMode? mode, IReadOnlySet<ObjectId>? approved);
+
+	private async Task ConfirmPhysicalOperationAsync(string operation, string message, bool songWillBeSaved,
+		string? originalSong, Action verifyUnchanged, CommitPhysical commit)
 	{
-		string diagnostic = $"Trim failed: {failure.Message}";
+		if (!await IrreversibleSampleOperationDialog.AskAsync(this, operation + " Sample", operation,
+			message, songWillBeSaved) || _closed) return;
+		verifyUnchanged();
+		string? savePath = null;
+		JsonAssetPathMode? mode = null;
+		IReadOnlySet<ObjectId>? approved = null;
+		if (songWillBeSaved && originalSong is null)
+		{
+			if (!StorageProvider.CanSave)
+				throw new InvalidOperationException("This platform does not provide a save-file picker.");
+			var selection = await SongSaveFilePicker.PickAsync(this, null, null);
+			if (selection is null || _closed) return;
+			verifyUnchanged();
+			savePath = selection.Path;
+			mode = SongSaveFilePicker.GetSelectedJsonMode(savePath, selection.SelectedFileType);
+			if (SongDocumentStorage.IsJsonPath(savePath) && mode is null)
+			{
+				mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowDialog<JsonAssetPathMode?>(this);
+				if (mode is null || _closed) return;
+				verifyUnchanged();
+			}
+			if (mode == JsonAssetPathMode.Relative)
+			{
+				var copies = SongDocumentStorage.GetExternalCopyCandidates(savePath, _sessionDocument)
+					.Where(id => id != _sample.Id).ToHashSet();
+				if (copies.Count > 0 && !await MessageBox.AskYesNo(this,
+					$"{copies.Count} other Sample reference(s) must be copied into the local PCM directory. "
+					+ "Their original files will remain unchanged. Proceed?", "Copy Sample files?")) return;
+				approved = copies;
+			}
+		}
+		if (_closed) return;
+		verifyUnchanged();
+		if (commit(out var result, out var failure, savePath, mode, approved))
+		{
+			if (result.RetainedOriginalPath is not null && !_closed)
+				await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
+		}
+		else if (failure is not null && !_closed)
+			await ReportPhysicalFailureAsync(operation, failure);
+	}
+
+	private async Task ConvertAsync()
+	{
+		if (_closed || !CommitPendingFields() || _sample.PcmData is not { FrameCount: > 0 }) return;
+		try
+		{
+			VerifyTarget();
+			var source = SampleHistoryPayload.Capture(_sample);
+			var region = _sample.Region;
+			var loop = _sample.Loop;
+			var asset = _sample.Asset;
+			var pending = _sample.PendingAsset;
+			uint revision = _sessionDocument.DocumentRevision;
+			string? originalSong = _workspace.FilePath;
+			bool songWillBeSaved = SampleAssetReplacement.RequiresSongSave(_sample);
+			void VerifyUnchanged()
+			{
+				VerifyTarget();
+				if (_closed || _sessionDocument.DocumentRevision != revision || _workspace.FilePath != originalSong
+					|| !ReferenceEquals(_sample.PcmData, source.Pcm) || _sample.Region != region || _sample.Loop != loop
+					|| _sample.Asset != asset || !ReferenceEquals(_sample.PendingAsset, pending))
+					throw new InvalidOperationException("Sample changed while preparing conversion. Try again.");
+			}
+			// Do not mix the original Test voices with candidate audition.
+			await _previewPlayback.StopOwnVoicesAsync();
+			VerifyUnchanged();
+			var dialog = new SampleConversionDialog(_sample, source, _liveAudition, _stopAuditionAsync);
+			using var candidate = await dialog.ShowDialog<SampleConversionCandidate?>(this);
+			await dialog.StopAuditionAsync();
+			if (candidate is null || _closed) return;
+			VerifyUnchanged();
+			if (candidate.IsIdenticalEncoding)
+			{
+				_message.Text = "The selected encoding is identical; no changes were made.";
+				return;
+			}
+			string quality = candidate.IsBitExact
+				? "The decoded PCM is bit-exact."
+				: "The decoded PCM has changed due to integer quantization or clipping.";
+			string size = candidate.ByteCount > source.Encoding.Bytes.Length ? " The new encoding is larger." : string.Empty;
+			string link = asset?.IsLinked == true
+				? "\n\nThis Sample will become a song-owned copy; the original linked file will remain unchanged."
+				: string.Empty;
+			string message = $"Convert all {source.Pcm.FrameCount:N0} frames to {candidate.Option.Format}?\n\n"
+				+ $"Original: {source.Encoding.Bytes.Length:N0} bytes. Candidate: {candidate.ByteCount:N0} bytes "
+				+ $"({candidate.ActualBitrate / 1000:N1} kb/s actual).{size}\n\n"
+				+ quality + " Sample rate, channel order, Sample region and loop coordinates will remain unchanged."
+				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)
+				+ link;
+			await ConfirmPhysicalOperationAsync("Convert", message, songWillBeSaved, originalSong, VerifyUnchanged,
+				(out SampleReplacementResult result, out Exception? failure, string? path,
+					JsonAssetPathMode? mode, IReadOnlySet<ObjectId>? approved) =>
+					CommitConversion(candidate, out result, out failure, path, mode, approved));
+		}
+		catch (Exception ex)
+		{
+			if (!_closed) await ReportPhysicalFailureAsync("Convert", ex);
+		}
+	}
+
+	private Task ReportTrimFailureAsync(Exception failure) => ReportPhysicalFailureAsync("Trim", failure);
+
+	private async Task ReportPhysicalFailureAsync(string operation, Exception failure)
+	{
+		string diagnostic = $"{operation} failed: {failure.Message}";
 		_message.Text = diagnostic;
 		// The scrollable status text may be outside the visible area. A
 		// failed irreversible command must give an owned acknowledgement.
-		await MessageBox.Show(this, diagnostic, "Trim Sample");
+		await MessageBox.Show(this, diagnostic, operation + " Sample");
 	}
 
 	internal bool CommitTrim(string? savePath = null, JsonAssetPathMode? mode = null)
@@ -805,9 +887,29 @@ public sealed class SampleEditorDialog : Window
 		result = new(false);
 		failure = null;
 		if (_closed || _refreshingHistory || !CommitPendingFields() || !CanTrim()) return false;
+		return CommitPhysicalReplacement(() => SampleDocumentEditor.Trim(_workspace, _sample, savePath, mode, approved),
+			"Trim", "trimmed", out result, out failure);
+	}
+
+	internal bool CommitConversion(SampleConversionCandidate candidate, out SampleReplacementResult result,
+		out Exception? failure, string? savePath = null, JsonAssetPathMode? mode = null,
+		IReadOnlySet<ObjectId>? approved = null)
+	{
+		result = new(false);
+		failure = null;
+		if (_closed || _refreshingHistory || !CommitPendingFields()) return false;
+		return CommitPhysicalReplacement(() => SampleDocumentEditor.ConvertSample(_workspace, _sample, candidate, savePath, mode, approved),
+			"Convert", "converted", out result, out failure);
+	}
+
+	private bool CommitPhysicalReplacement(Func<SampleReplacementResult> commit, string operation, string past,
+		out SampleReplacementResult result, out Exception? failure)
+	{
+		result = new(false);
+		failure = null;
 		try
 		{
-			result = SampleDocumentEditor.Trim(_workspace, _sample, savePath, mode, approved);
+			result = commit();
 			if (!result.Committed) return false;
 			_historyTarget = EditTarget.Audio;
 			_history.ResetAfterIrreversibleCommit();
@@ -815,15 +917,15 @@ public sealed class SampleEditorDialog : Window
 			RefreshDiagnostics();
 			RefreshHistoryActions();
 			_message.Text = result.SongSaved
-				? "Sample trimmed and song saved. Undo/Redo history cleared."
-				: "Sample trimmed. Pending song save. Undo/Redo history cleared.";
+				? $"Sample {past} and song saved. Undo/Redo history cleared."
+				: $"Sample {past}. Pending song save. Undo/Redo history cleared.";
 			_ = RestartOngoingNotesAsync();
 			return true;
 		}
 		catch (Exception ex)
 		{
 			failure = ex;
-			_message.Text = $"Trim failed: {ex.Message}";
+			_message.Text = $"{operation} failed: {ex.Message}";
 			return false;
 		}
 	}
