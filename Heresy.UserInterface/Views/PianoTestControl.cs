@@ -216,7 +216,8 @@ public sealed class PianoTestControl : UserControl
             if (!_hasVoices() && !_testArea.IsFocused && !AdditionalTargetFocused)
                 return;
             e.Handled = true;
-            if (_repeats.KeyDown(e.PhysicalKey) && IsEnabled)
+            // F8 still stops retained voices while new note input is disabled.
+            if (_repeats.KeyDown(e.PhysicalKey))
                 Emit(new PianoPreviewStopAll());
             return;
         }

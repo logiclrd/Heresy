@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,8 +7,12 @@ using System.Threading.Tasks;
 using Avalonia.Headless.NUnit;
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
+using Heresy.Core.Sequencing;
+using Heresy.Render.Realtime;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.PatternEditing;
 using NUnit.Framework;
 
 namespace Heresy.Tests.UserInterface;
@@ -74,6 +79,83 @@ public sealed class SampleConversionDialogTests
 		{
 			gate.Set();
 			await old;
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task ConversionRetainsLatchedVoicesAndPublishesOnlyQualifiedCurrentPcm()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var first = Option(SampleConversionEncoding.WavePcm8);
+		var slow = Option(SampleConversionEncoding.WavePcm16);
+		var latest = Option(SampleConversionEncoding.WaveFloat32);
+		var fail = Option(SampleConversionEncoding.WavePcm24);
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var gate = new ManualResetEventSlim(false);
+		List<LivePlaybackEvent> events = [];
+		var dialog = new SampleConversionDialog(sample, source, new PatternLiveAuditionActions(e =>
+		{
+			events.Add(e);
+			return Task.CompletedTask;
+		}), null, (s, option, ct, progress) =>
+		{
+			if (option == slow)
+			{
+				started.SetResult();
+				if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+				return SampleAudioCodec.PrepareConversion(s, option); // late despite cancellation
+			}
+			if (option == fail) throw new InvalidOperationException("Failed encoder");
+			return SampleAudioCodec.PrepareConversion(s, option, ct, progress);
+		});
+		dialog.Show();
+		Task pending = Task.CompletedTask;
+		try
+		{
+			await dialog.SelectAsync(first);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(1, 0, 1, true));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(2, 7, 1.5, true));
+			Assert.That(events.Select(e => e.Commands.Single()), Is.All.TypeOf<StartSamplePreviewCommand>());
+			uint[] originalIds = events.Select(e => e.Target.VirtualChannelId).ToArray();
+			Assert.That(originalIds.Length, Is.EqualTo(2));
+			var firstSound = ((StartSamplePreviewCommand)events[0].Commands.Single()).Sound;
+			events.Clear();
+
+			pending = dialog.SelectAsync(slow);
+			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(3, 12, 2, true));
+			Assert.That(events, Is.Empty, "no cuts, new starts or unqualified PCM during conversion");
+			await dialog.SelectAsync(latest);
+			Assert.That(events.Count, Is.EqualTo(1));
+			Assert.That(events[0].Target, Is.EqualTo(ChannelTarget.AllVirtual));
+			var replace = (ReplaceSamplePreviewPcmCommand)events[0].Commands.Single();
+			Assert.That(replace.VoiceIds, Is.EqualTo(originalIds));
+			Assert.That(replace.Sound, Is.Not.SameAs(firstSound));
+			gate.Set();
+			await pending;
+			Assert.That(events.Count, Is.EqualTo(1), "the obsolete conversion cannot publish");
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 12, 2, true));
+			Assert.That(((StartSamplePreviewCommand)events[1].Commands.Single()).Sound, Is.SameAs(replace.Sound));
+
+			events.Clear();
+			await dialog.SelectAsync(fail);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(events, Is.Empty, "failure retains the last qualified audition");
+			await dialog.HandleAuditionAsync(new PianoPreviewStopAll());
+			Assert.That(events.Count, Is.EqualTo(3));
+			Assert.That(events.Select(e => e.Commands.Single()), Is.All.TypeOf<NoteCutCommand>());
+			events.Clear();
+			await dialog.SelectAsync(first);
+			Assert.That(events, Is.Empty, "stopped notes cannot be revived by conversion");
+		}
+		finally
+		{
+			gate.Set();
+			await pending;
 			dialog.Close();
 			await dialog.StopAuditionAsync();
 		}

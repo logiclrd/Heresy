@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -24,6 +25,33 @@ public sealed class SampleConversionTests
 			SampleAudioCodec.EncodeFloatWave(pcm));
 		doc.Add(sample);
 		return sample;
+	}
+
+	private sealed class ProgressRecorder : IProgress<SampleConversionProgress>
+	{
+		public readonly List<SampleConversionProgress> Updates = [];
+		public void Report(SampleConversionProgress value) => Updates.Add(value);
+	}
+
+	[TestCase(SampleConversionEncoding.WavePcm16, 60)]
+	[TestCase(SampleConversionEncoding.WaveFloat32, 50)]
+	public void EncodeAndDecodeReportSeparateWeightedMonotonicProgress(SampleConversionEncoding encoding, int split)
+	{
+		var sample = Add(new SongDocument(), 1, new float[65536]);
+		var option = Option(encoding);
+		var progress = new ProgressRecorder();
+		using var candidate = SampleAudioCodec.PrepareConversion(SampleHistoryPayload.Capture(sample), option, progress: progress);
+		Assert.That(progress.Updates[0], Is.EqualTo(new SampleConversionProgress(SampleConversionPhase.Encoding, 0)));
+		Assert.That(progress.Updates, Does.Contain(new SampleConversionProgress(SampleConversionPhase.Encoding, 100)));
+		Assert.That(progress.Updates, Does.Contain(new SampleConversionProgress(SampleConversionPhase.Decoding, 0)));
+		Assert.That(progress.Updates.Any(p => p.Phase == SampleConversionPhase.Decoding && p.Percent is > 0 and < 100), Is.True);
+		Assert.That(progress.Updates[^1], Is.EqualTo(new SampleConversionProgress(SampleConversionPhase.Decoding, 100)));
+		var overall = progress.Updates.Select(option.OverallProgress).ToArray();
+		Assert.That(overall, Is.Ordered);
+		Assert.That(overall[0], Is.Zero);
+		Assert.That(option.OverallProgress(new(SampleConversionPhase.Encoding, 100)), Is.EqualTo(split));
+		Assert.That(option.OverallProgress(new(SampleConversionPhase.Decoding, 0)), Is.EqualTo(split));
+		Assert.That(overall[^1], Is.EqualTo(100));
 	}
 
 	[TestCase(SampleConversionEncoding.WavePcm8, 8)]

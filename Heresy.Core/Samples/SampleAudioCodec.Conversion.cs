@@ -16,15 +16,15 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.WavePcm16, "WAVE — 16-bit integer PCM", 16, false),
 			new(SampleConversionEncoding.WavePcm24, "WAVE — 24-bit integer PCM", 24, false),
 			new(SampleConversionEncoding.WavePcm32, "WAVE — 32-bit integer PCM", 32, false),
-			new(SampleConversionEncoding.WaveFloat32, "WAVE — 32-bit float PCM", 32, true),
+			new(SampleConversionEncoding.WaveFloat32, "WAVE — 32-bit float PCM", 32, true, 50),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
-	/// asset. Progress 0..100 is determinate; -1 denotes decoder verification
-	/// whose progress is not available. Never called on the PCM worker.</summary>
+	/// asset. Report local encode/decode progress independently of the UI's
+	/// estimated phase weights. Never called on the PCM worker.</summary>
 	public static SampleConversionCandidate PrepareConversion(SampleHistoryPayload source,
 		SampleConversionOption option, CancellationToken cancellationToken = default,
-		IProgress<int>? progress = null)
+		IProgress<SampleConversionProgress>? progress = null)
 	{
 		ArgumentNullException.ThrowIfNull(source);
 		ArgumentNullException.ThrowIfNull(option);
@@ -47,7 +47,7 @@ public static partial class SampleAudioCodec
 			byte[] buffer = new byte[32768];
 			int sampleBytes = option.BitsPerSample / 8;
 			int used = 0, reported = -1;
-			progress?.Report(0);
+			progress?.Report(new(SampleConversionPhase.Encoding, 0));
 			for (long frame = 0; frame < pcm.FrameCount; frame++)
 			{
 				for (int channel = 0; channel < pcm.ChannelCount; channel++)
@@ -58,7 +58,7 @@ public static partial class SampleAudioCodec
 						encoding.Write(buffer.AsSpan(0, used));
 						used = 0;
 						int percent = (int)(frame * 100 / pcm.FrameCount);
-						if (percent != reported) { progress?.Report(percent); reported = percent; }
+						if (percent != reported) { progress?.Report(new(SampleConversionPhase.Encoding, percent)); reported = percent; }
 					}
 					float value = pcm.GetSample(frame, channel);
 					if (option.IsFloat)
@@ -73,8 +73,22 @@ public static partial class SampleAudioCodec
 			encoding.Write(buffer.AsSpan(0, used));
 			if ((dataSize & 1) != 0) encoding.WriteByte(0);
 			if (encoding.Length != length) throw new InvalidDataException("Conversion size mismatch.");
-			progress?.Report(-1);
-			var (decoded, identical) = VerifyConversionEncoding(encoding, length, source);
+			progress?.Report(new(SampleConversionPhase.Encoding, 100));
+			progress?.Report(new(SampleConversionPhase.Decoding, 0));
+			int decodingReported = 0;
+			void ReportDecode(int percent)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				// Leave the last tenth for the immutable PCM copy, hash and
+				// equivalence checks after the sample conversion loop.
+				int local = percent * 90 / 100;
+				if (local != decodingReported)
+				{
+					progress?.Report(new(SampleConversionPhase.Decoding, local));
+					decodingReported = local;
+				}
+			}
+			var (decoded, identical) = VerifyConversionEncoding(encoding, length, source, ReportDecode);
 			cancellationToken.ThrowIfCancellationRequested();
 			if (decoded.FrameCount != pcm.FrameCount || decoded.SampleRate != pcm.SampleRate
 				|| decoded.ChannelCount != pcm.ChannelCount)
@@ -83,7 +97,7 @@ public static partial class SampleAudioCodec
 			if (option.IsFloat && !exact)
 				throw new InvalidDataException("Floating-point PCM encoding did not preserve every source PCM bit.");
 			var candidate = new SampleConversionCandidate(source, option, decoded, encoding, exact, identical && exact);
-			progress?.Report(100);
+			progress?.Report(new(SampleConversionPhase.Decoding, 100));
 			encoding = null; // ownership transfers only on success
 			return candidate;
 		}
@@ -108,7 +122,7 @@ public static partial class SampleAudioCodec
 	}
 
 	private static (SamplePcmData Pcm, bool Identical) VerifyConversionEncoding(Stream storage,
-		int length, SampleHistoryPayload source)
+		int length, SampleHistoryPayload source, Action<int> decodeProgress)
 	{
 		// The current import decoder accepts a contiguous span. A spooled
 		// candidate temporarily materializes for this qualification, but
@@ -116,12 +130,12 @@ public static partial class SampleAudioCodec
 		if (storage is MemoryStream memory)
 		{
 			ReadOnlySpan<byte> bytes = memory.GetBuffer().AsSpan(0, length);
-			return (Decode(bytes, "conversion.wav"), bytes.SequenceEqual(source.Encoding.Bytes.Span));
+			return (Decode(bytes, "conversion.wav", decodeProgress), bytes.SequenceEqual(source.Encoding.Bytes.Span));
 		}
 		byte[] temporary = new byte[length];
 		storage.Position = 0;
 		storage.ReadExactly(temporary);
-		return (Decode(temporary, "conversion.wav"), temporary.AsSpan().SequenceEqual(source.Encoding.Bytes.Span));
+		return (Decode(temporary, "conversion.wav", decodeProgress), temporary.AsSpan().SequenceEqual(source.Encoding.Bytes.Span));
 	}
 
 	private static void WriteQuantizedInteger(Span<byte> destination, float value, int bits)

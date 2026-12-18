@@ -21,6 +21,7 @@ public sealed class ClassicCompilationProgressBar : Control
 	private int _completed;
 	private int _total;
 	private int? _indeterminatePhase;
+	private int _indeterminateEnd;
 
 	private sealed record Palette(IBrush Background, IBrush Block, IBrush TopLeft, IBrush BottomRight);
 	private static readonly Palette LightPalette = new(
@@ -77,7 +78,15 @@ public sealed class ClassicCompilationProgressBar : Control
 	}
 
 	public void SetIndeterminatePhase(int phase)
+		=> SetIndeterminatePhase(phase, 0, 1, 1);
+
+	/// <summary>Keep completed ticks filled and animate only the current
+	/// weighted phase, leaving subsequent phases empty.</summary>
+	public void SetIndeterminatePhase(int phase, int completed, int end, int total)
 	{
+		_total = Math.Max(total, 1);
+		_completed = Math.Clamp(completed, 0, _total);
+		_indeterminateEnd = Math.Clamp(end, _completed, _total);
 		_indeterminatePhase = phase;
 		InvalidateVisual();
 	}
@@ -108,14 +117,15 @@ public sealed class ClassicCompilationProgressBar : Control
 		Paint(palette.TopLeft, new Rect(0, 1, 1, height - 1));
 		Paint(palette.BottomRight, new Rect(width - 1, 1, 1, height - 1));
 		Paint(palette.BottomRight, new Rect(1, height - 1, width - 1, 1));
+		int filled = FilledTicks;
+		for (int i = 0; i < filled; i++)
+			Paint(palette.Block, TickBounds(i));
 		if (_indeterminatePhase is int phase)
 		{
-			int start = (int)((uint)phase % (uint)(TickCount + 3)) - 2;
-			for (int i = Math.Max(0, start); i < Math.Min(TickCount, start + 3); i++)
+			int end = (int)((long)_indeterminateEnd * TickCount / _total);
+			int start = filled + (int)((uint)phase % (uint)(end - filled + 3)) - 2;
+			for (int i = Math.Max(filled, start); i < Math.Min(end, start + 3); i++)
 				Paint(palette.Block, TickBounds(i));
 		}
-		else
-			for (int i = 0; i < FilledTicks; i++)
-				Paint(palette.Block, TickBounds(i));
 	}
 }

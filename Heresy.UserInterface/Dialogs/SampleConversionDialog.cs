@@ -25,9 +25,7 @@ internal sealed class SampleConversionDialog : Window
 {
 	private readonly SampleDefinition _sample;
 	private readonly SampleHistoryPayload _source;
-	private readonly PatternLiveAuditionActions? _audition;
-	private readonly Func<Task>? _globalStop;
-	private readonly Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<int>?, SampleConversionCandidate> _prepare;
+	private readonly Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate> _prepare;
 	// Printable tracker keys belong to the shared audition keyboard, not
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
@@ -40,22 +38,20 @@ internal sealed class SampleConversionDialog : Window
 		IsVisible = false, VerticalAlignment = VerticalAlignment.Bottom,
 	};
 	private readonly DispatcherTimer _animation = new() { Interval = TimeSpan.FromMilliseconds(100) };
-	private int _phase;
+	private int _phase, _phaseStart, _phaseEnd;
 	private SampleConversionCandidate? _candidate;
 	private CancellationTokenSource? _cancellation;
-	private PianoPreviewPlaybackController? _preview;
-	private Task _stopped = Task.CompletedTask;
+	private readonly PianoPreviewPlaybackController _preview;
+	private SampleSound? _audibleSound;
 	private bool _closed, _populating, _ascending = true;
 	private long _generation;
 
 	public SampleConversionDialog(SampleDefinition sample, SampleHistoryPayload source,
 		PatternLiveAuditionActions? audition, Func<Task>? globalStop,
-		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<int>?, SampleConversionCandidate>? prepare = null)
+		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate>? prepare = null)
 	{
 		_sample = sample;
 		_source = source;
-		_audition = audition;
-		_globalStop = globalStop;
 		_prepare = prepare ?? SampleAudioCodec.PrepareConversion;
 		Title = $"Convert Sample — {sample.Name}";
 		Width = 640;
@@ -63,10 +59,14 @@ internal sealed class SampleConversionDialog : Window
 		MinWidth = 520;
 		MinHeight = 350;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
-		_piano = new PianoTestControl(evt => _preview?.HandleAsync(evt) ?? Task.CompletedTask,
-			() => _preview?.HasVoices == true, StopAuditionAsync,
+		_preview = new PianoPreviewPlaybackController(_source.Id, PianoPreviewPlaybackController.SampleVoiceIdBase,
+			audition, globalStop: globalStop,
+			onError: error => { if (!_closed && _candidate is not null) _status.Text = error; },
+			prepareSamplePreview: () => _audibleSound ?? throw new InvalidOperationException("No qualified audition candidate."));
+		_piano = new PianoTestControl(HandleAuditionAsync,
+			() => _preview.HasVoices, StopAuditionAsync,
 			additionalAuditionTarget: _options) { IsEnabled = false };
-		_animation.Tick += (_, _) => _progress.SetIndeterminatePhase(_phase++);
+		_animation.Tick += (_, _) => _progress.SetIndeterminatePhase(_phase++, _phaseStart, _phaseEnd, 100);
 		_status.Text = $"Original: {source.Encoding.Bytes.Length:N0} bytes. Select an encoding to prepare the full asset.";
 		_options.SelectionChanged += async (_, _) =>
 		{
@@ -167,25 +167,29 @@ internal sealed class SampleConversionDialog : Window
 		_candidate = null;
 		_ok.IsEnabled = false;
 		_piano.IsEnabled = false;
-		Task stopped = StopAuditionAsync();
 		_progress.IsVisible = true;
 		_animation.Stop();
 		_progress.SetProgress(0, 100);
-		_status.Text = $"Preparing {option.Format}…";
-		Progress<int> progress = new(percent =>
+		string RetainedAudition() => _preview.HasVoices ? " Existing notes retain the last ready audio." : string.Empty;
+		_status.Text = $"Encoding {option.Format}…" + RetainedAudition();
+		Progress<SampleConversionProgress> progress = new(update =>
 		{
 			if (!IsCurrent(generation) || !ReferenceEquals(_cancellation, cancellation)) return;
-			if (percent < 0)
+			_status.Text = (update.Phase == SampleConversionPhase.Encoding
+				? $"Encoding {option.Format}…" : "Decoding and verifying candidate…") + RetainedAudition();
+			if (update.Percent is null)
 			{
-				_status.Text = "Decoding and verifying candidate…";
-				_phase = 0;
-				_progress.SetIndeterminatePhase(_phase++);
+				var (start, end) = option.ProgressRange(update.Phase);
+				if (!_animation.IsEnabled || _phaseStart != start || _phaseEnd != end)
+					_phase = 0;
+				(_phaseStart, _phaseEnd) = (start, end);
+				_progress.SetIndeterminatePhase(_phase++, start, end, 100);
 				_animation.Start();
 			}
 			else
 			{
 				_animation.Stop();
-				_progress.SetProgress(percent, 100);
+				_progress.SetProgress(option.OverallProgress(update), 100);
 			}
 		});
 		SampleConversionCandidate? candidate = null;
@@ -193,17 +197,19 @@ internal sealed class SampleConversionDialog : Window
 		{
 			candidate = await Task.Run(() => _prepare(
 				_source, option, cancellation.Token, progress), cancellation.Token);
-			await stopped;
 			if (!IsCurrent(generation)) return;
 			var preview = _sample.CreateConversionPreview(candidate);
 			var sound = new SampleSound(preview, new InMemorySampleDataProvider().GetSampleData(preview));
-			_preview = new PianoPreviewPlaybackController(_source.Id, PianoPreviewPlaybackController.SampleVoiceIdBase,
-				_audition, globalStop: _globalStop,
-				onError: error => { if (IsCurrent(generation)) _status.Text = error; },
-				prepareSamplePreview: () => sound);
+			// Existing voices keep the previous immutable PCM until this
+			// generation is qualified. The ordered batch replaces their sound
+			// without restarting or changing any invocation state.
+			bool published = await _preview.ReplaceSampleSoundingPcmAsync(sound, () => IsCurrent(generation));
+			if (!IsCurrent(generation)) return;
+			_audibleSound = sound;
 			_status.Text = $"{candidate.ByteCount:N0} bytes • {candidate.ActualBitrate / 1000:N1} kb/s actual • "
 				+ (candidate.IsIdenticalEncoding ? "Identical encoding (no change)."
-					: candidate.IsBitExact ? "Decoded PCM is bit-exact." : "Decoded PCM differs (integer quantization/clipping).");
+					: candidate.IsBitExact ? "Decoded PCM is bit-exact." : "Decoded PCM differs (integer quantization/clipping).")
+				+ (published ? string.Empty : " Could not update the existing audition voices. F8 stops them.");
 			_candidate = candidate;
 			candidate = null;
 			_ok.IsEnabled = true;
@@ -212,7 +218,7 @@ internal sealed class SampleConversionDialog : Window
 		catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
 		catch (Exception ex)
 		{
-			if (IsCurrent(generation)) _status.Text = $"Conversion failed: {ex.Message}";
+			if (IsCurrent(generation)) _status.Text = $"Conversion failed: {ex.Message}" + RetainedAudition();
 		}
 		finally
 		{
@@ -244,19 +250,15 @@ internal sealed class SampleConversionDialog : Window
 
 	private bool IsCurrent(long generation) => !_closed && generation == _generation;
 
-	// A new selection does not become audible until all commands queued
-	// for the previous controller (including cuts) have been sent.
-	internal Task StopAuditionAsync()
-	{
-		var preview = _preview;
-		_preview = null;
-		if (preview is not null) _stopped = StopAfterAsync(_stopped, preview);
-		return _stopped;
-	}
+	// Release and F8 remain available while the next candidate is busy.
+	internal Task HandleAuditionAsync(PianoPreviewEvent evt)
+		=> _closed || (evt is PianoPreviewNoteOn && _candidate is null)
+			? Task.CompletedTask : _preview.HandleAsync(evt);
 
-	private static async Task StopAfterAsync(Task predecessor, PianoPreviewPlaybackController preview)
+	internal async Task StopAuditionAsync()
 	{
-		await predecessor;
-		await preview.StopOwnVoicesAsync();
+		var sound = _audibleSound;
+		await _preview.StopOwnVoicesAsync();
+		if (ReferenceEquals(_audibleSound, sound)) _audibleSound = null;
 	}
 }

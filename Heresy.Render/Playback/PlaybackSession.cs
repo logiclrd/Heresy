@@ -1425,6 +1425,21 @@ public sealed class PlaybackSession
 	{
 		ArgumentNullException.ThrowIfNull(commands);
 
+		if (target.Kind == ChannelTargetKind.AllVirtual && commands.Count == 1
+			&& commands[0] is ReplaceSamplePreviewPcmCommand replace)
+		{
+			// Explicit voice identities, not the usual AllVirtual broadcast.
+			// Applying the whole set here gives every voice the same PCM boundary.
+			foreach (uint id in replace.VoiceIds)
+			{
+				if (_targetedVirtualChannels.TryGetValue(ChannelTarget.Virtual(id).VirtualIdentity, out var channel))
+				{
+					CullFinishedCurrentVoice(channel, _nextFrame);
+					channel.CurrentVoice?.TryAdoptSamplePreviewPcm(replace.Sound, _context, _nextFrame);
+				}
+			}
+			return;
+		}
 		if (target.Kind == ChannelTargetKind.Virtual && commands.Count == 1)
 		{
 			// Dedicated editor commands never enter authored/scoped scheduling.

@@ -18,9 +18,11 @@ namespace Heresy.Core.Samples;
 /// </summary>
 public static partial class SampleAudioCodec
 {
-	public static SamplePcmData Decode(
-		ReadOnlySpan<byte> encoded,
-		string sourceName)
+	public static SamplePcmData Decode(ReadOnlySpan<byte> encoded, string sourceName)
+		=> Decode(encoded, sourceName, null);
+
+	private static SamplePcmData Decode(ReadOnlySpan<byte> encoded, string sourceName,
+		Action<int>? waveProgress)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
 
@@ -28,7 +30,7 @@ public static partial class SampleAudioCodec
 			&& encoded[..4].SequenceEqual("RIFF"u8)
 			&& encoded.Slice(8, 4).SequenceEqual("WAVE"u8))
 		{
-			return DecodeWave(encoded);
+			return DecodeWave(encoded, waveProgress);
 		}
 
 		if (encoded.Length >= 4
@@ -424,7 +426,7 @@ public static partial class SampleAudioCodec
 	}
 
 	private static SamplePcmData DecodeWave(
-		ReadOnlySpan<byte> bytes)
+		ReadOnlySpan<byte> bytes, Action<int>? progress = null)
 	{
 		WaveFormat? format = null;
 		ReadOnlySpan<byte> data = default;
@@ -480,7 +482,7 @@ public static partial class SampleAudioCodec
 			throw new InvalidDataException(
 				"The WAVE file does not contain a data chunk.");
 
-		return DecodeSamples(format.Value, data);
+		return DecodeSamples(format.Value, data, progress);
 	}
 
 	private static WaveFormat ParseFormat(
@@ -561,7 +563,7 @@ public static partial class SampleAudioCodec
 
 	private static SamplePcmData DecodeSamples(
 		WaveFormat format,
-		ReadOnlySpan<byte> bytes)
+		ReadOnlySpan<byte> bytes, Action<int>? progress = null)
 	{
 		if (bytes.Length % format.BlockAlign != 0)
 			throw new InvalidDataException(
@@ -574,6 +576,8 @@ public static partial class SampleAudioCodec
 
 		for (int index = 0; index < sampleCount; index++)
 		{
+			if (progress is not null && (index & 0x3FFF) == 0)
+				progress((int)((long)index * 100 / sampleCount));
 			ReadOnlySpan<byte> value =
 				bytes.Slice(index * bytesPerSample, bytesPerSample);
 			samples[index] =
@@ -582,6 +586,7 @@ public static partial class SampleAudioCodec
 					: DecodeFloat(value, format.BitsPerSample);
 		}
 
+		progress?.Invoke(100);
 		return new SamplePcmData(
 			format.SampleRate,
 			format.Channels,

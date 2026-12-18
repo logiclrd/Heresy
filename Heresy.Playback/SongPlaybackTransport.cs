@@ -499,9 +499,9 @@ public sealed class SongPlaybackTransport
 		{
 			if (timing.Cancellation.IsCancellationRequested)
 				return;
-			// Metadata changes are a no-op without the matching live session.
+			// Prepared Sample updates are no-ops without the matching live session.
 			// Do not stop song playback or create an idle session just to edit a Sample.
-			if (commands.Count == 1 && commands[0] is UpdateSamplePreviewCommand
+			if (commands.Count == 1 && (commands[0] is UpdateSamplePreviewCommand or ReplaceSamplePreviewPcmCommand)
 				&& (!_liveAuditionActive || !ReferenceEquals(_liveAuditionDocument, document)))
 				return;
 			ResetManualAudition();

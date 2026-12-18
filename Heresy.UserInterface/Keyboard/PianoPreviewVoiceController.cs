@@ -192,6 +192,24 @@ public sealed class PianoPreviewPlaybackController
                     ChannelTarget.Virtual(voice.VoiceId), [new UpdateSamplePreviewCommand(prepared)]));
         });
 
+    /// <summary>Convert Sample publishes only the current qualified candidate.
+    /// Explicit voice IDs in one command make the PCM transition simultaneous.
+    /// The predicate is checked inside the ordered UI transport queue.</summary>
+    public async Task<bool> ReplaceSampleSoundingPcmAsync(SampleSound prepared, Func<bool> isCurrent)
+    {
+        bool completed = false;
+        await Append(async () =>
+        {
+            if (!isCurrent()) return;
+            uint[] voiceIds = _voices.SoundingNotes.Select(voice => voice.VoiceId).ToArray();
+            if (_audition is not null && voiceIds.Length != 0)
+                await _audition.SendEventAsync(new LivePlaybackEvent(
+                    ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(prepared, voiceIds)]));
+            completed = true;
+        });
+        return completed;
+    }
+
     /// <summary>Closing a window cuts only its own voices. An F8 command
     /// may instead invoke the Sample editor's legacy global stop action.</summary>
     public Task StopOwnVoicesAsync()

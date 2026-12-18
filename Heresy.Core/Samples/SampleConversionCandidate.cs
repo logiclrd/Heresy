@@ -10,11 +10,31 @@ public enum SampleConversionEncoding
 	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
 }
 
+public enum SampleConversionPhase { Encoding, Decoding }
+
+/// <summary>Local progress within one conversion phase. Null means the
+/// codec cannot provide a determinate fraction for this phase.</summary>
+public readonly record struct SampleConversionProgress(SampleConversionPhase Phase, int? Percent);
+
 /// <summary>One concrete encoding setting. Nominal bitrate refers to audio
 /// payload; actual candidate bitrate includes the container overhead.</summary>
 public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
-	int BitsPerSample, bool IsFloat)
+	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60)
 {
+	// Approximate codec-specific work ratio; tune as additional encoders
+	// are measured. It is a visual estimate, not an ETA.
+	public (int Start, int End) ProgressRange(SampleConversionPhase phase)
+	{
+		int split = Math.Clamp(EncodingProgressPercent, 1, 99);
+		return phase == SampleConversionPhase.Encoding ? (0, split) : (split, 100);
+	}
+
+	public int OverallProgress(SampleConversionProgress progress)
+	{
+		var (start, end) = ProgressRange(progress.Phase);
+		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
+	}
+
 	public long NominalBitrate(SamplePcmData source) =>
 		checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
 }
