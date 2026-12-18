@@ -230,7 +230,7 @@ pending-memory exception and original-file retirement policy are unchanged.
 - W2b-T3: AIFF/AIFF-C integer and float variants; verify actual format,
   COMM/SSND frame/chunk counts, FVER and correct endian bytes, re-open.
   Automated raw bytes, exact decoded PCM and padded chunk qualification.
-- W2b-T4: compressed Vorbis, unqualified FLAC/MP3 (see W3a/W3b) and ambiguous PCM layout use exact
+- W2b-T4: unqualified Vorbis/FLAC/MP3 (see W3c/W3a/W3b) and ambiguous PCM layout use exact
   32-bit float WAVE fallback, with actual size in confirmation (including
   warning if larger); compare persisted/reloaded decoded PCM exactly.
 - W2b-T5: repeat native vs fallback Trim across pending-memory and
@@ -348,10 +348,51 @@ before confirmation. No silent requantization or fallback after approval.
 - W3b-T5: unqualified input (e.g. MPEG Layer II) is still trimmed as
   exact float WAVE, with format and size specified before confirmation.
 
+## W3c: compressed-packet Ogg Vorbis Trim
+
+Parse one contiguous Ogg logical stream in page order, checking capture,
+sequence, continuation/lacing, serial, BOS/EOS, granules and page CRCs.
+Read the Vorbis setup geometry to identify each packet's block mode and
+validate neighboring window flags. The first retained audio packet is
+warm-up context and emits no PCM; subsequent packets preserve the exact
+original overlap. Distinguish the Vorbis container's packet-center granules
+from NVorbis's exposed overlap boundaries when block sizes change.
+Reconstruct Ogg pages, including continuation laces, a zero initial audio
+granule, rebased subsequent granules, EOS clipping and checksums. Preserve
+identification, setup and every retained audio packet byte-for-byte; replace
+optional comments with a minimal vendor record. The output is native .ogg.
+
+The original PCM is authoritative: independently decode the constructed
+candidate and compare all surviving float bits, including residuals. Do not
+commit merely on agreement of packet or granule lengths. Ordinary Sample
+region/loop rebasing, pending-memory behavior, ownership, history and failure
+rules are unchanged. If no full packet can be removed after warm-up, explain
+the no-op. Unsupported or unqualified streams (including chained/multiplexed
+Ogg, invalid checksums or nonzero initial granule origin) use exact float WAVE
+before confirmation. No hidden decode metadata or re-encoding is required.
+
+### W3c qualification
+
+- W3c-T1: long mono/stereo Ogg Vorbis, middle nonaligned region; native
+  compressed packet output, residual region and exact byte count; save/reopen,
+  verify loop and playback. Compare audio packet SHA-256 sequences (not whole
+  file byte runs) with ffprobe or an independent Ogg packet parser.
+- W3c-T2: leading-only, trailing-only, repeated no-op and narrower repeated
+  Trim. Verify residual region and loop, stable filename, untouched histories
+  on no-op. Mixed short/long window transitions supported when qualified.
+- W3c-T3: automated independent packet reconstruction and CRC verification,
+  variable-block mono/stereo fixtures, every exposed float bit, original EOS
+  clipping, mixed-window transitions, packed persistence/reopen and repeated
+  Trim; unqualified container or PCM mismatch selects float-WAVE fallback.
+- W3c-T4: pending memory-only owned, persisted packed/unpacked owned, linked
+  and shared sources; existing W2/W3 transaction and history rules.
+- W3c-T5: structurally unqualified Ogg (e.g. a chained stream) still uses exact
+  float WAVE if it can be imported; confirm format and size before commitment.
+
 ## Future W3
 
 Subsequently add other compact lossless encodings only when decoded PCM
-equivalence is qualified; do not silently quantize. Investigate Vorbis overlap/granule clipping, Opus pre-skip
+equivalence is qualified; do not silently quantize. Investigate additional Vorbis initial clipping layouts, Opus pre-skip
 and preroll; retain compressed packets where qualified, with residual
 region metadata if needed. Do not assume exact PCM equality from integer
 FLAC or a lossy decoder restart. Automatic silence detection is a future

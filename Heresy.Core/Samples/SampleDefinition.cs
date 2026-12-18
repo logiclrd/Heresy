@@ -209,7 +209,7 @@ public sealed class SampleDefinition : SongObject
 		if (!plan.Output.CanRemoveFrames) return false;
 		long physicalStart = start - plan.Output.LeadingResidualFrames;
 		long physicalEnd = end + plan.Output.TrailingResidualFrames;
-		SamplePcmData retained = plan.Mp3?.Pcm ?? pcm.Slice(physicalStart, physicalEnd);
+		SamplePcmData retained = plan.Compressed?.Pcm ?? pcm.Slice(physicalStart, physicalEnd);
 		// Keep authored endpoints wherever their PCM still exists. The region
 		// continues to clip effective playback exactly as it did before Trim.
 		long loopStart = Math.Clamp(Loop.StartFrame, physicalStart, physicalEnd) - physicalStart;
