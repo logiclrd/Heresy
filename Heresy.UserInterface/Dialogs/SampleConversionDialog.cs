@@ -132,16 +132,21 @@ internal sealed class SampleConversionDialog : Window
 		try
 		{
 			_bitrateHeader.Content = _ascending ? "Bitrate (kb/s) ↑" : "Bitrate (kb/s) ↓";
+			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.SupportsSource(_source.Pcm));
+			// Unknown compressed bitrates remain at the end in declaration order
+			// in both directions; completion never moves the selected row.
+			var knownFirst = supported.OrderBy(option => !option.NominalBitrate(_source.Pcm).HasValue);
 			var ordered = _ascending
-				? SampleAudioCodec.ConversionOptions.OrderBy(option => option.NominalBitrate(_source.Pcm))
-				: SampleAudioCodec.ConversionOptions.OrderByDescending(option => option.NominalBitrate(_source.Pcm));
+				? knownFirst.ThenBy(option => option.NominalBitrate(_source.Pcm))
+				: knownFirst.ThenByDescending(option => option.NominalBitrate(_source.Pcm));
 			var items = ordered.Select(option =>
 			{
 				Grid row = RowGrid();
 				row.Children.Add(new TextBlock { Text = option.Format });
 				TextBlock rate = new()
 				{
-					Text = (option.NominalBitrate(_source.Pcm) / 1000.0).ToString("N1", CultureInfo.CurrentCulture),
+					Text = option.NominalBitrate(_source.Pcm) is long bitrate
+						? (bitrate / 1000.0).ToString("N1", CultureInfo.CurrentCulture) : "Unknown",
 					HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 16, 0),
 				};
 				Grid.SetColumn(rate, 1); row.Children.Add(rate);

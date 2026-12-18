@@ -263,7 +263,7 @@ public sealed class SampleDefinition : SongObject
 		stem = Regex.Replace(stem, @"(?:-converted(?:-[0-9]+)?)+$", string.Empty,
 			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 		if (string.IsNullOrWhiteSpace(stem)) stem = $"sample-{Id.Value}";
-		var encoding = candidate.Materialize(stem + "-converted.wav");
+		var encoding = candidate.Materialize(stem + "-converted" + candidate.Option.FileExtension);
 		bool wasLinked = Asset?.IsLinked == true;
 		SetImportedData(candidate.Pcm, encoding);
 		if (wasLinked) LinkedSourceEditId = Guid.NewGuid();

@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia.Headless.NUnit;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
@@ -30,6 +32,49 @@ public sealed class SampleConversionDialogTests
 			SampleAudioCodec.EncodeFloatWave(pcm));
 		doc.Add(sample);
 		return sample;
+	}
+
+	[AvaloniaTest]
+	public async Task UnknownFlacBitratesStayLastInBothSortDirectionsAndSelectionSurvives()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			SampleConversionOption[] Rows() => dialog._options.Items.Cast<ListBoxItem>()
+				.Select(item => (SampleConversionOption)item.DataContext!).ToArray();
+			void AssertUnknownLast()
+			{
+				var rows = Rows();
+				Assert.That(rows.Take(5).All(o => o.NominalBitrate(source.Pcm).HasValue), Is.True);
+				Assert.That(rows.Skip(5).Select(o => o.Encoding), Is.EqualTo(new[]
+				{
+					SampleConversionEncoding.FlacPcm8, SampleConversionEncoding.FlacPcm16, SampleConversionEncoding.FlacPcm24,
+				}));
+			}
+			AssertUnknownLast();
+			Assert.That(Rows().Take(5).Select(o => o.NominalBitrate(source.Pcm)), Is.Ordered);
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			AssertUnknownLast();
+			Assert.That(Rows().Take(5).Select(o => o.NominalBitrate(source.Pcm)), Is.Ordered.Descending);
+			var selected = Option(SampleConversionEncoding.FlacPcm16);
+			dialog._options.SelectedItem = dialog._options.Items.Cast<ListBoxItem>().Single(item => Equals(item.DataContext, selected));
+			await dialog.SelectAsync(selected);
+			var candidate = dialog.CurrentCandidate;
+			Assert.That(candidate, Is.Not.Null);
+			AssertUnknownLast();
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			AssertUnknownLast();
+			Assert.That(dialog.CurrentCandidate, Is.SameAs(candidate));
+			Assert.That(((ListBoxItem)dialog._options.SelectedItem!).DataContext, Is.EqualTo(selected));
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
 	}
 
 	[AvaloniaTest]

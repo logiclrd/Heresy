@@ -17,6 +17,9 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.WavePcm24, "WAVE — 24-bit integer PCM", 24, false),
 			new(SampleConversionEncoding.WavePcm32, "WAVE — 32-bit integer PCM", 32, false),
 			new(SampleConversionEncoding.WaveFloat32, "WAVE — 32-bit float PCM", 32, true, 50),
+			new(SampleConversionEncoding.FlacPcm8, "FLAC — 8-bit integer PCM", 8, false, 70, SampleConversionContainer.Flac),
+			new(SampleConversionEncoding.FlacPcm16, "FLAC — 16-bit integer PCM", 16, false, 70, SampleConversionContainer.Flac),
+			new(SampleConversionEncoding.FlacPcm24, "FLAC — 24-bit integer PCM", 24, false, 70, SampleConversionContainer.Flac),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
@@ -33,6 +36,53 @@ public static partial class SampleAudioCodec
 		var pcm = source.Pcm;
 		if (pcm.FrameCount == 0) throw new ArgumentException("Cannot convert an empty Sample.");
 		cancellationToken.ThrowIfCancellationRequested();
+		if (!option.SupportsSource(pcm))
+			throw new NotSupportedException("The selected encoding does not support this Sample's rate or channel count.");
+		Stream? encoding = null;
+		try
+		{
+			encoding = option.Container switch
+			{
+				SampleConversionContainer.Wave => EncodeConversionWave(pcm, option, cancellationToken, progress),
+				SampleConversionContainer.Flac => EncodeConversionFlac(pcm, option, cancellationToken, progress),
+				_ => throw new NotSupportedException("Unknown conversion container."),
+			};
+			cancellationToken.ThrowIfCancellationRequested();
+			progress?.Report(new(SampleConversionPhase.Encoding, 100));
+			progress?.Report(new(SampleConversionPhase.Decoding, 0));
+			int decodingReported = 0;
+			void ReportDecode(int percent)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				int local = percent * 90 / 100;
+				if (local != decodingReported)
+				{
+					progress?.Report(new(SampleConversionPhase.Decoding, local));
+					decodingReported = local;
+				}
+			}
+			var (decoded, identical) = VerifyConversionEncoding(encoding, checked((int)encoding.Length), source, option, ReportDecode);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (decoded.FrameCount != pcm.FrameCount || decoded.SampleRate != pcm.SampleRate
+				|| decoded.ChannelCount != pcm.ChannelCount)
+				throw new InvalidDataException("The decoded candidate changed the Sample timeline or format.");
+			if (option.Container == SampleConversionContainer.Flac)
+				VerifyFlacQuantization(pcm, decoded, option.BitsPerSample, cancellationToken);
+			bool exact = pcm.HasSameAudio(decoded);
+			if (option.IsFloat && !exact)
+				throw new InvalidDataException("Floating-point PCM encoding did not preserve every source PCM bit.");
+			var candidate = new SampleConversionCandidate(source, option, decoded, encoding, exact, identical && exact);
+			progress?.Report(new(SampleConversionPhase.Decoding, 100));
+			cancellationToken.ThrowIfCancellationRequested();
+			encoding = null; // ownership transfers only on success
+			return candidate;
+		}
+		finally { encoding?.Dispose(); }
+	}
+
+	private static Stream EncodeConversionWave(SamplePcmData pcm, SampleConversionOption option,
+		CancellationToken cancellationToken, IProgress<SampleConversionProgress>? progress)
+	{
 		int align = checked(pcm.ChannelCount * (option.BitsPerSample / 8));
 		int dataSize = checked((int)(pcm.FrameCount * align));
 		int headerSize = option.IsFloat ? 80 : 68;
@@ -73,33 +123,9 @@ public static partial class SampleAudioCodec
 			encoding.Write(buffer.AsSpan(0, used));
 			if ((dataSize & 1) != 0) encoding.WriteByte(0);
 			if (encoding.Length != length) throw new InvalidDataException("Conversion size mismatch.");
-			progress?.Report(new(SampleConversionPhase.Encoding, 100));
-			progress?.Report(new(SampleConversionPhase.Decoding, 0));
-			int decodingReported = 0;
-			void ReportDecode(int percent)
-			{
-				cancellationToken.ThrowIfCancellationRequested();
-				// Leave the last tenth for the immutable PCM copy, hash and
-				// equivalence checks after the sample conversion loop.
-				int local = percent * 90 / 100;
-				if (local != decodingReported)
-				{
-					progress?.Report(new(SampleConversionPhase.Decoding, local));
-					decodingReported = local;
-				}
-			}
-			var (decoded, identical) = VerifyConversionEncoding(encoding, length, source, ReportDecode);
-			cancellationToken.ThrowIfCancellationRequested();
-			if (decoded.FrameCount != pcm.FrameCount || decoded.SampleRate != pcm.SampleRate
-				|| decoded.ChannelCount != pcm.ChannelCount)
-				throw new InvalidDataException("The decoded candidate changed the Sample timeline or format.");
-			bool exact = pcm.HasSameAudio(decoded);
-			if (option.IsFloat && !exact)
-				throw new InvalidDataException("Floating-point PCM encoding did not preserve every source PCM bit.");
-			var candidate = new SampleConversionCandidate(source, option, decoded, encoding, exact, identical && exact);
-			progress?.Report(new(SampleConversionPhase.Decoding, 100));
-			encoding = null; // ownership transfers only on success
-			return candidate;
+			Stream result = encoding;
+			encoding = null;
+			return result;
 		}
 		finally { encoding?.Dispose(); }
 	}
@@ -108,6 +134,11 @@ public static partial class SampleAudioCodec
 	{
 		if (size <= SampleConversionCandidate.MemoryThresholdBytes)
 			return new MemoryStream(size);
+		return CreateTemporaryConversionFile();
+	}
+
+	private static FileStream CreateTemporaryConversionFile()
+	{
 		// CreateNew + private Unix permissions, held exclusively and
 		// deleted by the OS when the handle closes (including cancellation).
 		string path = Path.Combine(Path.GetTempPath(), $"heresy-conversion-{Guid.NewGuid():N}.tmp");
@@ -122,31 +153,47 @@ public static partial class SampleAudioCodec
 	}
 
 	private static (SamplePcmData Pcm, bool Identical) VerifyConversionEncoding(Stream storage,
-		int length, SampleHistoryPayload source, Action<int> decodeProgress)
+		int length, SampleHistoryPayload source, SampleConversionOption option, Action<int> decodeProgress)
 	{
 		// The current import decoder accepts a contiguous span. A spooled
 		// candidate temporarily materializes for this qualification, but
 		// does not retain a second encoded buffer between selection and OK.
+		SamplePcmData DecodeCandidate(ReadOnlySpan<byte> bytes)
+		{
+			if (option.Container == SampleConversionContainer.Flac)
+			{
+				var properties = Codec.Flac.FlacCodec.ReadAudioProperties(bytes);
+				if (properties.BitsPerSample != option.BitsPerSample || properties.TotalSamples != source.Pcm.FrameCount
+					|| properties.Channels != source.Pcm.ChannelCount || properties.SampleRate != source.Pcm.SampleRate)
+					throw new InvalidDataException("FLAC STREAMINFO does not match the requested encoding.");
+			}
+			return Decode(bytes, "conversion" + option.FileExtension, decodeProgress);
+		}
 		if (storage is MemoryStream memory)
 		{
 			ReadOnlySpan<byte> bytes = memory.GetBuffer().AsSpan(0, length);
-			return (Decode(bytes, "conversion.wav", decodeProgress), bytes.SequenceEqual(source.Encoding.Bytes.Span));
+			return (DecodeCandidate(bytes), bytes.SequenceEqual(source.Encoding.Bytes.Span));
 		}
 		byte[] temporary = new byte[length];
 		storage.Position = 0;
 		storage.ReadExactly(temporary);
-		return (Decode(temporary, "conversion.wav", decodeProgress), temporary.AsSpan().SequenceEqual(source.Encoding.Bytes.Span));
+		return (DecodeCandidate(temporary), temporary.AsSpan().SequenceEqual(source.Encoding.Bytes.Span));
 	}
 
-	private static void WriteQuantizedInteger(Span<byte> destination, float value, int bits)
+	private static long QuantizeInteger(float value, int bits)
 	{
 		if (!float.IsFinite(value))
 			throw new InvalidDataException("Non-finite PCM cannot be represented as integer PCM.");
 		// No normalization, gain adjustment or dither: saturating
 		// round-to-nearest-even on the decoder's signed PCM scale.
 		long scale = 1L << (bits - 1);
-		long quantized = (long)Math.Clamp(Math.Round((double)value * scale, MidpointRounding.ToEven),
+		return (long)Math.Clamp(Math.Round((double)value * scale, MidpointRounding.ToEven),
 			-scale, scale - 1);
+	}
+
+	private static void WriteQuantizedInteger(Span<byte> destination, float value, int bits)
+	{
+		long quantized = QuantizeInteger(value, bits);
 		if (bits == 8)
 		{
 			destination[0] = (byte)(quantized + 128);

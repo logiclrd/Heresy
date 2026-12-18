@@ -35,6 +35,7 @@ public sealed class SampleConversionTests
 
 	[TestCase(SampleConversionEncoding.WavePcm16, 60)]
 	[TestCase(SampleConversionEncoding.WaveFloat32, 50)]
+	[TestCase(SampleConversionEncoding.FlacPcm16, 70)]
 	public void EncodeAndDecodeReportSeparateWeightedMonotonicProgress(SampleConversionEncoding encoding, int split)
 	{
 		var sample = Add(new SongDocument(), 1, new float[65536]);
@@ -140,9 +141,11 @@ public sealed class SampleConversionTests
 			Throws.TypeOf<OperationCanceledException>());
 	}
 
-	[TestCase(false)]
-	[TestCase(true)]
-	public void PreparedCandidateCommitsFullAssetAndRetainsCoordinates(bool persisted)
+	[TestCase(false, SampleConversionEncoding.WavePcm16, ".wav")]
+	[TestCase(true, SampleConversionEncoding.WavePcm16, ".wav")]
+	[TestCase(false, SampleConversionEncoding.FlacPcm16, ".flac")]
+	[TestCase(true, SampleConversionEncoding.FlacPcm16, ".flac")]
+	public void PreparedCandidateCommitsFullAssetAndRetainsCoordinates(bool persisted, SampleConversionEncoding encoding, string extension)
 	{
 		string directory = Path.Combine(Path.GetTempPath(), "heresy-convert-" + Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(directory);
@@ -157,7 +160,7 @@ public sealed class SampleConversionTests
 			string manifest = Path.Combine(directory, "song.hm");
 			if (persisted) SongDocumentStorage.Save(manifest, doc);
 			var source = SampleHistoryPayload.Capture(sample);
-			using var candidate = SampleAudioCodec.PrepareConversion(source, Option(SampleConversionEncoding.WavePcm16));
+			using var candidate = SampleAudioCodec.PrepareConversion(source, Option(encoding));
 			var preview = sample.CreateConversionPreview(candidate);
 			Assert.That(preview.PcmData, Is.SameAs(candidate.Pcm));
 			Assert.That(preview.Region, Is.EqualTo(region));
@@ -178,7 +181,7 @@ public sealed class SampleConversionTests
 				Assert.That(reopened.Region, Is.EqualTo(region));
 				Assert.That(reopened.Loop, Is.EqualTo(loop));
 			}
-			else Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-converted.wav"));
+			else Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-converted" + extension));
 			Assert.That(() => sample.ApplyConversion(candidate), Throws.TypeOf<InvalidOperationException>());
 		}
 		finally { Directory.Delete(directory, recursive: true); }

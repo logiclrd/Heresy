@@ -8,7 +8,10 @@ namespace Heresy.Core.Samples;
 public enum SampleConversionEncoding
 {
 	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
+	FlacPcm8, FlacPcm16, FlacPcm24,
 }
+
+public enum SampleConversionContainer { Wave, Flac }
 
 public enum SampleConversionPhase { Encoding, Decoding }
 
@@ -19,7 +22,8 @@ public readonly record struct SampleConversionProgress(SampleConversionPhase Pha
 /// <summary>One concrete encoding setting. Nominal bitrate refers to audio
 /// payload; actual candidate bitrate includes the container overhead.</summary>
 public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
-	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60)
+	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60,
+	SampleConversionContainer Container = SampleConversionContainer.Wave)
 {
 	// Approximate codec-specific work ratio; tune as additional encoders
 	// are measured. It is a visual estimate, not an ETA.
@@ -35,8 +39,19 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
 	}
 
-	public long NominalBitrate(SamplePcmData source) =>
-		checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
+	public string FileExtension => Container switch
+	{
+		SampleConversionContainer.Wave => ".wav",
+		SampleConversionContainer.Flac => ".flac",
+		_ => throw new NotSupportedException("Unknown conversion container."),
+	};
+
+	public bool SupportsSource(SamplePcmData source) => Container != SampleConversionContainer.Flac
+		|| (source.ChannelCount <= 8 && source.SampleRate <= 655350);
+
+	public long? NominalBitrate(SamplePcmData source) => Container == SampleConversionContainer.Wave
+		? checked((long)source.SampleRate * source.ChannelCount * BitsPerSample)
+		: null;
 }
 
 /// <summary>A prepared immutable, independently decoded conversion of the

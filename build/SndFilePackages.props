@@ -1,0 +1,11 @@
+<Project>
+	<ItemGroup>
+		<PackageReference Include="NAudio.SoundFile" Version="3.1.0" />
+		<PackageReference Include="org.sndfile.runtime.win-x64" Version="1.2.2" PrivateAssets="all" />
+		<PackageReference Include="org.sndfile.runtime.win-arm64" Version="1.2.2" PrivateAssets="all" />
+		<PackageReference Include="org.sndfile.runtime.linux-x64" Version="1.2.2.1" PrivateAssets="all" />
+		<PackageReference Include="org.sndfile.runtime.linux-arm64" Version="1.2.2.1" PrivateAssets="all" />
+		<PackageReference Include="org.sndfile.runtime.osx-x64" Version="1.2.2" PrivateAssets="all" />
+		<PackageReference Include="org.sndfile.runtime.osx-arm64" Version="1.2.2" PrivateAssets="all" />
+	</ItemGroup>
+</Project>
