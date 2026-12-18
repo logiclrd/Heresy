@@ -17,6 +17,7 @@ namespace Heresy.UserInterface.Views;
 /// <summary>
 /// Common Test area for Synth and Sample editors. This control owns Test
 /// piano and octave gestures plus window-wide Caps Lock and F8 observation.
+/// An optional additional focus target shares the same physical-key state.
 /// Its consumers receive only musical preview events, not keyboard state.
 /// </summary>
 public sealed class PianoTestControl : UserControl
@@ -28,6 +29,7 @@ public sealed class PianoTestControl : UserControl
     private readonly Func<PianoPreviewEvent, Task> _onEvent;
     private readonly Func<bool> _hasVoices;
     private readonly Func<Task> _stopOwnVoices;
+    private readonly InputElement? _additionalAuditionTarget;
     internal readonly Border _testArea;
     private readonly TextBlock _octave = new();
     internal readonly TextBlock _mode = new();
@@ -36,11 +38,13 @@ public sealed class PianoTestControl : UserControl
         Func<PianoPreviewEvent, Task> onEvent,
         Func<bool> hasVoices,
         Func<Task> stopOwnVoices,
-        ICapsLockQuery? capsLockQuery = null)
+        ICapsLockQuery? capsLockQuery = null,
+        InputElement? additionalAuditionTarget = null)
     {
         _onEvent = onEvent ?? throw new ArgumentNullException(nameof(onEvent));
         _hasVoices = hasVoices ?? throw new ArgumentNullException(nameof(hasVoices));
         _stopOwnVoices = stopOwnVoices ?? throw new ArgumentNullException(nameof(stopOwnVoices));
+        _additionalAuditionTarget = additionalAuditionTarget;
         _capsMode = new PianoPreviewCapsLockMode(
             capsLockQuery ?? new PlatformCapsLockQuery());
         _repeats = new HeldPhysicalKeyRepeatFilter(
@@ -95,7 +99,10 @@ public sealed class PianoTestControl : UserControl
         description.Children.Add(_mode);
         description.Children.Add(new TextBlock
         {
-            Text = "Click Test, then use tracker piano keys (Z S X D C ...). "
+            Text = (additionalAuditionTarget is null
+                ? "Click Test, then use "
+                : "With Test or the selection list focused, use ")
+                + "tracker piano keys (Z S X D C ...). "
                 + "Keypad * / changes octave. Caps Lock switches Hold/Latch: "
                 + "Hold releases keys; Latch keeps notes and suppresses close "
                 + "neighbours. F8 stops all preview voices.",
@@ -130,7 +137,10 @@ public sealed class PianoTestControl : UserControl
         if (!PianoPreviewKeyboard.IsApplicable(e.PhysicalKey, e.KeyModifiers))
             return;
         e.Handled = true;
-        if (!_repeats.KeyDown(e.PhysicalKey))
+        // The additional target stays enabled so the user can switch
+        // candidates while Test is disabled. Track physical presses during
+        // that interval, but never start a note or replay it when Test resumes.
+        if (!_repeats.KeyDown(e.PhysicalKey) || !IsEnabled)
             return;
         // Refresh authoritative OS state for each newly started note.
         // When unavailable, Refresh preserves the in-application mode.
@@ -165,6 +175,14 @@ public sealed class PianoTestControl : UserControl
             Emit(evt);
     }
 
+    private bool AdditionalTargetFocused => _additionalAuditionTarget?.IsKeyboardFocusWithin == true;
+
+    private void OnAdditionalTargetChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == InputElement.IsKeyboardFocusWithinProperty && !AdditionalTargetFocused)
+            ReleaseHeldKeys();
+    }
+
     private void OnOwnerActivated(object? sender, EventArgs e)
     {
         // Resynchronize if the user toggled Caps Lock while another window
@@ -193,11 +211,20 @@ public sealed class PianoTestControl : UserControl
             return;
         }
 
-        if (e.Key != Key.F8 || (!_hasVoices() && !_testArea.IsFocused))
+        if (e.Key == Key.F8)
+        {
+            if (!_hasVoices() && !_testArea.IsFocused && !AdditionalTargetFocused)
+                return;
+            e.Handled = true;
+            if (_repeats.KeyDown(e.PhysicalKey) && IsEnabled)
+                Emit(new PianoPreviewStopAll());
             return;
-        e.Handled = true;
-        if (_repeats.KeyDown(e.PhysicalKey))
-            Emit(new PianoPreviewStopAll());
+        }
+
+        // The window tunnel runs before ListBoxItem/ListBox keyboard
+        // navigation. Only consume the existing Test keyboard gestures.
+        if (AdditionalTargetFocused && !e.Handled)
+            OnTestKeyDown(sender, e);
     }
 
     private void OnOwnerKeyUp(object? sender, KeyEventArgs e)
@@ -213,8 +240,13 @@ public sealed class PianoTestControl : UserControl
             return;
         }
 
-        if (e.Key == Key.F8 && _repeats.KeyUp(e.PhysicalKey))
-            e.Handled = true;
+        if (e.Key == Key.F8)
+        {
+            if (_repeats.KeyUp(e.PhysicalKey))
+                e.Handled = true;
+        }
+        else if (AdditionalTargetFocused)
+            OnTestKeyUp(sender, e);
     }
 
     protected override void OnAttachedToVisualTree(
@@ -233,6 +265,8 @@ public sealed class PianoTestControl : UserControl
                 OnOwnerKeyUp, RoutingStrategies.Tunnel,
                 handledEventsToo: true);
         }
+        if (_additionalAuditionTarget is not null)
+            _additionalAuditionTarget.PropertyChanged += OnAdditionalTargetChanged;
         _capsMode.Refresh();
         UpdateLabels();
     }
@@ -240,6 +274,8 @@ public sealed class PianoTestControl : UserControl
     protected override void OnDetachedFromVisualTree(
         VisualTreeAttachmentEventArgs e)
     {
+        if (_additionalAuditionTarget is not null)
+            _additionalAuditionTarget.PropertyChanged -= OnAdditionalTargetChanged;
         if (_owner is not null)
         {
             _owner.Activated -= OnOwnerActivated;

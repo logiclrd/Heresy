@@ -28,7 +28,9 @@ internal sealed class SampleConversionDialog : Window
 	private readonly PatternLiveAuditionActions? _audition;
 	private readonly Func<Task>? _globalStop;
 	private readonly Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<int>?, SampleConversionCandidate> _prepare;
-	internal readonly ListBox _options = new();
+	// Printable tracker keys belong to the shared audition keyboard, not
+	// ListBox text-search (which can receive separate TextInput events).
+	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
 	internal readonly Button _bitrateHeader = new();
 	internal readonly Button _ok = new() { Content = "OK", IsEnabled = false };
 	private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
@@ -62,7 +64,8 @@ internal sealed class SampleConversionDialog : Window
 		MinHeight = 350;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
 		_piano = new PianoTestControl(evt => _preview?.HandleAsync(evt) ?? Task.CompletedTask,
-			() => _preview?.HasVoices == true, StopAuditionAsync) { IsEnabled = false };
+			() => _preview?.HasVoices == true, StopAuditionAsync,
+			additionalAuditionTarget: _options) { IsEnabled = false };
 		_animation.Tick += (_, _) => _progress.SetIndeterminatePhase(_phase++);
 		_status.Text = $"Original: {source.Encoding.Bytes.Length:N0} bytes. Select an encoding to prepare the full asset.";
 		_options.SelectionChanged += async (_, _) =>
