@@ -26,7 +26,9 @@ public static partial class SampleAudioCodec
 		TrimContainer Container, TrimChunk FormatChunk, TrimChunk? VersionChunk,
 		int SourceOffset, int ByteCount, int FrameCount, bool WriteFact);
 
-	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct, FlacTrim? Flac = null, Mp3Trim? Mp3 = null);
+	internal sealed record QualifiedCompressedTrim(byte[] Encoding, SamplePcmData Pcm);
+
+	internal sealed record TrimPlan(SampleTrimOutput Output, string Extension, DirectTrim? Direct, FlacTrim? Flac = null, QualifiedCompressedTrim? Compressed = null);
 
 	internal static TrimPlan PlanTrim(PendingSampleAsset? source, SamplePcmData pcm, long start, long end)
 	{
@@ -39,6 +41,8 @@ public static partial class SampleAudioCodec
 			if (flac is not null) return flac;
 			var mp3 = TryPlanMp3Trim(source.Bytes.Span, pcm, start, end);
 			if (mp3 is not null) return mp3;
+			var vorbis = TryPlanVorbisTrim(source.Bytes.Span, pcm, start, end);
+			if (vorbis is not null) return vorbis;
 			var direct = TryPlanDirectTrim(source.Bytes.Span, pcm, start, end);
 			if (direct is not null)
 				return direct;
@@ -225,11 +229,11 @@ public static partial class SampleAudioCodec
 
 	internal static byte[] EncodeTrim(TrimPlan plan, PendingSampleAsset? source, SamplePcmData retained)
 	{
-		if (plan.Mp3 is Mp3Trim mp3)
+		if (plan.Compressed is QualifiedCompressedTrim compressed)
 		{
-			if (!ReferenceEquals(mp3.Pcm, retained))
-				throw new InvalidOperationException("The MP3 Trim plan no longer matches the verified PCM.");
-			return mp3.Encoding;
+			if (!ReferenceEquals(compressed.Pcm, retained))
+				throw new InvalidOperationException("The compressed Trim plan no longer matches the verified PCM.");
+			return compressed.Encoding;
 		}
 		if (plan.Flac is FlacTrim flac)
 		{

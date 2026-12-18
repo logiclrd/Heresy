@@ -13,8 +13,6 @@ public static partial class SampleAudioCodec
 	// from decoded PCM. The ordinary Sample region handles the remaining
 	// sub-frame boundaries. Independently qualify EVERY exposed PCM bit
 	// before the plan is offered to the user.
-	internal sealed record Mp3Trim(byte[] Encoding, SamplePcmData Pcm);
-
 	private readonly record struct Mp3Header(int Version, int Rate, int Channels,
 		int Length, int SideBytes, bool Crc)
 	{
@@ -306,7 +304,7 @@ public static partial class SampleAudioCodec
 			SamplePcmData decoded = Decode(candidate, "trim.mp3");
 			if (!pcm.HasSameAudioRange(decoded, physicalStart, physicalEnd)) return null;
 			return new(new(format, candidate.Length, bytes.Length, true,
-				start - physicalStart, physicalEnd - end), ".mp3", null, Mp3: new(candidate, decoded));
+				start - physicalStart, physicalEnd - end), ".mp3", null, Compressed: new(candidate, decoded));
 		}
 		catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or NotSupportedException or InvalidOperationException)
 		{

@@ -166,39 +166,50 @@ public static partial class SampleAudioCodec
 		return new SamplePcmData(sampleRate, channels, pcm.WrittenSpan);
 	}
 
-	private static SamplePcmData DecodeVorbis(
-		ReadOnlySpan<byte> encoded)
+	private static SamplePcmData DecodeVorbis(ReadOnlySpan<byte> encoded)
 	{
-		using MemoryStream input =
-			new(
-				encoded.ToArray(),
-				writable: false);
-		using VorbisReader reader =
-			new(
-				input,
-				false);
-
-		float[] buffer = new float[8192];
+		var links = ReadOggChain(encoded);
 		ArrayBufferWriter<float> samples = new();
+		float[] buffer = new float[8192];
+		int sampleRate = 0, channels = 0;
+		if (links is null)
+			DecodeVorbisLink(encoded, buffer, samples, ref sampleRate, ref channels);
+		else
+		{
+			// Decode every link with fresh overlap and granule state, just
+			// as if it had been imported independently. The native PCM
+			// model has one sample rate and one channel count.
+			foreach (Range link in links)
+				DecodeVorbisLink(encoded[link], buffer, samples, ref sampleRate, ref channels);
+		}
+		return new SamplePcmData(sampleRate, channels, samples.WrittenSpan);
+	}
+
+	private static void DecodeVorbisLink(ReadOnlySpan<byte> encoded, float[] buffer,
+		ArrayBufferWriter<float> samples, ref int sampleRate, ref int channels)
+	{
+		using MemoryStream input = new(encoded.ToArray(), writable: false);
+		using VorbisReader reader = new(input, false);
+		if (reader.SampleRate <= 0 || reader.Channels <= 0)
+			throw new InvalidDataException("The Vorbis stream declares an invalid sample rate or channel count.");
+		if (channels == 0)
+		{
+			sampleRate = reader.SampleRate;
+			channels = reader.Channels;
+		}
+		else if (sampleRate != reader.SampleRate || channels != reader.Channels)
+			throw new NotSupportedException(
+				$"A chained Vorbis file changes from {sampleRate} Hz, {channels} channels to "
+				+ $"{reader.SampleRate} Hz, {reader.Channels} channels. "
+				+ "Each logical stream must have the same sample rate and channel count to import as one Sample.");
+
 		while (true)
 		{
-			int read =
-				reader.ReadSamples(
-					buffer,
-					0,
-					buffer.Length);
-			if (read <= 0)
-				break;
-
-			buffer.AsSpan(0, read)
-				.CopyTo(samples.GetSpan(read));
+			int read = reader.ReadSamples(buffer, 0, buffer.Length);
+			if (read <= 0) break;
+			buffer.AsSpan(0, read).CopyTo(samples.GetSpan(read));
 			samples.Advance(read);
 		}
-
-		return new SamplePcmData(
-			reader.SampleRate,
-			reader.Channels,
-			samples.WrittenSpan);
 	}
 
 	private static SamplePcmData DecodeAiff(
