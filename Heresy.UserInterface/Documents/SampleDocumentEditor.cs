@@ -222,7 +222,7 @@ public static class SampleDocumentEditor
 		return workspace.ReplaceSampleAsset(sample, detached => detached.TrimToRegion(), savePath, mode, approvedExternalCopies);
 	}
 
-	internal static SampleReplacementResult Convert(DocumentWorkspace workspace, SampleDefinition sample,
+	internal static SampleReplacementResult ConvertSample(DocumentWorkspace workspace, SampleDefinition sample,
 		SampleConversionCandidate candidate, string? savePath = null,
 		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approvedExternalCopies = null)
 	{

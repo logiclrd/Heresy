@@ -898,7 +898,7 @@ public sealed class SampleEditorDialog : Window
 		result = new(false);
 		failure = null;
 		if (_closed || _refreshingHistory || !CommitPendingFields()) return false;
-		return CommitPhysicalReplacement(() => SampleDocumentEditor.Convert(_workspace, _sample, candidate, savePath, mode, approved),
+		return CommitPhysicalReplacement(() => SampleDocumentEditor.ConvertSample(_workspace, _sample, candidate, savePath, mode, approved),
 			"Convert", "converted", out result, out failure);
 	}
 
