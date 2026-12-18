@@ -3,7 +3,7 @@ using System.IO;
 using System.Threading;
 
 using NAudio.SoundFile;
-using NAudio.Wave;
+using NativeWaveFormat = NAudio.Wave.WaveFormat;
 
 namespace Heresy.Core.Samples;
 
@@ -24,7 +24,7 @@ public static partial class SampleAudioCodec
 		using var spool = new ConversionSpoolStream();
 		progress?.Report(new(SampleConversionPhase.Encoding, 0));
 		cancellationToken.ThrowIfCancellationRequested();
-		var format = WaveFormat.CreateIeeeFloatWaveFormat(pcm.SampleRate, pcm.ChannelCount);
+		var format = NativeWaveFormat.CreateIeeeFloatWaveFormat(pcm.SampleRate, pcm.ChannelCount);
 		using (var writer = new SoundFileWriter(spool, format, SoundFileMajorFormat.Flac,
 			new SoundFileWriterOptions { Subtype = subtype, Clipping = true }))
 		{
