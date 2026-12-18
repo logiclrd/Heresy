@@ -222,6 +222,14 @@ public static class SampleDocumentEditor
 		return workspace.ReplaceSampleAsset(sample, detached => detached.TrimToRegion(), savePath, mode, approvedExternalCopies);
 	}
 
+	internal static SampleReplacementResult Convert(DocumentWorkspace workspace, SampleDefinition sample,
+		SampleConversionCandidate candidate, string? savePath = null,
+		JsonAssetPathMode? mode = null, IReadOnlySet<ObjectId>? approvedExternalCopies = null)
+	{
+		ValidateSample(workspace, sample);
+		return workspace.ReplaceSampleAsset(sample, detached => detached.ApplyConversion(candidate), savePath, mode, approvedExternalCopies);
+	}
+
 	internal static void ValidateLoop(SampleDefinition sample, SampleLoop loop)
 	{
 		ArgumentNullException.ThrowIfNull(loop);

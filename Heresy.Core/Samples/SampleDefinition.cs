@@ -237,6 +237,39 @@ public sealed class SampleDefinition : SongObject
 		return true;
 	}
 
+	/// <summary>Build an audition-only definition with the independently
+	/// decoded candidate and original playback geometry, without publishing
+	/// any asset or changing the live Sample.</summary>
+	public SampleDefinition CreateConversionPreview(SampleConversionCandidate candidate)
+	{
+		candidate.VerifySource(this);
+		var preview = new SampleDefinition(Id, Name)
+		{
+			PcmData = candidate.Pcm, Region = Region, Loop = Loop,
+		};
+		preview.SourceChannelPositions.AddRange(SourceChannelPositions);
+		preview.CopySourceColourFrom(this);
+		return preview;
+	}
+
+	/// <summary>Prepare a complete conversion on the detached Sample. No
+	/// resampling or rebasing: all authored coordinates remain unchanged.</summary>
+	public bool ApplyConversion(SampleConversionCandidate candidate)
+	{
+		ArgumentNullException.ThrowIfNull(candidate);
+		candidate.VerifySource(this);
+		if (candidate.IsIdenticalEncoding) return false;
+		string stem = Path.GetFileNameWithoutExtension(candidate.Source.Encoding.FileName);
+		stem = Regex.Replace(stem, @"(?:-converted(?:-[0-9]+)?)+$", string.Empty,
+			RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+		if (string.IsNullOrWhiteSpace(stem)) stem = $"sample-{Id.Value}";
+		var encoding = candidate.Materialize(stem + "-converted.wav");
+		bool wasLinked = Asset?.IsLinked == true;
+		SetImportedData(candidate.Pcm, encoding);
+		if (wasLinked) LinkedSourceEditId = Guid.NewGuid();
+		return true;
+	}
+
 	internal void SetLoadedPcm(
 		SamplePcmData pcmData,
 		ExternalAssetReference asset,

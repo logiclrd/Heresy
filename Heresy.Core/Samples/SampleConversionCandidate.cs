@@ -1,0 +1,75 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+
+namespace Heresy.Core.Samples;
+
+public enum SampleConversionEncoding
+{
+	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
+}
+
+/// <summary>One concrete encoding setting. Nominal bitrate refers to audio
+/// payload; actual candidate bitrate includes the container overhead.</summary>
+public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
+	int BitsPerSample, bool IsFloat)
+{
+	public long NominalBitrate(SamplePcmData source) =>
+		checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
+}
+
+/// <summary>A prepared immutable, independently decoded conversion of the
+/// full asset. Encoded data is privately owned by this disposable candidate
+/// until the irreversible transaction materializes a new pending payload.</summary>
+public sealed class SampleConversionCandidate : IDisposable
+{
+	public const int MemoryThresholdBytes = 2 * 1024 * 1024;
+	private Stream? _encoding;
+	internal SampleHistoryPayload Source { get; }
+	public SampleConversionOption Option { get; }
+	public SamplePcmData Pcm { get; }
+	public long ByteCount { get; }
+	public bool IsBitExact { get; }
+	public bool IsIdenticalEncoding { get; }
+	public bool IsFileBacked { get; }
+	public double ActualBitrate => ByteCount * 8.0 * Pcm.SampleRate / Pcm.FrameCount;
+
+	internal SampleConversionCandidate(SampleHistoryPayload source, SampleConversionOption option,
+		SamplePcmData pcm, Stream encoding, bool isBitExact, bool isIdentical)
+	{
+		Source = source;
+		Option = option;
+		Pcm = pcm;
+		_encoding = encoding;
+		ByteCount = encoding.Length;
+		IsBitExact = isBitExact;
+		IsIdenticalEncoding = isIdentical;
+		IsFileBacked = encoding is FileStream;
+	}
+
+	internal string? TemporaryPathForTesting => (_encoding as FileStream)?.Name;
+
+	internal PendingSampleAsset Materialize(string name)
+	{
+		var stream = _encoding ?? throw new ObjectDisposedException(nameof(SampleConversionCandidate));
+		byte[] bytes = new byte[checked((int)ByteCount)];
+		stream.Position = 0;
+		stream.ReadExactly(bytes);
+		return PendingSampleAsset.TakeOwnership(name, bytes);
+	}
+
+	internal void VerifySource(SampleDefinition sample)
+	{
+		ObjectDisposedException.ThrowIf(_encoding is null, this);
+		if (sample.Id != Source.Id || !ReferenceEquals(sample.PcmData, Source.Pcm)
+			|| !ReferenceEquals(sample.RetainedEncoding ?? sample.PendingAsset, Source.Encoding))
+			throw new InvalidOperationException("The Sample audio changed while preparing conversion. Try again.");
+	}
+
+	public void Dispose()
+	{
+		_encoding?.Dispose();
+		_encoding = null;
+	}
+}

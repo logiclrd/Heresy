@@ -68,29 +68,9 @@ public static partial class SampleAudioCodec
 		int blockAlign = checked(pcm.ChannelCount * sizeof(float));
 		if (blockAlign > ushort.MaxValue)
 			throw new NotSupportedException("Too many channels for WAVE block alignment.");
-		uint byteRate = checked((uint)((long)pcm.SampleRate * blockAlign));
 		int dataSize = checked((int)(pcm.FrameCount * blockAlign));
 		byte[] result = new byte[checked(80 + dataSize)];
-		Span<byte> header = result.AsSpan(0, 80);
-		"RIFF"u8.CopyTo(header);
-		BinaryPrimitives.WriteUInt32LittleEndian(header[4..], checked((uint)(result.Length - 8)));
-		"WAVEfmt "u8.CopyTo(header[8..]);
-		BinaryPrimitives.WriteUInt32LittleEndian(header[16..], 40);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[20..], 0xFFFE);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[22..], checked((ushort)pcm.ChannelCount));
-		BinaryPrimitives.WriteUInt32LittleEndian(header[24..], checked((uint)pcm.SampleRate));
-		BinaryPrimitives.WriteUInt32LittleEndian(header[28..], byteRate);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[32..], (ushort)blockAlign);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[34..], 32);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[36..], 22);
-		BinaryPrimitives.WriteUInt16LittleEndian(header[38..], 32);
-		// Channel mask at byte 40 is zero. SubFormat is KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.
-		new Guid("00000003-0000-0010-8000-00aa00389b71").TryWriteBytes(header[44..60]);
-		"fact"u8.CopyTo(header[60..]);
-		BinaryPrimitives.WriteUInt32LittleEndian(header[64..], 4);
-		BinaryPrimitives.WriteUInt32LittleEndian(header[68..], checked((uint)pcm.FrameCount));
-		"data"u8.CopyTo(header[72..]);
-		BinaryPrimitives.WriteUInt32LittleEndian(header[76..], (uint)dataSize);
+		WriteConversionWaveHeader(result.AsSpan(0, 80), pcm, 32, floatingPoint: true, dataSize);
 		int offset = 80;
 		for (long frame = 0; frame < pcm.FrameCount; frame++)
 			for (int channel = 0; channel < pcm.ChannelCount; channel++, offset += 4)

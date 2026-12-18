@@ -15,13 +15,22 @@ public sealed class PendingSampleAsset
 	public PendingSampleAsset(
 		string fileName,
 		ReadOnlySpan<byte> bytes)
+		: this(bytes.ToArray(), fileName)
+	{
+	}
+
+	// The conversion candidate transfers a freshly materialized byte
+	// array; ordinary callers must continue receiving defensive copies.
+	internal static PendingSampleAsset TakeOwnership(string fileName, byte[] bytes) => new(bytes, fileName);
+
+	private PendingSampleAsset(byte[] bytes, string fileName)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
 		FileName = Path.GetFileName(fileName);
 		if (string.IsNullOrWhiteSpace(FileName))
 			throw new ArgumentException("The encoded sample must have a file name.", nameof(fileName));
 
-		_bytes = bytes.ToArray();
+		_bytes = bytes;
 		Sha256 =
 			Convert.ToHexString(
 				SHA256.HashData(_bytes))
