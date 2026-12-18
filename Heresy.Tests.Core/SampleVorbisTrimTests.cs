@@ -173,4 +173,80 @@ public sealed class SampleVorbisTrimTests
 			zero, 18274, 74033);
 		Assert.That(mismatch.Extension, Is.EqualTo(".wav"));
 	}
+
+	[Test]
+	public void ChainedVorbisImportsEveryLinkAndTrimsExactlyAcrossTheBoundary()
+	{
+		byte[] firstBytes = Fixture("vorbis-stereo.ogg");
+		byte[] secondBytes = Fixture("vorbis-stereo-second.ogg");
+		var first = SampleAudioCodec.Decode(firstBytes, "first.ogg");
+		var second = SampleAudioCodec.Decode(secondBytes, "second.ogg");
+		Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(firstBytes.AsSpan(14)),
+			Is.Not.EqualTo(BinaryPrimitives.ReadUInt32LittleEndian(secondBytes.AsSpan(14))));
+
+		byte[] chained = firstBytes.Concat(secondBytes).ToArray();
+		var document = new SongDocument();
+		var sample = SampleDefinition.CreateImported(document.AllocateObjectId(), "Chained", "chain.ogg", chained);
+		document.Add(sample);
+		var original = sample.PcmData!;
+		Assert.That(original.FrameCount, Is.EqualTo(first.FrameCount + second.FrameCount));
+		AssertBits(original, first, 0, first.FrameCount);
+		AssertBits(original, second, first.FrameCount, original.FrameCount);
+
+		string directory = Path.Combine(Path.GetTempPath(), "heresy-vorbis-chain-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		try
+		{
+			string manifest = Path.Combine(directory, "song.hm");
+			SongDocumentStorage.Save(manifest, document);
+			var loaded = (SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id];
+			Assert.That(loaded.PcmData!.HasSameAudio(original), Is.True);
+			Assert.That(loaded.RetainedEncoding!.Bytes.ToArray(), Is.EqualTo(chained));
+			long start = first.FrameCount - 501, end = first.FrameCount + 703;
+			loaded.Region = new(start, end);
+			var preview = loaded.DescribeTrimOutput();
+			Assert.That(preview.PreservesSourceRepresentation, Is.False);
+			Assert.That(preview.ByteCount, Is.EqualTo(80 + (end - start) * sizeof(float) * original.ChannelCount));
+			Assert.That(loaded.TrimToRegion(), Is.True);
+			var encoding = loaded.PendingAsset!;
+			Assert.That(encoding.FileName, Does.EndWith("-trim.wav"));
+			Assert.That(loaded.Region, Is.EqualTo(default(SampleRegion)));
+			AssertBits(original, loaded.PcmData!, start, end);
+			AssertBits(original, SampleAudioCodec.Decode(encoding.Bytes.Span, encoding.FileName), start, end);
+		}
+		finally { Directory.Delete(directory, recursive: true); }
+	}
+
+	[Test]
+	public void SequentialLinksWithReusedSerialStillDecodeIndependently()
+	{
+		byte[] source = Fixture("vorbis-stereo.ogg");
+		var single = SampleAudioCodec.Decode(source, "single.ogg");
+		var repeated = SampleAudioCodec.Decode(source.Concat(source).Concat(source).ToArray(), "chain.ogg");
+		Assert.That(repeated.FrameCount, Is.EqualTo(3 * single.FrameCount));
+		for (int link = 0; link < 3; link++)
+			AssertBits(repeated, single, link * single.FrameCount, (link + 1) * single.FrameCount);
+	}
+
+	[Test]
+	public void ChainedVorbisWithIncompatibleFormatIsRejectedRatherThanTruncatedOrResampled()
+	{
+		byte[] stereo = Fixture("vorbis-stereo.ogg");
+		byte[] mono = Fixture("vorbis-mono.ogg");
+		byte[] chained = stereo.Concat(mono).ToArray();
+		Assert.That(() => SampleAudioCodec.Decode(chained, "chain.ogg"),
+			Throws.TypeOf<NotSupportedException>().With.Message.Contains("sample rate and channel count"));
+	}
+
+	[Test]
+	public void ChainedVorbisWithInvalidSubsequentLinkIsRejectedRatherThanTruncated()
+	{
+		byte[] first = Fixture("vorbis-stereo.ogg");
+		byte[] second = Fixture("vorbis-stereo-second.ogg");
+		byte[] truncated = first.Concat(second[..^1]).ToArray();
+		Assert.That(() => SampleAudioCodec.Decode(truncated, "chain.ogg"), Throws.TypeOf<InvalidDataException>());
+		second[22] ^= 1;
+		byte[] badCrc = first.Concat(second).ToArray();
+		Assert.That(() => SampleAudioCodec.Decode(badCrc, "chain.ogg"), Throws.TypeOf<InvalidDataException>());
+	}
 }

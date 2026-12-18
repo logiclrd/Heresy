@@ -371,6 +371,15 @@ the no-op. Unsupported or unqualified streams (including chained/multiplexed
 Ogg, invalid checksums or nonzero initial granule origin) use exact float WAVE
 before confirmation. No hidden decode metadata or re-encoding is required.
 
+Sequential chained Ogg Vorbis import decodes each complete EOS-to-BOS link
+with fresh decoder state and concatenates the native interleaved PCM in file
+order, including each link's independent EOS clipping. All links must have
+identical sample rates and channel counts; format changes, invalid subsequent
+links and unsupported link codecs are rejected rather than silently dropping
+audio or resampling. Multiplexed logical streams are not sequential links and
+retain the ordinary import behavior. Trim of a chain remains the exact float
+WAVE fallback, including selections spanning link boundaries.
+
 ### W3c qualification
 
 - W3c-T1: long mono/stereo Ogg Vorbis, middle nonaligned region; native
@@ -388,6 +397,12 @@ before confirmation. No hidden decode metadata or re-encoding is required.
   and shared sources; existing W2/W3 transaction and history rules.
 - W3c-T5: structurally unqualified Ogg (e.g. a chained stream) still uses exact
   float WAVE if it can be imported; confirm format and size before commitment.
+  W3c-T5a: concatenate two compatible independently encoded Vorbis files;
+  import their combined duration and verify playback crosses the link boundary.
+  Trim across that boundary to exact float WAVE, save and reopen.
+  W3c-T5b: concatenate files with different sample rates or channel counts;
+  import must fail with a clear format-change diagnostic. Automated tests also
+  cover reused serials, truncated subsequent links and invalid page checksums.
 
 ## Future W3
 

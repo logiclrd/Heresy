@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -18,7 +19,7 @@ def extract_packet_hashes(filepath: str) -> list[str]:
       "-show_entries",
       "packet=data_hash",
       "-of",
-      "csv=p=0",
+      "json",
       filepath,
   ]
 
@@ -35,13 +36,9 @@ def extract_packet_hashes(filepath: str) -> list[str]:
     print(f"Error running ffprobe on {filepath}:\n{e.stderr}", file=sys.stderr)
     sys.exit(1)
 
-  # Parse non-empty lines and strip any trailing commas/whitespace
-  hashes = [
-      line.strip().rstrip(",")
-      for line in result.stdout.splitlines()
-      if line.strip()
-  ]
-  return hashes
+  # FFprobe can also output packet side data, e.g. a Metadata Update
+  # marker on the first packet. Only compare the actual packet data hash.
+  return [packet["data_hash"] for packet in json.loads(result.stdout).get("packets", [])]
 
 
 def build_suffix_array(seq: list[int]) -> list[int]:

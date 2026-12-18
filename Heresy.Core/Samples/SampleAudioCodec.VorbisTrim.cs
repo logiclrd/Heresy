@@ -13,32 +13,6 @@ public static partial class SampleAudioCodec
 	private sealed record VorbisPacket(byte[] Data, long? Granule);
 	private sealed record VorbisLayout(uint Serial, List<VorbisPacket> Packets);
 
-	private static readonly uint[] OggCrcTable = CreateOggCrcTable();
-
-	private static uint[] CreateOggCrcTable()
-	{
-		var table = new uint[256];
-		for (int i = 0; i < table.Length; i++)
-		{
-			uint crc = (uint)i << 24;
-			for (int bit = 0; bit < 8; bit++)
-				crc = (crc << 1) ^ ((crc & 0x80000000) != 0 ? 0x04c11db7U : 0);
-			table[i] = crc;
-		}
-		return table;
-	}
-
-	private static uint OggPageCrc(ReadOnlySpan<byte> page)
-	{
-		uint crc = 0;
-		for (int i = 0; i < page.Length; i++)
-		{
-			byte value = i is >= 22 and < 26 ? (byte)0 : page[i];
-			crc = (crc << 8) ^ OggCrcTable[(byte)((crc >> 24) ^ value)];
-		}
-		return crc;
-	}
-
 	private static VorbisLayout? ReadVorbisLayout(ReadOnlySpan<byte> bytes)
 	{
 		if (!bytes.StartsWith("OggS"u8)) return null;
@@ -48,28 +22,17 @@ public static partial class SampleAudioCodec
 		uint serial = 0, sequence = 0;
 		for (int pos = 0; pos < bytes.Length;)
 		{
-			var page = bytes[pos..];
-			if (eos || page.Length < 27 || !page.StartsWith("OggS"u8) || page[4] != 0)
+			if (eos || !TryReadOggPage(bytes[pos..], out var info)
+				|| info.IsContinuation != continued || info.IsBos != (pos == 0)
+				|| info.LaceCount == 0)
 				return null;
-			byte flags = page[5];
-			int laceCount = page[26];
-			if ((flags & ~7) != 0 || ((flags & 1) != 0) != continued
-				|| ((flags & 2) != 0) != (pos == 0)
-				|| laceCount == 0 || page.Length < 27 + laceCount)
-				return null;
-			uint pageSerial = BinaryPrimitives.ReadUInt32LittleEndian(page[14..]);
-			if (pos == 0) serial = pageSerial;
-			if (pageSerial != serial || BinaryPrimitives.ReadUInt32LittleEndian(page[18..]) != sequence++)
-				return null;
-			var laces = page.Slice(27, laceCount);
-			int length = 27 + laceCount;
-			foreach (byte lace in laces) length += lace;
-			if (length > page.Length) return null;
-			page = page[..length];
-			if (OggPageCrc(page) != BinaryPrimitives.ReadUInt32LittleEndian(page[22..]))
-				return null;
+			if (pos == 0) serial = info.Serial;
+			if (info.Serial != serial || info.Sequence != sequence++) return null;
+			var page = bytes.Slice(pos, info.Length);
+			var laces = page.Slice(27, info.LaceCount);
+			if (!HasValidOggPageCrc(page)) return null;
 
-			int first = packets.Count, body = 27 + laceCount;
+			int first = packets.Count, body = 27 + info.LaceCount;
 			foreach (byte lace in laces)
 			{
 				pending.Write(page.Slice(body, lace));
@@ -81,7 +44,7 @@ public static partial class SampleAudioCodec
 					pending.SetLength(0);
 				}
 			}
-			long granule = BinaryPrimitives.ReadInt64LittleEndian(page[6..]);
+			long granule = info.Granule;
 			if (packets.Count == first)
 			{
 				// A page with no completed audio packet has no granule;
@@ -97,9 +60,9 @@ public static partial class SampleAudioCodec
 			if (pos == 0 && (packets.Count != 1 || continued)) return null;
 			// Setup must finish its page; audio begins on a fresh page.
 			if (first < 3 && packets.Count >= 3 && (packets.Count != 3 || continued)) return null;
-			eos = (flags & 4) != 0;
+			eos = info.IsEos;
 			if (eos && (continued || packets.Count == first)) return null;
-			pos += length;
+			pos += info.Length;
 		}
 		return eos && packets.Count >= 5 ? new(serial, packets) : null;
 	}
