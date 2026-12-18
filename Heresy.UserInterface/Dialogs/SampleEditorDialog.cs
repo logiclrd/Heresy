@@ -699,7 +699,7 @@ public sealed class SampleEditorDialog : Window
 			var output = _sample.DescribeTrimOutput();
 			if (!output.CanRemoveFrames)
 			{
-				const string noOp = "No complete FLAC frames can be removed. The Sample region already excludes only PCM within retained boundary frames.";
+				const string noOp = "No complete compressed audio frames can be safely removed. The retained frames are needed for the Sample region or decoder context.";
 				_message.Text = noOp;
 				await MessageBox.Show(this, noOp, "Trim Sample");
 				return;
@@ -708,7 +708,7 @@ public sealed class SampleEditorDialog : Window
 			long trailing = pcm.FrameCount - end - output.TrailingResidualFrames;
 			bool residual = output.LeadingResidualFrames != 0 || output.TrailingResidualFrames != 0;
 			string regionNotice = residual
-				? $"The Sample region will retain its exact playback boundaries, leaving {output.LeadingResidualFrames:N0} leading and {output.TrailingResidualFrames:N0} trailing excluded PCM frames in the compressed boundary blocks. "
+				? $"The Sample region will retain its exact playback boundaries, leaving {output.LeadingResidualFrames:N0} leading and {output.TrailingResidualFrames:N0} trailing excluded PCM frames in the retained encoded audio. "
 				: "The Sample region will reset to the whole new asset, ";
 			string encodingNotice = output.PreservesSourceRepresentation
 				? "The original sample representation will be preserved without requantization. "
@@ -724,6 +724,7 @@ public sealed class SampleEditorDialog : Window
 				$"Remove {leading:N0} leading and {trailing:N0} trailing PCM frames?\n\n"
 				+ $"The retained {pcm.FrameCount - leading - trailing:N0} frames will be stored as {output.Format} ({output.ByteCount:N0} bytes). "
 				+ encodingNotice + sizeNotice
+				+ (output.Format.Contains("Layer III", StringComparison.Ordinal) ? "Native MP3 gapless metadata excludes required decoder-only context. " : string.Empty)
 				+ regionNotice
 				+ (residual ? "Loop boundaries will be rebased." : "and loop boundaries will be rebased.")
 				+ (songWillBeSaved ? " The original file will be retired only if it is safe to do so." : string.Empty)

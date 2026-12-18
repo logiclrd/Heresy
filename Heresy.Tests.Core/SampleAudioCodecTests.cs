@@ -193,7 +193,7 @@ public sealed class SampleAudioCodecTests
 	[TestCase("stereo.wav")]
 	[TestCase("stereo.aiff")]
 	[TestCase("sample.ogg")]
-	[TestCase("sample.mp3")]
+	[TestCase("layer2.mp3")]
 	public void PhysicalTrimPreservesEveryDecodedSampleBitAfterSaveAndReload(string fileName)
 	{
 		byte[] encoded = fileName switch
@@ -202,8 +202,7 @@ public sealed class SampleAudioCodecTests
 				[0,128,255,127, 1,0,2,0, 3,0,4,0, 0,64,0,192, 61,0,13,0, 22,0,11,0]),
 			"stereo.aiff" => CreateAiff(8000, 2, [short.MinValue, short.MaxValue, 1, 2, 3, 4, 16384, -16384, 61, 13, 22, 11]),
 			"sample.ogg" => Convert.FromBase64String(OggVorbisFixture),
-			"sample.mp3" => File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory,
-				"Fixtures", "layer3-continuous-mono.mp3")),
+			"layer2.mp3" => BuildLayerIIMonoOneActiveSubbandFrame(),
 			_ => throw new ArgumentOutOfRangeException(nameof(fileName)),
 		};
 		var doc = new SongDocument();

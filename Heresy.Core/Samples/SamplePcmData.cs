@@ -89,6 +89,20 @@ public sealed class SamplePcmData
 		return true;
 	}
 
+	/// <summary>Prove equivalence to a complete native-frame interval
+	/// without allocating a second copy just for Trim planning.</summary>
+	internal bool HasSameAudioRange(SamplePcmData other, long start, long end)
+	{
+		if (start < 0 || end <= start || end > FrameCount
+			|| other.SampleRate != SampleRate || other.ChannelCount != ChannelCount || other.FrameCount != end - start)
+			return false;
+		int offset = checked((int)(start * ChannelCount));
+		for (int i = 0; i < other._samples.Length; i++)
+			if (BitConverter.SingleToInt32Bits(_samples[offset + i]) != BitConverter.SingleToInt32Bits(other._samples[i]))
+				return false;
+		return true;
+	}
+
 	/// <summary>Copy a nonempty interval of complete native PCM frames,
 	/// retaining every channel and every floating-point bit.</summary>
 	public SamplePcmData Slice(long startFrame, long endFrameExclusive)
