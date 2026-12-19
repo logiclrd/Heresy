@@ -211,7 +211,7 @@ public static partial class SampleAudioCodec
 		else BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
 	}
 
-	private static int WriteTrimChunkHeader(Span<byte> result, int position,
+	private static int WriteChunkHeader(Span<byte> result, int position,
 		ReadOnlySpan<byte> id, int size, bool bigEndian)
 	{
 		id.CopyTo(result[position..]);
@@ -222,7 +222,7 @@ public static partial class SampleAudioCodec
 	private static int CopyTrimChunk(ReadOnlySpan<byte> source, TrimChunk chunk,
 		Span<byte> result, int position, ReadOnlySpan<byte> id, bool bigEndian)
 	{
-		int payload = WriteTrimChunkHeader(result, position, id, chunk.Length, bigEndian);
+		int payload = WriteChunkHeader(result, position, id, chunk.Length, bigEndian);
 		source.Slice(chunk.Offset, chunk.Length).CopyTo(result[payload..]);
 		return checked(position + chunk.StoredLength);
 	}
@@ -272,13 +272,13 @@ public static partial class SampleAudioCodec
 			BinaryPrimitives.WriteUInt32BigEndian(bytes[(formatStart + 2)..], (uint)direct.FrameCount);
 		if (direct.WriteFact)
 		{
-			int factStart = WriteTrimChunkHeader(bytes, position, "fact"u8, 4, bigEndian: false);
+			int factStart = WriteChunkHeader(bytes, position, "fact"u8, 4, bigEndian: false);
 			BinaryPrimitives.WriteUInt32LittleEndian(bytes[factStart..], (uint)direct.FrameCount);
 			position = factStart + 4;
 		}
 
 		int dataLength = checked(direct.ByteCount + (bigEndian ? 8 : 0));
-		int dataStart = WriteTrimChunkHeader(bytes, position, bigEndian ? "SSND"u8 : "data"u8,
+		int dataStart = WriteChunkHeader(bytes, position, bigEndian ? "SSND"u8 : "data"u8,
 			dataLength, bigEndian);
 		// AIFF SSND offset and block size remain zero; zero-filled array
 		// also supplies the required even-byte chunk padding.

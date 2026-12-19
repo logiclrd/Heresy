@@ -97,6 +97,40 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task AiffOptionsDisplayNominalThenActualRatesWithoutMovingRows()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			var aiff = SampleAudioCodec.ConversionOptions.Where(o =>
+				o.Container is SampleConversionContainer.Aiff or SampleConversionContainer.Aifc).ToArray();
+			Assert.That(aiff.Length, Is.EqualTo(5));
+			var rows = dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			var measured = new Dictionary<SampleConversionOption, string>();
+			foreach (var option in aiff)
+			{
+				Assert.That(BitrateText(dialog, option), Does.EndWith(" nominal"));
+				await dialog.SelectAsync(option);
+				Assert.That(dialog.CurrentCandidate, Is.Not.Null);
+				Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(option));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+				measured.Add(option, ActualText(dialog.CurrentCandidate!));
+				Assert.That(dialog._options.Items.Cast<ListBoxItem>().ToArray(), Is.EqualTo(rows));
+			}
+			foreach (var entry in measured)
+				Assert.That(BitrateText(dialog, entry.Key), Is.EqualTo(entry.Value));
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task LateOrFailedCandidateCannotReplaceCurrentSelection()
 	{
 		var sample = Add(new SongDocument());
