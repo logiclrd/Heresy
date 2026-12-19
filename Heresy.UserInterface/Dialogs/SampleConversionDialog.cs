@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -30,6 +31,10 @@ internal sealed class SampleConversionDialog : Window
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
 	internal readonly Button _bitrateHeader = new();
+	// Only retain one scalar per successfully qualified setting, never
+	// its obsolete encoded candidate or decoded PCM.
+	private readonly Dictionary<SampleConversionOption, double> _measuredRates = new();
+	private readonly Dictionary<SampleConversionOption, TextBlock> _rateCells = new();
 	internal readonly Button _ok = new() { Content = "OK", IsEnabled = false };
 	private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
 	private readonly PianoTestControl _piano;
@@ -124,7 +129,41 @@ internal sealed class SampleConversionDialog : Window
 		Content = DialogActionLayout.Create(content, buttons, new Thickness(16));
 	}
 
-	private static Grid RowGrid() => new() { ColumnDefinitions = new ColumnDefinitions("*,145") };
+	private static Grid RowGrid() => new() { ColumnDefinitions = new ColumnDefinitions("*,175") };
+
+	private SampleConversionBitrate? DisplayBitrate(SampleConversionOption option) =>
+		_measuredRates.TryGetValue(option, out double actual)
+			? new SampleConversionBitrate(actual, SampleConversionBitrateKind.Actual)
+			: option.InitialBitrate(_source.Pcm);
+
+	private static void SetRateText(TextBlock cell, SampleConversionBitrate? bitrate)
+	{
+		if (bitrate is not { } rate)
+		{
+			cell.Text = "Unknown";
+			ToolTip.SetTip(cell, "No bitrate estimate is available until conversion completes.");
+			return;
+		}
+		string value = (rate.BitsPerSecond / 1000.0).ToString("N1", CultureInfo.CurrentCulture);
+		var (text, explanation) = rate.Kind switch
+		{
+			SampleConversionBitrateKind.Nominal => ($"{value} nominal", "Nominal audio payload bitrate, excluding container overhead."),
+			SampleConversionBitrateKind.Estimated => ($"{value} est.", "Estimated bitrate. Actual compression depends on this Sample."),
+			SampleConversionBitrateKind.Actual => ($"{value} actual", "Measured bitrate of the last qualified candidate, including container overhead."),
+			_ => throw new InvalidOperationException("Unknown bitrate kind."),
+		};
+		cell.Text = text;
+		ToolTip.SetTip(cell, explanation);
+	}
+
+	private void RecordActualBitrate(SampleConversionCandidate candidate)
+	{
+		_measuredRates[candidate.Option] = candidate.ActualBitrate;
+		if (_rateCells.TryGetValue(candidate.Option, out var cell))
+			SetRateText(cell, DisplayBitrate(candidate.Option));
+		// Update in place: do not move the row under the pointer, recreate
+		// list items, or change the current selection/audition generation.
+	}
 
 	private void Populate(SampleConversionOption? selected)
 	{
@@ -132,23 +171,26 @@ internal sealed class SampleConversionDialog : Window
 		try
 		{
 			_bitrateHeader.Content = _ascending ? "Bitrate (kb/s) ↑" : "Bitrate (kb/s) ↓";
-			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.SupportsSource(_source.Pcm));
-			// Unknown compressed bitrates remain at the end in declaration order
-			// in both directions; completion never moves the selected row.
-			var knownFirst = supported.OrderBy(option => !option.NominalBitrate(_source.Pcm).HasValue);
+			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.SupportsSource(_source.Pcm))
+				.Select(option => (Option: option, Rate: DisplayBitrate(option)));
+			// Sort by the best value available when the user explicitly sorts.
+			// Truly unknown rates stay last; equal rates retain declaration order.
+			var knownFirst = supported.OrderBy(entry => !entry.Rate.HasValue);
 			var ordered = _ascending
-				? knownFirst.ThenBy(option => option.NominalBitrate(_source.Pcm))
-				: knownFirst.ThenByDescending(option => option.NominalBitrate(_source.Pcm));
-			var items = ordered.Select(option =>
+				? knownFirst.ThenBy(entry => entry.Rate?.BitsPerSecond)
+				: knownFirst.ThenByDescending(entry => entry.Rate?.BitsPerSecond);
+			_rateCells.Clear();
+			var items = ordered.Select(entry =>
 			{
+				var option = entry.Option;
 				Grid row = RowGrid();
 				row.Children.Add(new TextBlock { Text = option.Format });
 				TextBlock rate = new()
 				{
-					Text = option.NominalBitrate(_source.Pcm) is long bitrate
-						? (bitrate / 1000.0).ToString("N1", CultureInfo.CurrentCulture) : "Unknown",
 					HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 16, 0),
 				};
+				SetRateText(rate, entry.Rate);
+				_rateCells.Add(option, rate);
 				Grid.SetColumn(rate, 1); row.Children.Add(rate);
 				return new ListBoxItem { Content = row, DataContext = option,
 					HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -211,6 +253,7 @@ internal sealed class SampleConversionDialog : Window
 			bool published = await _preview.ReplaceSampleSoundingPcmAsync(sound, () => IsCurrent(generation));
 			if (!IsCurrent(generation)) return;
 			_audibleSound = sound;
+			RecordActualBitrate(candidate);
 			_status.Text = $"{candidate.ByteCount:N0} bytes • {candidate.ActualBitrate / 1000:N1} kb/s actual • "
 				+ (candidate.IsIdenticalEncoding ? "Identical encoding (no change)."
 					: candidate.IsBitExact ? "Decoded PCM is bit-exact." : "Decoded PCM differs (integer quantization/clipping).")

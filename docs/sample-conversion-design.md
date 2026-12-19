@@ -81,10 +81,20 @@ The normal managed FLAC import decoder qualifies STREAMINFO, frame count and
 every quantized PCM bit before allowing audition/commit. Arbitrary float input
 can lose precision even though FLAC compression itself is lossless.
 
-FLAC's nominal bitrate is unknown: all three rows stay at the end of the
-list in declaration order regardless of header sort direction. Actual
-container size and effective bitrate are displayed only in the status,
-never used to reorder rows. Encode/decode progress is initially weighted
+Before preparation, WAVE displays the nominal payload bitrate and FLAC
+displays an explicitly labelled estimate, scaled by source rate, channels
+and target bit depth. The provisional FLAC estimate is 0.568 times the
+uncompressed integer payload bitrate, the median observed on 4,461
+CD-audio tracks (https://hbfs.wordpress.com/2012/02/07/looking-at-flac-compression-ratios/).
+This is not calibrated to instrument samples or individual bit depths.
+The original asset is unchanged by candidate preparation. Once a candidate
+qualifies, its row displays the actual effective bitrate (including
+container overhead), and the status also displays the actual byte count.
+Only per-setting measured scalars survive supersession; no old candidate
+is retained. Completion updates the row's text in place without moving
+items. Explicit bitrate sorting uses actual measurements when available,
+otherwise nominal/estimated rates. Unknown rates, if any, sort last in
+both directions. Encode/decode progress is initially weighted
 70/30 (an estimate, not measured calibration); encoding reports submitted
 frame blocks, decoding reports reconstructed PCM blocks and conversion to
 float, and the final allowance covers verification. Cancellation is checked
@@ -102,7 +112,7 @@ qualification; those are not held by the candidate. Accepted names use
 
 | Test | Procedure | Expected |
 | --- | --- | --- |
-| W4b-T1 | Open Convert on a conventional stereo sample; toggle bitrate sort twice. Select all three FLAC rows. | Five WAVE options sorted by nominal rate, then three FLAC rows labelled Unknown in stable order. Actual bytes and bitrate shown after each selection; no row movement. |
+| W4b-T1 | Open Convert on a conventional stereo sample; toggle bitrate sort twice. Select all three FLAC rows and at least one WAVE row. | FLAC estimated and WAVE nominal bitrates interleave by numerical order. Every completed row changes to its actual bitrate in place; previous measurements remain visible. Explicit sorting uses the displayed rates; completion itself never moves a row. Actual size also shown in status. |
 | W4b-T2 | Use a 16-bit integer source, select FLAC 16 and 24, then FLAC 8. Repeat with loud/non-grid float32. | 16/24 bit-exact for the integer source; 8-bit normally quantized. Float source may quantize at all depths. After saving, ffprobe reports selected depth and unchanged channels/rate/duration. |
 | W4b-T3 | Latch several pitches on a loop; alternate between WAVE and FLAC settings, including rapid changes during encode/decode. | Existing PCM remains audible until qualified; current voices switch at their playheads, no late candidate or retrigger. Progress covers both phases; F8 stops during conversion. |
 | W4b-T4 | Convert a pending sample, save and reopen. Then convert a persisted owned or linked sample; try Cancel before confirmation and subsequently accept. | Correct .flac suffix, full asset and region/loop preserved, pending conversion needs no save, persisted conversion uses the existing irreversible commit and source retention/retirement rules. |

@@ -20,6 +20,24 @@ public sealed class SampleFlacConversionTests
 		SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone.wav",
 			SampleAudioCodec.EncodeFloatWave(new SamplePcmData(rate, channels, values)));
 
+	[TestCase(SampleConversionEncoding.FlacPcm8, 8)]
+	[TestCase(SampleConversionEncoding.FlacPcm16, 16)]
+	[TestCase(SampleConversionEncoding.FlacPcm24, 24)]
+	public void InitialFlacEstimateScalesWithSourceRateChannelsAndPrecision(SampleConversionEncoding encoding, int bits)
+	{
+		var option = Option(encoding);
+		foreach (var (rate, channels) in new[] { (48000, 2), (22050, 1), (44100, 6) })
+		{
+			var pcm = new SamplePcmData(rate, channels, new float[channels]);
+			var bitrate = option.InitialBitrate(pcm)!.Value;
+			Assert.That(bitrate.Kind, Is.EqualTo(SampleConversionBitrateKind.Estimated));
+			Assert.That(bitrate.BitsPerSecond, Is.EqualTo(rate * channels * bits * 0.568).Within(0.001));
+		}
+		var wave = Option(SampleConversionEncoding.WavePcm16).InitialBitrate(new SamplePcmData(48000, 2, new float[2]))!.Value;
+		Assert.That(wave.Kind, Is.EqualTo(SampleConversionBitrateKind.Nominal));
+		Assert.That(wave.BitsPerSecond, Is.EqualTo(1536000));
+	}
+
 	[TestCase(8, 1, SampleConversionEncoding.FlacPcm8, SampleConversionEncoding.WavePcm8)]
 	[TestCase(16, 2, SampleConversionEncoding.FlacPcm16, SampleConversionEncoding.WavePcm16)]
 	[TestCase(24, 2, SampleConversionEncoding.FlacPcm24, SampleConversionEncoding.WavePcm24)]
@@ -42,7 +60,7 @@ public sealed class SampleFlacConversionTests
 		Assert.That(candidate.Pcm.HasSameAudio(expected.Pcm), Is.True);
 		Assert.That(candidate.IsBitExact, Is.False);
 		Assert.That(candidate.IsFileBacked, Is.False);
-		Assert.That(candidate.Option.NominalBitrate(source.Pcm), Is.Null);
+		Assert.That(candidate.Option.InitialBitrate(source.Pcm)!.Value.Kind, Is.EqualTo(SampleConversionBitrateKind.Estimated));
 		var bytes = candidate.Materialize("test.flac").Bytes.Span;
 		Assert.That(bytes[..4].SequenceEqual("fLaC"u8), Is.True);
 		ulong info = BinaryPrimitives.ReadUInt64BigEndian(bytes[18..]);

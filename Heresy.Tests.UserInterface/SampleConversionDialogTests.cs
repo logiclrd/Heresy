@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,8 +35,17 @@ public sealed class SampleConversionDialogTests
 		return sample;
 	}
 
+	private static ListBoxItem Row(SampleConversionDialog dialog, SampleConversionOption option) =>
+		dialog._options.Items.Cast<ListBoxItem>().Single(item => Equals(item.DataContext, option));
+
+	private static string? BitrateText(SampleConversionDialog dialog, SampleConversionOption option) =>
+		((TextBlock)((Grid)Row(dialog, option).Content!).Children[1]).Text;
+
+	private static string ActualText(SampleConversionCandidate candidate) =>
+		(candidate.ActualBitrate / 1000.0).ToString("N1", CultureInfo.CurrentCulture) + " actual";
+
 	[AvaloniaTest]
-	public async Task UnknownFlacBitratesStayLastInBothSortDirectionsAndSelectionSurvives()
+	public async Task EstimatedAndNominalBitratesBecomeActualInPlaceAndExplicitSortUsesMeasurements()
 	{
 		var sample = Add(new SongDocument());
 		var source = SampleHistoryPayload.Capture(sample);
@@ -43,32 +53,41 @@ public sealed class SampleConversionDialogTests
 		dialog.Show();
 		try
 		{
-			SampleConversionOption[] Rows() => dialog._options.Items.Cast<ListBoxItem>()
-				.Select(item => (SampleConversionOption)item.DataContext!).ToArray();
-			void AssertUnknownLast()
-			{
-				var rows = Rows();
-				Assert.That(rows.Take(5).All(o => o.NominalBitrate(source.Pcm).HasValue), Is.True);
-				Assert.That(rows.Skip(5).Select(o => o.Encoding), Is.EqualTo(new[]
-				{
-					SampleConversionEncoding.FlacPcm8, SampleConversionEncoding.FlacPcm16, SampleConversionEncoding.FlacPcm24,
-				}));
-			}
-			AssertUnknownLast();
-			Assert.That(Rows().Take(5).Select(o => o.NominalBitrate(source.Pcm)), Is.Ordered);
+			ListBoxItem[] Items() => dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			SampleConversionOption[] Rows() => Items().Select(item => (SampleConversionOption)item.DataContext!).ToArray();
+			var flac = Option(SampleConversionEncoding.FlacPcm16);
+			var wave = Option(SampleConversionEncoding.WavePcm16);
+			Assert.That(BitrateText(dialog, flac), Does.EndWith(" est."));
+			Assert.That(BitrateText(dialog, wave), Does.EndWith(" nominal"));
+			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
+			Assert.That(Array.IndexOf(Rows(), flac), Is.LessThan(Array.IndexOf(Rows(), wave)));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			AssertUnknownLast();
-			Assert.That(Rows().Take(5).Select(o => o.NominalBitrate(source.Pcm)), Is.Ordered.Descending);
-			var selected = Option(SampleConversionEncoding.FlacPcm16);
-			dialog._options.SelectedItem = dialog._options.Items.Cast<ListBoxItem>().Single(item => Equals(item.DataContext, selected));
-			await dialog.SelectAsync(selected);
-			var candidate = dialog.CurrentCandidate;
-			Assert.That(candidate, Is.Not.Null);
-			AssertUnknownLast();
+			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered.Descending);
+			var startingItems = Items();
+			dialog._options.SelectedItem = Row(dialog, flac);
+			await dialog.SelectAsync(flac);
+			var flacCandidate = dialog.CurrentCandidate!;
+			Assert.That(BitrateText(dialog, flac), Is.EqualTo(ActualText(flacCandidate)));
+			Assert.That(Items(), Is.EqualTo(startingItems), "completion updates text, not list items");
+			var flacRate = flacCandidate.ActualBitrate;
+			var flacText = BitrateText(dialog, flac);
+			// The source is deliberately only three frames; container overhead
+			// makes actual rates dramatically different from preflight rates.
+			Assert.That(flacRate, Is.GreaterThan(flac.InitialBitrate(source.Pcm)!.Value.BitsPerSecond));
+			dialog._options.SelectedItem = Row(dialog, wave);
+			await dialog.SelectAsync(wave);
+			var waveCandidate = dialog.CurrentCandidate!;
+			Assert.That(BitrateText(dialog, wave), Is.EqualTo(ActualText(waveCandidate)));
+			Assert.That(BitrateText(dialog, flac), Is.EqualTo(flacText), "retain only the previous measurement");
+			Assert.That(Items(), Is.EqualTo(startingItems));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			AssertUnknownLast();
-			Assert.That(dialog.CurrentCandidate, Is.SameAs(candidate));
-			Assert.That(((ListBoxItem)dialog._options.SelectedItem!).DataContext, Is.EqualTo(selected));
+			Assert.That(Rows().Select(o => o == flac ? flacRate
+				: o == wave ? waveCandidate.ActualBitrate
+				: o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
+			Assert.That(dialog.CurrentCandidate, Is.SameAs(waveCandidate));
+			Assert.That(((ListBoxItem)dialog._options.SelectedItem!).DataContext, Is.EqualTo(wave));
+			Assert.That(BitrateText(dialog, flac), Is.EqualTo(flacText));
+			Assert.That(BitrateText(dialog, wave), Is.EqualTo(ActualText(waveCandidate)));
 		}
 		finally
 		{
@@ -113,11 +132,14 @@ public sealed class SampleConversionDialogTests
 			await old;
 			Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(second));
 			Assert.That(() => sample.CreateConversionPreview(late!), Throws.TypeOf<ObjectDisposedException>());
+			Assert.That(BitrateText(dialog, first), Does.EndWith(" nominal"), "late candidate must not publish a measurement");
+			Assert.That(BitrateText(dialog, second), Is.EqualTo(ActualText(dialog.CurrentCandidate!)));
 			var qualified = dialog.CurrentCandidate;
 			await dialog.SelectAsync(fail);
 			Assert.That(dialog.CurrentCandidate, Is.Null);
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			Assert.That(() => sample.CreateConversionPreview(qualified!), Throws.TypeOf<ObjectDisposedException>());
+			Assert.That(BitrateText(dialog, fail), Does.EndWith(" nominal"), "failed candidate must not publish a measurement");
 			Assert.That(sample.PcmData, Is.SameAs(source.Pcm));
 		}
 		finally

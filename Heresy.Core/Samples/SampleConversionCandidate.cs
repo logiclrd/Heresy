@@ -15,6 +15,12 @@ public enum SampleConversionContainer { Wave, Flac }
 
 public enum SampleConversionPhase { Encoding, Decoding }
 
+public enum SampleConversionBitrateKind { Nominal, Estimated, Actual }
+
+/// <summary>Bitrate in bits per second, with its provenance. Nominal rates
+/// describe audio payload; measured rates include all container overhead.</summary>
+public readonly record struct SampleConversionBitrate(double BitsPerSecond, SampleConversionBitrateKind Kind);
+
 /// <summary>Local progress within one conversion phase. Null means the
 /// codec cannot provide a determinate fraction for this phase.</summary>
 public readonly record struct SampleConversionProgress(SampleConversionPhase Phase, int? Percent);
@@ -49,9 +55,19 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 	public bool SupportsSource(SamplePcmData source) => Container != SampleConversionContainer.Flac
 		|| (source.ChannelCount <= 8 && source.SampleRate <= 655350);
 
-	public long? NominalBitrate(SamplePcmData source) => Container == SampleConversionContainer.Wave
-		? checked((long)source.SampleRate * source.ChannelCount * BitsPerSample)
-		: null;
+	public SampleConversionBitrate? InitialBitrate(SamplePcmData source)
+	{
+		long rawBitrate = checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
+		return Container switch
+		{
+			SampleConversionContainer.Wave => new SampleConversionBitrate(rawBitrate, SampleConversionBitrateKind.Nominal),
+			// Provisional median compressed/raw ratio, measured on 4,461
+			// CD-audio tracks (not individual instrument samples).
+			// https://hbfs.wordpress.com/2012/02/07/looking-at-flac-compression-ratios/
+			SampleConversionContainer.Flac => new SampleConversionBitrate(rawBitrate * 0.568, SampleConversionBitrateKind.Estimated),
+			_ => null,
+		};
+	}
 }
 
 /// <summary>A prepared immutable, independently decoded conversion of the
