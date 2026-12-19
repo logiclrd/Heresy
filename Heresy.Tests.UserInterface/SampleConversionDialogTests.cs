@@ -131,6 +131,86 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task GroupSortKeepsFamiliesAscendingAndPreservesSelectionAndMeasurements()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			SampleConversionOption[] Rows() => dialog._options.Items.Cast<ListBoxItem>()
+				.Select(item => (SampleConversionOption)item.DataContext!).ToArray();
+			string Family(SampleConversionOption option) => option.Container switch
+			{
+				SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => "AIFF",
+				_ => option.Container.ToString().ToUpperInvariant(),
+			};
+			var wave8 = Option(SampleConversionEncoding.WavePcm8);
+			var measured = new Dictionary<SampleConversionOption, double>();
+			double Rate(SampleConversionOption option) => measured.TryGetValue(option, out var rate)
+				? rate : option.InitialBitrate(source.Pcm)!.Value.BitsPerSecond;
+			void CheckRates(IEnumerable<SampleConversionOption> options, bool ascending)
+			{
+				var rates = options.Select(Rate).ToArray();
+				Assert.That(rates, Is.EqualTo(ascending ? rates.OrderBy(v => v).ToArray()
+					: rates.OrderByDescending(v => v).ToArray()));
+			}
+			void CheckGroups(bool ascending)
+			{
+				var rows = Rows();
+				var families = rows.Select(Family).ToArray();
+				Assert.That(families, Is.EqualTo(families.OrderBy(f => f, StringComparer.Ordinal).ToArray()));
+				Assert.That(rows.Count(o => Family(o) == "AIFF"), Is.EqualTo(5));
+				foreach (var group in rows.GroupBy(Family))
+					CheckRates(group, ascending);
+			}
+
+			Assert.That(dialog._group.IsChecked, Is.False);
+			CheckRates(Rows(), true);
+			dialog._group.IsChecked = true;
+			CheckGroups(true);
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			CheckGroups(false);
+			// Prepare a setting whose measured rate differs substantially from
+			// its nominal rate. Completion still must not move the row.
+			var before = Rows();
+			dialog._options.SelectedItem = Row(dialog, wave8);
+			await dialog.SelectAsync(wave8);
+			var candidate = dialog.CurrentCandidate!;
+			Assert.That(candidate.ActualBitrate, Is.GreaterThan(wave8.InitialBitrate(source.Pcm)!.Value.BitsPerSecond));
+			measured.Add(wave8, candidate.ActualBitrate);
+			Assert.That(Rows(), Is.EqualTo(before));
+			string actual = ActualText(candidate);
+
+			void CheckSelection()
+			{
+				Assert.That(dialog.CurrentCandidate, Is.SameAs(candidate));
+				Assert.That(dialog._options.SelectedItem, Is.SameAs(Row(dialog, wave8)));
+				Assert.That(BitrateText(dialog, wave8), Is.EqualTo(actual));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+			}
+			dialog._group.IsChecked = false;
+			CheckRates(Rows(), false);
+			CheckSelection();
+			dialog._group.IsChecked = true;
+			CheckGroups(false);
+			CheckSelection();
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			CheckGroups(true);
+			CheckSelection();
+			dialog._group.IsChecked = false;
+			CheckRates(Rows(), true);
+			CheckSelection();
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task LateOrFailedCandidateCannotReplaceCurrentSelection()
 	{
 		var sample = Add(new SongDocument());

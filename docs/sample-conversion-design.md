@@ -170,6 +170,15 @@ Container layout reference: Apple, *Audio Interchange File Format AIFF-C*,
 Common Chunk and Sound Data Chunk (1991):
 https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf
 
+The Convert dialog also offers an unchecked-by-default **Group** checkbox to
+the left of the bitrate header. When checked, format families are sorted
+alphabetically (AIFF and AIFF-C share a family), then each family is sorted
+by the selected bitrate direction. Changing the bitrate direction never
+reverses family order. When unchecked, the combined list is sorted by
+bitrate alone. Either explicit sort uses the best currently available rates
+and preserves the selection, candidate, ongoing preparation and audition;
+completion updates the measurement in place without moving rows.
+
 ### W4c manual qualification
 
 | Test | Procedure | Expected |
@@ -180,3 +189,4 @@ https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.p
 | W4c-T4 | Latch multiple pitches on a looping Sample, switch between WAVE, FLAC, AIFF and AIFF-C; use a large source and change formats or close while preparing. | Audition retains playheads/pingpong direction until the latest candidate qualifies, F8 works during conversion, encode/decode progress separate, no stale candidates or committed changes on Cancel. |
 | W4c-T5 | Convert pending, saved owned and linked Samples to AIFF/AIFF-C, save and reopen. | Appropriate extension, full decoded asset and region/loop preserved; established irreversible save, history and source-retention semantics. |
 | W4c-T6 | Re-select the identical Heresy-generated AIFF/AIFF-C format then Trim a nontrivial region. | Identical conversion is a no-op. Trim preserves AIFF/AIFF-C exactly, without re-encoding the sample bytes. |
+| W4c-T7 | Toggle Group on and off with both bitrate directions, with a qualified candidate selected; also toggle during preparation/audition. | Unchecked: one bitrate-sorted list. Checked: AIFF/AIFF-C, FLAC, WAVE in that order in both directions; bitrate order reverses within each family. The existing selection, candidate, ongoing conversion and audition survive; completed measurements update in place. |

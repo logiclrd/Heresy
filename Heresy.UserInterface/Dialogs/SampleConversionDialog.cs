@@ -30,6 +30,7 @@ internal sealed class SampleConversionDialog : Window
 	// Printable tracker keys belong to the shared audition keyboard, not
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
+	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = false };
 	internal readonly Button _bitrateHeader = new();
 	// Only retain one scalar per successfully qualified setting, never
 	// its obsolete encoded candidate or decoded PCM.
@@ -80,11 +81,11 @@ internal sealed class SampleConversionDialog : Window
 				await SelectAsync(option);
 			else ClearSelection();
 		};
+		_group.IsCheckedChanged += (_, _) => Resort();
 		_bitrateHeader.Click += (_, _) =>
 		{
-			var selected = (_options.SelectedItem as ListBoxItem)?.DataContext as SampleConversionOption;
 			_ascending = !_ascending;
-			Populate(selected);
+			Resort();
 		};
 		Populate(null);
 		_ok.Click += (_, _) =>
@@ -107,11 +108,14 @@ internal sealed class SampleConversionDialog : Window
 			_ = StopAuditionAsync();
 		};
 
-		Grid header = RowGrid();
+		Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,175"), ColumnSpacing = 8 };
 		header.Children.Add(new TextBlock { Text = "Format / encoding", FontWeight = FontWeight.SemiBold,
 			VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) });
+		_group.VerticalAlignment = VerticalAlignment.Center;
+		Grid.SetColumn(_group, 1);
+		header.Children.Add(_group);
 		_bitrateHeader.HorizontalAlignment = HorizontalAlignment.Stretch;
-		Grid.SetColumn(_bitrateHeader, 1);
+		Grid.SetColumn(_bitrateHeader, 2);
 		header.Children.Add(_bitrateHeader);
 		Grid test = new();
 		test.Children.Add(_piano);
@@ -165,6 +169,13 @@ internal sealed class SampleConversionDialog : Window
 		// list items, or change the current selection/audition generation.
 	}
 
+	private void Resort() =>
+		Populate((_options.SelectedItem as ListBoxItem)?.DataContext as SampleConversionOption);
+
+	private static string FormatGroup(SampleConversionOption option) =>
+		(option.Container == SampleConversionContainer.Aifc
+			? SampleConversionContainer.Aiff : option.Container).ToString();
+
 	private void Populate(SampleConversionOption? selected)
 	{
 		_populating = true;
@@ -174,8 +185,13 @@ internal sealed class SampleConversionDialog : Window
 			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.SupportsSource(_source.Pcm))
 				.Select(option => (Option: option, Rate: DisplayBitrate(option)));
 			// Sort by the best value available when the user explicitly sorts.
-			// Truly unknown rates stay last; equal rates retain declaration order.
-			var knownFirst = supported.OrderBy(entry => !entry.Rate.HasValue);
+			// Groups always ascend alphabetically, independently of bitrate direction.
+			// Within each group (or the combined list), unknown rates stay last
+			// and equal rates retain declaration order.
+			bool group = _group.IsChecked == true;
+			var knownFirst = supported
+				.OrderBy(entry => group ? FormatGroup(entry.Option) : string.Empty, StringComparer.Ordinal)
+				.ThenBy(entry => !entry.Rate.HasValue);
 			var ordered = _ascending
 				? knownFirst.ThenBy(entry => entry.Rate?.BitsPerSecond)
 				: knownFirst.ThenByDescending(entry => entry.Rate?.BitsPerSecond);
