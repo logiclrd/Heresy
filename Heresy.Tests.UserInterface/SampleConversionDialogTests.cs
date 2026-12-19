@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia.Headless.NUnit;
+using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Heresy.Core.Objects;
@@ -50,6 +51,231 @@ public sealed class SampleConversionDialogTests
 		var knownFirst = rates.OrderBy(v => !v.HasValue);
 		Assert.That(rates, Is.EqualTo(ascending ? knownFirst.ThenBy(v => v).ToArray()
 			: knownFirst.ThenByDescending(v => v).ToArray()));
+	}
+
+	private static SampleConversionOption Cbr(int kbps) =>
+		SampleAudioCodec.ConversionOptions.Single(o => o.Encoding == SampleConversionEncoding.Mp3Cbr && o.TargetBitrateKbps == kbps);
+
+	private static async Task WaitFor(Func<bool> condition)
+	{
+		var limit = DateTime.UtcNow.AddSeconds(10);
+		while (!condition())
+		{
+			if (DateTime.UtcNow >= limit) Assert.Fail("Timed out awaiting dialog state.");
+			await Task.Delay(10);
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task ModeFilterPreservesMeasurementsAndSharedSelectionAndRestoresOriginalVoices()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var original = source.Pcm;
+		List<LivePlaybackEvent> events = [];
+		int preparations = 0;
+		var dialog = new SampleConversionDialog(sample, source, new PatternLiveAuditionActions(e =>
+		{
+			events.Add(e);
+			return Task.CompletedTask;
+		}), null, (s, option, token, progress) =>
+		{
+			Interlocked.Increment(ref preparations);
+			return SampleAudioCodec.PrepareConversion(s, option, token, progress);
+		});
+		dialog.Show();
+		try
+		{
+			SampleConversionOption[] Rows() => dialog._options.Items.Cast<ListBoxItem>()
+				.Select(item => (SampleConversionOption)item.DataContext!).ToArray();
+			var shared = Rows().Where(o => o.BitrateMode is null).ToArray();
+			Assert.That(dialog._bitrateMode.SelectedIndex, Is.Zero);
+			Assert.That(dialog._group.IsChecked, Is.True);
+			Assert.That(Rows().Count(o => o.Container == SampleConversionContainer.Mp3), Is.EqualTo(10));
+			Assert.That(Rows().Count(o => o.Container == SampleConversionContainer.OggVorbis), Is.EqualTo(11));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(1, 0, 1, true));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(2, 7, 1.5, true));
+			var originalSound = ((StartSamplePreviewCommand)events[0].Commands.Single()).Sound;
+			uint[] ids = events.Select(e => e.Target.VirtualChannelId).ToArray();
+			events.Clear();
+
+			dialog._bitrateMode.SelectedIndex = 1;
+			Assert.That(dialog._options.SelectedItem, Is.Null);
+			Assert.That(Rows().Where(o => o.BitrateMode is null), Is.EquivalentTo(shared));
+			Assert.That(Rows().Where(o => o.BitrateMode is not null).Select(o => o.TargetBitrateKbps),
+				Is.EqualTo(new int?[] { 24, 32, 40, 48, 56, 64 }));
+			Assert.That(preparations, Is.Zero);
+			foreach (var row in Rows().Where(o => o.BitrateMode == SampleConversionBitrateMode.Cbr))
+				Assert.That(BitrateText(dialog, row), Does.EndWith(" nominal"));
+			var target = Cbr(32);
+			var before = Rows();
+			dialog._options.SelectedItem = Row(dialog, target);
+			await WaitFor(() => dialog.CurrentCandidate?.Option == target);
+			var candidate = dialog.CurrentCandidate!;
+			Assert.That(dialog._ok.IsEnabled, Is.True);
+			string rate = BitrateText(dialog, target)!;
+			Assert.That(rate, Is.EqualTo(ActualText(candidate)));
+			Assert.That(Rows(), Is.EqualTo(before));
+			Assert.That(((ReplaceSamplePreviewPcmCommand)events.Single().Commands.Single()).VoiceIds, Is.EqualTo(ids));
+			events.Clear();
+
+			// Hidden ready row: restore original without a new note/candidate.
+			dialog._bitrateMode.SelectedIndex = 0;
+			await WaitFor(() => dialog._piano.IsEnabled);
+			Assert.That(dialog.CurrentCandidate, Is.Null);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(dialog._options.SelectedItem, Is.Null);
+			Assert.That(() => sample.CreateConversionPreview(candidate), Throws.TypeOf<ObjectDisposedException>());
+			var restore = (ReplaceSamplePreviewPcmCommand)events.Single().Commands.Single();
+			Assert.That(restore.Sound, Is.SameAs(originalSound));
+			Assert.That(restore.VoiceIds, Is.EqualTo(ids));
+			events.Clear();
+
+			// Choose an MP3 VBR row and switch the other way. Measurements
+			// remain per-setting even after candidate disposal.
+			var vbr = Option(SampleConversionEncoding.Mp3V2);
+			dialog._options.SelectedItem = Row(dialog, vbr);
+			await WaitFor(() => dialog.CurrentCandidate?.Option == vbr);
+			string vbrRate = BitrateText(dialog, vbr)!;
+			dialog._bitrateMode.SelectedIndex = 1;
+			await WaitFor(() => dialog._piano.IsEnabled);
+			Assert.That(dialog._options.SelectedItem, Is.Null);
+			Assert.That(BitrateText(dialog, target), Is.EqualTo(rate));
+			Assert.That(preparations, Is.EqualTo(2));
+			// Explicit sort after measurement uses actual (not nominal) rate.
+			double? Rate(SampleConversionOption o) => o == target ? candidate.ActualBitrate : o.InitialBitrate(source.Pcm)?.BitsPerSecond;
+			foreach (bool group in new[] { true, false })
+			{
+				dialog._group.IsChecked = group;
+				for (int sort = 0; sort < 2; sort++)
+				{
+					if (group)
+						foreach (var family in Rows().GroupBy(o => o.Container == SampleConversionContainer.Aifc ? SampleConversionContainer.Aiff : o.Container))
+							CheckRateOrder(family.Select(Rate), sort == 0);
+					else CheckRateOrder(Rows().Select(Rate), sort == 0);
+					dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				}
+			}
+			var wave = Option(SampleConversionEncoding.WavePcm16);
+			dialog._options.SelectedItem = Row(dialog, wave);
+			await WaitFor(() => dialog.CurrentCandidate?.Option == wave);
+			var sharedCandidate = dialog.CurrentCandidate;
+			events.Clear();
+			dialog._bitrateMode.SelectedIndex = 0;
+			Assert.That(BitrateText(dialog, vbr), Is.EqualTo(vbrRate));
+			Assert.That(dialog.CurrentCandidate, Is.SameAs(sharedCandidate));
+			Assert.That(dialog._ok.IsEnabled, Is.True);
+			Assert.That(dialog._piano.IsEnabled, Is.True);
+			Assert.That(dialog._options.SelectedItem, Is.SameAs(Row(dialog, wave)));
+			dialog._bitrateMode.SelectedIndex = 1;
+			Assert.That(dialog.CurrentCandidate, Is.SameAs(sharedCandidate));
+			Assert.That(events, Is.Empty);
+			Assert.That(preparations, Is.EqualTo(3));
+			Assert.That(sample.PcmData, Is.SameAs(original));
+
+			// The selector does not get the tracker audition shortcuts.
+			dialog._bitrateMode.Focus();
+			Assert.That(dialog._bitrateMode.IsFocused, Is.True);
+			dialog._bitrateMode.RaiseEvent(new KeyEventArgs
+			{
+				RoutedEvent = InputElement.KeyDownEvent, Key = Key.Z, PhysicalKey = PhysicalKey.Z,
+			});
+			Assert.That(events, Is.Empty);
+			dialog._bitrateMode.RaiseEvent(new KeyEventArgs
+			{
+				RoutedEvent = InputElement.KeyDownEvent, Key = Key.F8, PhysicalKey = PhysicalKey.F8,
+			});
+			await WaitFor(() => events.Count > 0);
+			Assert.That(events.SelectMany(e => e.Commands), Is.All.TypeOf<NoteCutCommand>());
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	[TestCase(SampleConversionEncoding.WavePcm8)]
+	[TestCase(SampleConversionEncoding.Mp3V2)]
+	[TestCase(SampleConversionEncoding.Mp3Cbr)]
+	public async Task ModeSwitchWhileEncodingKeepsSharedGenerationButSupersedesHiddenLossy(SampleConversionEncoding encoding)
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var first = encoding == SampleConversionEncoding.Mp3Cbr ? Cbr(32) : Option(encoding);
+		var next = Option(SampleConversionEncoding.FlacPcm16);
+		var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var completed = new TaskCompletionSource<SampleConversionCandidate>(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var gate = new ManualResetEventSlim(false);
+		int preparations = 0;
+		var dialog = new SampleConversionDialog(sample, source, null, null, (s, target, ct, progress) =>
+		{
+			Interlocked.Increment(ref preparations);
+			if (target != first) return SampleAudioCodec.PrepareConversion(s, target, ct, progress);
+			started.SetResult(ct);
+			if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+			// Deliberately ignore cancellation after the gate to stress the
+			// generation check rather than just cooperative cancellation.
+			var candidate = SampleAudioCodec.PrepareConversion(s, target);
+			completed.SetResult(candidate);
+			return candidate;
+		});
+		dialog.Show();
+		try
+		{
+			int startingMode = encoding == SampleConversionEncoding.Mp3Cbr ? 1 : 0;
+			dialog._bitrateMode.SelectedIndex = startingMode;
+			dialog._options.SelectedItem = Row(dialog, first);
+			CancellationToken token = await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(dialog._piano.IsEnabled, Is.False);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			dialog._bitrateMode.SelectedIndex = 1 - startingMode;
+			if (first.BitrateMode is null)
+			{
+				Assert.That(token.IsCancellationRequested, Is.False);
+				Assert.That(dialog._options.SelectedItem, Is.SameAs(Row(dialog, first)));
+				Assert.That(dialog._piano.IsEnabled, Is.False);
+				dialog._bitrateMode.SelectedIndex = startingMode;
+				Assert.That(preparations, Is.EqualTo(1));
+				gate.Set();
+				await WaitFor(() => dialog.CurrentCandidate?.Option == first);
+				Assert.That(dialog.CurrentCandidate, Is.SameAs(await completed.Task));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+			}
+			else
+			{
+				Assert.That(token.IsCancellationRequested, Is.True);
+				Assert.That(dialog._options.SelectedItem, Is.Null);
+				await WaitFor(() => dialog._piano.IsEnabled);
+				Assert.That(dialog._ok.IsEnabled, Is.False);
+				dialog._bitrateMode.SelectedIndex = startingMode;
+				Assert.That(dialog._options.SelectedItem, Is.Null);
+				dialog._options.SelectedItem = Row(dialog, next);
+				await WaitFor(() => dialog.CurrentCandidate?.Option == next);
+				var current = dialog.CurrentCandidate;
+				dialog._bitrateMode.SelectedIndex = 1 - startingMode;
+				gate.Set();
+				var obsolete = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+				await WaitFor(() =>
+				{
+					try { sample.CreateConversionPreview(obsolete); return false; }
+					catch (ObjectDisposedException) { return true; }
+				});
+				Assert.That(dialog.CurrentCandidate, Is.SameAs(current));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+				dialog._bitrateMode.SelectedIndex = startingMode;
+				Assert.That(BitrateText(dialog, first), Is.EqualTo(encoding == SampleConversionEncoding.Mp3Cbr
+					? (32.0).ToString("N1", CultureInfo.CurrentCulture) + " nominal" : "Unknown"));
+				Assert.That(preparations, Is.EqualTo(2));
+			}
+		}
+		finally
+		{
+			gate.Set();
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
 	}
 
 	[AvaloniaTest]
@@ -197,7 +423,8 @@ public sealed class SampleConversionDialogTests
 		dialog.Show();
 		try
 		{
-			var mp3 = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.Mp3).ToArray();
+			var mp3 = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.Mp3
+				&& o.BitrateMode == SampleConversionBitrateMode.Vbr).ToArray();
 			Assert.That(mp3.Length, Is.EqualTo(10));
 			foreach (var row in mp3) Assert.That(BitrateText(dialog, row), Does.EndWith(" est."));
 			var rows = dialog._options.Items.Cast<ListBoxItem>().ToArray();

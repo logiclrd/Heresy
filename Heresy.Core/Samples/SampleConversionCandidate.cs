@@ -13,11 +13,14 @@ public enum SampleConversionEncoding
 	VorbisQ0, VorbisQ1, VorbisQ2, VorbisQ3, VorbisQ4, VorbisQ5,
 	VorbisQ6, VorbisQ7, VorbisQ8, VorbisQ9, VorbisQ10,
 	Mp3V0, Mp3V1, Mp3V2, Mp3V3, Mp3V4, Mp3V5, Mp3V6, Mp3V7, Mp3V8, Mp3V9,
+	Mp3Cbr,
 }
 
 public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc, OggVorbis, Mp3 }
 
 public enum SampleConversionPhase { Encoding, Decoding }
+
+public enum SampleConversionBitrateMode { Vbr, Cbr }
 
 public enum SampleConversionBitrateKind { Nominal, Estimated, Actual }
 
@@ -33,7 +36,8 @@ public readonly record struct SampleConversionProgress(SampleConversionPhase Pha
 /// payload; actual candidate bitrate includes the container overhead.</summary>
 public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
 	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60,
-	SampleConversionContainer Container = SampleConversionContainer.Wave, int? Quality = null)
+	SampleConversionContainer Container = SampleConversionContainer.Wave, int? Quality = null,
+	int? TargetBitrateKbps = null)
 {
 	// Approximate codec-specific work ratio; tune as additional encoders
 	// are measured. It is a visual estimate, not an ETA.
@@ -48,6 +52,13 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		var (start, end) = ProgressRange(progress.Phase);
 		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
 	}
+
+	// A concrete quality or target determines mode, not the current dialog view.
+	// PCM and FLAC participate in both views without claiming constant bitrate.
+	public SampleConversionBitrateMode? BitrateMode => TargetBitrateKbps.HasValue
+		? SampleConversionBitrateMode.Cbr : Quality.HasValue ? SampleConversionBitrateMode.Vbr : null;
+
+	public bool IsVisibleIn(SampleConversionBitrateMode mode) => BitrateMode is null || BitrateMode == mode;
 
 	public bool IsLossy => Container is SampleConversionContainer.OggVorbis or SampleConversionContainer.Mp3;
 
@@ -67,13 +78,16 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		SampleConversionContainer.Flac => source.ChannelCount <= 8 && source.SampleRate <= 655350,
 		SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => source.ChannelCount <= short.MaxValue,
 		SampleConversionContainer.OggVorbis => source.ChannelCount <= byte.MaxValue,
-		SampleConversionContainer.Mp3 => (source.ChannelCount is 1 or 2)
-			&& (source.SampleRate is 8000 or 11025 or 12000 or 16000 or 22050 or 24000 or 32000 or 44100 or 48000),
+		SampleConversionContainer.Mp3 => TargetBitrateKbps is int target
+			? SampleAudioCodec.SupportsMp3Cbr(source.SampleRate, source.ChannelCount, target)
+			: SampleAudioCodec.SupportsMp3Geometry(source.SampleRate, source.ChannelCount),
 		_ => true,
 	};
 
 	public SampleConversionBitrate? InitialBitrate(SamplePcmData source)
 	{
+		if (TargetBitrateKbps is int target)
+			return new SampleConversionBitrate(target * 1000.0, SampleConversionBitrateKind.Nominal);
 		long rawBitrate = checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
 		return Container switch
 		{

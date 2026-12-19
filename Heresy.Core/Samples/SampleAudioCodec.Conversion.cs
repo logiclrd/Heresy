@@ -46,6 +46,7 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.Mp3V2, "MP3 — VBR V2", 0, false, 75, SampleConversionContainer.Mp3, Quality: 2),
 			new(SampleConversionEncoding.Mp3V1, "MP3 — VBR V1", 0, false, 75, SampleConversionContainer.Mp3, Quality: 1),
 			new(SampleConversionEncoding.Mp3V0, "MP3 — VBR V0", 0, false, 75, SampleConversionContainer.Mp3, Quality: 0),
+			.. CreateMp3CbrOptions(),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
@@ -206,7 +207,7 @@ public static partial class SampleAudioCodec
 					throw new InvalidDataException("FLAC STREAMINFO does not match the requested encoding.");
 			}
 			if (option.Container == SampleConversionContainer.Mp3)
-				return DecodeMp3(bytes, decodeProgress, conversionSource: source.Pcm);
+				return DecodeMp3Conversion(bytes, source.Pcm, option.TargetBitrateKbps, decodeProgress);
 			return Decode(bytes, "conversion" + option.FileExtension, decodeProgress);
 		}
 		if (storage is MemoryStream memory)
