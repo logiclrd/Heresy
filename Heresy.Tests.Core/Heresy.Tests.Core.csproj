@@ -26,4 +26,6 @@
 		<None Update="Fixtures/*.mp3;Fixtures/*.ogg" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
+	<Import Project="..\build\SndFileNativeRuntime.targets" />
+
 </Project>

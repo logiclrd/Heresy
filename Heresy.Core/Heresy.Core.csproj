@@ -8,6 +8,8 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 	</PropertyGroup>
 
+	<Import Project="..\build\SndFilePackages.props" />
+
 	<ItemGroup>
 		<PackageReference Include="Hawkynt.FileFormats.Audio" Version="1.0.0.776" />
 		<PackageReference Include="NVorbis" Version="0.10.5" />

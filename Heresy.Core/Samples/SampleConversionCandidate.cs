@@ -8,9 +8,18 @@ namespace Heresy.Core.Samples;
 public enum SampleConversionEncoding
 {
 	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
+	FlacPcm8, FlacPcm16, FlacPcm24,
 }
 
+public enum SampleConversionContainer { Wave, Flac }
+
 public enum SampleConversionPhase { Encoding, Decoding }
+
+public enum SampleConversionBitrateKind { Nominal, Estimated, Actual }
+
+/// <summary>Bitrate in bits per second, with its provenance. Nominal rates
+/// describe audio payload; measured rates include all container overhead.</summary>
+public readonly record struct SampleConversionBitrate(double BitsPerSecond, SampleConversionBitrateKind Kind);
 
 /// <summary>Local progress within one conversion phase. Null means the
 /// codec cannot provide a determinate fraction for this phase.</summary>
@@ -19,7 +28,8 @@ public readonly record struct SampleConversionProgress(SampleConversionPhase Pha
 /// <summary>One concrete encoding setting. Nominal bitrate refers to audio
 /// payload; actual candidate bitrate includes the container overhead.</summary>
 public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
-	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60)
+	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60,
+	SampleConversionContainer Container = SampleConversionContainer.Wave)
 {
 	// Approximate codec-specific work ratio; tune as additional encoders
 	// are measured. It is a visual estimate, not an ETA.
@@ -35,8 +45,35 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
 	}
 
-	public long NominalBitrate(SamplePcmData source) =>
-		checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
+	public string FileExtension => Container switch
+	{
+		SampleConversionContainer.Wave => ".wav",
+		SampleConversionContainer.Flac => ".flac",
+		_ => throw new NotSupportedException("Unknown conversion container."),
+	};
+
+	public bool SupportsSource(SamplePcmData source) => Container != SampleConversionContainer.Flac
+		|| (source.ChannelCount <= 8 && source.SampleRate <= 655350);
+
+	public SampleConversionBitrate? InitialBitrate(SamplePcmData source)
+	{
+		long rawBitrate = checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
+		return Container switch
+		{
+			SampleConversionContainer.Wave => new SampleConversionBitrate(rawBitrate, SampleConversionBitrateKind.Nominal),
+			// Per-depth median compressed/raw ratios from 5,436 audio
+			// samples encoded with the reference FLAC encoder at level 5.
+			// See docs/sample-conversion-design.md for the calibration.
+			SampleConversionContainer.Flac => BitsPerSample switch
+			{
+				8 => new SampleConversionBitrate(rawBitrate * 0.1966, SampleConversionBitrateKind.Estimated),
+				16 => new SampleConversionBitrate(rawBitrate * 0.2239, SampleConversionBitrateKind.Estimated),
+				24 => new SampleConversionBitrate(rawBitrate * 0.4351, SampleConversionBitrateKind.Estimated),
+				_ => null,
+			},
+			_ => null,
+		};
+	}
 }
 
 /// <summary>A prepared immutable, independently decoded conversion of the

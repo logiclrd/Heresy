@@ -67,3 +67,71 @@ delay/padding qualification, belong to follow-up slices.
 | W4a-T5 | Convert persisted owned samples in packed and unpacked songs. | Successful forced save; full asset preserved, owned bytes replaced, obsolete exclusive file retired where applicable. Repeat conversion and check collision handling. |
 | W4a-T6 | Convert a linked sample; cancel confirmation or lock the manifest and try again. | Source bytes never changed; Cancel or failed save leaves old sample and history intact; success creates owned copy. |
 | W4a-T7 | Re-select float32 on the canonical float WAVE produced by Heresy (or the exact same integer encoding just produced). | Identical encoding is a no-op, no save or history reset. |
+
+## W4b: FLAC
+
+Three FLAC settings (signed 8-, 16- and 24-bit PCM) use the existing
+NAudio.SoundFile/libsndfile/libFLAC encoding stack shipped for offline rendering,
+at its default compression level. The packaged libsndfile supports these
+precisions, not 32-bit FLAC; no float FLAC setting is offered. For sources
+outside its supported channel/rate range, the FLAC entries are omitted.
+The shared WAVE integer quantization is applied explicitly before encoding;
+the resulting exact integer-grid float values are passed to the native writer.
+The normal managed FLAC import decoder qualifies STREAMINFO, frame count and
+every quantized PCM bit before allowing audition/commit. Arbitrary float input
+can lose precision even though FLAC compression itself is lossless.
+
+Before preparation, WAVE displays the nominal payload bitrate and FLAC
+displays an explicitly labelled estimate, scaled by source rate, channels
+and target bit depth. Estimates use depth-specific median compressed/raw
+bitrate ratios measured on 5,436 audio assets with the Xiph.org FLAC
+reference encoder at compression level 5 (16,308 encoding passes).
+The data contained 4,929 stereo 48 kHz and 507 stereo 44.1 kHz sources.
+Each measurement is normalized as effective compressed bitrate divided by
+`sampleRate * channels * targetBitsPerSample`, with consistent units,
+before taking the unweighted per-depth median.
+
+| Target depth | Q1 ratio | Median ratio (used) | Q3 ratio | Estimated 48 kHz stereo kb/s |
+| --- | ---: | ---: | ---: | ---: |
+| 8-bit | 0.1649 | 0.1966 | 0.2566 | 151.0 |
+| 16-bit | 0.1792 | 0.2239 | 0.3081 | 343.9 |
+| 24-bit | 0.3873 | 0.4351 | 0.5083 | 1002.5 |
+
+These medians replace the initial 0.568 ratio from a full-song CD survey.
+Very short files can exceed the raw bitrate due to container overhead, so
+the mean is less representative of a typical file. The estimates
+extrapolate linearly to other rates/channel counts (the calibration corpus
+is entirely stereo); they are not encoder guarantees or individualized
+predictions, and the encoder/container overhead may differ in Heresy.
+
+The original asset is unchanged by candidate preparation. Once a candidate
+qualifies, its row displays the actual effective bitrate (including
+container overhead), and the status also displays the actual byte count.
+Only per-setting measured scalars survive supersession; no old candidate
+is retained. Completion updates the row's text in place without moving
+items. Explicit bitrate sorting uses actual measurements when available,
+otherwise nominal/estimated rates. Unknown rates, if any, sort last in
+both directions. Encode/decode progress is initially weighted
+70/30 (an estimate, not measured calibration); encoding reports submitted
+frame blocks, decoding reports reconstructed PCM blocks and conversion to
+float, and the final allowance covers verification. Cancellation is checked
+between encoder blocks, decoder block writes and verification blocks.
+Existing audition transfer behavior is unchanged.
+
+The native encoder writes into a seekable output that starts in RAM and
+spills to private delete-on-close storage when the *encoded* size crosses
+2 MiB. Header backpatching retains the correct stream position. The normal
+import decoder can still use transient contiguous buffers during
+qualification; those are not held by the candidate. Accepted names use
+`-converted.flac` and the existing collision/retirement transaction.
+
+### W4b manual qualification
+
+| Test | Procedure | Expected |
+| --- | --- | --- |
+| W4b-T1 | Open Convert on a conventional stereo sample; toggle bitrate sort twice. Select all three FLAC rows and at least one WAVE row. | FLAC estimated and WAVE nominal bitrates interleave by numerical order. Every completed row changes to its actual bitrate in place; previous measurements remain visible. Explicit sorting uses the displayed rates; completion itself never moves a row. Actual size also shown in status. |
+| W4b-T2 | Use a 16-bit integer source, select FLAC 16 and 24, then FLAC 8. Repeat with loud/non-grid float32. | 16/24 bit-exact for the integer source; 8-bit normally quantized. Float source may quantize at all depths. After saving, ffprobe reports selected depth and unchanged channels/rate/duration. |
+| W4b-T3 | Latch several pitches on a loop; alternate between WAVE and FLAC settings, including rapid changes during encode/decode. | Existing PCM remains audible until qualified; current voices switch at their playheads, no late candidate or retrigger. Progress covers both phases; F8 stops during conversion. |
+| W4b-T4 | Convert a pending sample, save and reopen. Then convert a persisted owned or linked sample; try Cancel before confirmation and subsequently accept. | Correct .flac suffix, full asset and region/loop preserved, pending conversion needs no save, persisted conversion uses the existing irreversible commit and source retention/retirement rules. |
+| W4b-T5 | Repeat the exact same FLAC setting on a result generated by Heresy; then physically trim a sufficiently long FLAC result. | Repeated deterministic encoding is a no-op. Trim retains FLAC with packet/block alignment residuals, if applicable. |
+| W4b-T6 | Run Convert on a large (preferably incompressible) sample; switch selections or close midway. | No stale candidate, original unaffected. Actual encoded storage threshold and cleanup are additionally tested automatically. |

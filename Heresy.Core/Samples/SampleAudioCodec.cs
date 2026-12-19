@@ -22,7 +22,7 @@ public static partial class SampleAudioCodec
 		=> Decode(encoded, sourceName, null);
 
 	private static SamplePcmData Decode(ReadOnlySpan<byte> encoded, string sourceName,
-		Action<int>? waveProgress)
+		Action<int>? decodeProgress)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
 
@@ -30,13 +30,13 @@ public static partial class SampleAudioCodec
 			&& encoded[..4].SequenceEqual("RIFF"u8)
 			&& encoded.Slice(8, 4).SequenceEqual("WAVE"u8))
 		{
-			return DecodeWave(encoded, waveProgress);
+			return DecodeWave(encoded, decodeProgress);
 		}
 
 		if (encoded.Length >= 4
 			&& encoded[..4].SequenceEqual("fLaC"u8))
 		{
-			return DecodeFlac(encoded);
+			return DecodeFlac(encoded, decodeProgress);
 		}
 
 		if (encoded.Length >= 4
@@ -82,21 +82,42 @@ public static partial class SampleAudioCodec
 	}
 
 	private static SamplePcmData DecodeFlac(
-		ReadOnlySpan<byte> encoded)
+		ReadOnlySpan<byte> encoded, Action<int>? progress = null)
 	{
 		FlacCodec.AudioProperties properties =
 			FlacCodec.ReadAudioProperties(encoded);
 		using MemoryStream input =
 			new(encoded.ToArray(), writable: false);
-		using MemoryStream output = new();
+		using MemoryStream output = progress is not null && properties.TotalSamples > 0
+			? new FlacDecodeProgressStream(checked(properties.TotalSamples * properties.Channels * ((properties.BitsPerSample + 7) / 8)), progress)
+			: new MemoryStream();
 		FlacCodec.Decompress(input, output);
+		progress?.Invoke(75);
 		return DecodeIntegerPcm(
-			output.ToArray(),
+			output.GetBuffer().AsSpan(0, checked((int)output.Length)),
 			properties.SampleRate,
 			properties.Channels,
 			properties.BitsPerSample,
 			littleEndian: true,
-			eightBitUnsigned: true);
+			eightBitUnsigned: true, progress is null ? null : percent => progress(75 + percent * 25 / 100));
+	}
+
+	// The managed decoder writes one complete PCM frame block at a time.
+	// This supplies real decode progress and cancellation without changing
+	// the existing codec or introducing a second decoding implementation.
+	private sealed class FlacDecodeProgressStream(long expectedBytes, Action<int> report) : MemoryStream
+	{
+		private void Report() => report((int)Math.Min(75, Length * 75 / expectedBytes));
+		public override void Write(byte[] buffer, int offset, int count)
+		{
+			base.Write(buffer, offset, count);
+			Report();
+		}
+		public override void Write(ReadOnlySpan<byte> buffer)
+		{
+			base.Write(buffer);
+			Report();
+		}
 	}
 
 	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded)
@@ -285,7 +306,8 @@ public static partial class SampleAudioCodec
 		int channels,
 		int bitsPerSample,
 		bool littleEndian,
-		bool eightBitUnsigned)
+		bool eightBitUnsigned,
+		Action<int>? progress = null)
 	{
 		if (sampleRate <= 0)
 			throw new InvalidDataException(
@@ -320,6 +342,7 @@ public static partial class SampleAudioCodec
 
 		for (int index = 0; index < sampleCount; index++)
 		{
+			if ((index & 4095) == 0) progress?.Invoke((int)((long)index * 100 / sampleCount));
 			ReadOnlySpan<byte> value =
 				bytes.Slice(
 					index * bytesPerSample,
@@ -333,6 +356,7 @@ public static partial class SampleAudioCodec
 			samples[index] =
 				(float)(integer / scale);
 		}
+		progress?.Invoke(100);
 
 		return new SamplePcmData(
 			sampleRate,
