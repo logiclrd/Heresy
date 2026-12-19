@@ -288,6 +288,23 @@ against every exposed PCM bit. Preserve authored coordinates and keep
 the existing irreversible replacement semantics; conversion uses
 `-converted.mp3`.
 
+The native conversion regression on 100003 frames of 44.1 kHz stereo
+seeded filtered noise at V2 exposed the NLayer 3.0.0 reservoir-wrap bug,
+not an encoder or gapless mapping defect. Upgrade to the published
+3.0.1 patch release (same decoder and target frameworks). The native
+Xing tag declares 88 frames, encoder delay 576 and padding 797; the
+expected raw count is 101376, and exposed raw interval [1105, 101108)
+has exactly 100003 frames. 3.0.0 returned 100224 raw frames and only
+99119 exposed frames before EOF. NLayer 3.0.1 corrects the reservoir
+state and the original conversion-to-Trim test passes without changing
+the window or qualification. A fixed native packet fixture tests exact
+wrap geometry, independently decoded raw length, read segmentation,
+zero-lag channel identity before/around/after the wrap, and exact
+freshly imported window. Long native conversions at other rates and
+qualities and the converted MP3's copied Trim packets add coverage.
+The W4e-T3 long/noisy source should include a V2 stereo 44.1 kHz
+conversion and a subsequent nonaligned interior Trim (T6).
+
 The progress split is provisionally 75/25 for encoding versus decoding
 and qualification (not measured calibration). Both phases check
 cancellation at block boundaries, including when parsing native framing.

@@ -1,11 +1,13 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Samples;
+using NLayer;
 using NUnit.Framework;
 
 namespace Heresy.Tests.Core;
@@ -103,6 +105,109 @@ public sealed class SampleMp3ConversionTests
 		return (length, count, delay, padding, version == 3 ? 1152 : 576);
 	}
 
+	// Independent packet traversal for the MPEG-1 stereo fixtures. This
+	// does not call Heresy's layout parser or NLayer's frame scanner.
+	private static int[] StereoMpeg1PacketOffsets(ReadOnlySpan<byte> bytes, int start, int rate)
+	{
+		int[] bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+		var offsets = new List<int>();
+		for (int position = start; position < bytes.Length;)
+		{
+			Assert.That(bytes[position], Is.EqualTo(255));
+			Assert.That(bytes[position + 1], Is.EqualTo(251), "MPEG-1 Layer III without CRC");
+			Assert.That(bytes[position + 3] >> 6, Is.LessThan(3));
+			offsets.Add(position);
+			position += 144000 * bitrates[bytes[position + 2] >> 4] / rate + ((bytes[position + 2] >> 1) & 1);
+			Assert.That(position, Is.LessThanOrEqualTo(bytes.Length));
+		}
+		offsets.Add(bytes.Length);
+		return offsets.ToArray();
+	}
+
+	[TestCase(137)]
+	[TestCase(2304)]
+	[TestCase(8192)]
+	public void RawDecoderDoesNotLoseFrameAfterExactReservoirWrap(int readSize)
+	{
+		// Captured unmodified native output of the exact CI regression
+		// input. Keep the encoded bytes fixed so platform encoder changes
+		// cannot accidentally stop this exercising the reservoir boundary.
+		byte[] bytes = File.ReadAllBytes(Path.Combine(TestContext.CurrentContext.TestDirectory,
+			"Fixtures", "mpeg1-reservoir-wrap-vbr.mp3"));
+		var (tagLength, count, delay, padding, block) = ReadTag(bytes, 44100, 2);
+		Assert.That((tagLength, count, delay, padding, block), Is.EqualTo((417, 88, 576, 797, 1152)));
+		int[] offsets = StereoMpeg1PacketOffsets(bytes, tagLength, 44100);
+		Assert.That(offsets.Length, Is.EqualTo(count + 1));
+		// First 29 audio packets fill the 8192-byte ring exactly twice.
+		// The next frame borrows 441 bytes. NLayer 3.0.0 interpreted
+		// its wrapped write index as an empty reservoir and dropped it.
+		Assert.That(offsets[29] - tagLength - 29 * 36, Is.EqualTo(16384));
+		Assert.That((bytes[offsets[29] + 4] << 1) | (bytes[offsets[29] + 5] >> 7), Is.EqualTo(441));
+
+		using var input = new MemoryStream(bytes[tagLength..], writable: false);
+		using var reader = new MpegFile(input);
+		Assert.That(reader.Channels, Is.EqualTo(2));
+		Assert.That(reader.SampleRate, Is.EqualTo(44100));
+		Assert.That(reader.Length, Is.EqualTo(count * block * 2L * sizeof(float)));
+		float[] buffer = new float[readSize];
+		var raw = new List<float>();
+		int read;
+		while ((read = reader.ReadSamples(buffer, 0, buffer.Length)) != 0)
+			raw.AddRange(buffer.Take(read));
+		Assert.That(raw.Count, Is.EqualTo(count * block * 2), "every MPEG frame must actually be decoded, not just counted");
+		Assert.That(reader.ReadSamples(buffer, 0, buffer.Length), Is.Zero);
+		var rawPcm = new SamplePcmData(44100, 2, raw.ToArray());
+		var imported = SampleAudioCodec.Decode(bytes, "wrap.mp3");
+		Assert.That(imported.FrameCount, Is.EqualTo(100003));
+		Assert.That(rawPcm.Slice(delay + 529, count * block - padding + 529).HasSameAudio(imported), Is.True);
+
+		// Check waveform alignment independently of the raw decoder and
+		// tag arithmetic, including both ends and around the lost frame.
+		var source = Import(44100, 2, 100003).PcmData!;
+		foreach (int start in new[] { 529, 29 * block - delay - 529 - 2048, 100003 - 4096 - 529 })
+			for (int channel = 0; channel < 2; channel++)
+			{
+				double Correlation(int lag, int decodedChannel)
+				{
+					double dot = 0, aEnergy = 0, bEnergy = 0;
+					for (int frame = start; frame < start + 4096; frame++)
+					{
+						double a = source.GetSample(frame, channel);
+						double b = imported.GetSample(frame + lag, decodedChannel);
+						dot += a * b;
+						aEnergy += a * a;
+						bEnergy += b * b;
+					}
+					return dot / Math.Sqrt(aEnergy * bEnergy);
+				}
+				double zero = Correlation(0, channel);
+				Assert.That(zero, Is.GreaterThan(0.8));
+				foreach (int lag in new[] { -529, -1, 1, 529 })
+					Assert.That(zero, Is.GreaterThan(Correlation(lag, channel)));
+				Assert.That(zero, Is.GreaterThan(Correlation(0, 1 - channel)));
+			}
+	}
+
+	[TestCase(48000, 2, 1152 * 121, 0)]
+	[TestCase(32000, 1, 1152 * 120 + 1, 9)]
+	[TestCase(22050, 2, 576 * 233 - 1, 2)]
+	[TestCase(11025, 1, 576 * 233 + 1, 5)]
+	public void LongNativeConversionsKeepCompleteRawWindow(int rate, int channels, int frames, int quality)
+	{
+		var source = SampleHistoryPayload.Capture(Import(rate, channels, frames));
+		using var candidate = SampleAudioCodec.PrepareConversion(source, Option(quality));
+		var bytes = candidate.Materialize("long.mp3").Bytes.Span;
+		var (tagLength, count, delay, padding, block) = ReadTag(bytes, rate, channels);
+		Assert.That(candidate.Pcm.FrameCount, Is.EqualTo(frames));
+		Assert.That(candidate.Pcm.SampleRate, Is.EqualTo(rate));
+		Assert.That(candidate.Pcm.ChannelCount, Is.EqualTo(channels));
+		Assert.That(count * block - delay - padding, Is.EqualTo(frames));
+		var raw = SampleAudioCodec.Decode(bytes[tagLength..], "raw.mp3");
+		Assert.That(raw.FrameCount, Is.EqualTo(count * block));
+		Assert.That(raw.Slice(delay + 529, count * block - padding + 529).HasSameAudio(candidate.Pcm), Is.True);
+		Assert.That(SampleAudioCodec.Decode(bytes, "long.mp3").HasSameAudio(candidate.Pcm), Is.True);
+	}
+
 	[TestCase(8000, 1, 1)]
 	[TestCase(11025, 2, 17)]
 	[TestCase(12000, 1, 4001)]
@@ -161,7 +266,12 @@ public sealed class SampleMp3ConversionTests
 		using var candidate = SampleAudioCodec.PrepareConversion(SampleHistoryPayload.Capture(sample), Option(2));
 		Assert.That(sample.ApplyConversion(candidate), Is.True);
 		var original = candidate.Pcm;
+		byte[] encoded = sample.PendingAsset!.Bytes.ToArray();
+		var (tagLength, count, delay, padding, block) = ReadTag(encoded, 44100, 2);
+		Assert.That(count * block - delay - padding, Is.EqualTo(100003));
+		int[] offsets = StereoMpeg1PacketOffsets(encoded, tagLength, 44100);
 		sample.Region = new(24019, 72011);
+		sample.Loop = new(SampleLoopMode.PingPong, 25000, 70000);
 		var preview = sample.DescribeTrimOutput();
 		Assert.That(preview.PreservesSourceRepresentation, Is.True);
 		Assert.That(preview.CanRemoveFrames, Is.True);
@@ -170,6 +280,17 @@ public sealed class SampleMp3ConversionTests
 		Assert.That(sample.PcmData!.HasSameAudio(original.Slice(24019 - preview.LeadingResidualFrames,
 			72011 + preview.TrailingResidualFrames)), Is.True);
 		Assert.That(SampleAudioCodec.Decode(sample.PendingAsset.Bytes.Span, "trim.mp3").HasSameAudio(sample.PcmData!), Is.True);
+		long physicalStart = 24019 - preview.LeadingResidualFrames;
+		long physicalEnd = 72011 + preview.TrailingResidualFrames;
+		Assert.That(sample.Region, Is.EqualTo(new SampleRegion(24019 - physicalStart, 72011 - physicalStart)));
+		Assert.That(sample.Loop, Is.EqualTo(new SampleLoop(SampleLoopMode.PingPong, 25000 - physicalStart, 70000 - physicalStart)));
+		// Independently identify the contiguous original audio packets,
+		// including warm-up and postroll; synthetic tag/carrier precede them.
+		int first = (int)((physicalStart + delay + 529) / block) - 1;
+		int last = Math.Min(count, (int)((physicalEnd + delay + 529 + block - 1) / block) + 1);
+		int copiedBytes = offsets[last] - offsets[first];
+		Assert.That(sample.PendingAsset.Bytes.Span[^copiedBytes..].ToArray(),
+			Is.EqualTo(encoded.AsSpan(offsets[first], copiedBytes).ToArray()));
 	}
 
 	private sealed class CallbackProgress(Action<SampleConversionProgress> callback) : IProgress<SampleConversionProgress>

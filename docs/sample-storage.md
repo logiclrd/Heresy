@@ -277,6 +277,12 @@ playback. No MP3 stream object or codec runs during PCM rendering.
 The Core dependency on Hawkynt remains for FLAC and AIFF, while
 NLayer requires no additional native shared library on ARM64.
 
+W4e (December 2026) updates NLayer to 3.0.1, which fixes the
+Layer III reservoir-wrap defect, and corrects the standard native
+gapless PCM window for qualified Xing/Info tags; see
+[sample-region-design.md](sample-region-design.md#w3b-compressed-frame-mp3-trim).
+Stored encoded bytes and hashes remain unchanged.
+
 Regression evidence is in
 `Heresy.Tests.Core/SampleAudioCodecLayer3Tests.cs` and the committed
 `Fixtures/layer3-continuous-mono.mp3`. This is **real MPEG-1

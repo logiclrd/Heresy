@@ -123,7 +123,7 @@ public static partial class SampleAudioCodec
 	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded, Action<int>? progress = null,
 		SamplePcmData? conversionSource = null)
 	{
-		// NLayer 3.0.0 applies only the tag's encoder delay (and only if
+		// NLayer 3.0.x applies only the tag's encoder delay (and only if
 		// it fits in the first decoded MPEG frame). For qualified gapless
 		// streams, bypass its tag processing and select the standard
 		// decoder window ourselves, including the 529-frame synth delay.
