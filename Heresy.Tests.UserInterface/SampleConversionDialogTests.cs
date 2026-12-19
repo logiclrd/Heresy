@@ -97,6 +97,120 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task AiffOptionsDisplayNominalThenActualRatesWithoutMovingRows()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			var aiff = SampleAudioCodec.ConversionOptions.Where(o =>
+				o.Container is SampleConversionContainer.Aiff or SampleConversionContainer.Aifc).ToArray();
+			Assert.That(aiff.Length, Is.EqualTo(5));
+			var rows = dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			var measured = new Dictionary<SampleConversionOption, string>();
+			foreach (var option in aiff)
+			{
+				Assert.That(BitrateText(dialog, option), Does.EndWith(" nominal"));
+				await dialog.SelectAsync(option);
+				Assert.That(dialog.CurrentCandidate, Is.Not.Null);
+				Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(option));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+				measured.Add(option, ActualText(dialog.CurrentCandidate!));
+				Assert.That(dialog._options.Items.Cast<ListBoxItem>().ToArray(), Is.EqualTo(rows));
+			}
+			foreach (var entry in measured)
+				Assert.That(BitrateText(dialog, entry.Key), Is.EqualTo(entry.Value));
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task GroupSortKeepsFamiliesAscendingAndPreservesSelectionAndMeasurements()
+	{
+		var sample = Add(new SongDocument());
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			SampleConversionOption[] Rows() => dialog._options.Items.Cast<ListBoxItem>()
+				.Select(item => (SampleConversionOption)item.DataContext!).ToArray();
+			string Family(SampleConversionOption option) => option.Container switch
+			{
+				SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => "AIFF",
+				_ => option.Container.ToString().ToUpperInvariant(),
+			};
+			var wave8 = Option(SampleConversionEncoding.WavePcm8);
+			var measured = new Dictionary<SampleConversionOption, double>();
+			double Rate(SampleConversionOption option) => measured.TryGetValue(option, out var rate)
+				? rate : option.InitialBitrate(source.Pcm)!.Value.BitsPerSecond;
+			void CheckRates(IEnumerable<SampleConversionOption> options, bool ascending)
+			{
+				var rates = options.Select(Rate).ToArray();
+				Assert.That(rates, Is.EqualTo(ascending ? rates.OrderBy(v => v).ToArray()
+					: rates.OrderByDescending(v => v).ToArray()));
+			}
+			void CheckGroups(bool ascending)
+			{
+				var rows = Rows();
+				var families = rows.Select(Family).ToArray();
+				Assert.That(families, Is.EqualTo(families.OrderBy(f => f, StringComparer.Ordinal).ToArray()));
+				Assert.That(rows.Count(o => Family(o) == "AIFF"), Is.EqualTo(5));
+				foreach (var group in rows.GroupBy(Family))
+					CheckRates(group, ascending);
+			}
+
+			Assert.That(dialog._group.IsChecked, Is.False);
+			CheckRates(Rows(), true);
+			dialog._group.IsChecked = true;
+			CheckGroups(true);
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			CheckGroups(false);
+			// Prepare a setting whose measured rate differs substantially from
+			// its nominal rate. Completion still must not move the row.
+			var before = Rows();
+			dialog._options.SelectedItem = Row(dialog, wave8);
+			await dialog.SelectAsync(wave8);
+			var candidate = dialog.CurrentCandidate!;
+			Assert.That(candidate.ActualBitrate, Is.GreaterThan(wave8.InitialBitrate(source.Pcm)!.Value.BitsPerSecond));
+			measured.Add(wave8, candidate.ActualBitrate);
+			Assert.That(Rows(), Is.EqualTo(before));
+			string actual = ActualText(candidate);
+
+			void CheckSelection()
+			{
+				Assert.That(dialog.CurrentCandidate, Is.SameAs(candidate));
+				Assert.That(dialog._options.SelectedItem, Is.SameAs(Row(dialog, wave8)));
+				Assert.That(BitrateText(dialog, wave8), Is.EqualTo(actual));
+				Assert.That(dialog._ok.IsEnabled, Is.True);
+			}
+			dialog._group.IsChecked = false;
+			CheckRates(Rows(), false);
+			CheckSelection();
+			dialog._group.IsChecked = true;
+			CheckGroups(false);
+			CheckSelection();
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			CheckGroups(true);
+			CheckSelection();
+			dialog._group.IsChecked = false;
+			CheckRates(Rows(), true);
+			CheckSelection();
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task LateOrFailedCandidateCannotReplaceCurrentSelection()
 	{
 		var sample = Add(new SongDocument());
@@ -146,6 +260,96 @@ public sealed class SampleConversionDialogTests
 		{
 			gate.Set();
 			await old;
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task OriginalAuditionStartsWithoutConversionAndSurvivesFirstSelection()
+	{
+		var sample = Add(new SongDocument());
+		sample.Region = new SampleRegion(1, 3);
+		sample.Loop = new SampleLoop(SampleLoopMode.PingPong, 1, 3);
+		var source = SampleHistoryPayload.Capture(sample);
+		var option = Option(SampleConversionEncoding.WavePcm8);
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var gate = new ManualResetEventSlim(false);
+		int preparations = 0;
+		List<LivePlaybackEvent> events = [];
+		var dialog = new SampleConversionDialog(sample, source, new PatternLiveAuditionActions(e =>
+		{
+			events.Add(e);
+			return Task.CompletedTask;
+		}), null, (s, target, ct, progress) =>
+		{
+			Interlocked.Increment(ref preparations);
+			started.SetResult();
+			if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+			return SampleAudioCodec.PrepareConversion(s, target, ct, progress);
+		});
+		dialog.Show();
+		Task pending = Task.CompletedTask;
+		try
+		{
+			Assert.That(dialog._options.SelectedItem, Is.Null);
+			Assert.That(dialog._piano.IsEnabled, Is.True);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(dialog.CurrentCandidate, Is.Null);
+			// Hold, release and F8 all work before any target is selected.
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(1, 0, 1, false));
+			var original = ((StartSamplePreviewCommand)events.Single().Commands.Single()).Sound;
+			Assert.That(original.SourceId, Is.EqualTo(sample.Id));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOff(1));
+			Assert.That(events[1].Commands.Single(), Is.TypeOf<NoteOffCommand>());
+			await dialog.HandleAuditionAsync(new PianoPreviewStopAll());
+			Assert.That(events[2].Commands.Single(), Is.TypeOf<NoteCutCommand>());
+			events.Clear();
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(2, 0, 1, true));
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(3, 7, 1.5, true));
+			Assert.That(events.Count, Is.EqualTo(2));
+			Assert.That(events.Select(e => ((StartSamplePreviewCommand)e.Commands.Single()).Sound),
+				Is.All.SameAs(original));
+			uint[] voiceIds = events.Select(e => e.Target.VirtualChannelId).ToArray();
+			Assert.That(preparations, Is.Zero, "opening and auditioning must not encode anything");
+			events.Clear();
+
+			pending = dialog.SelectAsync(option);
+			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+			Assert.That(dialog._piano.IsEnabled, Is.False);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 12, 2, true));
+			Assert.That(events, Is.Empty, "original notes keep playing; no new notes while busy");
+			gate.Set();
+			await pending;
+			Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(option));
+			Assert.That(dialog._piano.IsEnabled, Is.True);
+			Assert.That(dialog._ok.IsEnabled, Is.True);
+			var replace = (ReplaceSamplePreviewPcmCommand)events.Single().Commands.Single();
+			Assert.That(replace.VoiceIds, Is.EqualTo(voiceIds));
+			Assert.That(replace.Sound, Is.Not.SameAs(original));
+			Assert.That(preparations, Is.EqualTo(1));
+
+			// Returning to no selection restores precisely the original sound,
+			// by the same non-retriggering publication mechanism.
+			events.Clear();
+			await dialog.ClearSelectionAsync();
+			var restore = (ReplaceSamplePreviewPcmCommand)events.Single().Commands.Single();
+			Assert.That(restore.Sound, Is.SameAs(original));
+			Assert.That(restore.VoiceIds, Is.EqualTo(voiceIds));
+			Assert.That(dialog.CurrentCandidate, Is.Null);
+			Assert.That(dialog._ok.IsEnabled, Is.False);
+			Assert.That(dialog._piano.IsEnabled, Is.True);
+			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(5, 12, 2, true));
+			Assert.That(((StartSamplePreviewCommand)events[1].Commands.Single()).Sound, Is.SameAs(original));
+			Assert.That(sample.PcmData, Is.SameAs(source.Pcm));
+			Assert.That(sample.PendingAsset, Is.SameAs(source.Encoding));
+			Assert.That(preparations, Is.EqualTo(1));
+		}
+		finally
+		{
+			gate.Set();
+			await pending;
 			dialog.Close();
 			await dialog.StopAuditionAsync();
 		}

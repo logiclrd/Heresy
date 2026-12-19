@@ -9,9 +9,10 @@ public enum SampleConversionEncoding
 {
 	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
 	FlacPcm8, FlacPcm16, FlacPcm24,
+	AiffPcm8, AiffPcm16, AiffPcm24, AiffPcm32, AifcFloat32,
 }
 
-public enum SampleConversionContainer { Wave, Flac }
+public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc }
 
 public enum SampleConversionPhase { Encoding, Decoding }
 
@@ -49,18 +50,25 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 	{
 		SampleConversionContainer.Wave => ".wav",
 		SampleConversionContainer.Flac => ".flac",
+		SampleConversionContainer.Aiff => ".aiff",
+		SampleConversionContainer.Aifc => ".aifc",
 		_ => throw new NotSupportedException("Unknown conversion container."),
 	};
 
-	public bool SupportsSource(SamplePcmData source) => Container != SampleConversionContainer.Flac
-		|| (source.ChannelCount <= 8 && source.SampleRate <= 655350);
+	public bool SupportsSource(SamplePcmData source) => Container switch
+	{
+		SampleConversionContainer.Flac => source.ChannelCount <= 8 && source.SampleRate <= 655350,
+		SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => source.ChannelCount <= short.MaxValue,
+		_ => true,
+	};
 
 	public SampleConversionBitrate? InitialBitrate(SamplePcmData source)
 	{
 		long rawBitrate = checked((long)source.SampleRate * source.ChannelCount * BitsPerSample);
 		return Container switch
 		{
-			SampleConversionContainer.Wave => new SampleConversionBitrate(rawBitrate, SampleConversionBitrateKind.Nominal),
+			SampleConversionContainer.Wave or SampleConversionContainer.Aiff or SampleConversionContainer.Aifc
+				=> new SampleConversionBitrate(rawBitrate, SampleConversionBitrateKind.Nominal),
 			// Per-depth median compressed/raw ratios from 5,436 audio
 			// samples encoded with the reference FLAC encoder at level 5.
 			// See docs/sample-conversion-design.md for the calibration.

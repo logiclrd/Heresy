@@ -36,6 +36,8 @@ public sealed class SampleConversionTests
 	[TestCase(SampleConversionEncoding.WavePcm16, 60)]
 	[TestCase(SampleConversionEncoding.WaveFloat32, 50)]
 	[TestCase(SampleConversionEncoding.FlacPcm16, 70)]
+	[TestCase(SampleConversionEncoding.AiffPcm16, 60)]
+	[TestCase(SampleConversionEncoding.AifcFloat32, 50)]
 	public void EncodeAndDecodeReportSeparateWeightedMonotonicProgress(SampleConversionEncoding encoding, int split)
 	{
 		var sample = Add(new SongDocument(), 1, new float[65536]);
@@ -121,20 +123,22 @@ public sealed class SampleConversionTests
 		Assert.That(integer.IsBitExact, Is.True);
 	}
 
-	[Test]
-	public void LargeCandidateUsesDisposablePrivateStorageAndCancellationLeavesNoCandidate()
+	[TestCase(SampleConversionEncoding.WaveFloat32, ".wav")]
+	[TestCase(SampleConversionEncoding.AiffPcm32, ".aiff")]
+	[TestCase(SampleConversionEncoding.AifcFloat32, ".aifc")]
+	public void LargeCandidateUsesDisposablePrivateStorageAndCancellationLeavesNoCandidate(SampleConversionEncoding encoding, string extension)
 	{
 		var doc = new SongDocument();
 		var sample = Add(doc, 1, new float[SampleConversionCandidate.MemoryThresholdBytes / sizeof(float)]);
 		var source = SampleHistoryPayload.Capture(sample);
-		var option = Option(SampleConversionEncoding.WaveFloat32);
+		var option = Option(encoding);
 		using var candidate = SampleAudioCodec.PrepareConversion(source, option);
 		Assert.That(candidate.IsFileBacked, Is.True);
 		string path = candidate.TemporaryPathForTesting!;
-		Assert.That(candidate.Materialize("large.wav").Bytes.Length, Is.EqualTo(candidate.ByteCount));
+		Assert.That(candidate.Materialize("large" + extension).Bytes.Length, Is.EqualTo(candidate.ByteCount));
 		candidate.Dispose();
 		Assert.That(File.Exists(path), Is.False);
-		Assert.That(() => candidate.Materialize("large.wav"), Throws.TypeOf<ObjectDisposedException>());
+		Assert.That(() => candidate.Materialize("large" + extension), Throws.TypeOf<ObjectDisposedException>());
 		using var cancelled = new CancellationTokenSource();
 		cancelled.Cancel();
 		Assert.That(() => SampleAudioCodec.PrepareConversion(source, option, cancelled.Token),
@@ -145,6 +149,10 @@ public sealed class SampleConversionTests
 	[TestCase(true, SampleConversionEncoding.WavePcm16, ".wav")]
 	[TestCase(false, SampleConversionEncoding.FlacPcm16, ".flac")]
 	[TestCase(true, SampleConversionEncoding.FlacPcm16, ".flac")]
+	[TestCase(false, SampleConversionEncoding.AiffPcm24, ".aiff")]
+	[TestCase(true, SampleConversionEncoding.AiffPcm24, ".aiff")]
+	[TestCase(false, SampleConversionEncoding.AifcFloat32, ".aifc")]
+	[TestCase(true, SampleConversionEncoding.AifcFloat32, ".aifc")]
 	public void PreparedCandidateCommitsFullAssetAndRetainsCoordinates(bool persisted, SampleConversionEncoding encoding, string extension)
 	{
 		string directory = Path.Combine(Path.GetTempPath(), "heresy-convert-" + Guid.NewGuid().ToString("N"));

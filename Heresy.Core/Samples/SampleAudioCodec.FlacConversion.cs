@@ -58,19 +58,4 @@ public static partial class SampleAudioCodec
 		return spool.Detach();
 	}
 
-	private static void VerifyFlacQuantization(SamplePcmData original, SamplePcmData decoded, int bits,
-		CancellationToken cancellationToken)
-	{
-		double scale = 1L << (bits - 1);
-		for (long frame = 0; frame < original.FrameCount; frame++)
-		{
-			if ((frame & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
-			for (int channel = 0; channel < original.ChannelCount; channel++)
-			{
-				float expected = (float)(QuantizeInteger(original.GetSample(frame, channel), bits) / scale);
-				if (BitConverter.SingleToInt32Bits(expected) != BitConverter.SingleToInt32Bits(decoded.GetSample(frame, channel)))
-					throw new InvalidDataException("FLAC did not preserve the quantized PCM.");
-			}
-		}
-	}
 }

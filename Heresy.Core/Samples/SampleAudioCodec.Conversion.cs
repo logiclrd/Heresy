@@ -20,6 +20,11 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.FlacPcm8, "FLAC — 8-bit integer PCM", 8, false, 70, SampleConversionContainer.Flac),
 			new(SampleConversionEncoding.FlacPcm16, "FLAC — 16-bit integer PCM", 16, false, 70, SampleConversionContainer.Flac),
 			new(SampleConversionEncoding.FlacPcm24, "FLAC — 24-bit integer PCM", 24, false, 70, SampleConversionContainer.Flac),
+			new(SampleConversionEncoding.AiffPcm8, "AIFF — 8-bit signed PCM", 8, false, 60, SampleConversionContainer.Aiff),
+			new(SampleConversionEncoding.AiffPcm16, "AIFF — 16-bit integer PCM", 16, false, 60, SampleConversionContainer.Aiff),
+			new(SampleConversionEncoding.AiffPcm24, "AIFF — 24-bit integer PCM", 24, false, 60, SampleConversionContainer.Aiff),
+			new(SampleConversionEncoding.AiffPcm32, "AIFF — 32-bit integer PCM", 32, false, 60, SampleConversionContainer.Aiff),
+			new(SampleConversionEncoding.AifcFloat32, "AIFF-C — 32-bit float PCM", 32, true, 50, SampleConversionContainer.Aifc),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
@@ -43,7 +48,8 @@ public static partial class SampleAudioCodec
 		{
 			encoding = option.Container switch
 			{
-				SampleConversionContainer.Wave => EncodeConversionWave(pcm, option, cancellationToken, progress),
+				SampleConversionContainer.Wave or SampleConversionContainer.Aiff or SampleConversionContainer.Aifc
+					=> EncodeConversionPcm(pcm, option, cancellationToken, progress),
 				SampleConversionContainer.Flac => EncodeConversionFlac(pcm, option, cancellationToken, progress),
 				_ => throw new NotSupportedException("Unknown conversion container."),
 			};
@@ -66,8 +72,8 @@ public static partial class SampleAudioCodec
 			if (decoded.FrameCount != pcm.FrameCount || decoded.SampleRate != pcm.SampleRate
 				|| decoded.ChannelCount != pcm.ChannelCount)
 				throw new InvalidDataException("The decoded candidate changed the Sample timeline or format.");
-			if (option.Container == SampleConversionContainer.Flac)
-				VerifyFlacQuantization(pcm, decoded, option.BitsPerSample, cancellationToken);
+			if (!option.IsFloat)
+				VerifyIntegerQuantization(pcm, decoded, option.BitsPerSample, cancellationToken);
 			bool exact = pcm.HasSameAudio(decoded);
 			if (option.IsFloat && !exact)
 				throw new InvalidDataException("Floating-point PCM encoding did not preserve every source PCM bit.");
@@ -80,20 +86,24 @@ public static partial class SampleAudioCodec
 		finally { encoding?.Dispose(); }
 	}
 
-	private static Stream EncodeConversionWave(SamplePcmData pcm, SampleConversionOption option,
+	private static Stream EncodeConversionPcm(SamplePcmData pcm, SampleConversionOption option,
 		CancellationToken cancellationToken, IProgress<SampleConversionProgress>? progress)
 	{
 		int align = checked(pcm.ChannelCount * (option.BitsPerSample / 8));
 		int dataSize = checked((int)(pcm.FrameCount * align));
-		int headerSize = option.IsFloat ? 80 : 68;
+		bool bigEndian = option.Container != SampleConversionContainer.Wave;
+		int headerSize = bigEndian ? AiffConversionHeaderSize(option.IsFloat) : option.IsFloat ? 80 : 68;
 		int length = checked(headerSize + dataSize + (dataSize & 1));
 		Stream? encoding = null;
 		try
 		{
 			encoding = CreateConversionStorage(length);
-			Span<byte> header = stackalloc byte[80];
-			WriteConversionWaveHeader(header[..headerSize], pcm, option.BitsPerSample, option.IsFloat, dataSize);
-			encoding.Write(header[..headerSize]);
+			Span<byte> header = stackalloc byte[headerSize];
+			if (bigEndian)
+				WriteConversionAiffHeader(header, pcm, option.BitsPerSample, option.IsFloat, dataSize);
+			else
+				WriteConversionWaveHeader(header, pcm, option.BitsPerSample, option.IsFloat, dataSize);
+			encoding.Write(header);
 			byte[] buffer = new byte[32768];
 			int sampleBytes = option.BitsPerSample / 8;
 			int used = 0, reported = -1;
@@ -112,10 +122,13 @@ public static partial class SampleAudioCodec
 					}
 					float value = pcm.GetSample(frame, channel);
 					if (option.IsFloat)
-						BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(used, 4),
-							BitConverter.SingleToInt32Bits(value));
+					{
+						int bits = BitConverter.SingleToInt32Bits(value);
+						if (bigEndian) BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(used, 4), bits);
+						else BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(used, 4), bits);
+					}
 					else
-						WriteQuantizedInteger(buffer.AsSpan(used, sampleBytes), value, option.BitsPerSample);
+						WriteQuantizedInteger(buffer.AsSpan(used, sampleBytes), value, option.BitsPerSample, bigEndian);
 					used += sampleBytes;
 				}
 			}
@@ -191,16 +204,33 @@ public static partial class SampleAudioCodec
 			-scale, scale - 1);
 	}
 
-	private static void WriteQuantizedInteger(Span<byte> destination, float value, int bits)
+	private static void WriteQuantizedInteger(Span<byte> destination, float value, int bits, bool bigEndian)
 	{
 		long quantized = QuantizeInteger(value, bits);
-		if (bits == 8)
+		if (bits == 8 && !bigEndian)
 		{
+			// WAVE alone uses offset binary for 8-bit PCM.
 			destination[0] = (byte)(quantized + 128);
 			return;
 		}
 		for (int i = 0; i < destination.Length; i++)
-			destination[i] = unchecked((byte)(quantized >> (8 * i)));
+			destination[bigEndian ? destination.Length - 1 - i : i] = unchecked((byte)(quantized >> (8 * i)));
+	}
+
+	private static void VerifyIntegerQuantization(SamplePcmData original, SamplePcmData decoded, int bits,
+		CancellationToken cancellationToken)
+	{
+		double scale = 1L << (bits - 1);
+		for (long frame = 0; frame < original.FrameCount; frame++)
+		{
+			if ((frame & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+			for (int channel = 0; channel < original.ChannelCount; channel++)
+			{
+				float expected = (float)(QuantizeInteger(original.GetSample(frame, channel), bits) / scale);
+				if (BitConverter.SingleToInt32Bits(expected) != BitConverter.SingleToInt32Bits(decoded.GetSample(frame, channel)))
+					throw new InvalidDataException("The encoded candidate did not preserve the intended quantized PCM.");
+			}
+		}
 	}
 
 	private static void WriteConversionWaveHeader(Span<byte> header, SamplePcmData pcm,

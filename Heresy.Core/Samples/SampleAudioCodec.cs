@@ -50,7 +50,7 @@ public static partial class SampleAudioCodec
 			&& (encoded.Slice(8, 4).SequenceEqual("AIFF"u8)
 				|| encoded.Slice(8, 4).SequenceEqual("AIFC"u8)))
 		{
-			return DecodeAiff(encoded);
+			return DecodeAiff(encoded, decodeProgress);
 		}
 
 		if (LooksLikeMp3(encoded, sourceName))
@@ -216,7 +216,7 @@ public static partial class SampleAudioCodec
 	}
 
 	private static SamplePcmData DecodeAiff(
-		ReadOnlySpan<byte> encoded)
+		ReadOnlySpan<byte> encoded, Action<int>? progress = null)
 	{
 		AiffReader.ParsedAiff parsed =
 			new AiffReader().Read(encoded);
@@ -239,7 +239,7 @@ public static partial class SampleAudioCodec
 				parsed.NumChannels,
 				parsed.BitsPerSample,
 				littleEndian: false,
-				eightBitUnsigned: false);
+				eightBitUnsigned: false, progress: progress);
 		}
 
 		if (compression == "sowt")
@@ -250,7 +250,7 @@ public static partial class SampleAudioCodec
 				parsed.NumChannels,
 				parsed.BitsPerSample,
 				littleEndian: true,
-				eightBitUnsigned: false);
+				eightBitUnsigned: false, progress: progress);
 		}
 
 		if (compression is "fl32" or "FL32")
@@ -260,7 +260,7 @@ public static partial class SampleAudioCodec
 				parsed.SampleRate,
 				parsed.NumChannels,
 				bitsPerSample: 32,
-				littleEndian: false);
+				littleEndian: false, progress: progress);
 		}
 
 		if (compression is "fl64" or "FL64")
@@ -270,7 +270,7 @@ public static partial class SampleAudioCodec
 				parsed.SampleRate,
 				parsed.NumChannels,
 				bitsPerSample: 64,
-				littleEndian: false);
+				littleEndian: false, progress: progress);
 		}
 
 		throw new NotSupportedException(
@@ -404,7 +404,7 @@ public static partial class SampleAudioCodec
 		int sampleRate,
 		int channels,
 		int bitsPerSample,
-		bool littleEndian)
+		bool littleEndian, Action<int>? progress = null)
 	{
 		int bytesPerSample =
 			bitsPerSample / 8;
@@ -423,6 +423,7 @@ public static partial class SampleAudioCodec
 
 		for (int index = 0; index < sampleCount; index++)
 		{
+			if ((index & 4095) == 0) progress?.Invoke((int)((long)index * 100 / sampleCount));
 			ReadOnlySpan<byte> value =
 				bytes.Slice(
 					index * bytesPerSample,
@@ -443,6 +444,7 @@ public static partial class SampleAudioCodec
 				};
 		}
 
+		progress?.Invoke(100);
 		return new SamplePcmData(
 			sampleRate,
 			channels,
