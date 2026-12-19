@@ -13,7 +13,7 @@ In general, the goal is always cross-platform behavioural parity. When exception
 Future work is planned in two ways:
 
 - Open GitHub Issues describing either work that is needed or a gap or defect.
-- Unchecked items in the `TODO.md` document in the repository.
+- Unchecked items in the `docs/todo.md` document in the repository.
 
 # Instructions Per Agent Type
 
