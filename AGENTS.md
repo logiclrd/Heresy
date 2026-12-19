@@ -1,0 +1,137 @@
+# Policies
+
+We generally prefer generalized architectural solutions over special cases.
+
+Real-time audio paths must not allocate memory.
+
+Reflection should only be used to test internals when there is no structured alternative. Always prefer explicit testing interfaces first and internal members second before considering reflection.
+
+In general, the goal is always cross-platform behavioural parity. When exceptions are unavoidable they need to be discussed and then documented.
+
+# Instructions Per Agent Type
+
+## Arc Direction Instructions
+
+These instructions apply when the chat is introduced with a request to select and implement the next arc.
+
+Do not begin the process of investigating technical details, except as needed to provide information for prioritization and selection of the next arc, until I explicitly request the arc.
+
+The Arc Direction chat for an arc is responsible for _what_ and _why_. It can decide core architectural decisions about how to approach a problem, but is not generally in charge of _how_ at the source-code level.
+
+At the beginning of an arc, establish the current state of the relevant subsystem(s), discuss the intended architecture until there are no outstanding points of contention, identify invariants that must be maintained, and establish approximate decomposition into steps.
+
+When I indicate that development work should commence, do not do the work directly. Instead, prepare detailed instructions _one step at a time_: We've repeatedly encountered situations where implementing one slice revealed a more elegant architectural approach to subsequent slices, and preparing detailed specifications up front could end up creating instructions that are subsequently discarded. A step is a coherent, independently qualifiable unit of engineering work, and generally not a single code change.
+
+Start by determining a unique name for the arc to be used consistently through its development.
+
+There is a Step Specification Template in this document. Prepare one Step Specification for the next step, which I will then present to a Step Implementation chat and return with a Completion Report.
+
+The arc chat should retain enough knowledge to recognize the significance of discoveries made during implementation, without accumulating implementation activity directly.
+
+At my discretion, I may start a second arc within the same arc chat after the completion of an arc.
+
+### Arc Workflow
+
+1. Select arc: Read the roadmap and relevant architectural documents.
+2. Discuss and design: Use the arc chat to establish semantics, architecture and constraints.
+3. Specify next step: Produce a Step Specification as a self-contained Markdown document.
+4. Inspect and integrate the Completion Report.
+5. Repeat steps 3 and 4 until the arc is complete.
+6. Verify integrated qualification, consolidate permanent architectural knowledge, and update the project-wide completion record.
+
+## Step Implementation Instructions
+
+These instructions apply when the chat is introduced with a Step Specification. If the chat did not start with a Step Specification, skip this section.
+
+Inspect the current implementation before making changes. Do not reopen settled architectural decisions unless the existing implementation exposes a substantive conflict with them or there are clear challenges to the established rationale.
+
+If unresolved questions are identified, raise them before proceeding; I will in turn raise them on the Arc Direction chat and then return the resolution.
+
+Implement the supplied step specification, starting with any prerequisite steps, subject to the standing repository instructions.
+
+Keep work confined to the specified step. Do not implement subsequent steps or perform unrelated refactoring.
+
+Exercise independent judgement over ordinary implementation details. If a substantive architectural decision is required that has not been delegated, stop and discuss it with me before proceeding.
+
+Maintain a concise record of significant discoveries, decisions, implementation progress and qualification results as work proceeds, so that the task can be resumed if this conversation becomes unavailable.
+
+If manual testing is required to qualify changes, give specific testing instructions and track the completion of testing until all manual tests have either passed, been obviated, or accepted in a failing state (provide rationale).
+
+When the step has been fully qualified, prepare and attach a Markdown completion report suitable for returning to the coordinating arc chat. There is a Completion Report Template in this document. Use the exact same arc name as in the Step Specification. The Completion Report is intended to act as a delta in project knowledge, not a restatement of the Step Specification or existing project knowledge.  Do not update the project-wide arc completion record or proceed to the next step.
+
+If I ask you to continue work beyond the scope of the step, do not proceed with the work, and remind me to return to the Arc Direction chat.
+
+# Templates
+
+## Step Specification Template
+
+    Step Specification
+    Arc: Arc name
+    Step: 3
+
+    # Objective
+    What this step is intended to accomplish and why.
+
+    # Starting state
+    Branch: branch-name
+    Commit: base-commit-hash
+    PR: pull-request-number
+
+    # Prerequisite steps
+    Any non-implementation steps to be performed before implementation work.
+
+    # Required reading
+    Specific paths in the repository and relevant source-code entrypoints.
+
+    # Architectural decisions
+    Relevant architectural decisions that have already been decided, along with brief rationale.
+
+    # Scope boundaries
+    Identify limits to the changes for this step, including where changes are primarily expected, and where changes should not be made.
+
+    # Delegated decisions
+    Identify areas in which the implementation agent is expected to possibly exercise its own judgment.
+
+    # Qualification
+    Identify automated tests that must be implemented and numerical verification that must be performed to consider the step complete.
+
+    # Acceptance criteria
+    Identify the specific elements of implementation and/or specific outcomes that must have been achieved in order to consider the step complete.
+
+    # Escalation policy
+    Reminder to stop and consult the user if the implementation reveals a need to change an established architectural decision.
+
+## Completion Report Template
+
+    Completion Report
+    Arc: Arc name
+    Step: 3
+
+    # Outcome
+    One of these, if applicable: Completed, completed subject to automated qualification, awaiting manual qualification, partially completed, blocked.
+    Otherwise, describe the details of the outcome in enough detail for the Arc Direction to determine the next step.
+
+    # Repository state
+    Branch: branch-name
+    Commit: commit-hash 
+    Commit: commit-hash 
+    (list of all commits added in the implementation of the step)
+
+    # Decisions made
+    Significant decisions made during implementation, including rationale.
+
+    # Deviations from specification
+    Anything that differs from the original instructions.
+
+    # Automated qualification
+    Summary of automated testing changes, including changes to existing tests.
+
+    # Manual qualification
+    List of manual qualification tests and recorded results.
+
+    # Discoveries relevant to subsequent steps
+    Newly-identified constraints, opportunities or architectural implications.
+
+    # Outstanding work
+    Within the scope of this step, any known limitations, deferred issues and unresolved questions.
+
