@@ -54,7 +54,7 @@ public static partial class SampleAudioCodec
 		}
 
 		if (LooksLikeMp3(encoded, sourceName))
-			return DecodeMp3(encoded);
+			return DecodeMp3(encoded, decodeProgress);
 
 		throw new NotSupportedException(
 			$"Sample '{sourceName}' is not in a supported encoded audio format. Supported formats are WAVE, FLAC, MP3, OGG Vorbis and AIFF.");
@@ -120,52 +120,67 @@ public static partial class SampleAudioCodec
 		}
 	}
 
-	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded)
+	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded, Action<int>? progress = null,
+		SamplePcmData? conversionSource = null)
 	{
-		// Correct the decoder's single-frame limitation for native
-		// multi-frame gapless delay. Unqualified streams retain its ordinary
-		// permissive import behavior.
-		try
-		{
-			var adjusted = TryDecodeMultiFrameMp3Delay(encoded);
-			if (adjusted is not null) return adjusted;
-		}
-		catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or NotSupportedException or InvalidOperationException)
-		{
-			// The raw stream was not a qualified gapless candidate.
-		}
-		return DecodeMp3Core(encoded);
+		// NLayer 3.0.x applies only the tag's encoder delay (and only if
+		// it fits in the first decoded MPEG frame). For qualified gapless
+		// streams, bypass its tag processing and select the standard
+		// decoder window ourselves, including the 529-frame synth delay.
+		var layout = ReadMp3Layout(encoded, progress);
+		if (conversionSource is not null && (layout is not { HasGapless: true }
+			|| layout.PcmCount != conversionSource.FrameCount
+			|| layout.Header.Rate != conversionSource.SampleRate
+			|| layout.Header.Channels != conversionSource.ChannelCount))
+			throw new InvalidDataException("MP3 encoder did not supply a qualified gapless timeline.");
+		if (layout is { HasGapless: true })
+			return DecodeMp3Core(encoded.Slice(layout.Frames[0].Offset,
+				layout.Frames[^1].End - layout.Frames[0].Offset), progress, layout);
+
+		// Preserve ordinary permissive decoding for untagged/unsupported
+		// streams. Without a qualified tag we cannot infer the original
+		// encoder delay, padding, or the intended source timeline.
+		return DecodeMp3Core(encoded, progress);
 	}
 
-	private static SamplePcmData DecodeMp3Core(ReadOnlySpan<byte> encoded)
+	private static SamplePcmData DecodeMp3Core(ReadOnlySpan<byte> encoded, Action<int>? progress = null,
+		Mp3Layout? layout = null)
 	{
-		// MP3 Layer III frames can borrow compressed main-data from
-		// earlier frames; synthesis, bit reservoir and overlap history
-		// must remain alive for the entire stream. NLayer's one MpegFile
-		// instance owns that state across every ReadSamples call.
-		// It yields interleaved floating-point PCM directly, avoiding
-		// a second lossy 16-bit integer quantization during import.
+		// One continuous decoder preserves bit reservoir and synthesis
+		// history across every frame, including the discarded priming PCM.
 		using MemoryStream input = new(encoded.ToArray(), writable: false);
 		using MpegFile reader = new(input);
 		int channels = reader.Channels;
 		int sampleRate = reader.SampleRate;
-		if (channels is < 1 or > 2 || sampleRate <= 0)
-			throw new InvalidDataException(
-				"The MP3 file declares an invalid sample rate or channel count.");
+		if (channels is < 1 or > 2 || sampleRate <= 0
+			|| (layout is not null && (channels != layout.Header.Channels || sampleRate != layout.Header.Rate)))
+			throw new InvalidDataException("The MP3 file declares an invalid sample rate or channel count.");
 
 		float[] block = new float[8192];
 		ArrayBufferWriter<float> pcm = new();
+		long start = (long)(layout?.Delay ?? 0) * channels;
+		long end = layout is null ? long.MaxValue : (layout.RawCount - layout.Padding) * channels;
+		long expected = layout is not null ? layout.RawCount * channels
+			: progress is not null ? reader.Length / sizeof(float) : 0;
+		long position = 0;
 		while (true)
 		{
 			int read = reader.ReadSamples(block, 0, block.Length);
-			if (read <= 0)
-				break;
-			block.AsSpan(0, read).CopyTo(pcm.GetSpan(read));
-			pcm.Advance(read);
+			if (read <= 0) break;
+			long from = Math.Max(start, position), to = Math.Min(end, position + read);
+			if (to > from)
+			{
+				int count = (int)(to - from);
+				block.AsSpan((int)(from - position), count).CopyTo(pcm.GetSpan(count));
+				pcm.Advance(count);
+			}
+			position += read;
+			progress?.Invoke(expected > 0 ? (int)Math.Min(100, position * 100 / expected) : 0);
 		}
-		if (pcm.WrittenCount == 0 || pcm.WrittenCount % channels != 0)
-			throw new InvalidDataException(
-				"The MP3 decoder produced no complete PCM sample frames.");
+		if (pcm.WrittenCount == 0 || pcm.WrittenCount % channels != 0
+			|| (layout is not null && (position != expected || pcm.WrittenCount != layout.PcmCount * channels)))
+			throw new InvalidDataException("The MP3 decoder did not produce the expected complete PCM sample frames.");
+		progress?.Invoke(100);
 		return new SamplePcmData(sampleRate, channels, pcm.WrittenSpan);
 	}
 

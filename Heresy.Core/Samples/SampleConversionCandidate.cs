@@ -12,9 +12,10 @@ public enum SampleConversionEncoding
 	AiffPcm8, AiffPcm16, AiffPcm24, AiffPcm32, AifcFloat32,
 	VorbisQ0, VorbisQ1, VorbisQ2, VorbisQ3, VorbisQ4, VorbisQ5,
 	VorbisQ6, VorbisQ7, VorbisQ8, VorbisQ9, VorbisQ10,
+	Mp3V0, Mp3V1, Mp3V2, Mp3V3, Mp3V4, Mp3V5, Mp3V6, Mp3V7, Mp3V8, Mp3V9,
 }
 
-public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc, OggVorbis }
+public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc, OggVorbis, Mp3 }
 
 public enum SampleConversionPhase { Encoding, Decoding }
 
@@ -48,7 +49,7 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
 	}
 
-	public bool IsLossy => Container == SampleConversionContainer.OggVorbis;
+	public bool IsLossy => Container is SampleConversionContainer.OggVorbis or SampleConversionContainer.Mp3;
 
 	public string FileExtension => Container switch
 	{
@@ -57,6 +58,7 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		SampleConversionContainer.Aiff => ".aiff",
 		SampleConversionContainer.Aifc => ".aifc",
 		SampleConversionContainer.OggVorbis => ".ogg",
+		SampleConversionContainer.Mp3 => ".mp3",
 		_ => throw new NotSupportedException("Unknown conversion container."),
 	};
 
@@ -65,6 +67,8 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		SampleConversionContainer.Flac => source.ChannelCount <= 8 && source.SampleRate <= 655350,
 		SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => source.ChannelCount <= short.MaxValue,
 		SampleConversionContainer.OggVorbis => source.ChannelCount <= byte.MaxValue,
+		SampleConversionContainer.Mp3 => (source.ChannelCount is 1 or 2)
+			&& (source.SampleRate is 8000 or 11025 or 12000 or 16000 or 22050 or 24000 or 32000 or 44100 or 48000),
 		_ => true,
 	};
 
@@ -86,6 +90,7 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 				_ => null,
 			},
 			SampleConversionContainer.OggVorbis => Quality is int quality ? VorbisConversionBitrate.Estimate(source, quality) : null,
+			SampleConversionContainer.Mp3 => Quality is int v ? Mp3ConversionBitrate.Estimate(source, v) : null,
 			_ => null,
 		};
 	}

@@ -255,3 +255,75 @@ Reference APIs: Xiph libvorbisenc VBR overview
 | W4d-T5 | Convert pending, saved owned and linked Samples, including a packed/unpacked save/reopen. | Correct suffix, complete asset/geometry preserved, established irreversible transaction and original-source retention. Converting an existing Vorbis to the same quality may be lossy; do not call it a no-op unless bytes and PCM match. |
 | W4d-T6 | Trim an interior region of a sufficiently long converted Vorbis sample. | The existing W3c compressed packet trim remains available where bit-exact qualification succeeds; otherwise the documented float32 fallback. |
 | W4d-T7 | Try a large high-quality noisy source; change format or close during preparation. | Cancelled/obsolete results never commit; no stale audio or progress. Actual encoded threshold, spool disposal and encode/decode cancellation covered by automation. |
+
+## W4e: MP3
+
+Offer the ten native LAME VBR settings V0–V9 (V0 is highest quality,
+V9 lowest), using the already shipped NAudio.SoundFile/libsndfile/LAME
+encoder used for offline render. The libsndfile quality mapping is
+`1 - V/10`. No new encoder dependency, artificial CBR mode, normalization,
+resampling or channel transformation. Only mono/stereo at the nine
+native MPEG sample rates (8, 11.025, 12, 16, 22.05, 24, 32, 44.1, 48 kHz)
+is eligible; other sources omit the MP3 rows. Group places MP3 between
+FLAC and Ogg Vorbis. Initial estimates for 44.1/48 kHz stereo are roughly
+245, 225, 190, 175, 165, 130, 120, 100, 85 and 70 kb/s for V0–V9,
+from LAME usage guidance and published VBR typical/representative values.
+These are music-reference estimates, not a calibrated instrument corpus
+or bitrate targets; mono and lower-rate modes display Unknown instead
+of extrapolating. Each completed row displays the measured effective
+bitrate in place.
+
+Finite float PCM is encoded in blocks into the shared 2 MiB spool; native
+close writes a standard, unmodified Xing/LAME gapless tag. Qualification
+requires validated MPEG frame structure, native rate/channels, frame count
+and representable gapless PCM window. The normal managed decode path
+qualifies the whole raw stream and applies the corrected window (see W4e
+correction in sample-region-design.md). The candidate's PCM is the same
+as a freshly imported encoded asset; old modules also use the corrected
+interpretation. Numeric timeline tests compare the independently raw
+decoded window and cross-correlate original and lossy converted PCM at
+zero lag, including competing nearby lags and the 529-frame offset.
+Decoded PCM remains lossy; bit-exact compressed Trim is still qualified
+against every exposed PCM bit. Preserve authored coordinates and keep
+the existing irreversible replacement semantics; conversion uses
+`-converted.mp3`.
+
+The native conversion regression on 100003 frames of 44.1 kHz stereo
+seeded filtered noise at V2 exposed the NLayer 3.0.0 reservoir-wrap bug,
+not an encoder or gapless mapping defect. Upgrade to the published
+3.0.1 patch release (same decoder and target frameworks). The native
+Xing tag declares 88 frames, encoder delay 576 and padding 797; the
+expected raw count is 101376, and exposed raw interval [1105, 101108)
+has exactly 100003 frames. 3.0.0 returned 100224 raw frames and only
+99119 exposed frames before EOF. NLayer 3.0.1 corrects the reservoir
+state and the original conversion-to-Trim test passes without changing
+the window or qualification. A fixed native packet fixture tests exact
+wrap geometry, independently decoded raw length, read segmentation,
+zero-lag channel identity before/around/after the wrap, and exact
+freshly imported window. Long native conversions at other rates and
+qualities and the converted MP3's copied Trim packets add coverage.
+The W4e-T3 long/noisy source should include a V2 stereo 44.1 kHz
+conversion and a subsequent nonaligned interior Trim (T6).
+
+The progress split is provisionally 75/25 for encoding versus decoding
+and qualification (not measured calibration). Both phases check
+cancellation at block boundaries, including when parsing native framing.
+A failed or obsolete candidate cannot publish any audio or bytes.
+
+References:
+- https://lame.sourceforge.io/usage.php (LAME usage and average bitrate guidance)
+- https://wiki.hydrogenaudio.org/index.php?title=LAME (reference VBR targets)
+- https://github.com/libsndfile/libsndfile/blob/1.2.2/src/mpeg_l3_encode.c
+- https://www.lamemp3.co.uk/lame-quality-vbr/ (representative lower-quality VBR rates)
+
+### W4e manual qualification
+
+| Test | Procedure | Expected |
+| --- | --- | --- |
+| W4e-T1 | Open Convert on a 44.1/48 kHz stereo Sample; select V0, V4, V9. Toggle Group and bitrate direction. | Ten MP3 settings, V0 highest quality; estimated rates become actual in place; MP3 grouped between FLAC and Vorbis. |
+| W4e-T2 | Latch original looping notes; switch among MP3 qualities and other containers; use a large sample and F8/rapid selection. | Existing notes keep their coordinates; ready candidate replaces PCM at current playhead and direction; progress, cancellation and supersession unchanged. |
+| W4e-T3 | Convert and save an odd-length mono and stereo source at standard MPEG rates. Reopen and inspect with ffprobe. | Standard native .mp3, same rate/channels and decoded length, no loop shift. Automation checks native gapless tag, decoded window and zero-lag waveform. |
+| W4e-T4 | Open Convert on a low-rate mono source, then a 96 kHz or greater-than-stereo source. | Low-rate mono MP3 settings initially Unknown then actual; unsupported PCM has no MP3 rows; no hidden resampling or mixing. |
+| W4e-T5 | Convert pending audio and persisted owned/linked audio; save/reopen, Cancel or force a save failure. | Existing ownership, history barrier, save failure and collision rules hold. |
+| W4e-T6 | Trim a sufficiently large converted MP3 and inspect copied frame bytes. Repeat an interior trim and a prefix/suffix trim on a tagged imported MP3. | MP3 output where bit-exact qualification succeeds, no re-encoding; regions and loops rebase by actual physical removal. |
+| W4e-T7 | Select MP3 conversion for a sufficiently large/noisy source; switch or cancel during preparation. | Candidate uses shared spool/cancellation policy; no obsolete result; automation covers storage and cleanup. |

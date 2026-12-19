@@ -28,9 +28,16 @@ public static partial class SampleAudioCodec
 		internal int Data => Offset + Header.DataOffset;
 	}
 
+	// A standard Xing gapless tag describes encoder delay/padding, not
+	// the decoder's own synthesis-filter latency. Keep the two coordinate
+	// systems explicit: the exposed PCM window is in raw decoder frames.
+	private const int Mp3SynthesisDelay = 529;
+
 	private sealed record Mp3Layout(List<Mp3Frame> Frames, Mp3Header Header,
-		int Delay, int Padding, bool HasId3, bool HasLame)
+		int EncoderDelay, int EncoderPadding, bool HasGapless)
 	{
+		internal int Delay => HasGapless ? EncoderDelay + Mp3SynthesisDelay : 0;
+		internal int Padding => HasGapless ? EncoderPadding - Mp3SynthesisDelay : 0;
 		internal long RawCount => (long)Frames.Count * Header.Samples;
 		internal long PcmCount => RawCount - Delay - Padding;
 	}
@@ -94,13 +101,14 @@ public static partial class SampleAudioCodec
 	}
 
 	// Xing flags are ordered frame count, byte count, TOC, quality, then
-	// optionally a LAME-format extension. NLayer recognizes LAME delay
-	// and padding (not the Lavf/Lavc extension); match the PCM it exposes.
+	// optionally a LAME-format extension. LAME and FFmpeg (Lavf/Lavc)
+	// write the same 12-bit delay/padding fields; NLayer does not handle
+	// these consistently, so qualify the tag and apply the window ourselves.
 	private static bool TryReadMp3Xing(ReadOnlySpan<byte> frame, Mp3Header h,
-		out int count, out int delay, out int padding, out bool hasLame)
+		out int count, out int delay, out int padding, out bool hasGapless)
 	{
 		count = delay = padding = 0;
-		hasLame = false;
+		hasGapless = false;
 		if (h.Crc || frame.Length - h.DataOffset < 8) return false;
 		var data = frame[h.DataOffset..];
 		if (!data[..4].SequenceEqual("Xing"u8) && !data[..4].SequenceEqual("Info"u8)) return false;
@@ -113,9 +121,11 @@ public static partial class SampleAudioCodec
 		if (frames == 0 || frames > int.MaxValue) return false;
 		count = (int)frames;
 		var lame = data[size..];
-		if (lame.Length >= 24 && lame[..4].SequenceEqual("LAME"u8) && (lame[9] & 240) <= 16)
+		if (lame.Length >= 24 && (lame[9] & 240) <= 16
+			&& (lame[..4].SequenceEqual("LAME"u8) || lame[..4].SequenceEqual("Lavf"u8)
+				|| lame[..4].SequenceEqual("Lavc"u8)))
 		{
-			hasLame = true;
+			hasGapless = true;
 			delay = (lame[21] << 4) | (lame[22] >> 4);
 			padding = ((lame[22] & 15) << 8) | lame[23];
 		}
@@ -135,7 +145,7 @@ public static partial class SampleAudioCodec
 		frame.Length - offset >= 4 && (frame.Slice(offset, 4).SequenceEqual("Xing"u8)
 			|| frame.Slice(offset, 4).SequenceEqual("Info"u8));
 
-	private static Mp3Layout? ReadMp3Layout(ReadOnlySpan<byte> bytes)
+	private static Mp3Layout? ReadMp3Layout(ReadOnlySpan<byte> bytes, Action<int>? decodeProgress = null)
 	{
 		int position = 0, end = bytes.Length;
 		bool id3 = bytes.StartsWith("ID3"u8);
@@ -152,11 +162,11 @@ public static partial class SampleAudioCodec
 		if (position >= end || !TryReadMp3Frame(bytes[..end], position, out var first)) return null;
 		var format = first.Header;
 		int count = 0, delay = 0, padding = 0;
-		bool lame = false;
+		bool gapless = false;
 		if (IsMp3Tag(bytes.Slice(position, format.Length), format))
 		{
 			if (!TryReadMp3Xing(bytes.Slice(position, format.Length), format,
-				out count, out delay, out padding, out lame)) return null;
+				out count, out delay, out padding, out gapless)) return null;
 			position = first.End;
 		}
 
@@ -164,6 +174,7 @@ public static partial class SampleAudioCodec
 		long slots = 0;
 		while (position < end)
 		{
+			if ((frames.Count & 255) == 0) decodeProgress?.Invoke(0);
 			if (!TryReadMp3Frame(bytes[..end], position, out var frame)) return null;
 			var h = frame.Header;
 			if (h.Version != format.Version || h.Rate != format.Rate || h.Channels != format.Channels
@@ -173,28 +184,11 @@ public static partial class SampleAudioCodec
 			position = frame.End;
 		}
 		if (frames.Count == 0 || (count != 0 && count != frames.Count)) return null;
-		var layout = new Mp3Layout(frames, format, delay, padding, id3, lame);
-		return layout.PcmCount > 0 ? layout : null;
-	}
-
-	// NLayer 3.0.0 only applies encoder delay if it fits in its first
-	// decoded frame. Native gapless delay is a 12-bit sample count and
-	// can legally span multiple MPEG frames. For structurally qualified
-	// untagged Xing/LAME streams, explicitly decode the raw audio and
-	// apply the full delay/padding. Ordinary imports retain existing
-	// behavior; ID3-based gapless metadata is not overridden.
-	private static SamplePcmData? TryDecodeMultiFrameMp3Delay(ReadOnlySpan<byte> bytes)
-	{
-		if (!TryReadMp3Header(bytes, out var h)
-			|| !TryReadMp3Xing(bytes[..h.Length], h, out _, out int delay, out _, out bool lame)
-			|| !lame || delay <= h.Samples) return null;
-		var layout = ReadMp3Layout(bytes);
-		if (layout is null || layout.HasId3) return null;
-		var raw = DecodeMp3Core(bytes.Slice(layout.Frames[0].Offset,
-			layout.Frames[^1].End - layout.Frames[0].Offset));
-		if (raw.FrameCount != layout.RawCount || raw.SampleRate != h.Rate || raw.ChannelCount != h.Channels)
-			return null;
-		return raw.Slice(layout.Delay, layout.RawCount - layout.Padding);
+		var layout = new Mp3Layout(frames, format, delay, padding, gapless);
+		// Negative decoder padding cannot expose a complete standard
+		// timeline. Keep malformed/unqualified metadata on the permissive
+		// import path rather than inventing missing PCM.
+		return layout.PcmCount > 0 && layout.Padding >= 0 ? layout : null;
 	}
 
 	private static TrimPlan? TryPlanMp3Trim(ReadOnlySpan<byte> bytes, SamplePcmData pcm, long start, long end)
@@ -203,9 +197,6 @@ public static partial class SampleAudioCodec
 		if (source is null || source.PcmCount != pcm.FrameCount
 			|| source.Header.Rate != pcm.SampleRate || source.Header.Channels != pcm.ChannelCount)
 			return null;
-		// A pre-existing multi-frame delay accompanied by ID3 can be
-		// interpreted differently by the decoder; don't guess.
-		if (source.HasId3 && source.Delay > source.Header.Samples) return null;
 		int block = source.Header.Samples;
 		long rawStart = start + source.Delay, rawEnd = end + source.Delay;
 		int firstWanted = (int)(rawStart / block);
@@ -248,9 +239,16 @@ public static partial class SampleAudioCodec
 		if (!remove)
 			return new(new(format, bytes.Length, bytes.Length, true, start, pcm.FrameCount - end, false), ".mp3", null);
 
-		int seedCount = borrowed > 0 ? 1 : 0;
-		int outputDelay = checked((int)(source.Delay + physicalStart - (long)first * block + seedCount * block));
-		int outputPadding = checked((int)((long)last * block - (source.Delay + physicalEnd)));
+		// Even an untagged source can expose raw decoder samples starting
+		// before the synthesis delay. A silent leading frame supplies
+		// enough context to represent that exact start with a standard tag.
+		long rawDelay = source.Delay + physicalStart - (long)first * block;
+		int seedCount = borrowed > 0 || rawDelay < Mp3SynthesisDelay ? 1 : 0;
+		// Convert the raw decoder coordinates back to STANDARD on-disk
+		// encoder delay/padding. All gapless-aware players then expose
+		// the same timeline without double-compensating their synth delay.
+		int outputDelay = checked((int)(rawDelay + seedCount * block - Mp3SynthesisDelay));
+		int outputPadding = checked((int)((long)last * block - (source.Delay + physicalEnd) + Mp3SynthesisDelay));
 		if (outputDelay is < 0 or > 4095 || outputPadding is < 0 or > 4095) return null;
 		int audioSize = source.Frames[last - 1].End - source.Frames[first].Offset;
 		// Some demuxers use the mode and low header flags as part of
@@ -258,7 +256,7 @@ public static partial class SampleAudioCodec
 		// so they do not skip the valid reservoir carrier as junk.
 		byte modeAndFlags = bytes[source.Frames[first].Offset + 3];
 		var tag = CreateMp3SyntheticFrame(source.Header, 52, modeAndFlags);
-		var seed = seedCount != 0 ? CreateMp3SyntheticFrame(source.Header, borrowed, modeAndFlags) : Array.Empty<byte>();
+		var seed = seedCount != 0 ? CreateMp3SyntheticFrame(source.Header, Math.Max(1, borrowed), modeAndFlags) : Array.Empty<byte>();
 		if (seedCount != 0)
 		{
 			// The silent carrier has zero side information. Fill only
@@ -275,26 +273,13 @@ public static partial class SampleAudioCodec
 			}
 			if (left != 0) return null;
 		}
-		// A gapless-aware decoder may compensate its 529-PCM-frame
-		// synthesis delay at both ends. If the original stream ends with
-		// insufficient padding, append one valid silent postroll frame.
-		// This preserves the declared audible length in those players
-		// too, without changing any original compressed audio frame.
-		const int synthesisDelay = 529;
-		byte[] postroll = Array.Empty<byte>();
-		if (outputPadding < synthesisDelay)
-		{
-			postroll = CreateMp3SyntheticFrame(source.Header, 1, bytes[source.Frames[last - 1].Offset + 3]);
-			outputPadding += block;
-		}
-		int size = checked(tag.Length + seed.Length + audioSize + postroll.Length);
+		int size = checked(tag.Length + seed.Length + audioSize);
 		byte[] candidate = new byte[size];
 		tag.CopyTo(candidate, 0);
 		seed.CopyTo(candidate, tag.Length);
 		bytes.Slice(source.Frames[first].Offset, audioSize).CopyTo(candidate.AsSpan(tag.Length + seed.Length));
-		postroll.CopyTo(candidate, tag.Length + seed.Length + audioSize);
 		WriteMp3Xing(candidate.AsSpan(0, tag.Length), candidate.AsSpan(tag.Length),
-			source.Header, last - first + seedCount + (postroll.Length == 0 ? 0 : 1), outputDelay, outputPadding);
+			source.Header, last - first + seedCount, outputDelay, outputPadding);
 
 		try
 		{

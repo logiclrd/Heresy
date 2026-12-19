@@ -17,9 +17,11 @@ public sealed class SampleMp3TrimTests
 
 	// Source packet byte offsets independently obtained from the fixtures.
 	// All three have a real nonzero bit reservoir at the copied boundary.
-	[TestCase("mpeg1-stereo-vbr.mp3", 1152, 0, 0, 49, 2075, 3895)]
-	[TestCase("mpeg2-mono-cbr.mp3", 576, 576, 662, 50, 1122, 3003)]
-	[TestCase("mpeg25-mono-cbr.mp3", 576, 576, 619, 26, 1461, 3969)]
+	// All three tags declare encoder delay 576. The actual raw decoder
+	// origin is 1105 and the effective padding is the tag padding - 529.
+	[TestCase("mpeg1-stereo-vbr.mp3", 1152, 1105, 218, 49, 2075, 3895)]
+	[TestCase("mpeg2-mono-cbr.mp3", 576, 1105, 133, 50, 1122, 3003)]
+	[TestCase("mpeg25-mono-cbr.mp3", 576, 1105, 90, 26, 1461, 3969)]
 	public void InteriorTrimPreservesCopiedFramesAndEveryExposedPcmBit(string name,
 		int block, int sourceDelay, int sourcePadding, int frameCount, int byteStart, int byteEnd)
 	{
@@ -63,8 +65,8 @@ public sealed class SampleMp3TrimTests
 		Assert.That(BinaryPrimitives.ReadUInt32BigEndian(encoded.AsSpan(xing + 12)), Is.EqualTo(encoded.Length));
 		int delay = (encoded[xing + 37] << 4) | (encoded[xing + 38] >> 4);
 		int padding = ((encoded[xing + 38] & 15) << 8) | encoded[xing + 39];
-		Assert.That(delay, Is.EqualTo(block * (block == 1152 ? 2 : 3)));
-		Assert.That(padding, Is.EqualTo(block));
+		Assert.That(delay, Is.EqualTo(block * (block == 1152 ? 2 : 3) - 529));
+		Assert.That(padding, Is.EqualTo(block + 529));
 		Assert.That(BinaryPrimitives.ReadUInt32BigEndian(encoded.AsSpan(xing + 8)),
 			Is.EqualTo((delay + 9 * block + padding) / block));
 
@@ -110,7 +112,7 @@ public sealed class SampleMp3TrimTests
 		{
 			string path = Path.Combine(directory, "song.hm");
 			if (!pending) SongDocumentStorage.Save(path, doc);
-			sample.Region = new(8L * 1152 + 137, 17L * 1152 - 211);
+			sample.Region = new(8L * 1152 - 1105 + 137, 17L * 1152 - 1105 - 211);
 			var result = SampleAssetReplacement.Commit(pending ? null : path, doc, sample,
 				candidate => candidate.TrimToRegion(), JsonAssetPathMode.Relative, pending ? null : path);
 			Assert.That(result.Committed, Is.True);
@@ -123,7 +125,7 @@ public sealed class SampleMp3TrimTests
 			var reloaded = SongDocumentStorage.Load(path);
 			var loaded = (SampleDefinition)reloaded.Objects[sample.Id];
 			Assert.That(loaded.Region, Is.EqualTo(new SampleRegion(137, 9L * 1152 - 211)));
-			Assert.That(loaded.PcmData!.HasSameAudio(original.Slice(8L * 1152, 17L * 1152)), Is.True);
+			Assert.That(loaded.PcmData!.HasSameAudio(original.Slice(8L * 1152 - 1105, 17L * 1152 - 1105)), Is.True);
 			Assert.That(loaded.RetainedEncoding!.FileName, Does.EndWith(".mp3"));
 			var manifest = File.ReadAllBytes(path);
 			uint revision = reloaded.DocumentRevision;
@@ -144,11 +146,12 @@ public sealed class SampleMp3TrimTests
 		var sample = SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone.mp3",
 			Fixture("mpeg1-stereo-vbr.mp3"));
 		var original = sample.PcmData!;
-		sample.Region = new(start * 1152L, end * 1152L);
+		long Coordinate(int block) => Math.Clamp(block * 1152L - 1105, 0, original.FrameCount);
+		sample.Region = new(Coordinate(start), Coordinate(end));
 		Assert.That(sample.TrimToRegion(), Is.True);
 		Assert.That(sample.PendingAsset!.FileName, Does.EndWith(".mp3"));
 		Assert.That(sample.Region, Is.EqualTo(default(SampleRegion)));
-		Assert.That(sample.PcmData!.HasSameAudio(original.Slice(retainedStart * 1152L, retainedEnd * 1152L)), Is.True);
+		Assert.That(sample.PcmData!.HasSameAudio(original.Slice(Coordinate(retainedStart), Coordinate(retainedEnd))), Is.True);
 		var bytes = sample.PendingAsset!.Bytes.Span;
 		int padding = ((bytes[36 + 38] & 15) << 8) | bytes[36 + 39];
 		Assert.That(padding, Is.GreaterThanOrEqualTo(529));
@@ -163,7 +166,7 @@ public sealed class SampleMp3TrimTests
 		// changing its header, side information or physical boundaries.
 		source.AsSpan(2907 + 36, 80).Fill(0);
 		var plan = SampleAudioCodec.PlanTrim(new PendingSampleAsset("tone.mp3", source),
-			pcm, 8 * 1152 + 137, 17 * 1152 - 211);
+			pcm, 8 * 1152 - 1105 + 137, 17 * 1152 - 1105 - 211);
 		Assert.That(plan.Output.PreservesSourceRepresentation, Is.False);
 		Assert.That(plan.Extension, Is.EqualTo(".wav"));
 	}
