@@ -30,7 +30,7 @@ internal sealed class SampleConversionDialog : Window
 	// Printable tracker keys belong to the shared audition keyboard, not
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
-	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = false };
+	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = true };
 	internal readonly Button _bitrateHeader = new();
 	// Only retain one scalar per successfully qualified setting, never
 	// its obsolete encoded candidate or decoded PCM.
@@ -277,7 +277,9 @@ internal sealed class SampleConversionDialog : Window
 			RecordActualBitrate(candidate);
 			_status.Text = $"{candidate.ByteCount:N0} bytes • {candidate.ActualBitrate / 1000:N1} kb/s actual • "
 				+ (candidate.IsIdenticalEncoding ? "Identical encoding (no change)."
-					: candidate.IsBitExact ? "Decoded PCM is bit-exact." : "Decoded PCM differs (integer quantization/clipping).")
+					: candidate.IsBitExact ? "Decoded PCM is bit-exact."
+					: candidate.Option.IsLossy ? "Decoded PCM differs (lossy compression)."
+					: "Decoded PCM differs (integer quantization/clipping).")
 				+ (published ? string.Empty : " Could not update the existing audition voices. F8 stops them.");
 			_candidate = candidate;
 			candidate = null;

@@ -25,6 +25,17 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.AiffPcm24, "AIFF — 24-bit integer PCM", 24, false, 60, SampleConversionContainer.Aiff),
 			new(SampleConversionEncoding.AiffPcm32, "AIFF — 32-bit integer PCM", 32, false, 60, SampleConversionContainer.Aiff),
 			new(SampleConversionEncoding.AifcFloat32, "AIFF-C — 32-bit float PCM", 32, true, 50, SampleConversionContainer.Aifc),
+			new(SampleConversionEncoding.VorbisQ0, "Ogg Vorbis — VBR quality 0", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 0),
+			new(SampleConversionEncoding.VorbisQ1, "Ogg Vorbis — VBR quality 1", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 1),
+			new(SampleConversionEncoding.VorbisQ2, "Ogg Vorbis — VBR quality 2", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 2),
+			new(SampleConversionEncoding.VorbisQ3, "Ogg Vorbis — VBR quality 3", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 3),
+			new(SampleConversionEncoding.VorbisQ4, "Ogg Vorbis — VBR quality 4", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 4),
+			new(SampleConversionEncoding.VorbisQ5, "Ogg Vorbis — VBR quality 5", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 5),
+			new(SampleConversionEncoding.VorbisQ6, "Ogg Vorbis — VBR quality 6", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 6),
+			new(SampleConversionEncoding.VorbisQ7, "Ogg Vorbis — VBR quality 7", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 7),
+			new(SampleConversionEncoding.VorbisQ8, "Ogg Vorbis — VBR quality 8", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 8),
+			new(SampleConversionEncoding.VorbisQ9, "Ogg Vorbis — VBR quality 9", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 9),
+			new(SampleConversionEncoding.VorbisQ10, "Ogg Vorbis — VBR quality 10", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 10),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
@@ -51,6 +62,7 @@ public static partial class SampleAudioCodec
 				SampleConversionContainer.Wave or SampleConversionContainer.Aiff or SampleConversionContainer.Aifc
 					=> EncodeConversionPcm(pcm, option, cancellationToken, progress),
 				SampleConversionContainer.Flac => EncodeConversionFlac(pcm, option, cancellationToken, progress),
+				SampleConversionContainer.OggVorbis => EncodeConversionVorbis(pcm, option, cancellationToken, progress),
 				_ => throw new NotSupportedException("Unknown conversion container."),
 			};
 			cancellationToken.ThrowIfCancellationRequested();
@@ -72,10 +84,12 @@ public static partial class SampleAudioCodec
 			if (decoded.FrameCount != pcm.FrameCount || decoded.SampleRate != pcm.SampleRate
 				|| decoded.ChannelCount != pcm.ChannelCount)
 				throw new InvalidDataException("The decoded candidate changed the Sample timeline or format.");
-			if (!option.IsFloat)
+			if (option.IsLossy)
+				VerifyFiniteDecodedPcm(decoded, cancellationToken);
+			else if (!option.IsFloat)
 				VerifyIntegerQuantization(pcm, decoded, option.BitsPerSample, cancellationToken);
 			bool exact = pcm.HasSameAudio(decoded);
-			if (option.IsFloat && !exact)
+			if (!option.IsLossy && option.IsFloat && !exact)
 				throw new InvalidDataException("Floating-point PCM encoding did not preserve every source PCM bit.");
 			var candidate = new SampleConversionCandidate(source, option, decoded, encoding, exact, identical && exact);
 			progress?.Report(new(SampleConversionPhase.Decoding, 100));
@@ -191,6 +205,17 @@ public static partial class SampleAudioCodec
 		storage.Position = 0;
 		storage.ReadExactly(temporary);
 		return (DecodeCandidate(temporary), temporary.AsSpan().SequenceEqual(source.Encoding.Bytes.Span));
+	}
+
+	private static void VerifyFiniteDecodedPcm(SamplePcmData pcm, CancellationToken cancellationToken)
+	{
+		for (long frame = 0; frame < pcm.FrameCount; frame++)
+		{
+			if ((frame & 4095) == 0) cancellationToken.ThrowIfCancellationRequested();
+			for (int channel = 0; channel < pcm.ChannelCount; channel++)
+				if (!float.IsFinite(pcm.GetSample(frame, channel)))
+					throw new InvalidDataException("The lossy decoder produced non-finite PCM.");
+		}
 	}
 
 	private static long QuantizeInteger(float value, int bits)

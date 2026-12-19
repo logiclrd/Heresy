@@ -42,7 +42,7 @@ public static partial class SampleAudioCodec
 		if (encoded.Length >= 4
 			&& encoded[..4].SequenceEqual("OggS"u8))
 		{
-			return DecodeVorbis(encoded);
+			return DecodeVorbis(encoded, decodeProgress);
 		}
 
 		if (encoded.Length >= 12
@@ -169,14 +169,14 @@ public static partial class SampleAudioCodec
 		return new SamplePcmData(sampleRate, channels, pcm.WrittenSpan);
 	}
 
-	private static SamplePcmData DecodeVorbis(ReadOnlySpan<byte> encoded)
+	private static SamplePcmData DecodeVorbis(ReadOnlySpan<byte> encoded, Action<int>? progress = null)
 	{
 		var links = ReadOggChain(encoded);
 		ArrayBufferWriter<float> samples = new();
 		float[] buffer = new float[8192];
 		int sampleRate = 0, channels = 0;
 		if (links is null)
-			DecodeVorbisLink(encoded, buffer, samples, ref sampleRate, ref channels);
+			DecodeVorbisLink(encoded, buffer, samples, ref sampleRate, ref channels, progress);
 		else
 		{
 			// Decode every link with fresh overlap and granule state, just
@@ -189,7 +189,7 @@ public static partial class SampleAudioCodec
 	}
 
 	private static void DecodeVorbisLink(ReadOnlySpan<byte> encoded, float[] buffer,
-		ArrayBufferWriter<float> samples, ref int sampleRate, ref int channels)
+		ArrayBufferWriter<float> samples, ref int sampleRate, ref int channels, Action<int>? progress = null)
 	{
 		using MemoryStream input = new(encoded.ToArray(), writable: false);
 		using VorbisReader reader = new(input, false);
@@ -206,12 +206,16 @@ public static partial class SampleAudioCodec
 				+ $"{reader.SampleRate} Hz, {reader.Channels} channels. "
 				+ "Each logical stream must have the same sample rate and channel count to import as one Sample.");
 
+		int blockLength = buffer.Length - buffer.Length % channels;
+		long totalFrames = progress is null ? 0 : reader.TotalSamples;
 		while (true)
 		{
-			int read = reader.ReadSamples(buffer, 0, buffer.Length);
+			int read = reader.ReadSamples(buffer, 0, blockLength);
 			if (read <= 0) break;
 			buffer.AsSpan(0, read).CopyTo(samples.GetSpan(read));
 			samples.Advance(read);
+			if (progress is not null)
+				progress(totalFrames > 0 ? (int)Math.Min(100, samples.WrittenCount / channels * 100L / totalFrames) : 0);
 		}
 	}
 

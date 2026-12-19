@@ -841,6 +841,7 @@ public sealed class SampleEditorDialog : Window
 			}
 			string quality = candidate.IsBitExact
 				? "The decoded PCM is bit-exact."
+				: candidate.Option.IsLossy ? "The decoded PCM has changed due to lossy compression."
 				: "The decoded PCM has changed due to integer quantization or clipping.";
 			string size = candidate.ByteCount > source.Encoding.Bytes.Length ? " The new encoding is larger." : string.Empty;
 			string link = asset?.IsLinked == true

@@ -59,6 +59,7 @@ public sealed class SampleConversionDialogTests
 			var wave = Option(SampleConversionEncoding.WavePcm16);
 			Assert.That(BitrateText(dialog, flac), Does.EndWith(" est."));
 			Assert.That(BitrateText(dialog, wave), Does.EndWith(" nominal"));
+			dialog._group.IsChecked = false;
 			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
 			Assert.That(Array.IndexOf(Rows(), flac), Is.LessThan(Array.IndexOf(Rows(), wave)));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -131,6 +132,51 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task VorbisUnknownHigherRateBecomesActualWithoutMovingRows()
+	{
+		var doc = new SongDocument();
+		var pcm = new SamplePcmData(96000, 1, Enumerable.Range(0, 16017)
+			.Select(i => 0.3f * MathF.Sin(i * 0.03f)).ToArray());
+		var sample = SampleDefinition.CreateImported(doc.AllocateObjectId(), "Tone", "tone.wav",
+			SampleAudioCodec.EncodeFloatWave(pcm));
+		doc.Add(sample);
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			var option = Option(SampleConversionEncoding.VorbisQ4);
+			var options = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.OggVorbis).ToArray();
+			ListBoxItem[] Rows() => dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			Assert.That(options.Select(o => BitrateText(dialog, o)), Is.All.EqualTo("Unknown"));
+			Assert.That(dialog._group.IsChecked, Is.True);
+			var grouped = Rows().Select(r => (SampleConversionOption)r.DataContext!).ToArray();
+			int firstVorbis = Array.IndexOf(grouped, options[0]);
+			Assert.That(firstVorbis, Is.GreaterThan(0));
+			Assert.That(grouped.Skip(firstVorbis).Take(options.Length), Is.EqualTo(options));
+			Assert.That(grouped[firstVorbis + options.Length].Container, Is.EqualTo(SampleConversionContainer.Wave));
+			dialog._group.IsChecked = false;
+			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
+			var before = Rows();
+			await dialog.SelectAsync(option);
+			Assert.That(dialog.CurrentCandidate, Is.Not.Null);
+			Assert.That(BitrateText(dialog, option), Is.EqualTo(ActualText(dialog.CurrentCandidate!)));
+			Assert.That(Rows(), Is.EqualTo(before));
+			dialog._group.IsChecked = true;
+			var group = Rows().Select(r => (SampleConversionOption)r.DataContext!)
+				.Where(o => o.Container == SampleConversionContainer.OggVorbis).ToArray();
+			Assert.That(group[0], Is.EqualTo(option), "known measurements precede unknown rates within a group");
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task GroupSortKeepsFamiliesAscendingAndPreservesSelectionAndMeasurements()
 	{
 		var sample = Add(new SongDocument());
@@ -166,7 +212,9 @@ public sealed class SampleConversionDialogTests
 					CheckRates(group, ascending);
 			}
 
-			Assert.That(dialog._group.IsChecked, Is.False);
+			Assert.That(dialog._group.IsChecked, Is.True);
+			CheckGroups(true);
+			dialog._group.IsChecked = false;
 			CheckRates(Rows(), true);
 			dialog._group.IsChecked = true;
 			CheckGroups(true);
