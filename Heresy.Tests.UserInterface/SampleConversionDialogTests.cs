@@ -59,6 +59,7 @@ public sealed class SampleConversionDialogTests
 			var wave = Option(SampleConversionEncoding.WavePcm16);
 			Assert.That(BitrateText(dialog, flac), Does.EndWith(" est."));
 			Assert.That(BitrateText(dialog, wave), Does.EndWith(" nominal"));
+			dialog._group.IsChecked = false;
 			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
 			Assert.That(Array.IndexOf(Rows(), flac), Is.LessThan(Array.IndexOf(Rows(), wave)));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -148,6 +149,13 @@ public sealed class SampleConversionDialogTests
 			var options = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.OggVorbis).ToArray();
 			ListBoxItem[] Rows() => dialog._options.Items.Cast<ListBoxItem>().ToArray();
 			Assert.That(options.Select(o => BitrateText(dialog, o)), Is.All.EqualTo("Unknown"));
+			Assert.That(dialog._group.IsChecked, Is.True);
+			var grouped = Rows().Select(r => (SampleConversionOption)r.DataContext!).ToArray();
+			int firstVorbis = Array.IndexOf(grouped, options[0]);
+			Assert.That(firstVorbis, Is.GreaterThan(0));
+			Assert.That(grouped.Skip(firstVorbis).Take(options.Length), Is.EqualTo(options));
+			Assert.That(grouped[firstVorbis + options.Length].Container, Is.EqualTo(SampleConversionContainer.Wave));
+			dialog._group.IsChecked = false;
 			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
@@ -204,7 +212,9 @@ public sealed class SampleConversionDialogTests
 					CheckRates(group, ascending);
 			}
 
-			Assert.That(dialog._group.IsChecked, Is.False);
+			Assert.That(dialog._group.IsChecked, Is.True);
+			CheckGroups(true);
+			dialog._group.IsChecked = false;
 			CheckRates(Rows(), true);
 			dialog._group.IsChecked = true;
 			CheckGroups(true);

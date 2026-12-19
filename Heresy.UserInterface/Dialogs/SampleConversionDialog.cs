@@ -30,7 +30,7 @@ internal sealed class SampleConversionDialog : Window
 	// Printable tracker keys belong to the shared audition keyboard, not
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
-	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = false };
+	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = true };
 	internal readonly Button _bitrateHeader = new();
 	// Only retain one scalar per successfully qualified setting, never
 	// its obsolete encoded candidate or decoded PCM.

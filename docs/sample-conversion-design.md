@@ -176,7 +176,7 @@ Container layout reference: Apple, *Audio Interchange File Format AIFF-C*,
 Common Chunk and Sound Data Chunk (1991):
 https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-C.9.26.91.pdf
 
-The Convert dialog also offers an unchecked-by-default **Group** checkbox to
+The Convert dialog also offers a **Group** checkbox (checked by default as of W4d) to
 the left of the bitrate header. When checked, format families are sorted
 alphabetically (AIFF and AIFF-C share a family), then each family is sorted
 by the selected bitrate direction. Changing the bitrate direction never
@@ -248,10 +248,10 @@ Reference APIs: Xiph libvorbisenc VBR overview
 
 | Test | Procedure | Expected |
 | --- | --- | --- |
-| W4d-T1 | Open Convert on a 44.1/48 kHz stereo source; inspect the eleven Ogg Vorbis settings with/without Group, both sort directions. Select several quality values (0, 4/5, 10). | Quality-specific estimated rates interleave with other formats; completed rates become actual in place. Group keeps AIFF/FLAC/Ogg Vorbis/WAVE ascending; the bitrate direction applies within each group. |
+| W4d-T1 | Open Convert on a 44.1/48 kHz stereo source; inspect the eleven Ogg Vorbis settings with/without Group, both sort directions. Select several quality values (0, 4/5, 10). | Group is initially checked and keeps AIFF/FLAC/Ogg Vorbis/WAVE ascending; the bitrate direction applies within each group. With Group unchecked, quality-specific estimated rates interleave with other formats. Completed rates become actual in place. |
 | W4d-T2 | Latch notes on the original looping Sample before any selection; switch among low/high Vorbis qualities and PCM/FLAC. Use large audio, change targets rapidly and F8 while preparing. | Last ready audio remains sounding; qualified candidates replace it at the same playheads, pitch and direction. New notes disabled while busy, weighting covers separate encoding/decoding stages, Cancel/F8 and supersession work as before. |
 | W4d-T3 | Convert short and long mono/stereo Samples, preferably odd frame lengths and transients. Save, reopen and inspect with ffprobe; compare Sample and Loop coordinates. | Codec vorbis in .ogg, rate/channels and exact decoded frame count unchanged, no loop shift; decoded PCM can differ and is labelled lossy. Automated tests check native format, zero-origin/end granules, channel alignment and fresh decoding. |
-| W4d-T4 | Convert a source at 96 kHz, if available. | Keep native rate, no resampling. Vorbis estimates initially Unknown; an actual measured bitrate replaces Unknown without sorting the row. |
+| W4d-T4 | Convert a source at 96 kHz, if available. | Keep native rate, no resampling. Vorbis estimates initially Unknown, with the settings grouped together by default; an actual measured bitrate replaces Unknown without sorting the row. Unchecking Group sorts unknown bitrates last. |
 | W4d-T5 | Convert pending, saved owned and linked Samples, including a packed/unpacked save/reopen. | Correct suffix, complete asset/geometry preserved, established irreversible transaction and original-source retention. Converting an existing Vorbis to the same quality may be lossy; do not call it a no-op unless bytes and PCM match. |
 | W4d-T6 | Trim an interior region of a sufficiently long converted Vorbis sample. | The existing W3c compressed packet trim remains available where bit-exact qualification succeeds; otherwise the documented float32 fallback. |
 | W4d-T7 | Try a large high-quality noisy source; change format or close during preparation. | Cancelled/obsolete results never commit; no stale audio or progress. Actual encoded threshold, spool disposal and encode/decode cancellation covered by automation. |
