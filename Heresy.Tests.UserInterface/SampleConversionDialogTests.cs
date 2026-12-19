@@ -44,6 +44,14 @@ public sealed class SampleConversionDialogTests
 	private static string ActualText(SampleConversionCandidate candidate) =>
 		(candidate.ActualBitrate / 1000.0).ToString("N1", CultureInfo.CurrentCulture) + " actual";
 
+	private static void CheckRateOrder(IEnumerable<double?> values, bool ascending)
+	{
+		var rates = values.ToArray();
+		var knownFirst = rates.OrderBy(v => !v.HasValue);
+		Assert.That(rates, Is.EqualTo(ascending ? knownFirst.ThenBy(v => v).ToArray()
+			: knownFirst.ThenByDescending(v => v).ToArray()));
+	}
+
 	[AvaloniaTest]
 	public async Task EstimatedAndNominalBitratesBecomeActualInPlaceAndExplicitSortUsesMeasurements()
 	{
@@ -60,10 +68,10 @@ public sealed class SampleConversionDialogTests
 			Assert.That(BitrateText(dialog, flac), Does.EndWith(" est."));
 			Assert.That(BitrateText(dialog, wave), Does.EndWith(" nominal"));
 			dialog._group.IsChecked = false;
-			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
+			CheckRateOrder(Rows().Select(o => o.InitialBitrate(source.Pcm)?.BitsPerSecond), true);
 			Assert.That(Array.IndexOf(Rows(), flac), Is.LessThan(Array.IndexOf(Rows(), wave)));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			Assert.That(Rows().Select(o => o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered.Descending);
+			CheckRateOrder(Rows().Select(o => o.InitialBitrate(source.Pcm)?.BitsPerSecond), false);
 			var startingItems = Items();
 			dialog._options.SelectedItem = Row(dialog, flac);
 			await dialog.SelectAsync(flac);
@@ -82,9 +90,9 @@ public sealed class SampleConversionDialogTests
 			Assert.That(BitrateText(dialog, flac), Is.EqualTo(flacText), "retain only the previous measurement");
 			Assert.That(Items(), Is.EqualTo(startingItems));
 			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-			Assert.That(Rows().Select(o => o == flac ? flacRate
+			CheckRateOrder(Rows().Select(o => o == flac ? flacRate
 				: o == wave ? waveCandidate.ActualBitrate
-				: o.InitialBitrate(source.Pcm)!.Value.BitsPerSecond), Is.Ordered);
+				: o.InitialBitrate(source.Pcm)?.BitsPerSecond), true);
 			Assert.That(dialog.CurrentCandidate, Is.SameAs(waveCandidate));
 			Assert.That(((ListBoxItem)dialog._options.SelectedItem!).DataContext, Is.EqualTo(wave));
 			Assert.That(BitrateText(dialog, flac), Is.EqualTo(flacText));
@@ -177,6 +185,37 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task Mp3OptionsRespectSourceConstraintsAndRecordActualRatesInPlace()
+	{
+		var doc = new SongDocument();
+		var pcm = new SamplePcmData(44100, 2, Enumerable.Range(0, 32034)
+			.Select(i => 0.25f * MathF.Sin(i * 0.037f)).ToArray());
+		var sample = SampleDefinition.CreateImported(doc.AllocateObjectId(), "Tone", "tone.wav",
+			SampleAudioCodec.EncodeFloatWave(pcm));
+		doc.Add(sample);
+		var dialog = new SampleConversionDialog(sample, SampleHistoryPayload.Capture(sample), null, null);
+		dialog.Show();
+		try
+		{
+			var mp3 = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.Mp3).ToArray();
+			Assert.That(mp3.Length, Is.EqualTo(10));
+			foreach (var row in mp3) Assert.That(BitrateText(dialog, row), Does.EndWith(" est."));
+			var rows = dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			var option = Option(SampleConversionEncoding.Mp3V2);
+			await dialog.SelectAsync(option);
+			Assert.That(dialog.CurrentCandidate, Is.Not.Null);
+			Assert.That(dialog._ok.IsEnabled, Is.True);
+			Assert.That(BitrateText(dialog, option), Is.EqualTo(ActualText(dialog.CurrentCandidate!)));
+			Assert.That(dialog._options.Items.Cast<ListBoxItem>().ToArray(), Is.EqualTo(rows));
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task GroupSortKeepsFamiliesAscendingAndPreservesSelectionAndMeasurements()
 	{
 		var sample = Add(new SongDocument());
@@ -194,14 +233,10 @@ public sealed class SampleConversionDialogTests
 			};
 			var wave8 = Option(SampleConversionEncoding.WavePcm8);
 			var measured = new Dictionary<SampleConversionOption, double>();
-			double Rate(SampleConversionOption option) => measured.TryGetValue(option, out var rate)
-				? rate : option.InitialBitrate(source.Pcm)!.Value.BitsPerSecond;
+			double? Rate(SampleConversionOption option) => measured.TryGetValue(option, out var rate)
+				? rate : option.InitialBitrate(source.Pcm)?.BitsPerSecond;
 			void CheckRates(IEnumerable<SampleConversionOption> options, bool ascending)
-			{
-				var rates = options.Select(Rate).ToArray();
-				Assert.That(rates, Is.EqualTo(ascending ? rates.OrderBy(v => v).ToArray()
-					: rates.OrderByDescending(v => v).ToArray()));
-			}
+				=> CheckRateOrder(options.Select(Rate), ascending);
 			void CheckGroups(bool ascending)
 			{
 				var rows = Rows();

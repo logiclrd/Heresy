@@ -36,6 +36,16 @@ public static partial class SampleAudioCodec
 			new(SampleConversionEncoding.VorbisQ8, "Ogg Vorbis — VBR quality 8", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 8),
 			new(SampleConversionEncoding.VorbisQ9, "Ogg Vorbis — VBR quality 9", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 9),
 			new(SampleConversionEncoding.VorbisQ10, "Ogg Vorbis — VBR quality 10", 0, false, 75, SampleConversionContainer.OggVorbis, Quality: 10),
+			new(SampleConversionEncoding.Mp3V9, "MP3 — VBR V9", 0, false, 75, SampleConversionContainer.Mp3, Quality: 9),
+			new(SampleConversionEncoding.Mp3V8, "MP3 — VBR V8", 0, false, 75, SampleConversionContainer.Mp3, Quality: 8),
+			new(SampleConversionEncoding.Mp3V7, "MP3 — VBR V7", 0, false, 75, SampleConversionContainer.Mp3, Quality: 7),
+			new(SampleConversionEncoding.Mp3V6, "MP3 — VBR V6", 0, false, 75, SampleConversionContainer.Mp3, Quality: 6),
+			new(SampleConversionEncoding.Mp3V5, "MP3 — VBR V5", 0, false, 75, SampleConversionContainer.Mp3, Quality: 5),
+			new(SampleConversionEncoding.Mp3V4, "MP3 — VBR V4", 0, false, 75, SampleConversionContainer.Mp3, Quality: 4),
+			new(SampleConversionEncoding.Mp3V3, "MP3 — VBR V3", 0, false, 75, SampleConversionContainer.Mp3, Quality: 3),
+			new(SampleConversionEncoding.Mp3V2, "MP3 — VBR V2", 0, false, 75, SampleConversionContainer.Mp3, Quality: 2),
+			new(SampleConversionEncoding.Mp3V1, "MP3 — VBR V1", 0, false, 75, SampleConversionContainer.Mp3, Quality: 1),
+			new(SampleConversionEncoding.Mp3V0, "MP3 — VBR V0", 0, false, 75, SampleConversionContainer.Mp3, Quality: 0),
 		]);
 
 	/// <summary>Prepare, encode and independently decode the entire original
@@ -63,6 +73,7 @@ public static partial class SampleAudioCodec
 					=> EncodeConversionPcm(pcm, option, cancellationToken, progress),
 				SampleConversionContainer.Flac => EncodeConversionFlac(pcm, option, cancellationToken, progress),
 				SampleConversionContainer.OggVorbis => EncodeConversionVorbis(pcm, option, cancellationToken, progress),
+				SampleConversionContainer.Mp3 => EncodeConversionMp3(pcm, option, cancellationToken, progress),
 				_ => throw new NotSupportedException("Unknown conversion container."),
 			};
 			cancellationToken.ThrowIfCancellationRequested();
@@ -194,6 +205,8 @@ public static partial class SampleAudioCodec
 					|| properties.Channels != source.Pcm.ChannelCount || properties.SampleRate != source.Pcm.SampleRate)
 					throw new InvalidDataException("FLAC STREAMINFO does not match the requested encoding.");
 			}
+			if (option.Container == SampleConversionContainer.Mp3)
+				return DecodeMp3(bytes, decodeProgress, conversionSource: source.Pcm);
 			return Decode(bytes, "conversion" + option.FileExtension, decodeProgress);
 		}
 		if (storage is MemoryStream memory)

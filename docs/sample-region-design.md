@@ -303,20 +303,29 @@ filter history. If copied frames borrow earlier main-data bytes, prepend
 a valid silent carrier frame whose final main-data slots contain the
 exact required reservoir suffix. No copied frame, including warm-up
 and postroll, has any byte changed. Retain a native postroll frame when
-possible for players with synthesis-delay compensation. If an original
-endpoint has less than 529 frames of padding, append a valid silent
-postroll frame and account for it in the padding field, preserving the
-logical length even in players that compensate that decoder delay. Use a new
-Xing/LAME tag with actual frame and byte counts, delay and padding to
-hide only the codec context from decoded PCM, and recalculate tag/music
-CRCs. Drop old tags, seek tables and encoding-specific metadata.
+possible. Use a new Xing/LAME tag with actual frame and byte counts,
+standard encoder delay and padding to hide only the codec context
+from decoded PCM, and recalculate tag/music CRCs. Drop old tags,
+seek tables and encoding-specific metadata.
 
-NLayer 3.0.0 applies delay only if it fits in the first decoded frame.
-For structurally qualified native Xing/LAME streams without leading ID3,
-decode the raw audio and apply the full multi-frame gapless delay/padding.
-Do not override ID3-derived gapless metadata. The MP3 file retains all
-decoder context intrinsically; no hidden Heresy decode window or new
-manifest field is needed. Its exposed PCM is an exact contiguous interval
+**W4e correction:** for structurally qualified LAME-format Xing/Info tags
+(including FFmpeg Lavc/Lavf), the NLayer raw decoder window begins at
+`encoderDelay + 529` and ends at `rawFrameCount - encoderPadding + 529`.
+Decode the raw audio continuously (without feeding the metadata frame to
+NLayer), retain exactly that window and verify the raw frame count.
+This also fixes NLayer's single-frame limit on applying gapless delay.
+Unqualified streams, including ones without recognized native gapless
+metadata, retain the permissive NLayer import behavior; never invent
+missing PCM. The Trim planner uses the same exposed PCM window. When
+writing a replacement tag, subtract the synthesis delay from the raw
+leading exclusion and add it to the raw trailing exclusion (prepend a
+silent context frame if an untagged source's raw prefix would otherwise
+require a negative encoder delay). No manifest field or special MP3
+tag dialect is needed. **Existing modules intentionally adopt the corrected
+MP3 interpretation on next load**; retained files and encoded SHA-256
+hashes do not change, but decoded audio origin/length and existing region
+or loop behavior may change. Owner approved this hard fix before W4e.
+Its exposed PCM is an exact contiguous interval
 of the original canonical decoded data. The ordinary editable region
 retains sub-frame exclusion, and authored loop endpoints are rebased by
 the actual physical PCM removal. If no complete encoded frame can be
