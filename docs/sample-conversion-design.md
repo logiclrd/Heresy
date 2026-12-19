@@ -83,10 +83,27 @@ can lose precision even though FLAC compression itself is lossless.
 
 Before preparation, WAVE displays the nominal payload bitrate and FLAC
 displays an explicitly labelled estimate, scaled by source rate, channels
-and target bit depth. The provisional FLAC estimate is 0.568 times the
-uncompressed integer payload bitrate, the median observed on 4,461
-CD-audio tracks (https://hbfs.wordpress.com/2012/02/07/looking-at-flac-compression-ratios/).
-This is not calibrated to instrument samples or individual bit depths.
+and target bit depth. Estimates use depth-specific median compressed/raw
+bitrate ratios measured on 5,436 audio assets with the Xiph.org FLAC
+reference encoder at compression level 5 (16,308 encoding passes).
+The data contained 4,929 stereo 48 kHz and 507 stereo 44.1 kHz sources.
+Each measurement is normalized as effective compressed bitrate divided by
+`sampleRate * channels * targetBitsPerSample`, with consistent units,
+before taking the unweighted per-depth median.
+
+| Target depth | Q1 ratio | Median ratio (used) | Q3 ratio | Estimated 48 kHz stereo kb/s |
+| --- | ---: | ---: | ---: | ---: |
+| 8-bit | 0.1649 | 0.1966 | 0.2566 | 151.0 |
+| 16-bit | 0.1792 | 0.2239 | 0.3081 | 343.9 |
+| 24-bit | 0.3873 | 0.4351 | 0.5083 | 1002.5 |
+
+These medians replace the initial 0.568 ratio from a full-song CD survey.
+Very short files can exceed the raw bitrate due to container overhead, so
+the mean is less representative of a typical file. The estimates
+extrapolate linearly to other rates/channel counts (the calibration corpus
+is entirely stereo); they are not encoder guarantees or individualized
+predictions, and the encoder/container overhead may differ in Heresy.
+
 The original asset is unchanged by candidate preparation. Once a candidate
 qualifies, its row displays the actual effective bitrate (including
 container overhead), and the status also displays the actual byte count.

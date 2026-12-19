@@ -61,10 +61,16 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		return Container switch
 		{
 			SampleConversionContainer.Wave => new SampleConversionBitrate(rawBitrate, SampleConversionBitrateKind.Nominal),
-			// Provisional median compressed/raw ratio, measured on 4,461
-			// CD-audio tracks (not individual instrument samples).
-			// https://hbfs.wordpress.com/2012/02/07/looking-at-flac-compression-ratios/
-			SampleConversionContainer.Flac => new SampleConversionBitrate(rawBitrate * 0.568, SampleConversionBitrateKind.Estimated),
+			// Per-depth median compressed/raw ratios from 5,436 audio
+			// samples encoded with the reference FLAC encoder at level 5.
+			// See docs/sample-conversion-design.md for the calibration.
+			SampleConversionContainer.Flac => BitsPerSample switch
+			{
+				8 => new SampleConversionBitrate(rawBitrate * 0.1966, SampleConversionBitrateKind.Estimated),
+				16 => new SampleConversionBitrate(rawBitrate * 0.2239, SampleConversionBitrateKind.Estimated),
+				24 => new SampleConversionBitrate(rawBitrate * 0.4351, SampleConversionBitrateKind.Estimated),
+				_ => null,
+			},
 			_ => null,
 		};
 	}

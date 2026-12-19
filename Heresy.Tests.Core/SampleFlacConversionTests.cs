@@ -20,10 +20,11 @@ public sealed class SampleFlacConversionTests
 		SampleDefinition.CreateImported((ObjectId)1U, "Tone", "tone.wav",
 			SampleAudioCodec.EncodeFloatWave(new SamplePcmData(rate, channels, values)));
 
-	[TestCase(SampleConversionEncoding.FlacPcm8, 8)]
-	[TestCase(SampleConversionEncoding.FlacPcm16, 16)]
-	[TestCase(SampleConversionEncoding.FlacPcm24, 24)]
-	public void InitialFlacEstimateScalesWithSourceRateChannelsAndPrecision(SampleConversionEncoding encoding, int bits)
+	[TestCase(SampleConversionEncoding.FlacPcm8, 8, 0.1966)]
+	[TestCase(SampleConversionEncoding.FlacPcm16, 16, 0.2239)]
+	[TestCase(SampleConversionEncoding.FlacPcm24, 24, 0.4351)]
+	public void InitialFlacEstimateScalesWithSourceRateChannelsAndPrecision(SampleConversionEncoding encoding, int bits,
+		double medianRatio)
 	{
 		var option = Option(encoding);
 		foreach (var (rate, channels) in new[] { (48000, 2), (22050, 1), (44100, 6) })
@@ -31,7 +32,7 @@ public sealed class SampleFlacConversionTests
 			var pcm = new SamplePcmData(rate, channels, new float[channels]);
 			var bitrate = option.InitialBitrate(pcm)!.Value;
 			Assert.That(bitrate.Kind, Is.EqualTo(SampleConversionBitrateKind.Estimated));
-			Assert.That(bitrate.BitsPerSecond, Is.EqualTo(rate * channels * bits * 0.568).Within(0.001));
+			Assert.That(bitrate.BitsPerSecond, Is.EqualTo(rate * channels * bits * medianRatio).Within(0.001));
 		}
 		var wave = Option(SampleConversionEncoding.WavePcm16).InitialBitrate(new SamplePcmData(48000, 2, new float[2]))!.Value;
 		Assert.That(wave.Kind, Is.EqualTo(SampleConversionBitrateKind.Nominal));
