@@ -37,9 +37,19 @@ Arc Direction is in charge of creating branches and pull requests. An empty comm
 
 The arc chat should retain enough knowledge to recognize the significance of discoveries made during implementation, without accumulating implementation activity directly.
 
+Maintain a record of outstanding automated qualification in the Arc Issue. Check its status opportunistically during subsequent arc activity, without actively waiting for CI completion. Pending automated qualification need not prevent preparation or implementation of a subsequent step, unless that step depends on the unverified behaviour. Resolve all relevant qualification before marking a PR ready for review or declaring the arc complete.
+
+When C.I. fails, use the following strategies:
+
+- Describe the failure concisely in a way that I can copy/paste into the original implementation chat.
+- If the original implementation chat isn't available, prepare a narrowly-scoped corrective Step Specification.
+- Or, incorporate the correction into the next step if the scope and architectural dependencies make that appropriate.
+
 When the arc completes, close its GitHub issue and add a brief description of the work to `DEVELOPMENTMAP.md`, including changes to existing features, new features added, architectural changes and any key technical decisions and discoveries.
 
 At my discretion, I may start a second arc within the same arc chat after the completion of an arc.
+
+When a pull request is ready to merge pending C.I., and needs to be merged in order to begin the next slice on top of it, tell me to merge it when ready and then notify you. If there is nothing blocking the merge of pull request, proceed with the merge and tell me.
 
 ### Arc Workflow
 
@@ -48,7 +58,7 @@ At my discretion, I may start a second arc within the same arc chat after the co
 3. If there is not already one, create a GitHub Issue for the arc (the "Arc Issue").
 4. Specify next step: Produce a Step Specification as a self-contained Markdown document.
 5. Inspect the Completion Report and integrate the updates it describes to the state of the arc's development into the Arc Issue.
-6. Repeat steps 3 and 4 until the arc is complete.
+6. Repeat steps 4 and 5 until the arc is complete.
 7. Verify integrated qualification, consolidate permanent architectural knowledge, and update the project-wide completion record.
 
 ## Step Implementation Instructions
@@ -74,7 +84,7 @@ When appropriate, expand the test inventory and refine the exact test instructio
 Maintain a concise, durable record of significant discoveries, decisions, implementation progress and qualification results outside the conversation, normally in the associated GitHub PR description. Update this record at meaningful checkpoints so that work can be resumed without access to the conversation. Preserve the current status of outstanding qualification tests.
 If manual testing is required to qualify changes, give specific testing instructions and track the completion of testing until all manual tests have either passed, been obviated, or accepted in a failing state (provide rationale).
 
-When the step has been fully qualified, prepare and attach a Markdown completion report suitable for returning to the coordinating arc chat. There is a Completion Report Template in this document. Use the exact same arc name as in the Step Specification. The Completion Report is intended to act as a delta in project knowledge, not a restatement of the Step Specification or existing project knowledge.  Do not update the project-wide arc completion record or proceed to the next step.
+When implementation and manual qualification are complete, and all automated qualification that can reasonably be performed directly has been performed, prepare and attach a Markdown Completion Report. Do not wait for outstanding CI runs. Identify pending automated qualification, per the Completion Report Template (below). Use the exact same arc name as in the Step Specification. The Completion Report is intended to act as a delta in project knowledge, not a restatement of the Step Specification or existing project knowledge.  Do not update the project-wide arc completion record or proceed to the next step.
 
 If I ask you to continue work beyond the scope of the step, do not proceed with the work, and remind me to return to the Arc Direction chat.
 
@@ -145,7 +155,8 @@ If I ask you to continue work beyond the scope of the step, do not proceed with 
     Anything that differs from the original instructions.
 
     # Automated qualification
-    Summary of automated testing changes, including changes to existing tests.
+    Summary of automated testing changes, including changes to existing tests and a list of pending tests.
+    Identify outstanding qualification, including pending CI runs and their associated commits. Distinguish tests that passed, failed, were skipped, have not been executed, or are awaiting results.
 
     # Manual qualification
     List of manual qualification tests and recorded results.
