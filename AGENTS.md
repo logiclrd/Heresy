@@ -60,7 +60,7 @@ When a pull request is ready to merge pending C.I., and needs to be merged in or
 5. Create a pull request for development work.
 6. Specify next step: Produce a Step Specification as a self-contained Markdown document.
 7. Inspect the Completion Report and integrate the updates it describes to the state of the arc's development into the Arc Issue.
-8. At logical scope boundaries (including the end of work on the arc), merge the PR (or wait until I merge it, if it is pending on CI completion), push a new empty commit and start a new PR ("Continue development: arc-name").
+8. At logical scope boundaries (including the end of work on the arc), merge the PR (or wait until I merge it, if it is pending on CI completion), and then if further steps remain in the arc, push a new empty commit and start a new PR ("Continue development: arc-name").
 9. Repeat steps 6, 7 and 8 until the arc is complete.
 10. Verify integrated qualification, consolidate permanent architectural knowledge, and update the project-wide completion record.
 
