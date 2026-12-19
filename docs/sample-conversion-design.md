@@ -24,6 +24,12 @@ F8 remains available during conversion. The existing region/loop-edit update
 still requires the same immutable PCM; conversion uses a distinct timeline-
 compatible preview-only command.
 
+Test is ready immediately on opening the dialog: with no target selected it
+uses the original immutable decoded PCM and playback geometry, without any
+conversion or enabled OK button. Notes started on the original transfer to
+the first qualified candidate just like any other audition transition.
+Clearing the format selection cancels pending preparation and restores the
+original sound on the existing voice IDs using the ordered PCM replacement.
 The same piano Test keyboard is available from the focused format list
 (including its items); ordinary navigation remains available. Presses during
 candidate preparation are not queued or restarted when ready. Cancel and
@@ -190,3 +196,4 @@ completion updates the measurement in place without moving rows.
 | W4c-T5 | Convert pending, saved owned and linked Samples to AIFF/AIFF-C, save and reopen. | Appropriate extension, full decoded asset and region/loop preserved; established irreversible save, history and source-retention semantics. |
 | W4c-T6 | Re-select the identical Heresy-generated AIFF/AIFF-C format then Trim a nontrivial region. | Identical conversion is a no-op. Trim preserves AIFF/AIFF-C exactly, without re-encoding the sample bytes. |
 | W4c-T7 | Toggle Group on and off with both bitrate directions, with a qualified candidate selected; also toggle during preparation/audition. | Unchecked: one bitrate-sorted list. Checked: AIFF/AIFF-C, FLAC, WAVE in that order in both directions; bitrate order reverses within each family. The existing selection, candidate, ongoing conversion and audition survive; completed measurements update in place. |
+| W4c-T8 | Open Convert on a looping Sample without choosing a target. Test in Hold and Latch modes from Test and the focused list; latch several pitches, then select a noticeably different format (e.g. 8-bit for a very quiet source). Clear the selection if possible; exercise F8 and Cancel. | Original PCM audible immediately, OK disabled until a target qualifies, no conversion performed until selection. Original latched notes continue through preparation and change at their current playheads/directions. Clearing selection restores original PCM without retrigger; F8 stops voices and Cancel leaves the source untouched. |

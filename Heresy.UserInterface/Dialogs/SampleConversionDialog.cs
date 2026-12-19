@@ -38,7 +38,7 @@ internal sealed class SampleConversionDialog : Window
 	private readonly Dictionary<SampleConversionOption, TextBlock> _rateCells = new();
 	internal readonly Button _ok = new() { Content = "OK", IsEnabled = false };
 	private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-	private readonly PianoTestControl _piano;
+	internal readonly PianoTestControl _piano;
 	private readonly ClassicCompilationProgressBar _progress = new()
 	{
 		IsVisible = false, VerticalAlignment = VerticalAlignment.Bottom,
@@ -48,6 +48,7 @@ internal sealed class SampleConversionDialog : Window
 	private SampleConversionCandidate? _candidate;
 	private CancellationTokenSource? _cancellation;
 	private readonly PianoPreviewPlaybackController _preview;
+	private readonly SampleSound _originalSound;
 	private SampleSound? _audibleSound;
 	private bool _closed, _populating, _ascending = true;
 	private long _generation;
@@ -65,21 +66,25 @@ internal sealed class SampleConversionDialog : Window
 		MinWidth = 520;
 		MinHeight = 350;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
+		// The initial audition uses the already hydrated, immutable source PCM.
+		// No target encoding is needed to start notes with the original geometry.
+		_originalSound = new SampleSound(sample, new InMemorySampleDataProvider().GetSampleData(sample));
+		_audibleSound = _originalSound;
 		_preview = new PianoPreviewPlaybackController(_source.Id, PianoPreviewPlaybackController.SampleVoiceIdBase,
 			audition, globalStop: globalStop,
-			onError: error => { if (!_closed && _candidate is not null) _status.Text = error; },
-			prepareSamplePreview: () => _audibleSound ?? throw new InvalidOperationException("No qualified audition candidate."));
+			onError: ReportAuditionError,
+			prepareSamplePreview: () => _audibleSound ?? throw new InvalidOperationException("No ready audition audio."));
 		_piano = new PianoTestControl(HandleAuditionAsync,
 			() => _preview.HasVoices, StopAuditionAsync,
-			additionalAuditionTarget: _options) { IsEnabled = false };
+			additionalAuditionTarget: _options);
 		_animation.Tick += (_, _) => _progress.SetIndeterminatePhase(_phase++, _phaseStart, _phaseEnd, 100);
-		_status.Text = $"Original: {source.Encoding.Bytes.Length:N0} bytes. Select an encoding to prepare the full asset.";
+		_status.Text = OriginalStatus;
 		_options.SelectionChanged += async (_, _) =>
 		{
 			if (_populating) return;
 			if (_options.SelectedItem is ListBoxItem { DataContext: SampleConversionOption option })
 				await SelectAsync(option);
-			else ClearSelection();
+			else await ClearSelectionAsync();
 		};
 		_group.IsCheckedChanged += (_, _) => Resort();
 		_bitrateHeader.Click += (_, _) =>
@@ -297,32 +302,45 @@ internal sealed class SampleConversionDialog : Window
 		}
 	}
 
-	private void ClearSelection()
+	private void ReportAuditionError(string error)
+	{
+		if (!_closed && _piano.IsEnabled) _status.Text = error;
+	}
+
+	private string OriginalStatus =>
+		$"Original: {_source.Encoding.Bytes.Length:N0} bytes. Select an encoding to prepare the full asset.";
+
+	internal async Task ClearSelectionAsync()
 	{
 		if (_closed) return;
-		_generation++;
+		long generation = ++_generation;
 		_cancellation?.Cancel();
 		_candidate?.Dispose();
 		_candidate = null;
 		_ok.IsEnabled = false;
 		_piano.IsEnabled = false;
-		_ = StopAuditionAsync();
 		_animation.Stop();
 		_progress.IsVisible = false;
-		_status.Text = "Select an encoding to prepare the full asset.";
+		// No format selected means audition the original. Use the same ordered
+		// replacement as candidate publication so latched voices stay in place.
+		bool published = await _preview.ReplaceSampleSoundingPcmAsync(_originalSound, () => IsCurrent(generation));
+		if (!IsCurrent(generation)) return;
+		_audibleSound = _originalSound;
+		_status.Text = OriginalStatus
+			+ (published ? string.Empty : " Could not update the existing audition voices. F8 stops them.");
+		_piano.IsEnabled = true;
 	}
 
 	private bool IsCurrent(long generation) => !_closed && generation == _generation;
 
 	// Release and F8 remain available while the next candidate is busy.
 	internal Task HandleAuditionAsync(PianoPreviewEvent evt)
-		=> _closed || (evt is PianoPreviewNoteOn && _candidate is null)
+		=> _closed || (evt is PianoPreviewNoteOn && !_piano.IsEnabled)
 			? Task.CompletedTask : _preview.HandleAsync(evt);
 
 	internal async Task StopAuditionAsync()
 	{
-		var sound = _audibleSound;
 		await _preview.StopOwnVoicesAsync();
-		if (ReferenceEquals(_audibleSound, sound)) _audibleSound = null;
+		if (_closed) _audibleSound = null;
 	}
 }
