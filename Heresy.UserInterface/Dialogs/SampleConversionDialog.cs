@@ -277,7 +277,9 @@ internal sealed class SampleConversionDialog : Window
 			RecordActualBitrate(candidate);
 			_status.Text = $"{candidate.ByteCount:N0} bytes • {candidate.ActualBitrate / 1000:N1} kb/s actual • "
 				+ (candidate.IsIdenticalEncoding ? "Identical encoding (no change)."
-					: candidate.IsBitExact ? "Decoded PCM is bit-exact." : "Decoded PCM differs (integer quantization/clipping).")
+					: candidate.IsBitExact ? "Decoded PCM is bit-exact."
+					: candidate.Option.IsLossy ? "Decoded PCM differs (lossy compression)."
+					: "Decoded PCM differs (integer quantization/clipping).")
 				+ (published ? string.Empty : " Could not update the existing audition voices. F8 stops them.");
 			_candidate = candidate;
 			candidate = null;

@@ -38,6 +38,7 @@ public sealed class SampleConversionTests
 	[TestCase(SampleConversionEncoding.FlacPcm16, 70)]
 	[TestCase(SampleConversionEncoding.AiffPcm16, 60)]
 	[TestCase(SampleConversionEncoding.AifcFloat32, 50)]
+	[TestCase(SampleConversionEncoding.VorbisQ4, 75)]
 	public void EncodeAndDecodeReportSeparateWeightedMonotonicProgress(SampleConversionEncoding encoding, int split)
 	{
 		var sample = Add(new SongDocument(), 1, new float[65536]);
@@ -153,6 +154,8 @@ public sealed class SampleConversionTests
 	[TestCase(true, SampleConversionEncoding.AiffPcm24, ".aiff")]
 	[TestCase(false, SampleConversionEncoding.AifcFloat32, ".aifc")]
 	[TestCase(true, SampleConversionEncoding.AifcFloat32, ".aifc")]
+	[TestCase(false, SampleConversionEncoding.VorbisQ4, ".ogg")]
+	[TestCase(true, SampleConversionEncoding.VorbisQ4, ".ogg")]
 	public void PreparedCandidateCommitsFullAssetAndRetainsCoordinates(bool persisted, SampleConversionEncoding encoding, string extension)
 	{
 		string directory = Path.Combine(Path.GetTempPath(), "heresy-convert-" + Guid.NewGuid().ToString("N"));

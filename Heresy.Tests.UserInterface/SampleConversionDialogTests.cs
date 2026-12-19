@@ -131,6 +131,44 @@ public sealed class SampleConversionDialogTests
 	}
 
 	[AvaloniaTest]
+	public async Task VorbisUnknownHigherRateBecomesActualWithoutMovingRows()
+	{
+		var doc = new SongDocument();
+		var pcm = new SamplePcmData(96000, 1, Enumerable.Range(0, 16017)
+			.Select(i => 0.3f * MathF.Sin(i * 0.03f)).ToArray());
+		var sample = SampleDefinition.CreateImported(doc.AllocateObjectId(), "Tone", "tone.wav",
+			SampleAudioCodec.EncodeFloatWave(pcm));
+		doc.Add(sample);
+		var source = SampleHistoryPayload.Capture(sample);
+		var dialog = new SampleConversionDialog(sample, source, null, null);
+		dialog.Show();
+		try
+		{
+			var option = Option(SampleConversionEncoding.VorbisQ4);
+			var options = SampleAudioCodec.ConversionOptions.Where(o => o.Container == SampleConversionContainer.OggVorbis).ToArray();
+			ListBoxItem[] Rows() => dialog._options.Items.Cast<ListBoxItem>().ToArray();
+			Assert.That(options.Select(o => BitrateText(dialog, o)), Is.All.EqualTo("Unknown"));
+			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
+			dialog._bitrateHeader.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(Rows().TakeLast(options.Length).Select(r => (SampleConversionOption)r.DataContext!), Is.EqualTo(options));
+			var before = Rows();
+			await dialog.SelectAsync(option);
+			Assert.That(dialog.CurrentCandidate, Is.Not.Null);
+			Assert.That(BitrateText(dialog, option), Is.EqualTo(ActualText(dialog.CurrentCandidate!)));
+			Assert.That(Rows(), Is.EqualTo(before));
+			dialog._group.IsChecked = true;
+			var group = Rows().Select(r => (SampleConversionOption)r.DataContext!)
+				.Where(o => o.Container == SampleConversionContainer.OggVorbis).ToArray();
+			Assert.That(group[0], Is.EqualTo(option), "known measurements precede unknown rates within a group");
+		}
+		finally
+		{
+			dialog.Close();
+			await dialog.StopAuditionAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task GroupSortKeepsFamiliesAscendingAndPreservesSelectionAndMeasurements()
 	{
 		var sample = Add(new SongDocument());

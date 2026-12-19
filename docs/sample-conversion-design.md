@@ -197,3 +197,61 @@ completion updates the measurement in place without moving rows.
 | W4c-T6 | Re-select the identical Heresy-generated AIFF/AIFF-C format then Trim a nontrivial region. | Identical conversion is a no-op. Trim preserves AIFF/AIFF-C exactly, without re-encoding the sample bytes. |
 | W4c-T7 | Toggle Group on and off with both bitrate directions, with a qualified candidate selected; also toggle during preparation/audition. | Unchecked: one bitrate-sorted list. Checked: AIFF/AIFF-C, FLAC, WAVE in that order in both directions; bitrate order reverses within each family. The existing selection, candidate, ongoing conversion and audition survive; completed measurements update in place. |
 | W4c-T8 | Open Convert on a looping Sample without choosing a target. Test in Hold and Latch modes from Test and the focused list; latch several pitches, then select a noticeably different format (e.g. 8-bit for a very quiet source). Clear the selection if possible; exercise F8 and Cancel. | Original PCM audible immediately, OK disabled until a target qualifies, no conversion performed until selection. Original latched notes continue through preparation and change at their current playheads/directions. Clearing selection restores original PCM without retrigger; F8 stops voices and Cancel leaves the source untouched. |
+
+## W4d: Ogg Vorbis
+
+Use the existing NAudio.SoundFile/libsndfile/libvorbis native encoding stack.
+Offer the eleven VBR qualities 0–10 (native quality 0.0–1.0); no artificial
+fixed bitrate, normalization, resampling or channel mixing. Vorbis explicitly
+represents up to 255 channels; encode finite canonical PCM in existing
+interleaved channel order. Unsupported native encodes fail before publication.
+The decoded value comparison remains literal; unlike integer PCM, Vorbis
+has no prescribed quantization grid, and changes are labelled lossy compression
+in both audition status and the irreversible confirmation. Do not infer a
+no-op merely because the input is already Vorbis or shares a quality label:
+a further lossy transcode can change the audio. The exact byte-and-PCM no-op
+rule remains unchanged.
+
+Preflight bitrate estimates are the rounded reference libvorbis VBR nominal
+rates, probed using vorbis_encode_init_vbr on a Linux reference libvorbis
+installation for quality 0.0–1.0 in 0.1 increments. Different rate bands and
+stereo coupling have different targets; the implementation uses separate
+mono and stereo tables plus the dedicated 5.1 high-rate mode, and extrapolates
+discrete multichannel rates. For 44.1/48 kHz stereo the estimates in kb/s are
+64, 80, 96, 112, 128, 160, 192, 224, 256, 320 and 500. Outside 8–50 kHz the
+reference encoder returns an unspecified nominal bitrate; display Unknown until
+the prepared candidate supplies a measurement. These are not guaranteed
+individual compressed sizes. Actual effective bitrate and size are measured
+after decoding, in place. Group mode places Ogg Vorbis between FLAC and WAVE.
+
+Encode from original PCM in blocks, then validate the native single logical
+stream's pages and their checksums, sequence, identification channel/rate
+and EOS granule (must equal original frame count). As with Vorbis Trim,
+place the first overlap-only packet on a zero-granule page; this prevents
+NVorbis's initial position from being anchored at a later mixed-window
+boundary. Do not alter packet bytes, subsequent granules or the audible span.
+Stream page rewriting through the same 2 MiB spool policy, with both the raw
+and repaged streams disposed on cancellation/failure. Reopen the resulting
+encoding via the normal NVorbis import decoder, with block progress; reject
+any channel/rate/frame-count mismatch or nonfinite decoded PCM rather than
+shift existing Sample/loop coordinates. The acquired PCM is the audition
+source and exactly the representation accepted on OK. The weighted phases
+are provisionally 75/25 for encoding (including page work) versus decoding
+and qualification; this is an estimate, not measured duration calibration.
+No codec work on the realtime worker.
+
+Reference APIs: Xiph libvorbisenc VBR overview
+(https://xiph.org/vorbis/doc/vorbisenc/overview.html) and NAudio.SoundFile 3.1.0
+(https://www.nuget.org/packages/NAudio.SoundFile/3.1.0).
+
+### W4d manual qualification
+
+| Test | Procedure | Expected |
+| --- | --- | --- |
+| W4d-T1 | Open Convert on a 44.1/48 kHz stereo source; inspect the eleven Ogg Vorbis settings with/without Group, both sort directions. Select several quality values (0, 4/5, 10). | Quality-specific estimated rates interleave with other formats; completed rates become actual in place. Group keeps AIFF/FLAC/Ogg Vorbis/WAVE ascending; the bitrate direction applies within each group. |
+| W4d-T2 | Latch notes on the original looping Sample before any selection; switch among low/high Vorbis qualities and PCM/FLAC. Use large audio, change targets rapidly and F8 while preparing. | Last ready audio remains sounding; qualified candidates replace it at the same playheads, pitch and direction. New notes disabled while busy, weighting covers separate encoding/decoding stages, Cancel/F8 and supersession work as before. |
+| W4d-T3 | Convert short and long mono/stereo Samples, preferably odd frame lengths and transients. Save, reopen and inspect with ffprobe; compare Sample and Loop coordinates. | Codec vorbis in .ogg, rate/channels and exact decoded frame count unchanged, no loop shift; decoded PCM can differ and is labelled lossy. Automated tests check native format, zero-origin/end granules, channel alignment and fresh decoding. |
+| W4d-T4 | Convert a source at 96 kHz, if available. | Keep native rate, no resampling. Vorbis estimates initially Unknown; an actual measured bitrate replaces Unknown without sorting the row. |
+| W4d-T5 | Convert pending, saved owned and linked Samples, including a packed/unpacked save/reopen. | Correct suffix, complete asset/geometry preserved, established irreversible transaction and original-source retention. Converting an existing Vorbis to the same quality may be lossy; do not call it a no-op unless bytes and PCM match. |
+| W4d-T6 | Trim an interior region of a sufficiently long converted Vorbis sample. | The existing W3c compressed packet trim remains available where bit-exact qualification succeeds; otherwise the documented float32 fallback. |
+| W4d-T7 | Try a large high-quality noisy source; change format or close during preparation. | Cancelled/obsolete results never commit; no stale audio or progress. Actual encoded threshold, spool disposal and encode/decode cancellation covered by automation. |

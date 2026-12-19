@@ -10,9 +10,11 @@ public enum SampleConversionEncoding
 	WavePcm8, WavePcm16, WavePcm24, WavePcm32, WaveFloat32,
 	FlacPcm8, FlacPcm16, FlacPcm24,
 	AiffPcm8, AiffPcm16, AiffPcm24, AiffPcm32, AifcFloat32,
+	VorbisQ0, VorbisQ1, VorbisQ2, VorbisQ3, VorbisQ4, VorbisQ5,
+	VorbisQ6, VorbisQ7, VorbisQ8, VorbisQ9, VorbisQ10,
 }
 
-public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc }
+public enum SampleConversionContainer { Wave, Flac, Aiff, Aifc, OggVorbis }
 
 public enum SampleConversionPhase { Encoding, Decoding }
 
@@ -30,7 +32,7 @@ public readonly record struct SampleConversionProgress(SampleConversionPhase Pha
 /// payload; actual candidate bitrate includes the container overhead.</summary>
 public sealed record SampleConversionOption(SampleConversionEncoding Encoding, string Format,
 	int BitsPerSample, bool IsFloat, int EncodingProgressPercent = 60,
-	SampleConversionContainer Container = SampleConversionContainer.Wave)
+	SampleConversionContainer Container = SampleConversionContainer.Wave, int? Quality = null)
 {
 	// Approximate codec-specific work ratio; tune as additional encoders
 	// are measured. It is a visual estimate, not an ETA.
@@ -46,12 +48,15 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 		return start + (end - start) * Math.Clamp(progress.Percent ?? 0, 0, 100) / 100;
 	}
 
+	public bool IsLossy => Container == SampleConversionContainer.OggVorbis;
+
 	public string FileExtension => Container switch
 	{
 		SampleConversionContainer.Wave => ".wav",
 		SampleConversionContainer.Flac => ".flac",
 		SampleConversionContainer.Aiff => ".aiff",
 		SampleConversionContainer.Aifc => ".aifc",
+		SampleConversionContainer.OggVorbis => ".ogg",
 		_ => throw new NotSupportedException("Unknown conversion container."),
 	};
 
@@ -59,6 +64,7 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 	{
 		SampleConversionContainer.Flac => source.ChannelCount <= 8 && source.SampleRate <= 655350,
 		SampleConversionContainer.Aiff or SampleConversionContainer.Aifc => source.ChannelCount <= short.MaxValue,
+		SampleConversionContainer.OggVorbis => source.ChannelCount <= byte.MaxValue,
 		_ => true,
 	};
 
@@ -79,6 +85,7 @@ public sealed record SampleConversionOption(SampleConversionEncoding Encoding, s
 				24 => new SampleConversionBitrate(rawBitrate * 0.4351, SampleConversionBitrateKind.Estimated),
 				_ => null,
 			},
+			SampleConversionContainer.OggVorbis => Quality is int quality ? VorbisConversionBitrate.Estimate(source, quality) : null,
 			_ => null,
 		};
 	}
