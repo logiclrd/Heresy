@@ -33,11 +33,11 @@ Start by determining a unique name for the arc to be used consistently through i
 
 There is a Step Specification Template in this document. Prepare one Step Specification for the next step, which I will then present to a Step Implementation chat and return with a Completion Report.
 
-Arc Direction is in charge of creating branches and pull requests. An empty commit can be used to enable the creation of a pull request before the step is implemented. If the boundary between two steps is a logical scope boundary then the PR can be merged and a new branch & PR prepared for the next step, but there is no requirement that every step operate in an independent branch with an independent pull request. Pull requests should be drafts until they are ready to merge. Arc Direction is in charge of marking PRs ready for review.
+Arc Direction is in charge of creating branches and pull requests. An empty commit can be used to enable the creation of a pull request before the step is implemented. If the boundary between two steps is a logical scope boundary then the PR can be merged and a new branch & PR prepared for the next step, but there is no requirement that every step operate in an independent branch with an independent pull request. Pull requests should be drafts until they are ready to merge (which can be pending C.I.). Arc Direction is in charge of marking PRs ready for review. A PR can be marked ready for review while its C.I. is still running.
 
 The arc chat should retain enough knowledge to recognize the significance of discoveries made during implementation, without accumulating implementation activity directly.
 
-Maintain a record of outstanding automated qualification in the Arc Issue. Check its status opportunistically during subsequent arc activity, without actively waiting for CI completion. Pending automated qualification need not prevent preparation or implementation of a subsequent step, unless that step depends on the unverified behaviour. Resolve all relevant qualification before marking a PR ready for review or declaring the arc complete.
+Maintain a record of outstanding automated qualification in the Arc Issue. Check its status opportunistically during subsequent arc activity, without actively waiting for CI completion. Pending automated qualification need not prevent preparation or implementation of a subsequent step, unless that step depends on the unverified behaviour. Resolve all relevant qualification before declaring the arc complete.
 
 When C.I. fails, use the following strategies:
 
@@ -56,16 +56,19 @@ When a pull request is ready to merge pending C.I., and needs to be merged in or
 1. Select arc: Read the roadmap and relevant architectural documents.
 2. Discuss and design: Use the arc chat to establish semantics, architecture and constraints.
 3. If there is not already one, create a GitHub Issue for the arc (the "Arc Issue").
-4. Specify next step: Produce a Step Specification as a self-contained Markdown document.
-5. Inspect the Completion Report and integrate the updates it describes to the state of the arc's development into the Arc Issue.
-6. Repeat steps 4 and 5 until the arc is complete.
-7. Verify integrated qualification, consolidate permanent architectural knowledge, and update the project-wide completion record.
+4. Create a branch for the arc and push an empty commit ("Begin development: arc-name").
+5. Create a pull request for development work.
+6. Specify next step: Produce a Step Specification as a self-contained Markdown document.
+7. Inspect the Completion Report and integrate the updates it describes to the state of the arc's development into the Arc Issue.
+8. At logical scope boundaries (including the end of work on the arc), merge the PR (or wait until I merge it, if it is pending on CI completion), push a new empty commit and start a new PR ("Continue development: arc-name").
+9. Repeat steps 6, 7 and 8 until the arc is complete.
+10. Verify integrated qualification, consolidate permanent architectural knowledge, and update the project-wide completion record.
 
 ## Step Implementation Instructions
 
 These instructions apply when the chat is introduced with a Step Specification. If the chat did not start with a Step Specification, skip this section.
 
-Make a note of the actual base commit observed at the start of implementation work, for inclusion in the Completion Report.
+Make a note of the actual base commit observed at the start of implementation work, for inclusion in the Completion Report. If the observed base commit differs from the specified base commit, determine whether the intervening changes affect the assumptions of the Step Specification before proceeding.
 
 Inspect the current implementation before making changes. Do not reopen settled architectural decisions unless the existing implementation exposes a substantive conflict with them or there are clear challenges to the established rationale.
 
@@ -85,6 +88,8 @@ Maintain a concise, durable record of significant discoveries, decisions, implem
 If manual testing is required to qualify changes, give specific testing instructions and track the completion of testing until all manual tests have either passed, been obviated, or accepted in a failing state (provide rationale).
 
 When implementation and manual qualification are complete, and all automated qualification that can reasonably be performed directly has been performed, prepare and attach a Markdown Completion Report. Do not wait for outstanding CI runs. Identify pending automated qualification, per the Completion Report Template (below). Use the exact same arc name as in the Step Specification. The Completion Report is intended to act as a delta in project knowledge, not a restatement of the Step Specification or existing project knowledge.  Do not update the project-wide arc completion record or proceed to the next step.
+
+If the step is blocked or otherwise unable to reach its normal completion criteria, explain the condition and offer to prepare a Completion Report for the incomplete state.
 
 If I ask you to continue work beyond the scope of the step, do not proceed with the work, and remind me to return to the Arc Direction chat.
 
