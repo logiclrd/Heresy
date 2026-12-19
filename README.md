@@ -26,6 +26,12 @@ the [documentation index](docs/README.md) for more detail and
 
 The solution is `Heresy.slnx`. GitHub Actions builds and tests on `main`,
 including native desktop packaging checks.
+
+For source builds, initialize the pinned temporary NAudio build with
+`git submodule update --init --recursive` (or clone with `--recurse-submodules`).
+This supplies the managed encoder assemblies until the upstream bitrate-mode
+API is available in a released NAudio.SoundFile NuGet package.
+
 Release tags `release-A.B.C` also produce versioned, self-contained
 Windows, Linux and macOS downloads with a separate end-user README
 and exact source-commit identification. See
