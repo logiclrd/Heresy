@@ -424,11 +424,13 @@ WAVE fallback, including selections spanning link boundaries.
   import must fail with a clear format-change diagnostic. Automated tests also
   cover reused serials, truncated subsequent links and invalid page checksums.
 
-## Future W3
+## Future region and compressed-domain work
 
 Subsequently add other compact lossless encodings only when decoded PCM
-equivalence is qualified; do not silently quantize. Investigate additional Vorbis initial clipping layouts, Opus pre-skip
-and preroll; retain compressed packets where qualified, with residual
+equivalence is qualified; do not silently quantize. Investigate additional Vorbis initial clipping layouts. Ogg Opus import
+is separately planned in [#131](https://github.com/logiclrd/Heresy/issues/131);
+representation-preserving Opus Trim could subsequently investigate pre-skip
+and preroll without an encoder. Retain compressed packets where qualified, with residual
 region metadata if needed. Do not assume exact PCM equality from integer
 FLAC or a lossy decoder restart. Automatic silence detection is a future
 non-destructive region-selection operation. Interior deletion/cropping

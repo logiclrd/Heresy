@@ -93,8 +93,8 @@ Do not reintroduce completed-task checklists here.
   native picker acceptance are complete in #114.
 
 - [ ] **Further physical waveform editing in the Sample Editor.**
-  Exact float WAVE Trim is W2a; format-preserving/compact lossless and
-  compressed-domain Trim remain follow-ups. See [Sample region design](sample-region-design.md).
+  See [Sample region design](sample-region-design.md) for the implemented
+  physical Trim contract; interior deletion and silence selection are separate.
   Allow interior Delete Selection (remove that region). Consider an automatic
   Select Silence operation to locate silence boundaries, particularly silent
   lead-in or trailing silence, so trimming attacks is straightforward.

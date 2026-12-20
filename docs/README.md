@@ -10,6 +10,8 @@ tests supersede contradictory old prose.
   conditional performance/progress improvements, and deferred schema migration.
   **Only unchecked, actionable items appear in that file.**
 - [Root README](../README.md): current architecture, projects and UI.
+- [Development map](../DEVELOPMENTMAP.md): completed arcs and key decisions
+  (historical, not open work).
 - [Recursive sounds](recursive-sounds.md): **current production contract**
   first; early eager/prototype designs are historical below it.
 - [Incremental sequencing](incremental-sequencing.md): detailed
@@ -30,6 +32,8 @@ tests supersede contradictory old prose.
 | Contract | Document |
 | --- | --- |
 | Samples, encoded-asset ownership and recovery | [Sample storage](sample-storage.md) |
+| Sample regions, physical Trim and exact compressed-domain qualifications | [Sample region design](sample-region-design.md) |
+| full-asset format conversion, codec modes, candidate audition and irreversible replacement | [Sample conversion design](sample-conversion-design.md) |
 | Tracker/native operators and timing | [Effect operators](effect-operators.md) |
 | Reusable FIR/IIR filter catalogue, runtime/authoring contracts and historical integration milestones | [Filter design](filter-design.md) |
 | Realtime processing limits and measured filter qualification | [Filter realtime qualification](filter-realtime-qualification.md) |

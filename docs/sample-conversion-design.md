@@ -333,7 +333,7 @@ References:
 The Convert dialog adds a VBR/CBR selector beside Group, defaulting to
 VBR. PCM and FLAC are common to both views, not newly classified as
 CBR. The two MP3 families are disjoint concrete encoding settings
-(quality versus target kb/s); Vorbis remains VBR-only until W4g. Group
+(quality versus target kb/s); Vorbis remains VBR-only. Group
 and explicit ascending/descending sort retain their existing semantics.
 CBR rows identify their nominal audio-frame target; completed candidates
 display the measured whole-file bitrate, which includes the native
@@ -408,3 +408,12 @@ retention rules apply. No codec work is added to realtime paths.
 | W4f-T5 | Convert pending audio, saved owned audio and saved linked audio; record Sample/loop coordinates and old bytes/path. Save/reopen, check history; separately Cancel or induce save failure. | Same full-asset transaction and irreversible history barrier; pending edit doesn't save song, committed owned replacement uses .mp3, linked original retained, coordinates and reloaded PCM unchanged from candidate, failure leaves original state and manifest intact. |
 | W4f-T6 | Convert a sufficiently long sample to CBR, choose a nonaligned interior region, Trim and reopen. | Retained MP3 audio frames copied byte-for-byte where exact Trim qualification succeeds; coordinates rebased, PCM exact. Otherwise existing float32 fallback, never lossy re-encoding. |
 | W4f-T7 | Select high-target CBR for long/noisy audio large enough that encoded bytes exceed 2 MiB (e.g. >=60 seconds at 320 kb/s). Switch mode/cancel while preparing, then retry and finish. | No stale progress or audio, correct completion and cleanup under shared spool policy; separate encode/decode progress. |
+
+## Arc completion
+
+W4a–W4f completed the owner-approved conversion scope (#118). The
+provisional Vorbis managed-CBR extension and Opus encoding are not planned
+unless practical demand emerges. Ogg Opus import is a separate backlog
+item ([#131](https://github.com/logiclrd/Heresy/issues/131)); no encoder
+is required for import. Temporary NAudio build migration is tracked in
+[#130](https://github.com/logiclrd/Heresy/issues/130).
