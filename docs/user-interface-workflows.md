@@ -901,8 +901,9 @@ managed window/footer and the intentional exclusions. A new multi-action
 managed footer must use the shared policy; preserve custom content/reset
 groups, keyboard contracts and geometry rather than imposing a uniform
 keyboard default. In the missing Sample recovery dialog neither lookup
-method is preferred: Cancel has initial focus and IsCancel, but no action
-has IsDefault. Enter activates only the focused button. Instrument Filter's
+method is preferred: both lookup buttons have Alternate role in declaration
+order (Choose File, Search Folder), with Cancel first on GNOME and last
+elsewhere. Cancel has initial focus and IsCancel, but no action has IsDefault. Enter activates only the focused button. Instrument Filter's
 ordinary Close/OK validates and accepts edits while custom Escape cancels;
 OK is the enclosing dialog's fallback default, yielding to Apply Overrides
 within the editor's existing focus scope so two buttons are never default

@@ -46,7 +46,7 @@ public sealed class SampleAssetRecoveryDialog : Window
 		Opened += (_, _) => cancel.Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
-			(chooseFile, DialogActionRole.Accept), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
+			(chooseFile, DialogActionRole.Alternate), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
 
 		StackPanel details = new() { Spacing = 9 };
 		details.Children.Add(new TextBlock

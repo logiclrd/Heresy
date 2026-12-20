@@ -20,7 +20,7 @@ the shared semantic ordering supplies their normal tab order.
 | UnsavedToneChangesDialog | Update Tone Accept; Discard Changes Discard; Cancel Cancel | D2; staged tone transaction |
 | JsonPathModeDialog | Relative paths Accept; Absolute paths Alternate; Cancel Cancel | D2; default follows preference independently; close/null aborts |
 | SampleImportModeDialog | Add As Copy Accept; Add As Link Alternate; Cancel Cancel | D2; only portable fallback, no import in prompt |
-| SampleAssetRecoveryDialog | Choose File Accept; Search Folder Alternate; Cancel Cancel | D2; Cancel initially focused and IsCancel, no global IsDefault; choice only, staged loader validates replacement |
+| SampleAssetRecoveryDialog | Choose File Alternate; Search Folder Alternate; Cancel Cancel | D2; Cancel initially focused and IsCancel, no global IsDefault; lookup actions retain declaration order, Cancel first on GNOME and last elsewhere; choice only, staged loader validates replacement |
 | TextPromptDialog | OK Accept; Cancel Cancel | D2; opened textbox focus/selection; trimmed nonempty input |
 | PatternNoteEditorDialog | Apply Accept; Cancel Cancel | D2; Mixdown checkbox Enter route retained |
 | NativePatternEffectEditorDialog (edit/creation) | Apply/Insert Accept; Cancel Cancel | D2; managed editor despite name; field-specific Enter and Primary+Enter retained |

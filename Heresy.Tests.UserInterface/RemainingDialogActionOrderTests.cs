@@ -204,7 +204,11 @@ internal sealed class RemainingDialogActionOrderTests
 			var request = new SampleAssetRecoveryRequest(new ObjectId(1), "Sample",
 				Path.GetFullPath("missing.wav"), null, "File not found");
 			Func<Window> create = () => new SampleAssetRecoveryDialog(request, policy);
-			string[] expected = Triple(policy, "Choose _File...", "_Search Folder...", "Ca_ncel");
+			// Both lookup paths are equally-ranked alternatives: preserve
+			// their declaration order and let the policy place Cancel.
+			string[] expected = policy == Order.Gnome
+				? ["Ca_ncel", "Choose _File...", "_Search Folder..."]
+				: ["Choose _File...", "_Search Folder...", "Ca_ncel"];
 			(string Caption, SampleAssetRecoveryChoice Choice)[] choices =
 			[
 				("Choose _File...", SampleAssetRecoveryChoice.ChooseFile),
