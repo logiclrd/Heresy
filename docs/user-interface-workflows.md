@@ -906,7 +906,8 @@ has IsDefault. Enter activates only the focused button. Instrument Filter's
 ordinary Close/OK validates and accepts edits while custom Escape cancels;
 OK is the enclosing dialog's fallback default, yielding to Apply Overrides
 within the editor's existing focus scope so two buttons are never default
-simultaneously. Speaker Filter
+simultaneously. Plain Enter from the stage list runs validated OK explicitly
+because the native list control otherwise consumes that key. Speaker Filter
 Chain uses a multiline editor and explicit closing Apply chain, not a
 global Enter default; Escape cancels through its Cancel button. Alternative choices retain semantic order even when
 the preferred keyboard default changes; disabled actions retain their slot.

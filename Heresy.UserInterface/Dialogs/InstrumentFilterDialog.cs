@@ -92,6 +92,17 @@ public sealed class InstrumentFilterDialog : Window
         root.Children.Add(_editor);
         Content = root;
         AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
+        // The stage ListBox consumes Enter during selection key handling,
+        // before the Window's default button receives it. Route plain
+        // Enter from that list through the same validated close as OK.
+        AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None
+                || !_editor.IsStageListFocused || !ok.IsDefault || !ok.IsEffectivelyEnabled)
+                return;
+            e.Handled = true;
+            Close();
+        }, RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
             if (!_cancelled && !_accepted && !TryAccept()) e.Cancel = true;

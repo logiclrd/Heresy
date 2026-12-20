@@ -396,16 +396,18 @@ internal sealed class RemainingDialogActionOrderTests
 	}
 
 	[AvaloniaTest]
-	public async Task ToneFilterDialogDefaultYieldsToLocalApplyAndValidatesBeforeAccepting()
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task ToneFilterDialogDefaultYieldsToLocalApplyAndValidatesBeforeAccepting(bool stageListFocus)
 	{
 		foreach (Order policy in Policies)
 		{
 			var definition = FilterDocumentEditor.CreateFilter(new DocumentWorkspace(), "Filter");
 			var original = new FilterInstance(definition);
 			FilterInstance? accepted = null;
-			int acceptances = 0;
+			int acceptances = 0, verifications = 0;
 			await Exercise<object?>(() => new InstrumentFilterDialog("Filter", original,
-				() => { }, next => { accepted = next; acceptances++; }, policy), (d, result) =>
+				() => verifications++, next => { accepted = next; acceptances++; }, policy), (d, result) =>
 			{
 				var editor = ((InstrumentFilterDialog)d)._editor;
 				d.FocusManager!.Focus(null);
@@ -422,18 +424,47 @@ internal sealed class RemainingDialogActionOrderTests
 				Assert.That(acceptances, Is.Zero);
 				Assert.That(editor.HasPendingHistoryDraft, Is.False);
 
+				void FocusOutsideFields()
+				{
+					if (stageListFocus)
+					{
+						d.UpdateLayout();
+						var item = (ListBoxItem)editor._stages.SelectedItem!;
+						Assert.That(item.Focus(), Is.True);
+						Assert.That(d.FocusManager.GetFocusedElement(), Is.SameAs(item));
+						Assert.That(editor._stages.IsKeyboardFocusWithin, Is.True);
+					}
+					else
+					{
+						d.FocusManager.Focus(null);
+						Assert.That(d.FocusManager.GetFocusedElement(), Is.Null);
+					}
+				}
+
 				// A dirty invalid draft must not escape through the global OK.
 				input = (TextBox)editor.EditorsForTesting["CutoffHz"];
 				input.Text = "invalid";
-				d.FocusManager.Focus(null);
+				FocusOutsideFields();
 				Assert.That(ok.IsDefault, Is.True);
 				Assert.That(editor._apply.IsDefault, Is.False);
+				int beforeInvalid = verifications;
 				Press(d, Key.Enter, PhysicalKey.Enter);
 				Assert.That(result.IsCompleted, Is.False);
 				Assert.That(acceptances, Is.Zero);
+				Assert.That(verifications, Is.EqualTo(beforeInvalid + 1),
+					"Invalid draft must reach the dialog's acceptance check, not merely swallow Enter");
 
 				input.Text = "3600";
-				d.FocusManager.Focus(null);
+				if (stageListFocus)
+				{
+					// Reproduce the owner's sequence: apply the corrected
+					// field, then move to a stage row and press Enter.
+					Assert.That(input.Focus(), Is.True);
+					Press(d, Key.Enter, PhysicalKey.Enter);
+					Assert.That(result.IsCompleted, Is.False);
+					Assert.That(editor.HasPendingHistoryDraft, Is.False);
+				}
+				FocusOutsideFields();
 				Assert.That(ok.IsDefault, Is.True);
 				Press(d, Key.Enter, PhysicalKey.Enter);
 			}, _ => { });

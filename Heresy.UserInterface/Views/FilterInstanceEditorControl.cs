@@ -94,6 +94,8 @@ public sealed class FilterInstanceEditorControl : UserControl
 	internal void SetFallbackDefaultButton(Button button)
 		=> _applyScope.SetFallback(button);
 
+	internal bool IsStageListFocused => _stages.IsKeyboardFocusWithin;
+
 	private void UpdateBatchButtonVisibility()
 		=> _apply.IsVisible = _reload.IsVisible = !_synthBatchMode || BatchChanges;
 

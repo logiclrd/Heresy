@@ -25,7 +25,7 @@ the shared semantic ordering supplies their normal tab order.
 | PatternNoteEditorDialog | Apply Accept; Cancel Cancel | D2; Mixdown checkbox Enter route retained |
 | NativePatternEffectEditorDialog (edit/creation) | Apply/Insert Accept; Cancel Cancel | D2; managed editor despite name; field-specific Enter and Primary+Enter retained |
 | AudioOutputSettingsDialog | Apply Accept; Cancel Cancel | D2; closes with configuration; shared header/row grid and numeric Edit chain accelerators; nested speaker editor inherits policy |
-| InstrumentFilterDialog | OK Accept; Cancel Cancel | D2; original DockPanel and footer margin; ordinary close/OK validates and accepts; OK is fallback default outside local Apply scope, custom Escape cancels; history menu retained |
+| InstrumentFilterDialog | OK Accept; Cancel Cancel | D2; original DockPanel and footer margin; ordinary close/OK validates and accepts; OK is fallback default outside local Apply scope (plain Enter from stage list explicitly routes to validated OK), custom Escape cancels; history menu retained |
 | SpeakerFilterChainDialog | Apply chain Accept; Cancel Cancel | D2; multiline Return and parsing/error behavior retained; Cancel is IsCancel; help scrolls to keep footer accessible |
 | SampleConversionDialog | OK Accept; Cancel Cancel | D2; disabled OK remains in place; async preparation/audition unchanged; focused format list Enter accepts only a ready candidate. Test and Group/VBR/CBR/bitrate controls are content |
 | SampleImportSelectionDialog | Import selected Accept; Cancel Cancel | D2; original selection group/grid, Select all/none are content |
