@@ -19,6 +19,10 @@ public sealed class SampleImportSelectionDialog : Window
 
 	public SampleImportSelectionDialog(
 		SongSampleImportSource source)
+	: this(source, DialogActionPolicy.Current)
+	{ }
+
+	internal SampleImportSelectionDialog(SongSampleImportSource source, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(source);
 
@@ -100,15 +104,8 @@ public sealed class SampleImportSelectionDialog : Window
 		selectionActions.Children.Add(selectAll);
 		selectionActions.Children.Add(selectNone);
 
-		StackPanel dialogActions =
-			new()
-			{
-				Orientation = Orientation.Horizontal,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		dialogActions.Children.Add(cancel);
-		dialogActions.Children.Add(import);
+		StackPanel dialogActions = DialogActionLayout.CreateButtons(policy, 8,
+			(import, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 		dialogActions.VerticalAlignment = VerticalAlignment.Bottom;
 
 		Grid root = new()

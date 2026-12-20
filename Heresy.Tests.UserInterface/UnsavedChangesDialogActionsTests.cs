@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -16,38 +17,39 @@ public sealed class UnsavedChangesDialogActionsTests
 	[Test]
 	public void ButtonsHaveOrderedUniqueAccessKeysAndCorrectKeyboardRoles()
 	{
-		Button[] buttons = UnsavedChangesDialogActions.Create(_ => { });
-
-		Assert.That(buttons, Has.Length.EqualTo(3));
-		Assert.Multiple(() =>
+		foreach (DialogActionOrder policy in ManagedDialogActionOrderTests.Policies)
 		{
-			Assert.That(buttons[0].Content, Is.EqualTo("_Yes"));
-			Assert.That(buttons[1].Content, Is.EqualTo("_No"));
-			Assert.That(buttons[2].Content, Is.EqualTo("_Cancel"));
-
-			Assert.That(buttons[0].IsDefault, Is.True);
-			Assert.That(buttons[0].IsCancel, Is.False);
-			Assert.That(buttons[1].IsDefault, Is.False);
-			Assert.That(buttons[1].IsCancel, Is.False);
-			Assert.That(buttons[2].IsDefault, Is.False);
-			Assert.That(buttons[2].IsCancel, Is.True);
-		});
+			Button[] buttons = UnsavedChangesDialogActions.Create(policy, _ => { });
+			string[] expected = policy is DialogActionOrder.MacOS or DialogActionOrder.Gnome
+				? ["_No", "_Cancel", "_Yes"] : ["_Yes", "_No", "_Cancel"];
+			Assert.That(buttons.Select(b => b.Content), Is.EqualTo(expected), policy.ToString());
+			foreach (Button button in buttons)
+			{
+				Assert.That(button.IsDefault, Is.EqualTo(Equals(button.Content, "_Yes")));
+				Assert.That(button.IsCancel, Is.EqualTo(Equals(button.Content, "_Cancel")));
+			}
+		}
 	}
 
 	[Test]
-	public void ButtonsSendSaveDiscardCancelInVisualOrder()
+	public void ButtonsSendSaveDiscardCancelByIdentityIndependentOfPosition()
 	{
-		List<UnsavedChangesChoice> choices = [];
-		Button[] buttons = UnsavedChangesDialogActions.Create(choices.Add);
-
-		foreach (Button button in buttons)
-			button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-		Assert.That(choices, Is.EqualTo(new[]
+		foreach (DialogActionOrder policy in ManagedDialogActionOrderTests.Policies)
 		{
-			UnsavedChangesChoice.Save,
-			UnsavedChangesChoice.Discard,
-			UnsavedChangesChoice.Cancel,
-		}));
+			List<UnsavedChangesChoice> choices = [];
+			Button[] buttons = UnsavedChangesDialogActions.Create(policy, choices.Add);
+			foreach ((string caption, UnsavedChangesChoice choice) in new[]
+			{
+				("_Yes", UnsavedChangesChoice.Save),
+				("_No", UnsavedChangesChoice.Discard),
+				("_Cancel", UnsavedChangesChoice.Cancel),
+			})
+			{
+				buttons.Single(b => Equals(b.Content, caption))
+					.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				Assert.That(choices.Last(), Is.EqualTo(choice));
+			}
+			Assert.That(choices, Has.Count.EqualTo(3));
+		}
 	}
 }

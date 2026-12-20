@@ -61,6 +61,12 @@ internal sealed class SampleConversionDialog : Window
 	public SampleConversionDialog(SampleDefinition sample, SampleHistoryPayload source,
 		PatternLiveAuditionActions? audition, Func<Task>? globalStop,
 		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate>? prepare = null)
+	: this(sample, source, audition, globalStop, prepare, DialogActionPolicy.Current)
+	{ }
+
+	internal SampleConversionDialog(SampleDefinition sample, SampleHistoryPayload source,
+		PatternLiveAuditionActions? audition, Func<Task>? globalStop,
+		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate>? prepare, DialogActionOrder policy)
 	{
 		_sample = sample;
 		_source = source;
@@ -141,8 +147,8 @@ internal sealed class SampleConversionDialog : Window
 		Grid.SetRow(_options, 1); content.Children.Add(_options);
 		Grid.SetRow(_status, 2); content.Children.Add(_status);
 		Grid.SetRow(test, 3); content.Children.Add(test);
-		StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-		buttons.Children.Add(cancel); buttons.Children.Add(_ok);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(_ok, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 		Content = DialogActionLayout.Create(content, buttons, new Thickness(16));
 	}
 

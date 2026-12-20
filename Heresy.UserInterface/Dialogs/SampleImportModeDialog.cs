@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.UserInterface.Documents;
@@ -12,6 +11,10 @@ namespace Heresy.UserInterface.Dialogs;
 internal sealed class SampleImportModeDialog : Window
 {
 	public SampleImportModeDialog()
+		: this(DialogActionPolicy.Current)
+	{ }
+
+	internal SampleImportModeDialog(DialogActionOrder policy)
 	{
 		Title = "Import audio";
 		Width = 540;
@@ -27,10 +30,8 @@ internal sealed class SampleImportModeDialog : Window
 		cancel.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(copy, cancel);
 
-		StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-		buttons.Children.Add(copy);
-		buttons.Children.Add(link);
-		buttons.Children.Add(cancel);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(copy, DialogActionRole.Accept), (link, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
 
 		Content = DialogActionLayout.Create(new TextBlock
 		{

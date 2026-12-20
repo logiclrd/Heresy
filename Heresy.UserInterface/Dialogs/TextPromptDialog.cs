@@ -14,6 +14,10 @@ public sealed class TextPromptDialog : Window
 		string title,
 		string prompt,
 		string initialValue)
+	: this(title, prompt, initialValue, DialogActionPolicy.Current)
+	{ }
+
+	internal TextPromptDialog(string title, string prompt, string initialValue, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(title);
 		ArgumentNullException.ThrowIfNull(prompt);
@@ -39,15 +43,8 @@ public sealed class TextPromptDialog : Window
 		accept.Click += (_, _) => Accept();
 		DialogActionLayout.ConfigureButtons(accept, cancel);
 
-		StackPanel buttons =
-			new()
-			{
-				Orientation = Orientation.Horizontal,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		buttons.Children.Add(cancel);
-		buttons.Children.Add(accept);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(accept, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 
 		StackPanel content =
 			new()

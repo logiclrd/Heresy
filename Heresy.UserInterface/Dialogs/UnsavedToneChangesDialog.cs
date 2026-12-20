@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.UserInterface.Documents;
@@ -12,6 +11,10 @@ namespace Heresy.UserInterface.Dialogs;
 public sealed class UnsavedToneChangesDialog : Window
 {
     public UnsavedToneChangesDialog(int toneIndex)
+        : this(toneIndex, DialogActionPolicy.Current)
+    { }
+
+    internal UnsavedToneChangesDialog(int toneIndex, DialogActionOrder policy)
     {
         Title = "Unsaved tone changes";
         Width = 560;
@@ -27,12 +30,8 @@ public sealed class UnsavedToneChangesDialog : Window
         cancel.Click += (_, _) => Close(UnsavedChangesChoice.Cancel);
         DialogActionLayout.ConfigureButtons(update, cancel);
 
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Children = { update, discard, cancel },
-        };
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (update, DialogActionRole.Accept), (discard, DialogActionRole.Discard), (cancel, DialogActionRole.Cancel));
         Content = DialogActionLayout.Create(new TextBlock
         {
             Text = $"Tone {toneIndex} has unapplied changes. Update the tone before returning to the document?",

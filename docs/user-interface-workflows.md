@@ -807,7 +807,8 @@ while Cancel (or the Sample editor's Close button) responds to Escape.
 Risky confirmations deliberately use the negative action as both the Enter
 default and Escape action. The shared [dialog action ordering policy](#managed-dialog-action-ordering)
 is independent of those keyboard roles. In the
-unsaved-changes confirmation, buttons are arranged **Yes / No / Cancel**,
+unsaved-changes confirmation, the actions are **Yes / No / Cancel** on
+Windows, KDE and fallback, and **No / Cancel / Yes** on macOS and GNOME,
 with Alt+Y / Alt+N / Alt+C access keys. Yes is the Enter default,
 Cancel is the Escape action, and No explicitly discards unsaved changes.
 File → Open now opens its picker **before** prompting: canceling the
@@ -877,14 +878,23 @@ dependencies are introduced. References: [Windows keyboard guidance](https://lea
 [XDG desktop identifiers](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html),
 and [KDE session variables](https://planet.kde.org/ivan-cukic-2026-09-07-replacing-startplasma-with-shell-scripts-or-dinit-part-1/).
 
-D1 migrates ConfirmDialog, the two ErrorMessageDialog confirmation variants,
-and the shared IrreversibleSampleOperationDialog for both Trim and Conversion.
+All managed multi-action dialog footers use the shared policy (D1 and D2).
+ConfirmDialog, both ErrorMessageDialog confirmation variants and the shared
+IrreversibleSampleOperationDialog for Trim and Conversion were migrated first.
 The single OK acknowledgement keeps its original footer and both keyboard
 roles. Ordinary confirmation remains affirmative by default; managed risky
 confirmation defaults to No/Cancel, and irreversible operations explicitly
 focus Cancel. Native pickers and native Windows message boxes retain their
-own platform order and behaviour. Remaining managed dialogs (including the
-unsaved-changes prompt described above) are not migrated until D2.
+own platform order and behaviour. The application-wide
+[dialog action inventory](dialog-action-inventory.md) names every audited
+managed window/footer and the intentional exclusions. A new multi-action
+managed footer must use the shared policy; preserve custom content/reset
+groups, keyboard contracts and geometry rather than imposing a uniform
+keyboard default. In particular, Instrument Filter's ordinary Close/OK
+validates and accepts edits while custom Escape cancels; Speaker Filter
+Chain uses a multiline editor and explicit closing Apply chain, not a
+global Enter default. Alternative choices retain semantic order even when
+the preferred keyboard default changes; disabled actions retain their slot.
 
 ## Pattern and Sequence views
 

@@ -34,10 +34,16 @@ public sealed class AudioOutputSettingsDialog : Window
 		TextWrapping = TextWrapping.Wrap,
 	};
 	private readonly List<SpeakerRow> _rows = [];
+	private readonly DialogActionOrder _policy;
 
 	public AudioOutputSettingsDialog(RenderConfiguration configuration)
+	: this(configuration, DialogActionPolicy.Current)
+	{ }
+
+	internal AudioOutputSettingsDialog(RenderConfiguration configuration, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(configuration);
+		_policy = policy;
 		Title = "Audio Output Configuration";
 		Width = 820;
 		Height = 620;
@@ -130,12 +136,8 @@ public sealed class AudioOutputSettingsDialog : Window
 		accept.Click += (_, _) => Accept();
 		cancel.Click += (_, _) => Close((RenderConfiguration?)null);
 		DialogActionLayout.ConfigureButtons(accept, cancel);
-		StackPanel actions = new()
-		{
-			Orientation = Orientation.Horizontal,
-			Spacing = 8,
-			Children = { cancel, accept },
-		};
+		StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+			(accept, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 		Content = DialogActionLayout.Create(main, actions, new Thickness(16));
 		FillRows(configuration);
 
@@ -207,7 +209,7 @@ public sealed class AudioOutputSettingsDialog : Window
                 try
                 {
                     FilterInstance? proposed = await new SpeakerFilterChainDialog(
-                        state.Inline, ReadSampleRateOrDefault(), speakerIndex)
+                        state.Inline, ReadSampleRateOrDefault(), speakerIndex, _policy)
                         .ShowDialog<FilterInstance?>(this);
                     if (proposed is not null)
                         state.Inline = proposed;

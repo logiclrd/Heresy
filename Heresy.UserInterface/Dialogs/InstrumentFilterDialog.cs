@@ -5,7 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
 
 using Heresy.Core.Filters;
 using Heresy.UserInterface.Documents;
@@ -43,6 +42,11 @@ public sealed class InstrumentFilterDialog : Window
 
     public InstrumentFilterDialog(string title, FilterInstance original,
         Action verify, Action<FilterInstance> accept)
+        : this(title, original, verify, accept, DialogActionPolicy.Current)
+    { }
+
+    internal InstrumentFilterDialog(string title, FilterInstance original,
+        Action verify, Action<FilterInstance> accept, DialogActionOrder policy)
     {
         ArgumentNullException.ThrowIfNull(original);
         _verify = verify ?? throw new ArgumentNullException(nameof(verify));
@@ -76,11 +80,9 @@ public sealed class InstrumentFilterDialog : Window
         ok.Click += (_, _) => Close();
         Button cancel = new() { Content = "Cancel", MinWidth = 90 };
         cancel.Click += (_, _) => Cancel();
-        StackPanel footer = new()
-        {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Margin = new Thickness(10), Children = { ok, cancel },
-        };
+        StackPanel footer = DialogActionLayout.CreateButtons(policy, 8,
+            (ok, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
+        footer.Margin = new Thickness(10);
         DockPanel root = new();
         DockPanel.SetDock(menu, Dock.Top);
         DockPanel.SetDock(footer, Dock.Bottom);

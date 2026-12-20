@@ -135,7 +135,8 @@ The sections below are retained as the October 10 engineering snapshot.
 ## Unsaved-changes dialog and File -> Open — implemented
 
 - The **Save changes?** dialog's buttons appear left-to-right:
-  **Yes**, **No**, **Cancel**, in that order.
+  **Yes**, **No**, **Cancel**, in that order at this historical milestone.
+  This physical order was superseded by the [managed dialog action policy](user-interface-workflows.md#managed-dialog-action-ordering).
 - Add platform-appropriate **accelerator keys** for all three choices;
   **Yes** must have `IsDefault = true` and **Cancel** must have
   `IsCancel = true`. Confirm that Enter, Escape, and each mnemonic

@@ -55,6 +55,10 @@ public sealed class NativePatternEffectEditorDialog : Window
 
 	public NativePatternEffectEditorDialog(
 		PatternEffect effect, SongDocument? document = null)
+	: this(effect, document, DialogActionPolicy.Current)
+	{ }
+
+	internal NativePatternEffectEditorDialog(PatternEffect effect, SongDocument? document, DialogActionOrder policy)
 	{
 		_document = document;
 		_creationMode = false;
@@ -70,11 +74,15 @@ public sealed class NativePatternEffectEditorDialog : Window
 		Height = 380;
 		CanResize = false;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
-		Content = BuildContent();
+		Content = BuildContent(policy);
 		RebuildForm();
 	}
 
 	public NativePatternEffectEditorDialog(SongDocument? document = null)
+		: this(document, DialogActionPolicy.Current)
+	{ }
+
+	internal NativePatternEffectEditorDialog(SongDocument? document, DialogActionOrder policy)
 	{
 		_document = document;
 		_creationMode = true;
@@ -105,14 +113,14 @@ public sealed class NativePatternEffectEditorDialog : Window
 		Height = 430;
 		CanResize = false;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
-		Content = BuildContent();
+		Content = BuildContent(policy);
 		RebuildForm();
 
 		_typeSelector.SelectionChanged += (_, _) =>
 			ChangeCreationType();
 	}
 
-	private Control BuildContent()
+	private Control BuildContent(DialogActionOrder policy)
 	{
 		_form.ColumnDefinitions.Add(
 			new ColumnDefinition(GridLength.Auto));
@@ -174,15 +182,8 @@ public sealed class NativePatternEffectEditorDialog : Window
 		AddHandler(InputElement.KeyDownEvent, OnDialogKeyDown,
 			RoutingStrategies.Tunnel);
 
-		StackPanel buttons =
-			new()
-			{
-				Orientation = Orientation.Horizontal,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		buttons.Children.Add(cancel);
-		buttons.Children.Add(apply);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(apply, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 
 		return DialogActionLayout.Create(
 			body,

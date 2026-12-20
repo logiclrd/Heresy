@@ -47,6 +47,12 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
         IReadOnlyList<ObjectId> selectedSynths, SongDocument destination,
         bool enableCommit = false,
         SongTreeFolder? destinationFolder = null)
+        : this(source, selectedSynths, destination, enableCommit, destinationFolder, DialogActionPolicy.Current)
+    { }
+
+    internal FmSynthImportPlanPreviewDialog(SongFmSynthImportSource source,
+        IReadOnlyList<ObjectId> selectedSynths, SongDocument destination,
+        bool enableCommit, SongTreeFolder? destinationFolder, DialogActionOrder policy)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(selectedSynths);
@@ -161,15 +167,8 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             ToolTip.SetTip(_importButton,
                 "This preview does not apply any changes.");
 
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        actions.Children.Add(reset);
-        actions.Children.Add(close);
-        actions.Children.Add(_importButton);
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (reset, DialogActionRole.Reset), (_importButton, DialogActionRole.Accept), (close, DialogActionRole.Cancel));
 
         Grid layout = new()
         {

@@ -2,7 +2,6 @@ using System;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.Core.Persistence;
@@ -23,6 +22,10 @@ public enum SampleAssetRecoveryChoice
 public sealed class SampleAssetRecoveryDialog : Window
 {
 	public SampleAssetRecoveryDialog(SampleAssetRecoveryRequest request)
+	: this(request, DialogActionPolicy.Current)
+	{ }
+
+	internal SampleAssetRecoveryDialog(SampleAssetRecoveryRequest request, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		Title = "Locate missing sample asset";
@@ -40,15 +43,8 @@ public sealed class SampleAssetRecoveryDialog : Window
 		cancel.Click += (_, _) => Close(SampleAssetRecoveryChoice.Cancel);
 		DialogActionLayout.ConfigureButtons(chooseFile, cancel);
 
-		StackPanel buttons = new()
-		{
-			Orientation = Orientation.Horizontal,
-			HorizontalAlignment = HorizontalAlignment.Right,
-			Spacing = 8,
-		};
-		buttons.Children.Add(chooseFile);
-		buttons.Children.Add(searchFolder);
-		buttons.Children.Add(cancel);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(chooseFile, DialogActionRole.Accept), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
 
 		StackPanel details = new() { Spacing = 9 };
 		details.Children.Add(new TextBlock

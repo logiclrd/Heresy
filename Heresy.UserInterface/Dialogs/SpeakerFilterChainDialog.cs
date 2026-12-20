@@ -25,6 +25,10 @@ public sealed class SpeakerFilterChainDialog : Window
     private readonly int _speaker;
 
     public SpeakerFilterChainDialog(FilterInstance? initial, int sampleRate, int speaker)
+        : this(initial, sampleRate, speaker, DialogActionPolicy.Current)
+    { }
+
+    internal SpeakerFilterChainDialog(FilterInstance? initial, int sampleRate, int speaker, DialogActionOrder policy)
     {
         _sampleRate = sampleRate;
         _speaker = speaker;
@@ -74,13 +78,8 @@ public sealed class SpeakerFilterChainDialog : Window
             }
         };
         cancel.Click += (_, _) => Close((FilterInstance?)null);
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { cancel, accept },
-        };
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (accept, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
         Grid layout = new()
         {
             Margin = new Thickness(15),

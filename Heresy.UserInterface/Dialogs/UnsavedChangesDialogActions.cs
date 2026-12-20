@@ -15,6 +15,15 @@ namespace Heresy.UserInterface.Dialogs;
 public static class UnsavedChangesDialogActions
 {
 	public static Button[] Create(Action<UnsavedChangesChoice> choose)
+		=> Create(DialogActionPolicy.Current, choose);
+
+	internal static Button[] Create(DialogActionOrder policy, Action<UnsavedChangesChoice> choose)
+		=> DialogActionPolicy.Order(policy, CreateActions(choose));
+
+	internal static StackPanel CreateRow(DialogActionOrder policy, Action<UnsavedChangesChoice> choose)
+		=> DialogActionLayout.CreateButtons(policy, 8, CreateActions(choose));
+
+	private static (Button Action, DialogActionRole Role)[] CreateActions(Action<UnsavedChangesChoice> choose)
 	{
 		ArgumentNullException.ThrowIfNull(choose);
 
@@ -40,6 +49,6 @@ public static class UnsavedChangesDialogActions
 		cancel.Click += (_, _) => choose(UnsavedChangesChoice.Cancel);
 
 		DialogActionLayout.ConfigureButtons(yes, cancel);
-		return [yes, no, cancel];
+		return [(yes, DialogActionRole.Accept), (no, DialogActionRole.Discard), (cancel, DialogActionRole.Cancel)];
 	}
 }
