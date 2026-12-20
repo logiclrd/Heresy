@@ -327,3 +327,84 @@ References:
 | W4e-T5 | Convert pending audio and persisted owned/linked audio; save/reopen, Cancel or force a save failure. | Existing ownership, history barrier, save failure and collision rules hold. |
 | W4e-T6 | Trim a sufficiently large converted MP3 and inspect copied frame bytes. Repeat an interior trim and a prefix/suffix trim on a tagged imported MP3. | MP3 output where bit-exact qualification succeeds, no re-encoding; regions and loops rebase by actual physical removal. |
 | W4e-T7 | Select MP3 conversion for a sufficiently large/noisy source; switch or cancel during preparation. | Candidate uses shared spool/cancellation policy; no obsolete result; automation covers storage and cleanup. |
+
+## W4f: MP3 CBR and bitrate-mode views
+
+The Convert dialog adds a VBR/CBR selector beside Group, defaulting to
+VBR. PCM and FLAC are common to both views, not newly classified as
+CBR. The two MP3 families are disjoint concrete encoding settings
+(quality versus target kb/s); Vorbis remains VBR-only until W4g. Group
+and explicit ascending/descending sort retain their existing semantics.
+CBR rows identify their nominal audio-frame target; completed candidates
+display the measured whole-file bitrate, which includes the native
+metadata frame, frame padding and encoder delay/padding overhead. Very
+short files can have an effective rate much greater than the target.
+The scalar measurement belongs to the entire option identity, survives
+view changes, and does not reorder the row until an explicit sort.
+A shared selection (including its in-flight preparation) keeps its
+generation, progress, candidate and playing voices. A selection hidden
+by the new view is cleared, obsolete work cancelled/disposed, and any
+existing voices restored to the original PCM at their current coordinates,
+without a new note. Switching back never reselects the hidden setting.
+
+Use the same native libsndfile/LAME path for both modes, with the temporary
+NAudio build pinned by the root submodule pending upstream
+[NAudio PR #1527](https://github.com/naudio/NAudio/pull/1527) and a package
+release. The added API explicitly sets `SoundFileBitrateMode.Constant`.
+For libsndfile 1.2.2's integer mapping of compression to bitrate, select
+an interior value of the requested integer bin:
+`(max - target - 0.25) / (max - min)`, or zero at the maximum.
+The min/max target ranges are 32/320 for MPEG-1, 8/160 for MPEG-2
+and 8/64 for MPEG-2.5 (the native encoder's cap, not a general restriction
+of all MPEG-2.5 streams). Only indexed targets for each version are
+considered, with native mono/stereo and no resampling or remixing.
+
+A CBR metadata frame cannot necessarily contain the full LAME tag at
+low rates. LAME suppresses the tag if the unpadded frame length is
+less than 4 header bytes + version/channel-dependent side information
++ 156 bytes (full 120-byte Xing/Info fields and 36-byte LAME extension).
+The same frame geometry and bitrate tables used by the MP3 parser
+determine eligibility, rather than runtime probes or a hardcoded
+enumeration of samples. The native preflight covered 216 indexed
+target/rate/channel combinations within this encoder's supported ranges:
+148 produced the required native gapless tag, 68 suppressed it. The
+first offered targets (kb/s) are:
+
+| Sample rate (Hz) | Mono | Stereo | Maximum |
+| --- | ---: | ---: | ---: |
+| 8000 | 24 | 24 | 64 |
+| 11025 | 32 | 32 | 64 |
+| 12000 | 32 | 32 | 64 |
+| 16000 | 40 | 40 | 160 |
+| 22050 | 56 | 56 | 160 |
+| 24000 | 64 | 64 | 160 |
+| 32000 | 40 | 48 | 320 |
+| 44100 | 56 | 64 | 320 |
+| 48000 | 64 | 64 | 320 |
+
+All 148 offered combinations are exercised at 10003, 73 and 1 source
+frames. Qualification requires the existing W4e native gapless window,
+unchanged rate/channels/length, finite PCM and contiguous native MPEG
+audio frames: each ordinary audio frame must have the requested header
+bitrate, independently of its padding bit or the first metadata frame's
+bitrate. The first native tag is retained unchanged; no tag fabrication,
+VBR/ABR substitution or alternative resampled result. Tagless CBR can
+be a valid MP3, but is not offered here because its native timeline cannot
+be qualified to Heresy's conversion contract. This also preserves the
+normal import decoder and exact-copy compressed Trim policy, including
+the existing float32 fallback where exactness cannot be established.
+The same full-asset 2 MiB spool, cancellation, provisional 75/25 phase
+weighting, transactional replacement, history barrier and original file
+retention rules apply. No codec work is added to realtime paths.
+
+### W4f manual qualification
+
+| Test | Procedure | Expected |
+| --- | --- | --- |
+| W4f-T1 | Open Convert on 44.1/48 kHz stereo. Verify VBR default and Group checked. Select low/middle/high MP3 CBR settings, toggle Group and both sort directions, switch VBR/CBR repeatedly. | CBR targets begin at 64 and extend through 320 kb/s; no VBR MP3 or Vorbis in CBR view. Same supported PCM/FLAC rows in both. Actual whole-file rates replace nominal values in place; measurements remain distinct per target, persist across mode changes, and participate in explicit sorting. |
+| W4f-T2 | On a looping sample, latch several pitches, including a backward-moving ping-pong voice. Select a lossy row, wait for readiness, then change mode. Repeat while preparing on a large source; rapidly change modes, use F8, and Escape. | Hidden row clears, OK disables, original audio returns at current playheads/direction without retrigger. Stale results cannot publish. Returning to the previous mode keeps no selection; Escape cancels, and F8 stops all notes. |
+| W4f-T3 | Select a supported PCM or FLAC row, switch mode while busy and again when ready with voices playing. Clear selection and switch mode again. | Same shared selection, progress, ready candidate and uninterrupted audition; no duplicate preparation or restart. No-selection remains empty. |
+| W4f-T4 | Convert short odd-length mono/stereo 16/24-bit sources at native MPEG rates, including 8/11.025/12 kHz at low/middle/max available targets. Inspect native headers (e.g. ffprobe packet sizes/timing) and reopen. Test 96 kHz and >2 channels too. | Target holds in every ordinary MPEG audio header; native rate/channels and exact decoded count unchanged, no loop/region shift. Unsupported geometry omits MP3. 8 kHz subjective fidelity is not a qualification gate. |
+| W4f-T5 | Convert pending audio, saved owned audio and saved linked audio; record Sample/loop coordinates and old bytes/path. Save/reopen, check history; separately Cancel or induce save failure. | Same full-asset transaction and irreversible history barrier; pending edit doesn't save song, committed owned replacement uses .mp3, linked original retained, coordinates and reloaded PCM unchanged from candidate, failure leaves original state and manifest intact. |
+| W4f-T6 | Convert a sufficiently long sample to CBR, choose a nonaligned interior region, Trim and reopen. | Retained MP3 audio frames copied byte-for-byte where exact Trim qualification succeeds; coordinates rebased, PCM exact. Otherwise existing float32 fallback, never lossy re-encoding. |
+| W4f-T7 | Select high-target CBR for long/noisy audio large enough that encoded bytes exceed 2 MiB (e.g. >=60 seconds at 320 kb/s). Switch mode/cancel while preparing, then retry and finish. | No stale progress or audio, correct completion and cleanup under shared spool policy; separate encode/decode progress. |

@@ -16,7 +16,7 @@ namespace Heresy.Tests.Core;
 public sealed class SampleConversionTests
 {
 	private static SampleConversionOption Option(SampleConversionEncoding encoding) =>
-		SampleAudioCodec.ConversionOptions.Single(o => o.Encoding == encoding);
+		SampleAudioCodec.ConversionOptions.Single(o => o.Encoding == encoding && (encoding != SampleConversionEncoding.Mp3Cbr || o.TargetBitrateKbps == 128));
 
 	private static SampleDefinition Add(SongDocument doc, int channels, float[] samples)
 	{
@@ -40,6 +40,7 @@ public sealed class SampleConversionTests
 	[TestCase(SampleConversionEncoding.AifcFloat32, 50)]
 	[TestCase(SampleConversionEncoding.VorbisQ4, 75)]
 	[TestCase(SampleConversionEncoding.Mp3V4, 75)]
+	[TestCase(SampleConversionEncoding.Mp3Cbr, 75)]
 	public void EncodeAndDecodeReportSeparateWeightedMonotonicProgress(SampleConversionEncoding encoding, int split)
 	{
 		var sample = Add(new SongDocument(), 1, new float[65536]);
@@ -159,6 +160,8 @@ public sealed class SampleConversionTests
 	[TestCase(true, SampleConversionEncoding.VorbisQ4, ".ogg")]
 	[TestCase(false, SampleConversionEncoding.Mp3V4, ".mp3")]
 	[TestCase(true, SampleConversionEncoding.Mp3V4, ".mp3")]
+	[TestCase(false, SampleConversionEncoding.Mp3Cbr, ".mp3")]
+	[TestCase(true, SampleConversionEncoding.Mp3Cbr, ".mp3")]
 	public void PreparedCandidateCommitsFullAssetAndRetainsCoordinates(bool persisted, SampleConversionEncoding encoding, string extension)
 	{
 		string directory = Path.Combine(Path.GetTempPath(), "heresy-convert-" + Guid.NewGuid().ToString("N"));
@@ -197,6 +200,61 @@ public sealed class SampleConversionTests
 			}
 			else Assert.That(sample.PendingAsset!.FileName, Is.EqualTo("tone-converted" + extension));
 			Assert.That(() => sample.ApplyConversion(candidate), Throws.TypeOf<InvalidOperationException>());
+		}
+		finally { Directory.Delete(directory, recursive: true); }
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void LinkedCbrConversionRetainsOriginalAndDoesNotPublishOnSaveFailure(bool fail)
+	{
+		string directory = Path.Combine(Path.GetTempPath(), "heresy-convert-link-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(directory);
+		try
+		{
+			var doc = new SongDocument();
+			string original = Path.Combine(directory, "linked.wav");
+			File.WriteAllBytes(original, SampleAudioCodec.EncodeFloatWave(new SamplePcmData(44100, 2,
+				Enumerable.Range(0, 2006).Select(i => MathF.Sin(i * 0.113f) * 0.8f).ToArray())));
+			byte[] originalBytes = File.ReadAllBytes(original);
+			var sample = SampleDefinition.CreateLinked(doc.AllocateObjectId(), "Linked tone", original);
+			doc.Add(sample);
+			var other = Add(doc, 1, [0.1f, 0.2f, 0.3f, 0.4f]);
+			sample.Region = new(17, 991);
+			sample.Loop = new(SampleLoopMode.PingPong, 21, 977);
+			var region = sample.Region;
+			var loop = sample.Loop;
+			string manifest = Path.Combine(directory, "song.hm.json");
+			SongDocumentStorage.Save(manifest, doc, JsonAssetPathMode.Absolute);
+			byte[] oldManifest = File.ReadAllBytes(manifest);
+			var asset = sample.Asset;
+			var source = SampleHistoryPayload.Capture(sample);
+			using var candidate = SampleAudioCodec.PrepareConversion(source, Option(SampleConversionEncoding.Mp3Cbr));
+			if (fail)
+			{
+				File.Delete(other.Asset!.FullPath);
+				Assert.Catch<IOException>(() => SampleAssetReplacement.Commit(manifest, doc, sample,
+					target => target.ApplyConversion(candidate), JsonAssetPathMode.Absolute, manifest));
+				Assert.That(sample.Asset, Is.EqualTo(asset));
+				Assert.That(sample.PcmData, Is.SameAs(source.Pcm));
+				Assert.That(File.ReadAllBytes(manifest), Is.EqualTo(oldManifest));
+			}
+			else
+			{
+				var result = SampleAssetReplacement.Commit(manifest, doc, sample,
+					target => target.ApplyConversion(candidate), JsonAssetPathMode.Absolute, manifest);
+				Assert.That(result.Committed && result.SongSaved && result.Linked, Is.True);
+				Assert.That(result.RetainedOriginalPath, Is.EqualTo(original));
+				Assert.That(sample.Asset!.IsLinked, Is.False);
+				Assert.That(Path.GetExtension(sample.Asset.FullPath), Is.EqualTo(".mp3"));
+				var reopened = (SampleDefinition)SongDocumentStorage.Load(manifest).Objects[sample.Id];
+				Assert.That(reopened.PcmData!.HasSameAudio(candidate.Pcm), Is.True);
+				Assert.That(reopened.Region, Is.EqualTo(region));
+				Assert.That(reopened.Loop, Is.EqualTo(loop));
+			}
+			Assert.That(sample.Region, Is.EqualTo(region));
+			Assert.That(sample.Loop, Is.EqualTo(loop));
+			Assert.That(File.ReadAllBytes(original), Is.EqualTo(originalBytes));
 		}
 		finally { Directory.Delete(directory, recursive: true); }
 	}

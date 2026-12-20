@@ -31,6 +31,11 @@ internal sealed class SampleConversionDialog : Window
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
 	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = true };
+	internal readonly ComboBox _bitrateMode = new()
+	{
+		ItemsSource = new[] { "VBR", "CBR" }, SelectedIndex = 0,
+		VerticalAlignment = VerticalAlignment.Center,
+	};
 	internal readonly Button _bitrateHeader = new();
 	// Only retain one scalar per successfully qualified setting, never
 	// its obsolete encoded candidate or decoded PCM.
@@ -87,6 +92,7 @@ internal sealed class SampleConversionDialog : Window
 			else await ClearSelectionAsync();
 		};
 		_group.IsCheckedChanged += (_, _) => Resort();
+		_bitrateMode.SelectionChanged += async (_, _) => await ChangeBitrateModeAsync();
 		_bitrateHeader.Click += (_, _) =>
 		{
 			_ascending = !_ascending;
@@ -113,14 +119,16 @@ internal sealed class SampleConversionDialog : Window
 			_ = StopAuditionAsync();
 		};
 
-		Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,175"), ColumnSpacing = 8 };
+		Grid header = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,175"), ColumnSpacing = 8 };
 		header.Children.Add(new TextBlock { Text = "Format / encoding", FontWeight = FontWeight.SemiBold,
 			VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) });
 		_group.VerticalAlignment = VerticalAlignment.Center;
 		Grid.SetColumn(_group, 1);
 		header.Children.Add(_group);
+		Grid.SetColumn(_bitrateMode, 2);
+		header.Children.Add(_bitrateMode);
 		_bitrateHeader.HorizontalAlignment = HorizontalAlignment.Stretch;
-		Grid.SetColumn(_bitrateHeader, 2);
+		Grid.SetColumn(_bitrateHeader, 3);
 		header.Children.Add(_bitrateHeader);
 		Grid test = new();
 		test.Children.Add(_piano);
@@ -174,8 +182,24 @@ internal sealed class SampleConversionDialog : Window
 		// list items, or change the current selection/audition generation.
 	}
 
-	private void Resort() =>
-		Populate((_options.SelectedItem as ListBoxItem)?.DataContext as SampleConversionOption);
+	private SampleConversionBitrateMode BitrateMode => _bitrateMode.SelectedIndex == 1
+		? SampleConversionBitrateMode.Cbr : SampleConversionBitrateMode.Vbr;
+
+	private SampleConversionOption? SelectedOption =>
+		(_options.SelectedItem as ListBoxItem)?.DataContext as SampleConversionOption;
+
+	private void Resort() => Populate(SelectedOption);
+
+	private async Task ChangeBitrateModeAsync()
+	{
+		if (_closed) return;
+		var selected = SelectedOption;
+		bool hidden = selected is not null && !selected.IsVisibleIn(BitrateMode);
+		// Populate suppresses list SelectionChanged. A shared PCM/FLAC
+		// option keeps its exact generation, voices, progress and candidate.
+		Populate(hidden ? null : selected);
+		if (hidden) await ClearSelectionAsync();
+	}
 
 	private static string FormatGroup(SampleConversionOption option) =>
 		(option.Container == SampleConversionContainer.Aifc
@@ -187,7 +211,8 @@ internal sealed class SampleConversionDialog : Window
 		try
 		{
 			_bitrateHeader.Content = _ascending ? "Bitrate (kb/s) ↑" : "Bitrate (kb/s) ↓";
-			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.SupportsSource(_source.Pcm))
+			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.IsVisibleIn(BitrateMode)
+				&& option.SupportsSource(_source.Pcm))
 				.Select(option => (Option: option, Rate: DisplayBitrate(option)));
 			// Sort by the best value available when the user explicitly sorts.
 			// Groups always ascend alphabetically, independently of bitrate direction.

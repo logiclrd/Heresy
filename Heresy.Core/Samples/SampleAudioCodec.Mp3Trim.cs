@@ -14,7 +14,7 @@ public static partial class SampleAudioCodec
 	// sub-frame boundaries. Independently qualify EVERY exposed PCM bit
 	// before the plan is offered to the user.
 	private readonly record struct Mp3Header(int Version, int Rate, int Channels,
-		int Length, int SideBytes, bool Crc)
+		int Length, int SideBytes, bool Crc, int BitrateKbps)
 	{
 		internal int Samples => Version == 3 ? 1152 : 576;
 		internal int DataOffset => 4 + (Crc ? 2 : 0) + SideBytes;
@@ -42,9 +42,9 @@ public static partial class SampleAudioCodec
 		internal long PcmCount => RawCount - Delay - Padding;
 	}
 
-	private static readonly int[] Mpeg1Layer3Rates =
+	private static ReadOnlySpan<int> Mpeg1Layer3Rates =>
 		[0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
-	private static readonly int[] Mpeg2Layer3Rates =
+	private static ReadOnlySpan<int> Mpeg2Layer3Rates =>
 		[0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 
 	private static bool TryReadMp3Header(ReadOnlySpan<byte> bytes, out Mp3Header header)
@@ -62,15 +62,20 @@ public static partial class SampleAudioCodec
 		rate /= version == 3 ? 1 : version == 2 ? 2 : 4;
 		int channels = mode == 3 ? 1 : 2;
 		bool crc = (bytes[1] & 1) == 0;
-		int side = version == 3 ? (channels == 1 ? 17 : 32) : (channels == 1 ? 9 : 17);
+		int side = Mp3SideInfoBytes(version, channels);
 		int length = Mp3FrameLength(version, rate, bitrateIndex) + ((bytes[2] >> 1) & 1);
-		header = new(version, rate, channels, length, side, crc);
+		header = new(version, rate, channels, length, side, crc, Mp3BitrateKbps(version, bitrateIndex));
 		return length >= header.DataOffset && length <= bytes.Length;
 	}
 
+	private static int Mp3SideInfoBytes(int version, int channels) =>
+		version == 3 ? (channels == 1 ? 17 : 32) : (channels == 1 ? 9 : 17);
+
+	private static int Mp3BitrateKbps(int version, int bitrateIndex) =>
+		(version == 3 ? Mpeg1Layer3Rates : Mpeg2Layer3Rates)[bitrateIndex];
+
 	private static int Mp3FrameLength(int version, int rate, int bitrateIndex) =>
-		(version == 3 ? 144000 * Mpeg1Layer3Rates[bitrateIndex]
-			: 72000 * Mpeg2Layer3Rates[bitrateIndex]) / rate;
+		(version == 3 ? 144000 : 72000) * Mp3BitrateKbps(version, bitrateIndex) / rate;
 
 	private static bool TryReadMp3Frame(ReadOnlySpan<byte> bytes, int offset, out Mp3Frame frame)
 	{

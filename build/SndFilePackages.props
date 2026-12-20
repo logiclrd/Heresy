@@ -1,6 +1,13 @@
 <Project>
 	<ItemGroup>
-		<PackageReference Include="NAudio.SoundFile" Version="3.1.0" />
+		<!-- Temporary managed build of https://github.com/naudio/NAudio/pull/1527.
+		     Restore the NAudio.SoundFile PackageReference and remove these references
+		     and the explicit transitive dependency when the fix ships on NuGet.
+		     The bundled upstream license is kept alongside this temporary build setup. -->
+		<Reference Include="NAudio.Core" HintPath="$(MSBuildThisFileDirectory)../NAudioTemporaryBuild/NAudio.Core.dll" Private="true" />
+		<Reference Include="NAudio.SoundFile" HintPath="$(MSBuildThisFileDirectory)../NAudioTemporaryBuild/NAudio.SoundFile.dll" Private="true" />
+		<PackageReference Include="System.Numerics.Tensors" Version="9.0.0" />
+		<None Include="$(MSBuildThisFileDirectory)NAudio-LICENSE.txt" Link="NAudio-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		<PackageReference Include="org.sndfile.runtime.win-x64" Version="1.2.2" PrivateAssets="all" />
 		<PackageReference Include="org.sndfile.runtime.win-arm64" Version="1.2.2" PrivateAssets="all" />
 		<PackageReference Include="org.sndfile.runtime.linux-x64" Version="1.2.2.1" PrivateAssets="all" />
@@ -8,4 +15,8 @@
 		<PackageReference Include="org.sndfile.runtime.osx-x64" Version="1.2.2" PrivateAssets="all" />
 		<PackageReference Include="org.sndfile.runtime.osx-arm64" Version="1.2.2" PrivateAssets="all" />
 	</ItemGroup>
+	<Target Name="VerifyNAudioTemporaryBuild" BeforeTargets="ResolveAssemblyReferences">
+		<Error Condition="!Exists('$(MSBuildThisFileDirectory)../NAudioTemporaryBuild/NAudio.Core.dll') Or !Exists('$(MSBuildThisFileDirectory)../NAudioTemporaryBuild/NAudio.SoundFile.dll')"
+			Text="The temporary NAudio build is missing or out of date. Run git submodule update --init --recursive from the repository root." />
+	</Target>
 </Project>

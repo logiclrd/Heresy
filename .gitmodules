@@ -1,0 +1,3 @@
+[submodule "NAudioTemporaryBuild"]
+	path = NAudioTemporaryBuild
+	url = https://github.com/logiclrd/NAudioTemporaryBuild

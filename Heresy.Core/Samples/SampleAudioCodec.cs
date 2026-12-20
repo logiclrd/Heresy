@@ -120,8 +120,11 @@ public static partial class SampleAudioCodec
 		}
 	}
 
+	internal static SamplePcmData DecodeMp3Conversion(ReadOnlySpan<byte> encoded, SamplePcmData source,
+		int? targetKbps, Action<int>? progress = null) => DecodeMp3(encoded, progress, source, targetKbps);
+
 	private static SamplePcmData DecodeMp3(ReadOnlySpan<byte> encoded, Action<int>? progress = null,
-		SamplePcmData? conversionSource = null)
+		SamplePcmData? conversionSource = null, int? targetKbps = null)
 	{
 		// NLayer 3.0.x applies only the tag's encoder delay (and only if
 		// it fits in the first decoded MPEG frame). For qualified gapless
@@ -133,6 +136,20 @@ public static partial class SampleAudioCodec
 			|| layout.Header.Rate != conversionSource.SampleRate
 			|| layout.Header.Channels != conversionSource.ChannelCount))
 			throw new InvalidDataException("MP3 encoder did not supply a qualified gapless timeline.");
+		if (targetKbps is int target && layout is not null)
+		{
+			// ReadMp3Layout already traversed the contiguous native audio
+			// frames, checked geometry and excluded the first metadata frame.
+			// Never treat its possibly different bitrate as an audio target.
+			for (int i = 0; i < layout.Frames.Count; i++)
+			{
+				if ((i & 255) == 0) progress?.Invoke(0);
+				var frame = layout.Frames[i];
+				if (frame.Header.BitrateKbps != target
+					|| IsMp3Tag(encoded.Slice(frame.Offset, frame.Header.Length), frame.Header))
+					throw new InvalidDataException($"MP3 encoder did not supply the requested constant {target} kb/s audio-frame bitrate.");
+			}
+		}
 		if (layout is { HasGapless: true })
 			return DecodeMp3Core(encoded.Slice(layout.Frames[0].Offset,
 				layout.Frames[^1].End - layout.Frames[0].Offset), progress, layout);
