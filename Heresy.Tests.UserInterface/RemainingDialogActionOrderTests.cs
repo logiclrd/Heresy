@@ -468,7 +468,12 @@ internal sealed class RemainingDialogActionOrderTests
 		}
 	}
 	[AvaloniaTest]
-	public async Task FmImportSelectedOpensOrderedPlanAndFailedCommitRetainsSingleReturnAction()
+	[TestCase(Key.Enter, PhysicalKey.Enter)]
+	[TestCase(Key.Escape, PhysicalKey.Escape)]
+	[TestCase(Key.Space, PhysicalKey.Space)]
+	[TestCase(Key.R, PhysicalKey.R)]
+	public async Task FmImportSelectedOpensOrderedPlanAndFailedCommitRetainsSingleReturnAction(
+		Key dismissKey, PhysicalKey physicalKey)
 	{
 		foreach (Order policy in Policies)
 		{
@@ -498,10 +503,19 @@ internal sealed class RemainingDialogActionOrderTests
 					Window failed = plan.OwnedWindows.Single();
 					Button back = Footer(failed).Children.OfType<Button>().Single();
 					Assert.That(back.Content, Is.EqualTo("_Return to plan"));
+					Assert.That(back.IsDefault && back.IsCancel, Is.True);
+					Assert.That(failed.FocusManager!.GetFocusedElement(), Is.SameAs(back));
 					Assert.That(destination.Objects, Is.Empty);
-					PressMnemonic(failed, "_Return to plan");
+					if (dismissKey == Key.R)
+						PressMnemonic(failed, "_Return to plan");
+					else
+						Press(failed, dismissKey, physicalKey);
 					Dispatcher.UIThread.RunJobs();
+					Assert.That(failed.IsVisible, Is.False);
+					Assert.That(plan.OwnedWindows, Is.Empty);
 					Assert.That(plan.IsVisible, Is.True);
+					Assert.That(result.IsCompleted, Is.False);
+					Assert.That(destination.Objects, Is.Empty);
 					Assert.That(CheckFooter(plan, expected, "_Import", "Ca_ncel"), Is.EqualTo(buttons));
 					synth.Graph = original;
 					PressMnemonic(plan, "_Import");

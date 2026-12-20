@@ -52,7 +52,7 @@ register overlapping window-wide mnemonics.
 | SampleEditorDialog | Single Close footer; region Reset, Trim, Convert, natural loop, audition, Relink, Move and Check & Accept Updated File are editor content operations. Its nested prompts use the corresponding audited dialogs. |
 | ExportProgressDialog (MainWindow export) | Modeless progress surface, single Cancel; cancellation/close handler and progress controls unchanged. |
 | SampleRetentionNoticeDialog | Single OK acknowledgement; original-path reveal is an inline nonclosing link, not a footer action. Nested errors dispatch through MessageBox. |
-| FmSynthImportPlanPreviewDialog.ShowImportErrorAsync inline Window | Single Return to plan, preserves nested ownership and validation diagnostic; no reordering. |
+| FmSynthImportPlanPreviewDialog.ShowImportErrorAsync inline Window | Single Return to plan acknowledgement, initially focused; Enter, Escape, Space, Alt+R return to the existing plan. Preserves nested ownership and validation diagnostic; no reordering. |
 | MainWindow | Main application workspace, menus, pane and inline editor controls are not dialog actions. Calls for object name, save prompts, deletion/recovery/import/export, settings and Sample editor use audited classes. |
 | MainWindow.ShowRuntimeDiagnostics inline Window | Modeless runtime diagnostics tool; Clear is a nonclosing list operation. No choice footer. |
 | FmSynthEditorControl.OpenSharedInstrumentVolumeEditor inline Window | Modeless definition editor with history/menu Close; no dialog action row. Its name/dirty-source prompts use audited classes. |

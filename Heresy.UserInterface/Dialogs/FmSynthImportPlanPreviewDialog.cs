@@ -266,8 +266,17 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             MinHeight = 220,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
-        Button back = new() { Content = "_Return to plan", MinWidth = 115 };
+        Button back = new()
+        {
+            Content = "_Return to plan",
+            MinWidth = 115,
+            IsDefault = true,
+            IsCancel = true,
+        };
         back.Click += (_, _) => failure.Close();
+        // This is an acknowledgement, not a second import decision.
+        // All conventional dismissal keys return to the existing plan.
+        failure.Opened += (_, _) => back.Focus();
         StackPanel actions = new()
         {
             Orientation = Orientation.Horizontal,
