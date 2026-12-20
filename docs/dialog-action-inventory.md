@@ -20,12 +20,12 @@ the shared semantic ordering supplies their normal tab order.
 | UnsavedToneChangesDialog | Update Tone Accept; Discard Changes Discard; Cancel Cancel | D2; staged tone transaction |
 | JsonPathModeDialog | Relative paths Accept; Absolute paths Alternate; Cancel Cancel | D2; default follows preference independently; close/null aborts |
 | SampleImportModeDialog | Add As Copy Accept; Add As Link Alternate; Cancel Cancel | D2; only portable fallback, no import in prompt |
-| SampleAssetRecoveryDialog | Choose File Accept; Search Folder Alternate; Cancel Cancel | D2; choice only, staged loader validates replacement |
+| SampleAssetRecoveryDialog | Choose File Accept; Search Folder Alternate; Cancel Cancel | D2; Cancel initially focused and IsCancel, no global IsDefault; choice only, staged loader validates replacement |
 | TextPromptDialog | OK Accept; Cancel Cancel | D2; opened textbox focus/selection; trimmed nonempty input |
 | PatternNoteEditorDialog | Apply Accept; Cancel Cancel | D2; Mixdown checkbox Enter route retained |
 | NativePatternEffectEditorDialog (edit/creation) | Apply/Insert Accept; Cancel Cancel | D2; managed editor despite name; field-specific Enter and Primary+Enter retained |
 | AudioOutputSettingsDialog | Apply Accept; Cancel Cancel | D2; closes with configuration; shared header/row grid and numeric Edit chain accelerators; nested speaker editor inherits policy |
-| InstrumentFilterDialog | OK Accept; Cancel Cancel | D2; original DockPanel and footer margin; ordinary close validates/accepts, custom Escape cancels, no default/cancel buttons added; history menu and editor unchanged |
+| InstrumentFilterDialog | OK Accept; Cancel Cancel | D2; original DockPanel and footer margin; ordinary close/OK validates and accepts; OK is fallback default outside local Apply scope, custom Escape cancels; history menu retained |
 | SpeakerFilterChainDialog | Apply chain Accept; Cancel Cancel | D2; multiline Return and parsing/error behavior retained; Cancel is IsCancel; help scrolls to keep footer accessible |
 | SampleConversionDialog | OK Accept; Cancel Cancel | D2; disabled OK remains in place; async preparation/audition unchanged; focused format list Enter accepts only a ready candidate. Test and Group/VBR/CBR/bitrate controls are content |
 | SampleImportSelectionDialog | Import selected Accept; Cancel Cancel | D2; original selection group/grid, Select all/none are content |

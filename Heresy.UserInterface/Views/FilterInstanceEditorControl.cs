@@ -89,6 +89,11 @@ public sealed class FilterInstanceEditorControl : UserControl
 
 	public bool BatchChanges => _batchChanges.IsChecked == true;
 
+	// In a modal host the local Apply action remains context-dependent;
+	// outside its fields the enclosing dialog owns the Enter default.
+	internal void SetFallbackDefaultButton(Button button)
+		=> _applyScope.SetFallback(button);
+
 	private void UpdateBatchButtonVisibility()
 		=> _apply.IsVisible = _reload.IsVisible = !_synthBatchMode || BatchChanges;
 

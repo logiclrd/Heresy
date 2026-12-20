@@ -76,7 +76,8 @@ public sealed class InstrumentFilterDialog : Window
                 new MenuItem { Header = "_Edit", ItemsSource = new[] { _undo, _redo } },
             },
         };
-        Button ok = new() { Content = "O_K", MinWidth = 90 };
+        Button ok = new() { Content = "O_K", MinWidth = 90, IsDefault = true };
+        _editor.SetFallbackDefaultButton(ok);
         ok.Click += (_, _) => Close();
         Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
         cancel.Click += (_, _) => Cancel();

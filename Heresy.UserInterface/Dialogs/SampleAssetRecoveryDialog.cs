@@ -39,10 +39,11 @@ public sealed class SampleAssetRecoveryDialog : Window
 		chooseFile.Click += (_, _) => Close(SampleAssetRecoveryChoice.ChooseFile);
 		Button searchFolder = new() { Content = "_Search Folder...", MinWidth = 125 };
 		searchFolder.Click += (_, _) => Close(SampleAssetRecoveryChoice.SearchFolder);
-		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90, IsCancel = true };
 		cancel.Click += (_, _) => Close(SampleAssetRecoveryChoice.Cancel);
-		DialogActionLayout.ConfigureButtons(chooseFile, cancel);
-		Opened += (_, _) => chooseFile.Focus();
+		// Neither lookup method is intrinsically the default. Initial
+		// Enter takes the safe focused action, not a global default.
+		Opened += (_, _) => cancel.Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
 			(chooseFile, DialogActionRole.Accept), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));

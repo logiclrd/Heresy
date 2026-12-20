@@ -33,6 +33,7 @@ internal sealed class FocusScopedDefaultButton
         => e.Key == Key.Enter && (e.KeyModifiers & ApplicationShortcutKeys.PrimaryModifier) != 0;
 
     private readonly Button _button;
+    private Button? _fallback;
     private Control[] _fields = [];
 
     private FocusScopedDefaultButton(Button button)
@@ -40,7 +41,7 @@ internal sealed class FocusScopedDefaultButton
         _button = button;
         button.IsDefault = false;
         button.AttachedToVisualTree += (_, _) => Refresh();
-        button.DetachedFromVisualTree += (_, _) => button.IsDefault = false;
+        button.DetachedFromVisualTree += (_, _) => SetDefault(false);
         button.PropertyChanged += OnStateChanged;
     }
 
@@ -49,6 +50,20 @@ internal sealed class FocusScopedDefaultButton
         var scope = new FocusScopedDefaultButton(button);
         scope.SetFields(fields);
         return scope;
+    }
+
+    /// <summary>Optional enclosing-dialog default. The local editing
+    /// action takes precedence only while its field scope is eligible;
+    /// never advertise two default actions in one top-level window.</summary>
+    internal void SetFallback(Button fallback)
+    {
+        ArgumentNullException.ThrowIfNull(fallback);
+        if (ReferenceEquals(fallback, _button))
+            throw new ArgumentException("Fallback must be a separate button.", nameof(fallback));
+        if (_fallback is not null && !ReferenceEquals(_fallback, fallback))
+            _fallback.IsDefault = false;
+        _fallback = fallback;
+        Refresh();
     }
 
     internal void SetFields(params Control[] fields)
@@ -77,10 +92,25 @@ internal sealed class FocusScopedDefaultButton
             && field is not TextBox { AcceptsReturn: true };
 
     private void Refresh()
-        => _button.IsDefault = TopLevel.GetTopLevel(_button) is not null
+        => SetDefault(TopLevel.GetTopLevel(_button) is not null
             && _button.IsEffectivelyVisible && _button.IsEffectivelyEnabled
             && !_fields.OfType<ComboBox>().Any(box => box.IsDropDownOpen)
-            && _fields.Any(Eligible);
+            && _fields.Any(Eligible));
+
+    private void SetDefault(bool scoped)
+    {
+        // Disarm the prior default before enabling the next.
+        if (scoped)
+        {
+            if (_fallback is not null) _fallback.IsDefault = false;
+            _button.IsDefault = true;
+        }
+        else
+        {
+            _button.IsDefault = false;
+            if (_fallback is not null) _fallback.IsDefault = true;
+        }
+    }
 
     private void OnStateChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {

@@ -193,12 +193,56 @@ internal sealed class RemainingDialogActionOrderTests
 				Triple(policy, "Add As _Copy", "Add As _Link", "Ca_ncel"),
 				[("Add As _Copy", SampleImportMode.Copy), ("Add As _Link", SampleImportMode.Link), ("Ca_ncel", null)],
 				"Add As _Copy", "Ca_ncel", null);
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task RecoveryHasSafeInitialFocusButNoGlobalDefault()
+	{
+		foreach (Order policy in Policies)
+		{
 			var request = new SampleAssetRecoveryRequest(new ObjectId(1), "Sample",
 				Path.GetFullPath("missing.wav"), null, "File not found");
-			await VerifyChoices<SampleAssetRecoveryChoice>(() => new SampleAssetRecoveryDialog(request, policy),
-				Triple(policy, "Choose _File...", "_Search Folder...", "Ca_ncel"),
-				[("Choose _File...", SampleAssetRecoveryChoice.ChooseFile), ("_Search Folder...", SampleAssetRecoveryChoice.SearchFolder), ("Ca_ncel", SampleAssetRecoveryChoice.Cancel)],
-				"Choose _File...", "Ca_ncel", SampleAssetRecoveryChoice.Cancel);
+			Func<Window> create = () => new SampleAssetRecoveryDialog(request, policy);
+			string[] expected = Triple(policy, "Choose _File...", "_Search Folder...", "Ca_ncel");
+			(string Caption, SampleAssetRecoveryChoice Choice)[] choices =
+			[
+				("Choose _File...", SampleAssetRecoveryChoice.ChooseFile),
+				("_Search Folder...", SampleAssetRecoveryChoice.SearchFolder),
+				("Ca_ncel", SampleAssetRecoveryChoice.Cancel),
+			];
+			foreach (var (caption, choice) in choices)
+			{
+				await Exercise<SampleAssetRecoveryChoice>(create, (d, _) =>
+				{
+					Assert.That(d.FocusManager!.GetFocusedElement(),
+						Is.SameAs(Find(Footer(d).Children.Cast<Button>().ToArray(), "Ca_ncel")));
+					Button[] buttons = CheckFooter(d, expected, null, "Ca_ncel");
+					Click(d, Find(buttons, caption));
+				}, result => Assert.That(result, Is.EqualTo(choice)));
+				await Exercise<SampleAssetRecoveryChoice>(create, (d, result) =>
+				{
+					d.FocusManager!.Focus(null);
+					Assert.That(d.FocusManager.GetFocusedElement(), Is.Null);
+					Press(d, Key.Enter, PhysicalKey.Enter);
+					Assert.That(result.IsCompleted, Is.False);
+					Button button = Find(Footer(d).Children.Cast<Button>().ToArray(), caption);
+					Assert.That(button.Focus(), Is.True);
+					Press(d, Key.Enter, PhysicalKey.Enter);
+				}, result => Assert.That(result, Is.EqualTo(choice)));
+				await Exercise<SampleAssetRecoveryChoice>(create, (d, _) =>
+					PressMnemonic(d, caption), result => Assert.That(result, Is.EqualTo(choice)));
+			}
+			await Exercise<SampleAssetRecoveryChoice>(create, (d, _) =>
+				Press(d, Key.Enter, PhysicalKey.Enter),
+				result => Assert.That(result, Is.EqualTo(SampleAssetRecoveryChoice.Cancel)));
+			await Exercise<SampleAssetRecoveryChoice>(create, (d, _) =>
+			{
+				Assert.That(Find(Footer(d).Children.Cast<Button>().ToArray(), "Choose _File...").Focus(), Is.True);
+				Press(d, Key.Escape, PhysicalKey.Escape);
+			}, result => Assert.That(result, Is.EqualTo(SampleAssetRecoveryChoice.Cancel)));
+			await Exercise<SampleAssetRecoveryChoice>(create, (d, _) => d.Close(),
+				result => Assert.That(result, Is.EqualTo(SampleAssetRecoveryChoice.Cancel)));
 		}
 	}
 
@@ -304,7 +348,7 @@ internal sealed class RemainingDialogActionOrderTests
 	}
 
 	[AvaloniaTest]
-	public async Task CustomFilterFootersDoNotIntroduceKeyboardDefaultsOrChangeClosingSemantics()
+	public async Task FilterFootersPreserveValidationAndClosingSemantics()
 	{
 		foreach (Order policy in Policies)
 		{
@@ -313,10 +357,10 @@ internal sealed class RemainingDialogActionOrderTests
 			Func<Window> instrument = () => new InstrumentFilterDialog("Filter", new FilterInstance(definition),
 				() => verifications++, _ => acceptances++, policy);
 			await Exercise<object?>(instrument, (d, _) =>
-				Click(d, Find(CheckFooter(d, Binary(policy, "O_K"), null, null), "O_K")), _ => { });
+				Click(d, Find(CheckFooter(d, Binary(policy, "O_K"), "O_K", null), "O_K")), _ => { });
 			Assert.That(verifications, Is.EqualTo(1));
 			await Exercise<object?>(instrument, (d, _) =>
-				PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, "O_K"), null, null), "Ca_ncel").Content!), _ => { });
+				PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, "O_K"), "O_K", null), "Ca_ncel").Content!), _ => { });
 			await Exercise<object?>(instrument, (d, _) => Press(d, Key.Escape, PhysicalKey.Escape), _ => { });
 			Assert.That(verifications, Is.EqualTo(1), "Cancel and custom Escape bypass verification");
 			await Exercise<object?>(instrument, (d, _) => d.Close(), _ => { });
@@ -348,6 +392,54 @@ internal sealed class RemainingDialogActionOrderTests
 					Press(d, Key.Escape, PhysicalKey.Escape);
 				},
 				result => Assert.That(result, Is.Null));
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task ToneFilterDialogDefaultYieldsToLocalApplyAndValidatesBeforeAccepting()
+	{
+		foreach (Order policy in Policies)
+		{
+			var definition = FilterDocumentEditor.CreateFilter(new DocumentWorkspace(), "Filter");
+			var original = new FilterInstance(definition);
+			FilterInstance? accepted = null;
+			int acceptances = 0;
+			await Exercise<object?>(() => new InstrumentFilterDialog("Filter", original,
+				() => { }, next => { accepted = next; acceptances++; }, policy), (d, result) =>
+			{
+				var editor = ((InstrumentFilterDialog)d)._editor;
+				d.FocusManager!.Focus(null);
+				Button ok = Find(CheckFooter(d, Binary(policy, "O_K"), "O_K", null, tab: false), "O_K");
+				Assert.That(editor._apply.IsDefault, Is.False);
+				editor.OverrideTogglesForTesting["CutoffHz"].IsChecked = true;
+				var input = (TextBox)editor.EditorsForTesting["CutoffHz"];
+				Assert.That(input.Focus(), Is.True);
+				input.Text = "2400";
+				Assert.That(editor._apply.IsDefault, Is.True);
+				Assert.That(ok.IsDefault, Is.False);
+				Press(d, Key.Enter, PhysicalKey.Enter);
+				Assert.That(result.IsCompleted, Is.False, "Local Apply is not dialog acceptance");
+				Assert.That(acceptances, Is.Zero);
+				Assert.That(editor.HasPendingHistoryDraft, Is.False);
+
+				// A dirty invalid draft must not escape through the global OK.
+				input = (TextBox)editor.EditorsForTesting["CutoffHz"];
+				input.Text = "invalid";
+				d.FocusManager.Focus(null);
+				Assert.That(ok.IsDefault, Is.True);
+				Assert.That(editor._apply.IsDefault, Is.False);
+				Press(d, Key.Enter, PhysicalKey.Enter);
+				Assert.That(result.IsCompleted, Is.False);
+				Assert.That(acceptances, Is.Zero);
+
+				input.Text = "3600";
+				d.FocusManager.Focus(null);
+				Assert.That(ok.IsDefault, Is.True);
+				Press(d, Key.Enter, PhysicalKey.Enter);
+			}, _ => { });
+			Assert.That(acceptances, Is.EqualTo(1));
+			Assert.That(accepted!.GetStageParameters(1).GetParameter("CutoffHz").NumericValue, Is.EqualTo(3600));
+			Assert.That(original.HasSameHistoryOverrides(new FilterInstance(definition)), Is.True);
 		}
 	}
 
