@@ -3,7 +3,6 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace Heresy.UserInterface.Dialogs;
@@ -12,6 +11,10 @@ namespace Heresy.UserInterface.Dialogs;
 internal sealed class ErrorMessageDialog : Window
 {
 	public ErrorMessageDialog(string title, string message, bool confirm = false, bool okCancel = false)
+		: this(title, message, confirm, okCancel, DialogActionPolicy.Current)
+	{ }
+
+	internal ErrorMessageDialog(string title, string message, bool confirm, bool okCancel, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(title);
 		ArgumentNullException.ThrowIfNull(message);
@@ -29,10 +32,8 @@ internal sealed class ErrorMessageDialog : Window
 			Button no = new() { Content = okCancel ? "Cancel" : "_No", MinWidth = 90, IsDefault = true, IsCancel = true };
 			yes.Click += (_, _) => Close(true);
 			no.Click += (_, _) => Close(false);
-			var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-			buttons.Children.Add(yes);
-			buttons.Children.Add(no);
-			actions = buttons;
+			actions = DialogActionLayout.CreateButtons(policy, 8,
+				(yes, DialogActionRole.Accept), (no, DialogActionRole.Cancel));
 		}
 		else
 		{

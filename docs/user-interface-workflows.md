@@ -803,7 +803,10 @@ and Open.
 Dialog action rows are anchored at the lower-right of their windows using a
 flexible content area and a bottom button row, including in resizable import
 and sample dialogs. Standard accept/confirm buttons are the Enter defaults,
-while Cancel (or the Sample editor's Close button) responds to Escape. In the
+while Cancel (or the Sample editor's Close button) responds to Escape.
+Risky confirmations deliberately use the negative action as both the Enter
+default and Escape action. The shared [dialog action ordering policy](#managed-dialog-action-ordering)
+is independent of those keyboard roles. In the
 unsaved-changes confirmation, buttons are arranged **Yes / No / Cancel**,
 with Alt+Y / Alt+N / Alt+C access keys. Yes is the Enter default,
 Cancel is the Escape action, and No explicitly discards unsaved changes.
@@ -811,6 +814,77 @@ File → Open now opens its picker **before** prompting: canceling the
 picker does not prompt to save; a chosen usable path is only loaded
 after the existing save/discard/cancel guard permits replacement.
 A failed load preserves the current authoring document and save mode.
+
+
+### Managed dialog action ordering
+
+The managed horizontal footer policy (arc #119) uses
+`DialogActionLayout.CreateButtons` with existing button instances and explicit
+semantic roles. The role is not derived from the caption, result type, current
+position, or keyboard default. The role vocabulary is:
+
+- **Accept**: the primary affirmative closing action, including irreversible
+  Trim/Conversion and closing “Apply”.
+- **Alternate**: another closing choice (e.g. Absolute paths, when Relative is Accept).
+- **Cancel**: abandon the operation (including No in a binary confirmation).
+- **Discard**: proceed without retaining changes (e.g. No in Save/Discard/Cancel).
+- **Apply**, **Help**, **Reset**: nonclosing commit, assistance, and reset respectively.
+
+The following orders are left-to-right, filtered to actions that exist:
+
+| Policy | Role order |
+| --- | --- |
+| Windows / fallback | Reset, Accept, Alternate, Discard, Cancel, Apply, Help |
+| KDE | Help, Reset, Accept, Alternate, Apply, Discard, Cancel |
+| macOS | Help, Reset, Apply, Discard, Alternate, Cancel, Accept |
+| GNOME | Help, Reset, Apply, Discard, Alternate, Cancel, Accept |
+
+Ordering is stable within a role. Multiple actions sharing a role keep their
+declaration order. Each action identity must be unique. The ordered children
+also provide the normal Avalonia tab traversal for footer buttons with equal
+TabIndex; the layout does not rewrite content navigation, IsDefault, IsCancel,
+focus, captions, access keys, enabled state, or click handlers.
+`ConfigureButtons` remains a separate keyboard-role helper.
+`Create(content, actions, margin, spacing)` remains usable with arbitrary
+action surfaces; the pure `DialogActionPolicy.Order` and horizontal row helper
+can also be used with custom grids.
+
+Runtime Windows and macOS select their own policies. Linux consults
+`XDG_CURRENT_DESKTOP`, a colon-separated list; empty/whitespace tokens are
+ignored, and the first recognized token wins. Exact case-insensitive
+identifiers are KDE, Plasma (KDE policy), and GNOME (GNOME policy); for example
+`ubuntu:GNOME` selects GNOME, `KDE:GNOME` selects KDE, and `GNOME:KDE`
+selects GNOME. An explicitly nonempty list with no recognized token selects
+Windows-style fallback without consulting potentially stale legacy indicators.
+
+Only when the primary list is absent or effectively empty, check
+`XDG_SESSION_DESKTOP`, then `DESKTOP_SESSION`, using the same exact identifiers
+as single values (not colon lists). The first recognized named session wins.
+If neither identifies a supported desktop, `KDE_FULL_SESSION=true` (exact
+case-insensitive value after trimming) selects KDE. Other values, including
+false, 0 and 1, are not accepted. Otherwise use Windows-style fallback, as
+on unsupported runtime platforms. No inference from display server,
+window manager, distribution or toolkit is made. The centralized adapter
+and pure resolution are testable without modifying global process environment.
+
+These are convention-informed Heresy footer layouts, not complete native
+button-box imitations; no additional left-side groups, native widgets or
+dependencies are introduced. References: [Windows keyboard guidance](https://learn.microsoft.com/en-us/windows/win32/uxguide/inter-keyboard),
+[Apple alerts](https://developer.apple.com/design/human-interface-guidelines/alerts),
+[GNOME dialogs](https://developer.gnome.org/hig/patterns/feedback/dialogs.html),
+[Qt button-box conventions](https://doc.qt.io/qt-6/qdialogbuttonbox.html)
+([horizontal role order](https://codebrowser.dev/qt6/qtbase/src/gui/kernel/qplatformdialoghelper.cpp.html)),
+[XDG desktop identifiers](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html),
+and [KDE session variables](https://planet.kde.org/ivan-cukic-2026-09-07-replacing-startplasma-with-shell-scripts-or-dinit-part-1/).
+
+D1 migrates ConfirmDialog, the two ErrorMessageDialog confirmation variants,
+and the shared IrreversibleSampleOperationDialog for both Trim and Conversion.
+The single OK acknowledgement keeps its original footer and both keyboard
+roles. Ordinary confirmation remains affirmative by default; managed risky
+confirmation defaults to No/Cancel, and irreversible operations explicitly
+focus Cancel. Native pickers and native Windows message boxes retain their
+own platform order and behaviour. Remaining managed dialogs (including the
+unsaved-changes prompt described above) are not migrated until D2.
 
 ## Pattern and Sequence views
 

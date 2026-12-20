@@ -1,7 +1,11 @@
+using System.Threading.Tasks;
+
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.NUnit;
+using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 using Heresy.UserInterface.Dialogs;
 
@@ -19,35 +23,31 @@ public sealed class MessageBoxTests
 		=> Assert.That(MessageBox.WindowsAcknowledgementFlags(icon), Is.EqualTo(expected));
 
 	[AvaloniaTest]
-	public void ManagedConfirmationDefaultsToNoAndUsesCompactLayout()
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task ManagedConfirmationRetainsSafeDefaultAndCompactLayout(bool okCancel)
 	{
-		var dialog = new ErrorMessageDialog("Copy Sample files?", "Proceed?", confirm: true);
-		Assert.That(dialog.SizeToContent, Is.EqualTo(SizeToContent.WidthAndHeight));
-		Assert.That(dialog.WindowStartupLocation, Is.EqualTo(WindowStartupLocation.CenterOwner));
-		var root = (Grid)dialog.Content!;
-		var buttons = (StackPanel)root.Children[1];
-		var yes = (Button)buttons.Children[0];
-		var no = (Button)buttons.Children[1];
-		Assert.That(yes.Content, Is.EqualTo("_Yes"));
-		Assert.That(yes.IsDefault, Is.False);
-		Assert.That(no.Content, Is.EqualTo("_No"));
-		Assert.That(no.IsDefault, Is.True);
-		Assert.That(no.IsCancel, Is.True);
-	}
-
-	[AvaloniaTest]
-	public void ManagedOkCancelDefaultsToCancel()
-	{
-		var dialog = new ErrorMessageDialog("Cannot verify Sample references", "Proceed?", confirm: true, okCancel: true);
-		var root = (Grid)dialog.Content!;
-		var buttons = (StackPanel)root.Children[1];
-		var ok = (Button)buttons.Children[0];
-		var cancel = (Button)buttons.Children[1];
-		Assert.That(ok.Content, Is.EqualTo("OK"));
-		Assert.That(ok.IsDefault, Is.False);
-		Assert.That(cancel.Content, Is.EqualTo("Cancel"));
-		Assert.That(cancel.IsDefault, Is.True);
-		Assert.That(cancel.IsCancel, Is.True);
+		foreach (var policy in ManagedDialogActionOrderTests.Policies)
+			await ManagedDialogActionOrderTests.VerifyDialog(
+				() => new ErrorMessageDialog("Confirm", "Proceed?", true, okCancel, policy),
+				policy, okCancel ? "OK" : "_Yes", okCancel ? "Cancel" : "_No",
+				safeDefault: true, focusCancel: false, mnemonics: !okCancel,
+				checkContent: dialog =>
+				{
+					Assert.That(dialog.SizeToContent, Is.EqualTo(SizeToContent.WidthAndHeight));
+					Assert.That(dialog.CanResize, Is.False);
+					Assert.That(dialog.WindowStartupLocation, Is.EqualTo(WindowStartupLocation.CenterOwner));
+					Assert.That(dialog.MinWidth, Is.EqualTo(220));
+					Assert.That(dialog.MaxWidth, Is.EqualTo(580));
+					var scroll = (ScrollViewer)((Grid)dialog.Content!).Children[0];
+					Assert.That(scroll.MaxHeight, Is.EqualTo(360));
+					Assert.That(scroll.HorizontalScrollBarVisibility, Is.EqualTo(ScrollBarVisibility.Disabled));
+					Assert.That(scroll.VerticalScrollBarVisibility, Is.EqualTo(ScrollBarVisibility.Auto));
+					var text = (TextBlock)scroll.Content!;
+					Assert.That(text.Text, Is.EqualTo("Proceed?"));
+					Assert.That(text.MaxWidth, Is.EqualTo(520));
+					Assert.That(text.TextWrapping, Is.EqualTo(TextWrapping.Wrap));
+				});
 	}
 
 	[AvaloniaTest]
@@ -71,5 +71,33 @@ public sealed class MessageBoxTests
 		Assert.That(button.Content, Is.EqualTo("OK"));
 		Assert.That(button.IsDefault, Is.True);
 		Assert.That(button.IsCancel, Is.True);
+	}
+
+	[AvaloniaTest]
+	[TestCase(Key.Enter, PhysicalKey.Enter)]
+	[TestCase(Key.Escape, PhysicalKey.Escape)]
+	public async Task ManagedAcknowledgementDismissesWithEitherKeyboardRole(Key key, PhysicalKey physical)
+	{
+		var owner = new Window();
+		owner.Show();
+		try
+		{
+			foreach (var policy in ManagedDialogActionOrderTests.Policies)
+			{
+				var dialog = new ErrorMessageDialog("Title", "Message", false, false, policy);
+				try
+				{
+					Task result = dialog.ShowDialog(owner);
+					Dispatcher.UIThread.RunJobs();
+					Assert.That(((Grid)dialog.Content!).Children[1], Is.InstanceOf<Button>());
+					ManagedDialogActionOrderTests.Press(dialog, key, physical);
+					Dispatcher.UIThread.RunJobs();
+					Assert.That(result.IsCompletedSuccessfully, Is.True);
+					await result;
+				}
+				finally { if (dialog.IsVisible) dialog.Close(); }
+			}
+		}
+		finally { owner.Close(); }
 	}
 }

@@ -26,6 +26,30 @@ public static class DialogActionLayout
 		cancel.IsCancel = true;
 	}
 
+	/// <summary>Assemble an ordinary horizontal action row without changing
+	/// the buttons' keyboard roles, focus, handlers or captions. For equal
+	/// TabIndex values Avalonia traverses the children in their visual order.</summary>
+	internal static StackPanel CreateButtons(
+		DialogActionOrder policy,
+		double spacing,
+		params (Button Action, DialogActionRole Role)[] actions)
+	{
+		var buttons = new StackPanel
+		{
+			Orientation = Orientation.Horizontal,
+			HorizontalAlignment = HorizontalAlignment.Right,
+			Spacing = spacing,
+		};
+		foreach (Button button in DialogActionPolicy.Order(policy, actions))
+			buttons.Children.Add(button);
+		return buttons;
+	}
+
+	internal static StackPanel CreateButtons(
+		double spacing,
+		params (Button Action, DialogActionRole Role)[] actions)
+		=> CreateButtons(DialogActionPolicy.Current, spacing, actions);
+
 	public static Grid Create(
 		Control content,
 		Control actions,
