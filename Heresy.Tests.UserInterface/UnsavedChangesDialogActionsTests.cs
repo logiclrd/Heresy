@@ -20,8 +20,12 @@ public sealed class UnsavedChangesDialogActionsTests
 		foreach (DialogActionOrder policy in ManagedDialogActionOrderTests.Policies)
 		{
 			Button[] buttons = UnsavedChangesDialogActions.Create(policy, _ => { });
-			string[] expected = policy is DialogActionOrder.MacOS or DialogActionOrder.Gnome
-				? ["N_o", "Ca_ncel", "_Yes"] : ["_Yes", "N_o", "Ca_ncel"];
+			string[] expected = policy switch
+			{
+				DialogActionOrder.MacOS => ["N_o", "Ca_ncel", "_Yes"],
+				DialogActionOrder.Gnome => ["Ca_ncel", "N_o", "_Yes"],
+				_ => ["_Yes", "N_o", "Ca_ncel"],
+			};
 			Assert.That(buttons.Select(b => b.Content), Is.EqualTo(expected), policy.ToString());
 			foreach (Button button in buttons)
 			{

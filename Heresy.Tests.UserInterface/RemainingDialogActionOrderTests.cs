@@ -36,11 +36,21 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 internal sealed class RemainingDialogActionOrderTests
 {
-	private static bool CancelFirst(Order policy) => policy is Order.MacOS or Order.Gnome;
+	private static bool CancelBeforeAccept(Order policy) => policy is Order.MacOS or Order.Gnome;
 	private static string[] Binary(Order policy, string accept, string cancel = "Ca_ncel")
-		=> CancelFirst(policy) ? [cancel, accept] : [accept, cancel];
+		=> CancelBeforeAccept(policy) ? [cancel, accept] : [accept, cancel];
 	private static string[] Triple(Order policy, string accept, string other, string cancel)
-		=> CancelFirst(policy) ? [other, cancel, accept] : [accept, other, cancel];
+		=> policy switch
+		{
+			Order.MacOS => [other, cancel, accept],
+			Order.Gnome => [cancel, other, accept],
+			_ => [accept, other, cancel],
+		};
+
+	private static string[] WithReset(Order policy, string accept, string cancel = "Ca_ncel")
+		=> policy == Order.Gnome
+			? [cancel, "_Reset to defaults", accept]
+			: ["_Reset to defaults", .. Binary(policy, accept, cancel)];
 
 	private static StackPanel Footer(Window dialog) => dialog.Content switch
 	{
@@ -444,7 +454,7 @@ internal sealed class RemainingDialogActionOrderTests
 			{
 				string import = commit ? "_Import" : "_Import (not available yet)";
 				string cancel = commit ? "Ca_ncel" : "C_lose preview";
-				string[] expected = ["_Reset to defaults", .. Binary(policy, import, cancel)];
+				string[] expected = WithReset(policy, import, cancel);
 				await Exercise<FmImportCommitResult?>(() => new FmSynthImportPlanPreviewDialog(synths, [synth.Id], destination, commit, null, policy),
 					(d, result) =>
 					{
@@ -453,9 +463,15 @@ internal sealed class RemainingDialogActionOrderTests
 						Assert.That(Find(buttons, import).MinWidth, Is.EqualTo(commit ? 90 : 178));
 						if (!commit)
 						{
-							((FmSynthImportPlanPreviewDialog)d).GridControl.Focus();
+							// Tab traversal leaves the first footer action focused; the
+							// TreeDataGrid itself is not focusable. Check Enter on the
+							// disabled default independently of any focused button.
+							d.FocusManager!.Focus(null);
+							Assert.That(d.FocusManager.GetFocusedElement(), Is.Null);
 							Press(d, Key.Enter, PhysicalKey.Enter);
-							Assert.That(result.IsCompleted, Is.False);
+							Assert.That(result.IsCompleted, Is.False, policy.ToString());
+							PressMnemonic(d, import);
+							Assert.That(result.IsCompleted, Is.False, policy.ToString());
 							Assert.That(destination.Objects, Is.Empty);
 						}
 						PressMnemonic(d, "_Reset to defaults");
@@ -489,7 +505,7 @@ internal sealed class RemainingDialogActionOrderTests
 					PressMnemonic(d, "_Import selected");
 					Dispatcher.UIThread.RunJobs();
 					var plan = d.OwnedWindows.OfType<FmSynthImportPlanPreviewDialog>().Single();
-					string[] expected = ["_Reset to defaults", .. Binary(policy, "_Import")];
+					string[] expected = WithReset(policy, "_Import");
 					Button[] buttons = CheckFooter(plan, expected, "_Import", "Ca_ncel");
 					Assert.That(Find(selectorButtons, "_Import selected").IsEnabled, Is.False);
 					Assert.That(result.IsCompleted, Is.False);
@@ -546,7 +562,7 @@ internal sealed class RemainingDialogActionOrderTests
 				(new FmSynthImportSelectionDialog(input, new SongDocument(), null, policy),
 					Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel"),
 				(new FmSynthImportPlanPreviewDialog(input, [synth.Id], new SongDocument(), true, null, policy),
-					["_Reset to defaults", .. Binary(policy, "_Import")], "_Import", "Ca_ncel"),
+					WithReset(policy, "_Import"), "_Import", "Ca_ncel"),
 				(new SpeakerFilterChainDialog(null, 48000, 0, policy), Binary(policy, "_Apply chain"), null, "Ca_ncel"),
 				(new AudioOutputSettingsDialog(AudioOutputSettings.Preset(48000, 2), policy),
 					Binary(policy, "_Apply"), "_Apply", "Ca_ncel"),

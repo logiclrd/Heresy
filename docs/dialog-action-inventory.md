@@ -35,6 +35,10 @@ the shared semantic ordering supplies their normal tab order.
 D2 policy-injectable internal constructors share the ordinary production
 construction path; the public entry points resolve Current. Nested FM plan
 and speaker editor inherit their parent dialog's resolved policy.
+GNOME and macOS share the same Accept/Cancel binary order but can differ for three or more
+actions: GNOME puts Cancel first, macOS adjacent to Accept. See the
+[role matrix](user-interface-workflows.md#managed-dialog-action-ordering).
+
 D2 corrective continuation standardizes common captions and distinct
 mnemonics, including the previously ambiguous Copy/Cancel and File/Folder
 pairs. Decision-only prompts explicitly focus their default; editor focus

@@ -86,8 +86,10 @@ public sealed class DialogActionLayoutTests
 			Button[] expected = policy switch
 			{
 				DialogActionOrder.Kde => [help, reset, accept, alternate, alternate2, apply, discard, cancel],
-				DialogActionOrder.MacOS or DialogActionOrder.Gnome =>
+				DialogActionOrder.MacOS =>
 					[help, reset, apply, discard, alternate, alternate2, cancel, accept],
+				DialogActionOrder.Gnome =>
+					[cancel, help, reset, apply, discard, alternate, alternate2, accept],
 				_ => [reset, accept, alternate, alternate2, discard, cancel, apply, help],
 			};
 			List<Button> invoked = [];

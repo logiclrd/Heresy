@@ -17,7 +17,7 @@ internal sealed class DialogActionPolicyTests
 	[TestCase(Order.Windows, "RAODCPH", "AC", "AC", "ADC", "ACP", "AOC")]
 	[TestCase(Order.Kde, "HRAOPDC", "AC", "AC", "ADC", "APC", "AOC")]
 	[TestCase(Order.MacOS, "HRPDOCA", "CA", "CA", "DCA", "PCA", "OCA")]
-	[TestCase(Order.Gnome, "HRPDOCA", "CA", "CA", "DCA", "PCA", "OCA")]
+	[TestCase(Order.Gnome, "CHRPDOA", "CA", "CA", "CDA", "CPA", "COA")]
 	[TestCase(Order.Fallback, "RAODCPH", "AC", "AC", "ADC", "ACP", "AOC")]
 	public void RoleMatrix(Order policy, string full, string okCancel, string yesNo,
 		string yesNoCancel, string apply, string alternate)

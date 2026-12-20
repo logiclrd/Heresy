@@ -50,10 +50,19 @@ internal static class DialogActionPolicy
 		DialogActionRole.Alternate, DialogActionRole.Apply, DialogActionRole.Discard, DialogActionRole.Cancel,
 	];
 
-	private static readonly DialogActionRole[] MacGnomeOrder =
+	private static readonly DialogActionRole[] MacOrder =
 	[
 		DialogActionRole.Help, DialogActionRole.Reset, DialogActionRole.Apply,
 		DialogActionRole.Discard, DialogActionRole.Alternate, DialogActionRole.Cancel, DialogActionRole.Accept,
+	];
+
+	// GNOME HIG puts Cancel first in LTR locales, not merely adjacent
+	// to the last affirmative action as on macOS. Keep the remaining
+	// roles' relative order consistent with the prior policy.
+	private static readonly DialogActionRole[] GnomeOrder =
+	[
+		DialogActionRole.Cancel, DialogActionRole.Help, DialogActionRole.Reset,
+		DialogActionRole.Apply, DialogActionRole.Discard, DialogActionRole.Alternate, DialogActionRole.Accept,
 	];
 
 	internal static T[] Order<T>(DialogActionOrder policy, params (T Action, DialogActionRole Role)[] actions)
@@ -64,7 +73,8 @@ internal static class DialogActionPolicy
 		{
 			DialogActionOrder.Windows or DialogActionOrder.Fallback => WindowsOrder,
 			DialogActionOrder.Kde => KdeOrder,
-			DialogActionOrder.MacOS or DialogActionOrder.Gnome => MacGnomeOrder,
+			DialogActionOrder.MacOS => MacOrder,
+			DialogActionOrder.Gnome => GnomeOrder,
 			_ => throw new ArgumentOutOfRangeException(nameof(policy)),
 		};
 

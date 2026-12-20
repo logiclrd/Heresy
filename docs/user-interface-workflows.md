@@ -808,7 +808,8 @@ Risky confirmations deliberately use the negative action as both the Enter
 default and Escape action. The shared [dialog action ordering policy](#managed-dialog-action-ordering)
 is independent of those keyboard roles. In the
 unsaved-changes confirmation, the actions are **Yes / No / Cancel** on
-Windows, KDE and fallback, and **No / Cancel / Yes** on macOS and GNOME,
+Windows, KDE and fallback, **No / Cancel / Yes** on macOS, and
+**Cancel / No / Yes** on GNOME,
 with Alt+Y / Alt+O / Alt+N access keys. Yes is initially focused and is the Enter default,
 Cancel is the Escape action, and No explicitly discards unsaved changes.
 File → Open now opens its picker **before** prompting: canceling the
@@ -838,7 +839,14 @@ The following orders are left-to-right, filtered to actions that exist:
 | Windows / fallback | Reset, Accept, Alternate, Discard, Cancel, Apply, Help |
 | KDE | Help, Reset, Accept, Alternate, Apply, Discard, Cancel |
 | macOS | Help, Reset, Apply, Discard, Alternate, Cancel, Accept |
-| GNOME | Help, Reset, Apply, Discard, Alternate, Cancel, Accept |
+| GNOME | Cancel, Help, Reset, Apply, Discard, Alternate, Accept |
+
+GNOME follows its HIG by placing Cancel first in a left-to-right footer
+and Accept last, whereas macOS places Cancel immediately before Accept.
+For Heresy's shared horizontal footer, GNOME's other roles retain their
+relative order, including nonclosing Reset. In particular, the graph-aware
+import plan is Cancel / Reset / Import on GNOME and Reset / Cancel / Import
+on macOS. Binary Accept/Cancel remains identical on those two platforms.
 
 Ordering is stable within a role. Multiple actions sharing a role keep their
 declaration order. Each action identity must be unique. The ordered children

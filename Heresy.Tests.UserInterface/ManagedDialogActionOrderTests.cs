@@ -27,14 +27,14 @@ internal sealed class ManagedDialogActionOrderTests
 	internal static readonly Order[] Policies =
 		[Order.Windows, Order.Kde, Order.MacOS, Order.Gnome, Order.Fallback];
 
-	private static bool CancelFirst(Order policy) => policy is Order.MacOS or Order.Gnome;
+	private static bool CancelBeforeAccept(Order policy) => policy is Order.MacOS or Order.Gnome;
 
 	internal static Button[] AssertFooter(Window dialog, Order policy, string affirmative, string negative)
 	{
 		var grid = (Grid)dialog.Content!;
 		var panel = (StackPanel)grid.Children[1];
 		var buttons = panel.Children.Cast<Button>().ToArray();
-		Assert.That(buttons.Select(b => b.Content), Is.EqualTo(CancelFirst(policy)
+		Assert.That(buttons.Select(b => b.Content), Is.EqualTo(CancelBeforeAccept(policy)
 			? new[] { negative, affirmative } : new[] { affirmative, negative }));
 		Assert.That(panel.Orientation, Is.EqualTo(Orientation.Horizontal));
 		Assert.That(panel.Spacing, Is.EqualTo(8));
