@@ -163,7 +163,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 		Button cancel =
 			new()
 			{
-				Content = "Cancel",
+				Content = "Ca_ncel",
 				MinWidth = 90,
 			};
 		cancel.Click += (_, _) => Close(null);
@@ -171,7 +171,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 		Button apply =
 			new()
 			{
-				Content = _creationMode ? "Insert" : "Apply",
+				Content = _creationMode ? "_Insert" : "_Apply",
 				MinWidth = 90,
 			};
 		apply.Click += (_, _) => Apply();
@@ -389,7 +389,7 @@ public sealed class NativePatternEffectEditorDialog : Window
 		_assistant.Children.Add(annotation);
 		Button replace = new()
 		{
-			Content = "Update this stage's assignments",
+			Content = "_Update this stage's assignments",
 			HorizontalAlignment = HorizontalAlignment.Left,
 		};
 		_assistant.Children.Add(replace);

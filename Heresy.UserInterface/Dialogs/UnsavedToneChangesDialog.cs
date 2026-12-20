@@ -26,9 +26,10 @@ public sealed class UnsavedToneChangesDialog : Window
         update.Click += (_, _) => Close(UnsavedChangesChoice.Save);
         Button discard = new() { Content = "_Discard Changes", MinWidth = 145 };
         discard.Click += (_, _) => Close(UnsavedChangesChoice.Discard);
-        Button cancel = new() { Content = "_Cancel", MinWidth = 95 };
+        Button cancel = new() { Content = "Ca_ncel", MinWidth = 95 };
         cancel.Click += (_, _) => Close(UnsavedChangesChoice.Cancel);
         DialogActionLayout.ConfigureButtons(update, cancel);
+        Opened += (_, _) => update.Focus();
 
         StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
             (update, DialogActionRole.Accept), (discard, DialogActionRole.Discard), (cancel, DialogActionRole.Cancel));

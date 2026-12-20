@@ -28,17 +28,19 @@ internal sealed class ErrorMessageDialog : Window
 		Control actions;
 		if (confirm)
 		{
-			Button yes = new() { Content = okCancel ? "OK" : "_Yes", MinWidth = 90 };
-			Button no = new() { Content = okCancel ? "Cancel" : "_No", MinWidth = 90, IsDefault = true, IsCancel = true };
+			Button yes = new() { Content = okCancel ? "O_K" : "_Yes", MinWidth = 90 };
+			Button no = new() { Content = okCancel ? "Ca_ncel" : "N_o", MinWidth = 90, IsDefault = true, IsCancel = true };
 			yes.Click += (_, _) => Close(true);
 			no.Click += (_, _) => Close(false);
+			Opened += (_, _) => no.Focus();
 			actions = DialogActionLayout.CreateButtons(policy, 8,
 				(yes, DialogActionRole.Accept), (no, DialogActionRole.Cancel));
 		}
 		else
 		{
-			Button ok = new() { Content = "OK", MinWidth = 90, IsDefault = true, IsCancel = true };
+			Button ok = new() { Content = "O_K", MinWidth = 90, IsDefault = true, IsCancel = true };
 			ok.Click += (_, _) => Close();
+			Opened += (_, _) => ok.Focus();
 			actions = ok;
 		}
 		var content = new ScrollViewer

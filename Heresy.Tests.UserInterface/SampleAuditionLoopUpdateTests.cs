@@ -992,7 +992,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 uint audioRevision = work.Document.AudioRevision;
                 File.Delete(source);
                 dialog.RefreshDiagnostics();
-                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
                 Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(source),
                     _ => throw new InvalidOperationException("Recovery must not request overwrite confirmation.")), Is.True);
                 Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Missing Sample file restored from retained encoding."));
@@ -1034,7 +1034,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 work.SaveAs(manifest, kind == "absolute" ? JsonAssetPathMode.Absolute : JsonAssetPathMode.Relative);
                 var dialog = new SampleEditorDialog(work, sample);
                 Assert.That(dialog._moveButton.IsVisible, Is.True);
-                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
                 var pcm = sample.PcmData;
                 Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
                 {
@@ -1045,7 +1045,7 @@ public sealed class SampleAuditionLoopUpdateTests
                 Assert.That(sample.Asset!.IsLinked, Is.True);
                 Assert.That(sample.Asset.FullPath, Is.EqualTo(destination));
                 Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("A copy was made of the sample. Song saved."));
-                Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+                Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
                 Assert.That(work.IsModified, Is.False);
                 Assert.That(dialog._undo.IsEnabled, Is.True);
                 dialog.ReplayHistory(false);
@@ -1118,7 +1118,7 @@ public sealed class SampleAuditionLoopUpdateTests
             byte[] before = File.ReadAllBytes(manifest);
             uint revision = work.Document.DocumentRevision;
             Assert.That(dialog._moveButton.IsVisible, Is.True);
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
             Assert.That(await dialog.MoveWithPickerAsync((start, name) =>
             {
                 Assert.That(start, Is.EqualTo(directory));
@@ -1194,7 +1194,7 @@ public sealed class SampleAuditionLoopUpdateTests
             string destination = Path.Combine(alias, "moved.wav");
             var dialog = new SampleEditorDialog(work, sample);
             int notices = 0;
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
             Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
                 _ => throw new InvalidOperationException("New destination needs no confirmation."),
                 informSharedDestination: message =>
@@ -1209,7 +1209,7 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(File.Exists(original), Is.False);
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
             Assert.That(dialog.MoveStatusForTesting, Is.EqualTo("Sample moved and song saved."));
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
             Assert.That(ToolTip.GetTip(dialog._moveButton), Is.EqualTo(
                 "The path is inside the song's PCM directory, but subsequently passes through a symbolic link, junction or other special filesystem entry. As such, it is treated as potentially shared and not owned by the song, and a Move will perform a copy and leave the original file untouched."));
             Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(original),
@@ -1265,7 +1265,7 @@ public sealed class SampleAuditionLoopUpdateTests
             string original = sample.Asset!.FullPath;
             string destination = Path.Combine(manifest + ".pcm", "moved.wav");
             var dialog = new SampleEditorDialog(work, sample);
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
 
             Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
             {
@@ -1295,7 +1295,7 @@ public sealed class SampleAuditionLoopUpdateTests
             string manifest = Path.Combine(directory, "song.hm.json");
             work.SaveAs(manifest, JsonAssetPathMode.Relative);
             var dialog = new SampleEditorDialog(work, sample);
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
 
             string siblingPath = Path.Combine(directory, "sibling.hm");
             string otherPath = Path.Combine(directory, "unrelated.wav");
@@ -1310,11 +1310,11 @@ public sealed class SampleAuditionLoopUpdateTests
             SongDocumentStorage.Save(siblingPath, sibling);
             File.Delete(otherPath);
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
 
             File.Delete(matchingPath);
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
             Assert.That(ToolTip.GetTip(dialog._moveButton), Is.TypeOf<string>());
             Assert.That((string)ToolTip.GetTip(dialog._moveButton)!,
                 Does.Contain(siblingPath).And.Contain(matchingPath).And.Contain("Missing"));
@@ -1326,7 +1326,7 @@ public sealed class SampleAuditionLoopUpdateTests
             SongDocumentStorage.Save(siblingPath, sibling);
             File.Delete(otherPath);
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
             string destination = Path.Combine(manifest + ".pcm", "moved.wav");
             Assert.That(await dialog.MoveWithPickerAsync((_, _) => Task.FromResult<string?>(destination),
                 _ => throw new InvalidOperationException("New destination needs no confirmation.")), Is.True);
@@ -1338,17 +1338,17 @@ public sealed class SampleAuditionLoopUpdateTests
             string brokenJson = Path.Combine(directory, "broken.hm.json");
             File.WriteAllText(brokenJson, "not JSON");
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
 
             File.WriteAllText(brokenJson, "{}");
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
             Assert.That((string)ToolTip.GetTip(dialog._moveButton)!, Does.Contain(brokenJson));
 
             File.Delete(brokenJson);
             File.Delete(siblingPath);
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -1368,14 +1368,14 @@ public sealed class SampleAuditionLoopUpdateTests
             string original = sample.Asset!.FullPath;
             string destination = Path.Combine(manifest + ".pcm", "moved.wav");
             var dialog = new SampleEditorDialog(work, sample);
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
 
             string siblingPath = Path.Combine(directory, "sibling.hm");
             var sibling = new SongDocument();
             sibling.Add(SampleDefinition.CreateLinked(sibling.AllocateObjectId(), "Shared", original));
             SongDocumentStorage.Save(siblingPath, sibling);
             dialog.RefreshDiagnostics();
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move (make copy)..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move (make copy)..."));
 
             Assert.That(await dialog.MoveWithPickerAsync((_, _) =>
             {
@@ -1386,7 +1386,7 @@ public sealed class SampleAuditionLoopUpdateTests
             Assert.That(File.Exists(original), Is.True);
             Assert.That(File.ReadAllBytes(destination), Is.EqualTo(File.ReadAllBytes(original)));
             Assert.That(sample.Asset!.FullPath, Is.EqualTo(destination));
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -1563,7 +1563,7 @@ public sealed class SampleAuditionLoopUpdateTests
             string sibling = Path.Combine(directory, "unknown.hm.json");
             File.WriteAllText(sibling, "{}");
             var dialog = new SampleEditorDialog(work, sample);
-            Assert.That(dialog._moveButton.Content, Is.EqualTo("Move..."));
+            Assert.That(dialog._moveButton.Content, Is.EqualTo("_Move..."));
             string destination = Path.Combine(manifest + ".pcm", "moved.wav");
             byte[] before = File.ReadAllBytes(manifest);
             int prompts = 0;

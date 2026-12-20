@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -29,6 +30,8 @@ public sealed class UnsavedChangesDialog : Window
 		// independently testable action factory.
 		StackPanel buttons = UnsavedChangesDialogActions.CreateRow(policy,
 			choice => Close(choice));
+		// Resolve by semantic default, not position in the platform-ordered row.
+		Opened += (_, _) => buttons.Children.OfType<Button>().Single(button => button.IsDefault).Focus();
 
 		Content =
 			DialogActionLayout.Create(

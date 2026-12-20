@@ -209,7 +209,7 @@ public sealed class SampleDocumentEditorTests
 		workspace.SaveAs(project.GetPath("song.hm.json"));
 		var persisted = new SampleEditorDialog(workspace, sample);
 		Button accept = persisted._refreshHashButton;
-		accept.Content.Should().Be("Check & Accept Updated File");
+		accept.Content.Should().Be("Check & _Accept Updated File");
 		accept.IsEnabled.Should().BeFalse();
 		string path = sample.Asset!.FullPath;
 		project.WriteWaveAt(path, sample: -16384);

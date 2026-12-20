@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 
 using Avalonia;
@@ -27,7 +28,12 @@ public sealed class AudioOutputSettingsDialog : Window
 
 	private readonly TextBox _sampleRate;
 	private readonly ComboBox _layout;
-	private readonly StackPanel _speakers = new() { Spacing = 7 };
+	private readonly Grid _speakers = new()
+	{
+		ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
+		ColumnSpacing = 8,
+		RowSpacing = 7,
+	};
 	private readonly TextBlock _error = new()
 	{
 		Foreground = Brushes.IndianRed,
@@ -125,12 +131,12 @@ public sealed class AudioOutputSettingsDialog : Window
 
 		Button accept = new()
 		{
-			Content = "Apply",
+			Content = "_Apply",
 			MinWidth = 95,
 		};
 		Button cancel = new()
 		{
-			Content = "Cancel",
+			Content = "Ca_ncel",
 			MinWidth = 95,
 		};
 		accept.Click += (_, _) => Accept();
@@ -172,10 +178,9 @@ public sealed class AudioOutputSettingsDialog : Window
 	{
 		_speakers.Children.Clear();
 		_rows.Clear();
-		_speakers.Children.Add(new TextBlock
-		{
-			Text = "Speaker                 X           Y          Z       Importance     Filter           Cutoff Hz     Chain",
-		});
+		_speakers.RowDefinitions.Clear();
+		AddSpeakerRow(new[] {"Speaker", "X", "Y", "Z", "Importance", "Filter", "Cutoff Hz", "Chain"}
+			.Select(text => (Control)new TextBlock { Text = text }).ToArray());
 		for (int index = 0; index < configuration.OutputChannelCount; index++)
 		{
 			int speakerIndex = index;
@@ -191,7 +196,7 @@ public sealed class AudioOutputSettingsDialog : Window
 				Width = 138,
 			};
 			TextBox cutoff = Number(channel.CutoffHz ?? 1000, 82);
-            Button edit = new() { Content = "Edit chain...", MinWidth = 93 };
+            Button edit = new() { Content = $"Edit chain _{index + 1}...", MinWidth = 93 };
             SpeakerRow state = new(x, y, z, importance, filter, cutoff, edit)
             {
                 Inline = channel.Filter,
@@ -221,23 +226,31 @@ public sealed class AudioOutputSettingsDialog : Window
                 }
             };
             Refresh();
-			StackPanel row = new()
-			{
-				Orientation = Orientation.Horizontal,
-				Spacing = 8,
-				Children =
+			AddSpeakerRow(
+			[
+				new TextBlock
 				{
-					new TextBlock
-					{
-						Text = AudioOutputSettings.SpeakerName(
-							configuration.OutputChannelCount, index),
-						Width = 100,
-						VerticalAlignment = VerticalAlignment.Center,
-					},
-					x, y, z, importance, filter, cutoff, edit,
+					Text = AudioOutputSettings.SpeakerName(
+						configuration.OutputChannelCount, index),
+					Width = 100,
+					VerticalAlignment = VerticalAlignment.Center,
 				},
-			};
-			_speakers.Children.Add(row);
+				x, y, z, importance, filter, cutoff, edit,
+			]);
+		}
+	}
+
+	private void AddSpeakerRow(Control[] cells)
+	{
+		int row = _speakers.RowDefinitions.Count;
+		_speakers.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+		for (int column = 0; column < cells.Length; column++)
+		{
+			Control cell = cells[column];
+			cell.HorizontalAlignment = HorizontalAlignment.Left;
+			Grid.SetRow(cell, row);
+			Grid.SetColumn(cell, column);
+			_speakers.Children.Add(cell);
 		}
 	}
 

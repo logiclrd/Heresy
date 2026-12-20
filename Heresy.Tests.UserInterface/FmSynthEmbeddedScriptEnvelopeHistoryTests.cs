@@ -192,7 +192,7 @@ public sealed class FmSynthEmbeddedScriptEnvelopeHistoryTests
             dialog.MouseUp(new Point(5, 5), MouseButton.Left);
             dialog.UpdateLayout();
             var cancel = dialog.GetVisualDescendants().OfType<Button>()
-                .Single(button => Equals(button.Content, "_Cancel"));
+                .Single(button => Equals(button.Content, "Ca_ncel"));
             Point target = cancel.TranslatePoint(new Point(cancel.Bounds.Width / 2,
                 cancel.Bounds.Height / 2), dialog)!.Value;
             dialog.MouseMove(target);

@@ -29,7 +29,7 @@ public sealed class ExportProgressDialog : Window
 	};
 	private readonly Button _cancel = new()
 	{
-		Content = "Cancel",
+		Content = "Ca_ncel",
 		MinWidth = 100,
 		IsCancel = true,
 	};

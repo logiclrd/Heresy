@@ -44,12 +44,12 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBox _loopAssistantRadiusMs;
 	private readonly TextBox _relativePath;
 	private readonly TextBox _resolvedPath;
-	internal readonly Button _relinkButton = new() { Content = "Relink..." };
-	internal readonly Button _moveButton = new() { Content = "Move..." };
-	internal readonly Button _trimButton = new() { Content = "Trim...", IsEnabled = false };
-	internal readonly Button _convertButton = new() { Content = "Convert...", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Left };
+	internal readonly Button _relinkButton = new() { Content = "Relin_k..." };
+	internal readonly Button _moveButton = new() { Content = "_Move..." };
+	internal readonly Button _trimButton = new() { Content = "T_rim...", IsEnabled = false };
+	internal readonly Button _convertButton = new() { Content = "_Convert...", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Left };
 	private bool _movePreservesSource;
-	internal readonly Button _refreshHashButton = new() { Content = "Check & Accept Updated File", IsEnabled = false };
+	internal readonly Button _refreshHashButton = new() { Content = "Check & _Accept Updated File", IsEnabled = false };
 	private readonly TextBlock _integrityStatus;
 	private readonly TextBox _expectedHash;
 	private readonly TextBox _actualHash;
@@ -424,7 +424,7 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Name", _name);
 		AddField(form, ref row, "Sample start frame", _regionStart);
 		AddField(form, ref row, "Sample end frame (exclusive)", _regionEnd);
-		Button resetRegion = new() { Content = "Reset Sample Region" };
+		Button resetRegion = new() { Content = "Re_set Sample Region" };
 		resetRegion.Click += (_, _) => { if (CommitPendingFields()) CommitWaveformRegion(default); };
 		_trimButton.Click += async (_, _) => await TrimAsync();
 		ToolTip.SetTip(_trimButton, "Remove PCM outside the Sample region. Keep all frames inside it, including any unreachable post-loop tail.");
@@ -440,7 +440,7 @@ public sealed class SampleEditorDialog : Window
 		Button findNaturalLoop =
 			new()
 			{
-				Content = "Find natural loop",
+				Content = "_Find natural loop",
 			};
 		findNaturalLoop.Click +=
 			(_, _) => FindNaturalLoop();
@@ -496,7 +496,7 @@ public sealed class SampleEditorDialog : Window
 		AddField(form, ref row, "Actual SHA-256", _actualHash);
 		AddFullWidth(form, ref row, _message);
 
-		Button close = new() { Content = "Close", IsCancel = true };
+		Button close = new() { Content = "C_lose", IsCancel = true };
 		close.Click += (_, _) => Close();
 
 		StackPanel buttons =
@@ -1558,7 +1558,7 @@ public sealed class SampleEditorDialog : Window
 		if (!_moveButton.IsVisible)
 			return;
 		_movePreservesSource = !_workspace.CanRetireMoveSource(_sample, out string diagnostic);
-		_moveButton.Content = _movePreservesSource ? "Move (make copy)..." : "Move...";
+		_moveButton.Content = _movePreservesSource ? "_Move (make copy)..." : "_Move...";
 		ToolTip.SetTip(_moveButton, diagnostic);
 	}
 

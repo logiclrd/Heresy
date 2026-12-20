@@ -89,7 +89,7 @@ internal sealed class ManagedDialogActionOrderTests
 	// cannot accidentally change the initial keyboard focus qualification.
 	internal static async Task VerifyDialog(
 		Func<Window> create, Order policy, string affirmative, string negative,
-		bool safeDefault, bool focusCancel, bool mnemonics = false,
+		bool safeDefault, bool focusCancel, bool mnemonics = true,
 		Action<Window>? checkContent = null)
 	{
 		Window owner = new() { Width = 700, Height = 500 };
@@ -112,7 +112,7 @@ internal sealed class ManagedDialogActionOrderTests
 					Assert.That(cancel.IsDefault, Is.EqualTo(safeDefault));
 					Assert.That(cancel.IsCancel, Is.True);
 					Assert.That(dialog.FocusManager!.GetFocusedElement(),
-						focusCancel ? Is.SameAs(cancel) : Is.Null);
+						focusCancel ? Is.SameAs(cancel) : Is.SameAs(accept));
 					AssertVisualOrder(buttons);
 					checkContent?.Invoke(dialog);
 					invoke(dialog, buttons, accept, cancel);
@@ -139,8 +139,13 @@ internal sealed class ManagedDialogActionOrderTests
 			}, true, "Tab navigation then focused Enter");
 			if (mnemonics)
 			{
-				await Exercise((d, _, _, _) => Press(d, Key.Y, PhysicalKey.Y, RawInputModifiers.Alt, "y"), true, "Alt+Y");
-				await Exercise((d, _, _, _) => Press(d, Key.N, PhysicalKey.N, RawInputModifiers.Alt, "n"), false, "Alt+N");
+				foreach (var (caption, expected) in new[] { (affirmative, true), (negative, false) })
+				{
+					string symbol = caption[caption.IndexOf('_') + 1].ToString();
+					await Exercise((d, _, _, _) => Press(d, Enum.Parse<Key>(symbol, true),
+						Enum.Parse<PhysicalKey>(symbol, true), RawInputModifiers.Alt, symbol.ToLowerInvariant()),
+						expected, "Alt+" + symbol);
+				}
 			}
 		}
 		finally { owner.Close(); }
@@ -151,7 +156,7 @@ internal sealed class ManagedDialogActionOrderTests
 	{
 		foreach (Order policy in Policies)
 			await VerifyDialog(() => new ConfirmDialog("Shrink pattern", "Discard extra rows?", "Shrink", policy),
-				policy, "Shrink", "Cancel", safeDefault: false, focusCancel: false,
+				policy, "_Shrink", "Ca_ncel", safeDefault: false, focusCancel: false,
 				checkContent: d =>
 				{
 					Assert.That(d.Width, Is.EqualTo(520));
@@ -171,7 +176,7 @@ internal sealed class ManagedDialogActionOrderTests
 	{
 		foreach (Order policy in Policies)
 			await VerifyDialog(() => new IrreversibleSampleOperationDialog(operation + " Sample", operation, operation + " details",
-					songWillBeSaved, policy), policy, operation, "Cancel", safeDefault: true, focusCancel: true,
+					songWillBeSaved, policy), policy, "_" + operation, "Ca_ncel", safeDefault: true, focusCancel: true,
 				checkContent: d =>
 				{
 					Assert.That(d.Width, Is.EqualTo(540));

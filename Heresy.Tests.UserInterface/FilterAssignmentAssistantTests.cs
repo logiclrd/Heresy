@@ -156,7 +156,7 @@ public sealed class FilterAssignmentAssistantTests
         // Strict Save still prevents invalid drafts from being persisted.
         Button apply = ((Grid)dialog.Content!).Children.OfType<StackPanel>()
             .Last().Children.OfType<Button>()
-            .Single(b => Equals(b.Content, "Apply"));
+            .Single(b => Equals(b.Content, "_Apply"));
         apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.That(dialog.IsVisible, Is.True);
         Assert.That(Message(dialog).Text, Is.Not.Empty);

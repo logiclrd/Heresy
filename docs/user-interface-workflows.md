@@ -809,7 +809,7 @@ default and Escape action. The shared [dialog action ordering policy](#managed-d
 is independent of those keyboard roles. In the
 unsaved-changes confirmation, the actions are **Yes / No / Cancel** on
 Windows, KDE and fallback, and **No / Cancel / Yes** on macOS and GNOME,
-with Alt+Y / Alt+N / Alt+C access keys. Yes is the Enter default,
+with Alt+Y / Alt+O / Alt+N access keys. Yes is initially focused and is the Enter default,
 Cancel is the Escape action, and No explicitly discards unsaved changes.
 File → Open now opens its picker **before** prompting: canceling the
 picker does not prompt to save; a chosen usable path is only loaded
@@ -882,9 +882,11 @@ All managed multi-action dialog footers use the shared policy (D1 and D2).
 ConfirmDialog, both ErrorMessageDialog confirmation variants and the shared
 IrreversibleSampleOperationDialog for Trim and Conversion were migrated first.
 The single OK acknowledgement keeps its original footer and both keyboard
-roles. Ordinary confirmation remains affirmative by default; managed risky
-confirmation defaults to No/Cancel, and irreversible operations explicitly
-focus Cancel. Native pickers and native Windows message boxes retain their
+roles. Simple decision-only prompts explicitly focus their intended default
+button on opening, independent of position. Ordinary confirmation remains
+affirmative by default; managed risky confirmation defaults to and focuses
+No/Cancel, and irreversible operations explicitly focus Cancel. Text-entry
+and editing dialogs retain their content focus behavior. Native pickers and native Windows message boxes retain their
 own platform order and behaviour. The application-wide
 [dialog action inventory](dialog-action-inventory.md) names every audited
 managed window/footer and the intentional exclusions. A new multi-action
@@ -893,8 +895,23 @@ groups, keyboard contracts and geometry rather than imposing a uniform
 keyboard default. In particular, Instrument Filter's ordinary Close/OK
 validates and accepts edits while custom Escape cancels; Speaker Filter
 Chain uses a multiline editor and explicit closing Apply chain, not a
-global Enter default. Alternative choices retain semantic order even when
+global Enter default; Escape cancels through its Cancel button. Alternative choices retain semantic order even when
 the preferred keyboard default changes; disabled actions retain their slot.
+
+Managed dialog action captions use explicit unique access keys within the
+dialog: `O_K`, `Ca_ncel`, `C_lose`, `S_ave`, `_Accept` are the common
+baseline. Yes uses Y and No uses O (so Cancel can consistently use N).
+Assign other static action captions distinct mnemonics, including secondary
+selection and sorting buttons. Repeated speaker actions use the 1–8 keys
+according to physical output row; repeated graph-plan cell actions remain
+row-local keyboard navigable controls, not duplicate window-wide mnemonics.
+Native controls and modeless/embedded editor command surfaces are outside the
+managed modal action contract. Do not bind a generic Enter handler over a
+multiline editor or an unrelated control's editing keys. In Convert Sample,
+plain Enter from the focused format list explicitly accepts only a ready,
+enabled candidate via the same path as OK. The speaker output table uses a
+single Grid for column alignment; long filter catalogue help scrolls at small
+sizes so the action row remains accessible.
 
 ## Pattern and Sequence views
 

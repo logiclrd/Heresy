@@ -37,11 +37,12 @@ public sealed class SampleAssetRecoveryDialog : Window
 
 		Button chooseFile = new() { Content = "Choose _File...", MinWidth = 115 };
 		chooseFile.Click += (_, _) => Close(SampleAssetRecoveryChoice.ChooseFile);
-		Button searchFolder = new() { Content = "Search _Folder...", MinWidth = 125 };
+		Button searchFolder = new() { Content = "_Search Folder...", MinWidth = 125 };
 		searchFolder.Click += (_, _) => Close(SampleAssetRecoveryChoice.SearchFolder);
-		Button cancel = new() { Content = "_Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		cancel.Click += (_, _) => Close(SampleAssetRecoveryChoice.Cancel);
 		DialogActionLayout.ConfigureButtons(chooseFile, cancel);
+		Opened += (_, _) => chooseFile.Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
 			(chooseFile, DialogActionRole.Accept), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));

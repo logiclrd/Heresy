@@ -106,10 +106,10 @@ public sealed class PatternNoteEditorDialog : Window
 		AddField(form, ref row, "Playback-speed multiplier", _speed);
 		AddField(form, ref row, string.Empty, _mixdown);
 
-		Button cancel = new() { Content = "Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		cancel.Click += (_, _) => Close(null);
 
-		Button apply = new() { Content = "Apply", MinWidth = 90 };
+		Button apply = new() { Content = "_Apply", MinWidth = 90 };
 		apply.Click += (_, _) => Apply();
 		DialogActionLayout.ConfigureButtons(apply, cancel);
 

@@ -30,8 +30,8 @@ public sealed class MessageBoxTests
 		foreach (var policy in ManagedDialogActionOrderTests.Policies)
 			await ManagedDialogActionOrderTests.VerifyDialog(
 				() => new ErrorMessageDialog("Confirm", "Proceed?", true, okCancel, policy),
-				policy, okCancel ? "OK" : "_Yes", okCancel ? "Cancel" : "_No",
-				safeDefault: true, focusCancel: false, mnemonics: !okCancel,
+				policy, okCancel ? "O_K" : "_Yes", okCancel ? "Ca_ncel" : "N_o",
+				safeDefault: true, focusCancel: true, mnemonics: true,
 				checkContent: dialog =>
 				{
 					Assert.That(dialog.SizeToContent, Is.EqualTo(SizeToContent.WidthAndHeight));
@@ -68,7 +68,7 @@ public sealed class MessageBoxTests
 		Assert.That(scroller.VerticalScrollBarVisibility, Is.EqualTo(ScrollBarVisibility.Auto));
 		Assert.That(scroller.MaxHeight, Is.LessThan(double.PositiveInfinity));
 		var button = (Button)root.Children[1];
-		Assert.That(button.Content, Is.EqualTo("OK"));
+		Assert.That(button.Content, Is.EqualTo("O_K"));
 		Assert.That(button.IsDefault, Is.True);
 		Assert.That(button.IsCancel, Is.True);
 	}

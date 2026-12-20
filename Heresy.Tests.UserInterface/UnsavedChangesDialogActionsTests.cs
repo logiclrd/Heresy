@@ -21,12 +21,12 @@ public sealed class UnsavedChangesDialogActionsTests
 		{
 			Button[] buttons = UnsavedChangesDialogActions.Create(policy, _ => { });
 			string[] expected = policy is DialogActionOrder.MacOS or DialogActionOrder.Gnome
-				? ["_No", "_Cancel", "_Yes"] : ["_Yes", "_No", "_Cancel"];
+				? ["N_o", "Ca_ncel", "_Yes"] : ["_Yes", "N_o", "Ca_ncel"];
 			Assert.That(buttons.Select(b => b.Content), Is.EqualTo(expected), policy.ToString());
 			foreach (Button button in buttons)
 			{
 				Assert.That(button.IsDefault, Is.EqualTo(Equals(button.Content, "_Yes")));
-				Assert.That(button.IsCancel, Is.EqualTo(Equals(button.Content, "_Cancel")));
+				Assert.That(button.IsCancel, Is.EqualTo(Equals(button.Content, "Ca_ncel")));
 			}
 		}
 	}
@@ -41,8 +41,8 @@ public sealed class UnsavedChangesDialogActionsTests
 			foreach ((string caption, UnsavedChangesChoice choice) in new[]
 			{
 				("_Yes", UnsavedChangesChoice.Save),
-				("_No", UnsavedChangesChoice.Discard),
-				("_Cancel", UnsavedChangesChoice.Cancel),
+				("N_o", UnsavedChangesChoice.Discard),
+				("Ca_ncel", UnsavedChangesChoice.Cancel),
 			})
 			{
 				buttons.Single(b => Equals(b.Content, caption))

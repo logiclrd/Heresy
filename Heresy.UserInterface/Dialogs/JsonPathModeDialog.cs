@@ -24,12 +24,13 @@ internal sealed class JsonPathModeDialog : Window
 
 		Button relative = new() { Content = "_Relative paths", MinWidth = 120 };
 		Button absolute = new() { Content = "_Absolute paths", MinWidth = 120 };
-		Button cancel = new() { Content = "_Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		relative.Click += (_, _) => Close(JsonAssetPathMode.Relative);
 		absolute.Click += (_, _) => Close(JsonAssetPathMode.Absolute);
 		cancel.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(
 			preferredMode == JsonAssetPathMode.Absolute ? absolute : relative, cancel);
+		Opened += (_, _) => (preferredMode == JsonAssetPathMode.Absolute ? absolute : relative).Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
 			(relative, DialogActionRole.Accept), (absolute, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));

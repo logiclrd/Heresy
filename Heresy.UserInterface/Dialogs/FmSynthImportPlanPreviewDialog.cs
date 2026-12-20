@@ -139,23 +139,23 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
 
         Button reset = new()
         {
-            Content = "Reset to defaults",
+            Content = "_Reset to defaults",
             MinWidth = 125,
         };
         reset.Click += (_, _) => _projection.Reset();
 
         Button close = new()
         {
-            Content = enableCommit ? "Cancel" : "Close preview",
+            Content = enableCommit ? "Ca_ncel" : "C_lose preview",
             MinWidth = 112,
         };
         close.Click += (_, _) => Close();
 
         _importButton = new Button
         {
-            Content = enableCommit ? "Import" : "Import (not available yet)",
+            Content = enableCommit ? "_Import" : "_Import (not available yet)",
             IsEnabled = false,
-            MinWidth = 178,
+            MinWidth = enableCommit ? 90 : 178,
         };
         // Import is the acceptance action, not the legacy importer.
         // Escape always cancels/returns; Enter applies only when Stage A
@@ -266,7 +266,7 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             MinHeight = 220,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
-        Button back = new() { Content = "Return to plan", MinWidth = 115 };
+        Button back = new() { Content = "_Return to plan", MinWidth = 115 };
         back.Click += (_, _) => failure.Close();
         StackPanel actions = new()
         {

@@ -36,14 +36,14 @@ public static class UnsavedChangesDialogActions
 
 		Button no = new()
 		{
-			Content = "_No",
+			Content = "N_o",
 			MinWidth = 90,
 		};
 		no.Click += (_, _) => choose(UnsavedChangesChoice.Discard);
 
 		Button cancel = new()
 		{
-			Content = "_Cancel",
+			Content = "Ca_ncel",
 			MinWidth = 90,
 		};
 		cancel.Click += (_, _) => choose(UnsavedChangesChoice.Cancel);

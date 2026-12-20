@@ -24,11 +24,12 @@ internal sealed class SampleImportModeDialog : Window
 
 		Button copy = new() { Content = "Add As _Copy", MinWidth = 120 };
 		Button link = new() { Content = "Add As _Link", MinWidth = 120 };
-		Button cancel = new() { Content = "_Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		copy.Click += (_, _) => Close(SampleImportMode.Copy);
 		link.Click += (_, _) => Close(SampleImportMode.Link);
 		cancel.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(copy, cancel);
+		Opened += (_, _) => copy.Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
 			(copy, DialogActionRole.Accept), (link, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));

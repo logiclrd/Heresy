@@ -24,10 +24,10 @@ the shared semantic ordering supplies their normal tab order.
 | TextPromptDialog | OK Accept; Cancel Cancel | D2; opened textbox focus/selection; trimmed nonempty input |
 | PatternNoteEditorDialog | Apply Accept; Cancel Cancel | D2; Mixdown checkbox Enter route retained |
 | NativePatternEffectEditorDialog (edit/creation) | Apply/Insert Accept; Cancel Cancel | D2; managed editor despite name; field-specific Enter and Primary+Enter retained |
-| AudioOutputSettingsDialog | Apply Accept; Cancel Cancel | D2; closes with configuration; nested speaker editor unchanged except its footer |
+| AudioOutputSettingsDialog | Apply Accept; Cancel Cancel | D2; closes with configuration; shared header/row grid and numeric Edit chain accelerators; nested speaker editor inherits policy |
 | InstrumentFilterDialog | OK Accept; Cancel Cancel | D2; original DockPanel and footer margin; ordinary close validates/accepts, custom Escape cancels, no default/cancel buttons added; history menu and editor unchanged |
-| SpeakerFilterChainDialog | Apply chain Accept; Cancel Cancel | D2; original Grid, no global default/cancel flags added; multiline Return and parsing/error behavior retained |
-| SampleConversionDialog | OK Accept; Cancel Cancel | D2; disabled OK remains in place; async preparation/audition unchanged. Test and Group/VBR/CBR/bitrate controls are content |
+| SpeakerFilterChainDialog | Apply chain Accept; Cancel Cancel | D2; multiline Return and parsing/error behavior retained; Cancel is IsCancel; help scrolls to keep footer accessible |
+| SampleConversionDialog | OK Accept; Cancel Cancel | D2; disabled OK remains in place; async preparation/audition unchanged; focused format list Enter accepts only a ready candidate. Test and Group/VBR/CBR/bitrate controls are content |
 | SampleImportSelectionDialog | Import selected Accept; Cancel Cancel | D2; original selection group/grid, Select all/none are content |
 | FmSynthImportSelectionDialog | Import selected Accept; Cancel Cancel | D2; existing grid and selection group; opens nested editable plan; disabled without destination |
 | FmSynthImportPlanPreviewDialog (commit and preview-only) | Reset to defaults Reset; Import Accept; Cancel/Close preview Cancel | D2; original four-row Grid; preview-only disabled Import remains in place; grid cell actions/name editor are content |
@@ -35,9 +35,14 @@ the shared semantic ordering supplies their normal tab order.
 D2 policy-injectable internal constructors share the ordinary production
 construction path; the public entry points resolve Current. Nested FM plan
 and speaker editor inherit their parent dialog's resolved policy.
-Existing mnemonic captions are unchanged. In particular, Copy and Cancel
-share C in the import-mode prompt, and File and Folder share F in recovery:
-these are existing ambiguous access keys, not new unique mnemonic contracts.
+D2 corrective continuation standardizes common captions and distinct
+mnemonics, including the previously ambiguous Copy/Cancel and File/Folder
+pairs. Decision-only prompts explicitly focus their default; editor focus
+and special keyboard contracts remain independent of visual order. The
+graph-aware plan sizes the enabled Import action separately from its longer
+disabled preview-only caption. Repeated cell actions in the graph plan and
+embedded editor controls retain row-local keyboard traversal; they do not
+register overlapping window-wide mnemonics.
 
 ## Intentional exclusions
 
@@ -67,10 +72,8 @@ headless layout and result tests. Inaccessible native-fallback cases do not
 justify introducing hazardous file/storage fixtures. D3 integrates physical
 coverage; issues #133, #134 and #135 are outside this contract.
 
-At the Speaker Filter Chain editor's absolute minimum (600 × 380 DIPs),
-the long catalogue help can consume too much space (headless baseline
-and migrated layout both placed the 29-DIP footer at y=342 in a 350-DIP
-content Grid, i.e. bottom y=371). At a usable height the footer fits.
-This pre-existing minimum-size limitation is not a consequence of the
-action order; D2 retains the geometry and tests equal minimum bounds
-across policies as well as the usable layout.
+The D2 baseline Speaker Filter Chain editor had help-text overflow at its
+absolute minimum (600 × 380 DIPs). The corrective continuation makes the
+catalogue help independently scrollable and bounds its height so the footer
+fits at the minimum. Normal-height and minimum-height geometry remain
+qualified across all five policies.

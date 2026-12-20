@@ -171,8 +171,8 @@ public sealed class PatternNoteEditorDialogKeyboardTests
 		public TextBox Pitch => Dialog._pitch;
 		public TextBlock Message => Dialog._message;
 
-		public Button ApplyButton => Button("Apply");
-		public Button CancelButton => Button("Cancel");
+		public Button ApplyButton => Button("_Apply");
+		public Button CancelButton => Button("Ca_ncel");
 
 		private Button Button(string text) =>
 			((Grid)Dialog.Content!).Children

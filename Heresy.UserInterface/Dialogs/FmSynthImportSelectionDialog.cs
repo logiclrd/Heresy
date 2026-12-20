@@ -97,7 +97,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button selectAll =
 			new()
 			{
-				Content = "Select all",
+				Content = "Select _all",
 			};
 		selectAll.Click += (_, _) =>
 		{
@@ -108,7 +108,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button selectNone =
 			new()
 			{
-				Content = "Select none",
+				Content = "Select n_one",
 			};
 		selectNone.Click += (_, _) =>
 		{
@@ -119,7 +119,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button cancel =
 			new()
 			{
-				Content = "Cancel",
+				Content = "Ca_ncel",
 				MinWidth = 84,
 			};
 		cancel.Click += (_, _) =>
@@ -128,7 +128,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button import =
 			new()
 			{
-				Content = "Import selected",
+				Content = "_Import selected",
 				MinWidth = 112,
 				IsEnabled = destination is not null,
 			};

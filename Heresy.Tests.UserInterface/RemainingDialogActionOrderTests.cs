@@ -37,7 +37,7 @@ namespace Heresy.Tests.UserInterface;
 internal sealed class RemainingDialogActionOrderTests
 {
 	private static bool CancelFirst(Order policy) => policy is Order.MacOS or Order.Gnome;
-	private static string[] Binary(Order policy, string accept, string cancel = "Cancel")
+	private static string[] Binary(Order policy, string accept, string cancel = "Ca_ncel")
 		=> CancelFirst(policy) ? [cancel, accept] : [accept, cancel];
 	private static string[] Triple(Order policy, string accept, string other, string cancel)
 		=> CancelFirst(policy) ? [other, cancel, accept] : [accept, other, cancel];
@@ -49,6 +49,20 @@ internal sealed class RemainingDialogActionOrderTests
 		_ => throw new InvalidOperationException("Unexpected dialog layout."),
 	};
 
+	private static string Mnemonic(string caption)
+	{
+		int index = caption.IndexOf('_');
+		Assert.That(index, Is.InRange(0, caption.Length - 2), caption);
+		return caption[index + 1].ToString().ToUpperInvariant();
+	}
+
+	private static void PressMnemonic(Window dialog, string caption)
+	{
+		string symbol = Mnemonic(caption);
+		Press(dialog, Enum.Parse<Key>(symbol), Enum.Parse<PhysicalKey>(symbol),
+			RawInputModifiers.Alt, symbol.ToLowerInvariant());
+	}
+
 	private static Button Find(Button[] buttons, string caption)
 		=> buttons.Single(b => Equals(b.Content, caption));
 
@@ -58,6 +72,8 @@ internal sealed class RemainingDialogActionOrderTests
 		StackPanel footer = Footer(dialog);
 		Button[] buttons = footer.Children.Cast<Button>().ToArray();
 		Assert.That(buttons.Select(b => b.Content), Is.EqualTo(expected), dialog.Title);
+		string[] mnemonics = expected.Select(Mnemonic).ToArray();
+		Assert.That(mnemonics.Distinct().Count(), Is.EqualTo(buttons.Length), dialog.Title);
 		Assert.That(footer.Spacing, Is.EqualTo(8));
 		Assert.That(footer.Orientation, Is.EqualTo(Orientation.Horizontal));
 		Assert.That(footer.HorizontalAlignment, Is.EqualTo(HorizontalAlignment.Right));
@@ -109,12 +125,13 @@ internal sealed class RemainingDialogActionOrderTests
 	}
 
 	private static async Task VerifyChoices<T>(Func<Window> create, string[] expected,
-		(string Caption, T Result)[] choices, string enter, string escape, T closeResult,
-		(Key Key, PhysicalKey Physical, string Symbol, T Result)[]? mnemonics = null)
+		(string Caption, T Result)[] choices, string enter, string escape, T closeResult)
 	{
 		foreach (var choice in choices)
 			await Exercise<T>(create, (d, _) =>
 			{
+				Assert.That(d.FocusManager!.GetFocusedElement(),
+					Is.SameAs(Find(Footer(d).Children.Cast<Button>().ToArray(), enter)));
 				Button[] buttons = CheckFooter(d, expected, enter, escape);
 				Click(d, Find(buttons, choice.Caption));
 			}, result => Assert.That(result, Is.EqualTo(choice.Result)));
@@ -122,9 +139,13 @@ internal sealed class RemainingDialogActionOrderTests
 			await Exercise<T>(create, (d, _) => Press(d, key.Item1, key.Item2),
 				result => Assert.That(result, Is.EqualTo(choices.Single(c => c.Caption == key.Item3).Result)));
 		await Exercise<T>(create, (d, _) => d.Close(), result => Assert.That(result, Is.EqualTo(closeResult)));
-		foreach (var mnemonic in mnemonics ?? [])
-			await Exercise<T>(create, (d, _) => Press(d, mnemonic.Key, mnemonic.Physical,
-				RawInputModifiers.Alt, mnemonic.Symbol), result => Assert.That(result, Is.EqualTo(mnemonic.Result)));
+		foreach (var choice in choices)
+		{
+			string symbol = Mnemonic(choice.Caption);
+			await Exercise<T>(create, (d, _) => Press(d, Enum.Parse<Key>(symbol),
+				Enum.Parse<PhysicalKey>(symbol), RawInputModifiers.Alt, symbol.ToLowerInvariant()),
+				result => Assert.That(result, Is.EqualTo(choice.Result)));
+		}
 	}
 
 	[AvaloniaTest]
@@ -133,24 +154,18 @@ internal sealed class RemainingDialogActionOrderTests
 		foreach (Order policy in Policies)
 		{
 			await VerifyChoices<Choice?>(() => new UnsavedChangesDialog("song", policy),
-				Triple(policy, "_Yes", "_No", "_Cancel"),
-				[("_Yes", Choice.Save), ("_No", Choice.Discard), ("_Cancel", Choice.Cancel)],
-				"_Yes", "_Cancel", null,
-				[(Key.Y, PhysicalKey.Y, "y", Choice.Save), (Key.N, PhysicalKey.N, "n", Choice.Discard),
-					(Key.C, PhysicalKey.C, "c", Choice.Cancel)]);
+				Triple(policy, "_Yes", "N_o", "Ca_ncel"),
+				[("_Yes", Choice.Save), ("N_o", Choice.Discard), ("Ca_ncel", Choice.Cancel)],
+				"_Yes", "Ca_ncel", null);
 			foreach (bool release in new[] { false, true })
 				await VerifyChoices<Choice?>(() => new UnsavedScriptSourceDialog("script", release, policy),
-					Triple(policy, "_Save", "_Discard", "_Cancel"),
-					[("_Save", Choice.Save), ("_Discard", Choice.Discard), ("_Cancel", Choice.Cancel)],
-					"_Save", "_Cancel", null,
-					[(Key.S, PhysicalKey.S, "s", Choice.Save), (Key.D, PhysicalKey.D, "d", Choice.Discard),
-						(Key.C, PhysicalKey.C, "c", Choice.Cancel)]);
+					Triple(policy, "S_ave", "_Discard", "Ca_ncel"),
+					[("S_ave", Choice.Save), ("_Discard", Choice.Discard), ("Ca_ncel", Choice.Cancel)],
+					"S_ave", "Ca_ncel", null);
 			await VerifyChoices<Choice?>(() => new UnsavedToneChangesDialog(1, policy),
-				Triple(policy, "_Update Tone", "_Discard Changes", "_Cancel"),
-				[("_Update Tone", Choice.Save), ("_Discard Changes", Choice.Discard), ("_Cancel", Choice.Cancel)],
-				"_Update Tone", "_Cancel", null,
-				[(Key.U, PhysicalKey.U, "u", Choice.Save), (Key.D, PhysicalKey.D, "d", Choice.Discard),
-					(Key.C, PhysicalKey.C, "c", Choice.Cancel)]);
+				Triple(policy, "_Update Tone", "_Discard Changes", "Ca_ncel"),
+				[("_Update Tone", Choice.Save), ("_Discard Changes", Choice.Discard), ("Ca_ncel", Choice.Cancel)],
+				"_Update Tone", "Ca_ncel", null);
 		}
 	}
 
@@ -161,23 +176,19 @@ internal sealed class RemainingDialogActionOrderTests
 		{
 			foreach (JsonAssetPathMode preference in new[] { JsonAssetPathMode.Relative, JsonAssetPathMode.Absolute })
 				await VerifyChoices<JsonAssetPathMode?>(() => new JsonPathModeDialog(preference, policy),
-					Triple(policy, "_Relative paths", "_Absolute paths", "_Cancel"),
-					[("_Relative paths", JsonAssetPathMode.Relative), ("_Absolute paths", JsonAssetPathMode.Absolute), ("_Cancel", null)],
-					preference == JsonAssetPathMode.Relative ? "_Relative paths" : "_Absolute paths", "_Cancel", null,
-					[(Key.R, PhysicalKey.R, "r", JsonAssetPathMode.Relative), (Key.A, PhysicalKey.A, "a", JsonAssetPathMode.Absolute),
-						(Key.C, PhysicalKey.C, "c", null)]);
+					Triple(policy, "_Relative paths", "_Absolute paths", "Ca_ncel"),
+					[("_Relative paths", JsonAssetPathMode.Relative), ("_Absolute paths", JsonAssetPathMode.Absolute), ("Ca_ncel", null)],
+					preference == JsonAssetPathMode.Relative ? "_Relative paths" : "_Absolute paths", "Ca_ncel", null);
 			await VerifyChoices<SampleImportMode?>(() => new SampleImportModeDialog(policy),
-				Triple(policy, "Add As _Copy", "Add As _Link", "_Cancel"),
-				[("Add As _Copy", SampleImportMode.Copy), ("Add As _Link", SampleImportMode.Link), ("_Cancel", null)],
-				"Add As _Copy", "_Cancel", null,
-				[(Key.L, PhysicalKey.L, "l", SampleImportMode.Link)]);
+				Triple(policy, "Add As _Copy", "Add As _Link", "Ca_ncel"),
+				[("Add As _Copy", SampleImportMode.Copy), ("Add As _Link", SampleImportMode.Link), ("Ca_ncel", null)],
+				"Add As _Copy", "Ca_ncel", null);
 			var request = new SampleAssetRecoveryRequest(new ObjectId(1), "Sample",
 				Path.GetFullPath("missing.wav"), null, "File not found");
 			await VerifyChoices<SampleAssetRecoveryChoice>(() => new SampleAssetRecoveryDialog(request, policy),
-				Triple(policy, "Choose _File...", "Search _Folder...", "_Cancel"),
-				[("Choose _File...", SampleAssetRecoveryChoice.ChooseFile), ("Search _Folder...", SampleAssetRecoveryChoice.SearchFolder), ("_Cancel", SampleAssetRecoveryChoice.Cancel)],
-				"Choose _File...", "_Cancel", SampleAssetRecoveryChoice.Cancel,
-				[(Key.C, PhysicalKey.C, "c", SampleAssetRecoveryChoice.Cancel)]);
+				Triple(policy, "Choose _File...", "_Search Folder...", "Ca_ncel"),
+				[("Choose _File...", SampleAssetRecoveryChoice.ChooseFile), ("_Search Folder...", SampleAssetRecoveryChoice.SearchFolder), ("Ca_ncel", SampleAssetRecoveryChoice.Cancel)],
+				"Choose _File...", "Ca_ncel", SampleAssetRecoveryChoice.Cancel);
 		}
 	}
 
@@ -191,9 +202,9 @@ internal sealed class RemainingDialogActionOrderTests
 				{
 					var prompt = (TextPromptDialog)d;
 					Assert.That(d.FocusManager!.GetFocusedElement(), Is.SameAs(prompt._textBox));
-					Button[] buttons = CheckFooter(d, Binary(policy, "OK"), "OK", "Cancel");
+					Button[] buttons = CheckFooter(d, Binary(policy, "O_K"), "O_K", "Ca_ncel");
 					prompt._textBox.Text = "  ";
-					Click(d, Find(buttons, "OK"));
+					Click(d, Find(buttons, "O_K"));
 					Assert.That(result.IsCompleted, Is.False);
 					prompt._textBox.Text = "  Name  ";
 					prompt._textBox.Focus();
@@ -216,25 +227,25 @@ internal sealed class RemainingDialogActionOrderTests
 		{
 			await Exercise<PatternNoteEditResult?>(() => new PatternNoteEditorDialog(new SongDocument(), 0, 0,
 				new StartPatternNote(mixdown: true), policy), (d, _) =>
-				Click(d, Find(CheckFooter(d, Binary(policy, "Apply"), "Apply", "Cancel"), "Apply")),
+				PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, "_Apply"), "_Apply", "Ca_ncel"), "_Apply").Content!),
 				result => Assert.That(((StartPatternNote)result!.Note!).Mixdown, Is.True));
 			await Exercise<PatternNoteEditResult?>(() => new PatternNoteEditorDialog(new SongDocument(), 0, 0,
 				null, policy), (d, _) => Press(d, Key.Escape, PhysicalKey.Escape),
 				result => Assert.That(result, Is.Null));
 			foreach (bool create in new[] { false, true })
 			{
-				string caption = create ? "Insert" : "Apply";
+				string caption = create ? "_Insert" : "_Apply";
 				Func<Window> dialog = () => create
 					? new NativePatternEffectEditorDialog(new SongDocument(), policy)
 					: new NativePatternEffectEditorDialog(new SetSpeedPatternEffect(6), new SongDocument(), policy);
 				await Exercise<NativePatternEffectEditResult?>(dialog, (d, _) =>
-					Click(d, Find(CheckFooter(d, Binary(policy, caption), caption, "Cancel"), caption)),
+					PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, caption), caption, "Ca_ncel"), caption).Content!),
 					result => Assert.That(result, Is.Not.Null));
 				await Exercise<NativePatternEffectEditResult?>(dialog, (d, _) => Press(d, Key.Escape, PhysicalKey.Escape),
 					result => Assert.That(result, Is.Null));
 			}
 			await Exercise<RenderConfiguration?>(() => new AudioOutputSettingsDialog(AudioOutputSettings.Preset(44100, 2), policy),
-				(d, _) => Click(d, Find(CheckFooter(d, Binary(policy, "Apply"), "Apply", "Cancel"), "Apply")),
+				(d, _) => PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, "_Apply"), "_Apply", "Ca_ncel"), "_Apply").Content!),
 				result =>
 				{
 					Assert.That(result!.SampleRate, Is.EqualTo(44100));
@@ -242,6 +253,43 @@ internal sealed class RemainingDialogActionOrderTests
 				});
 			await Exercise<RenderConfiguration?>(() => new AudioOutputSettingsDialog(AudioOutputSettings.Preset(44100, 2), policy),
 				(d, _) => Press(d, Key.Escape, PhysicalKey.Escape), result => Assert.That(result, Is.Null));
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task AudioOutputHeadersShareColumnsAndSpeakerActionsHaveDistinctAccessKeys()
+	{
+		foreach (Order policy in Policies)
+		{
+			await Exercise<RenderConfiguration?>(() => new AudioOutputSettingsDialog(
+				AudioOutputSettings.Preset(48000, 8), policy), (d, _) =>
+			{
+				var main = (Grid)((Grid)d.Content!).Children[0];
+				var scroll = (ScrollViewer)main.Children[2];
+				var speakers = (Grid)scroll.Content!;
+				Assert.That(speakers.ColumnDefinitions.Count, Is.EqualTo(8));
+				Assert.That(speakers.RowDefinitions.Count, Is.EqualTo(9));
+				for (int col = 0; col < 8; col++)
+				{
+					Control header = speakers.Children.Single(c => Grid.GetRow(c) == 0 && Grid.GetColumn(c) == col);
+					Assert.That(header, Is.InstanceOf<TextBlock>());
+					foreach (Control cell in speakers.Children.Where(c => Grid.GetRow(c) > 0 && Grid.GetColumn(c) == col))
+						Assert.That(cell.Bounds.Left, Is.EqualTo(header.Bounds.Left).Within(1));
+				}
+				Button[] edits = speakers.Children.OfType<Button>().ToArray();
+				Assert.That(edits.Select(b => Mnemonic((string)b.Content!)), Is.EqualTo(
+					Enumerable.Range(1, 8).Select(n => n.ToString())));
+				// Make a single speaker's chain available. Numeric access key
+				// must open that speaker's editor, not an ambiguous sibling.
+				ComboBox filter = speakers.Children.OfType<ComboBox>().Last();
+				filter.SelectedIndex = (int)OutputFilterType.Chain;
+				Press(d, Key.D8, PhysicalKey.Digit8, RawInputModifiers.Alt, "8");
+				Dispatcher.UIThread.RunJobs();
+				var chain = d.OwnedWindows.OfType<SpeakerFilterChainDialog>().Single();
+				Assert.That(chain.Title, Does.StartWith("Speaker 8"));
+				Press(chain, Key.Escape, PhysicalKey.Escape);
+				Press(d, Key.N, PhysicalKey.N, RawInputModifiers.Alt, "n");
+			}, result => Assert.That(result, Is.Null));
 		}
 	}
 
@@ -255,10 +303,10 @@ internal sealed class RemainingDialogActionOrderTests
 			Func<Window> instrument = () => new InstrumentFilterDialog("Filter", new FilterInstance(definition),
 				() => verifications++, _ => acceptances++, policy);
 			await Exercise<object?>(instrument, (d, _) =>
-				Click(d, Find(CheckFooter(d, Binary(policy, "OK"), null, null), "OK")), _ => { });
+				Click(d, Find(CheckFooter(d, Binary(policy, "O_K"), null, null), "O_K")), _ => { });
 			Assert.That(verifications, Is.EqualTo(1));
 			await Exercise<object?>(instrument, (d, _) =>
-				Click(d, Find(CheckFooter(d, Binary(policy, "OK"), null, null), "Cancel")), _ => { });
+				PressMnemonic(d, (string)Find(CheckFooter(d, Binary(policy, "O_K"), null, null), "Ca_ncel").Content!), _ => { });
 			await Exercise<object?>(instrument, (d, _) => Press(d, Key.Escape, PhysicalKey.Escape), _ => { });
 			Assert.That(verifications, Is.EqualTo(1), "Cancel and custom Escape bypass verification");
 			await Exercise<object?>(instrument, (d, _) => d.Close(), _ => { });
@@ -268,7 +316,7 @@ internal sealed class RemainingDialogActionOrderTests
 			await Exercise<FilterInstance?>(() => new SpeakerFilterChainDialog(null, 48000, 0, policy),
 				(d, result) =>
 				{
-					Button[] buttons = CheckFooter(d, Binary(policy, "Apply chain"), null, null);
+					Button[] buttons = CheckFooter(d, Binary(policy, "_Apply chain"), null, "Ca_ncel");
 					var editor = (TextBox)((Grid)d.Content!).Children[1];
 					editor.Focus();
 					editor.CaretIndex = editor.Text!.Length;
@@ -276,13 +324,19 @@ internal sealed class RemainingDialogActionOrderTests
 					Assert.That(result.IsCompleted, Is.False);
 					Assert.That(editor.Text, Does.EndWith("\n"));
 					editor.Text = "invalid kind";
-					Click(d, Find(buttons, "Apply chain"));
+					Click(d, Find(buttons, "_Apply chain"));
 					Assert.That(result.IsCompleted, Is.False);
 					editor.Text = SpeakerFilterChainText.Default;
-					Click(d, Find(buttons, "Apply chain"));
+					editor.Focus();
+					PressMnemonic(d, "_Apply chain");
 				}, result => Assert.That(result, Is.Not.Null));
 			await Exercise<FilterInstance?>(() => new SpeakerFilterChainDialog(null, 48000, 0, policy),
-				(d, _) => Click(d, Find(CheckFooter(d, Binary(policy, "Apply chain"), null, null), "Cancel")),
+				(d, _) =>
+				{
+					CheckFooter(d, Binary(policy, "_Apply chain"), null, "Ca_ncel");
+					((TextBox)((Grid)d.Content!).Children[1]).Focus();
+					Press(d, Key.Escape, PhysicalKey.Escape);
+				},
 				result => Assert.That(result, Is.Null));
 		}
 	}
@@ -296,7 +350,9 @@ internal sealed class RemainingDialogActionOrderTests
 	}
 
 	[AvaloniaTest]
-	public async Task SampleConversionKeepsDisabledAndReadyOkInTheSameSemanticSlot()
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task SampleConversionKeepsDisabledAndReadyOkInTheSameSemanticSlot(bool mnemonic)
 	{
 		foreach (Order policy in Policies)
 		{
@@ -309,16 +365,29 @@ internal sealed class RemainingDialogActionOrderTests
 			{
 				var result = dialog.ShowDialog<SampleConversionCandidate?>(owner);
 				Dispatcher.UIThread.RunJobs();
-				Button[] buttons = CheckFooter(dialog, Binary(policy, "OK"), "OK", "Cancel", tab: false);
-				Assert.That(dialog._ok, Is.SameAs(Find(buttons, "OK")));
+				Button[] buttons = CheckFooter(dialog, Binary(policy, "O_K"), "O_K", "Ca_ncel", tab: false);
+				Assert.That(dialog._ok, Is.SameAs(Find(buttons, "O_K")));
 				Assert.That(dialog._ok.IsEnabled, Is.False);
+				PressMnemonic(dialog, "O_K");
+				Assert.That(result.IsCompleted, Is.False);
 				Press(dialog, Key.Enter, PhysicalKey.Enter);
 				Assert.That(result.IsCompleted, Is.False);
-				await dialog.SelectAsync(SampleAudioCodec.ConversionOptions.Single(o => o.Encoding == SampleConversionEncoding.WavePcm16));
+				var item = dialog._options.Items.OfType<ListBoxItem>()
+					.Single(i => i.DataContext is SampleConversionOption o && o.Encoding == SampleConversionEncoding.WavePcm16);
+				dialog._options.ScrollIntoView(item);
+				Dispatcher.UIThread.RunJobs();
+				Assert.That(item.Focus(), Is.True);
+				dialog._options.SelectedItem = item;
+				var timeout = DateTime.UtcNow.AddSeconds(10);
+				while (!dialog._ok.IsEnabled && DateTime.UtcNow < timeout)
+					await Task.Delay(10);
 				Assert.That(dialog._ok.IsEnabled, Is.True);
-				Assert.That(CheckFooter(dialog, Binary(policy, "OK"), "OK", "Cancel"), Is.EqualTo(buttons));
+				Assert.That(CheckFooter(dialog, Binary(policy, "O_K"), "O_K", "Ca_ncel"), Is.EqualTo(buttons));
 				var ready = dialog.CurrentCandidate;
-				Click(dialog, dialog._ok);
+				Assert.That(item.Focus(), Is.True);
+				Assert.That(dialog._options.IsKeyboardFocusWithin, Is.True);
+				if (mnemonic) PressMnemonic(dialog, "O_K");
+				else Press(dialog, Key.Enter, PhysicalKey.Enter);
 				Assert.That(result.IsCompletedSuccessfully, Is.True);
 				using var candidate = await result;
 				Assert.That(candidate, Is.SameAs(ready));
@@ -335,11 +404,11 @@ internal sealed class RemainingDialogActionOrderTests
 	{
 		Grid grid = (Grid)dialog.Content!;
 		var group = (StackPanel)grid.Children[1];
-		Assert.That(group.Children.Cast<Button>().Select(b => b.Content), Is.EqualTo(new[] { "Select all", "Select none" }));
+		Assert.That(group.Children.Cast<Button>().Select(b => b.Content), Is.EqualTo(new[] { "Select _all", "Select n_one" }));
 		var choices = ((StackPanel)((ScrollViewer)grid.Children[2]).Content!).Children.Cast<CheckBox>().ToArray();
-		Click(dialog, (Button)group.Children[1]);
+		Press(dialog, Key.O, PhysicalKey.O, RawInputModifiers.Alt, "o");
 		Assert.That(choices.All(c => c.IsChecked == false), Is.True);
-		Click(dialog, (Button)group.Children[0]);
+		Press(dialog, Key.A, PhysicalKey.A, RawInputModifiers.Alt, "a");
 		Assert.That(choices.All(c => c.IsChecked == true), Is.True);
 	}
 
@@ -353,9 +422,9 @@ internal sealed class RemainingDialogActionOrderTests
 			var samples = new SongSampleImportSource(Path.GetFullPath("source.hm"), song, [sample]);
 			await Exercise<ObjectId[]?>(() => new SampleImportSelectionDialog(samples, policy), (d, _) =>
 			{
-				Button[] buttons = CheckFooter(d, Binary(policy, "Import selected"), "Import selected", "Cancel");
+				Button[] buttons = CheckFooter(d, Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel");
 				VerifySelectionGroup(d);
-				Click(d, Find(buttons, "Import selected"));
+				PressMnemonic(d, "_Import selected");
 			}, result => Assert.That(result, Is.EqualTo(new[] { sample.Id })));
 			await Exercise<ObjectId[]?>(() => new SampleImportSelectionDialog(samples, policy),
 				(d, _) => Press(d, Key.Escape, PhysicalKey.Escape), result => Assert.That(result, Is.Null));
@@ -367,20 +436,21 @@ internal sealed class RemainingDialogActionOrderTests
 			await Exercise<FmSynthImportSelectionResult?>(() => new FmSynthImportSelectionDialog(synths, destination, null, policy),
 				(d, _) =>
 				{
-					Button[] buttons = CheckFooter(d, Binary(policy, "Import selected"), "Import selected", "Cancel");
+					Button[] buttons = CheckFooter(d, Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel");
 					VerifySelectionGroup(d);
-					Click(d, Find(buttons, "Cancel"));
+					Click(d, Find(buttons, "Ca_ncel"));
 				}, result => Assert.That(result, Is.Null));
 			foreach (bool commit in new[] { false, true })
 			{
-				string import = commit ? "Import" : "Import (not available yet)";
-				string cancel = commit ? "Cancel" : "Close preview";
-				string[] expected = ["Reset to defaults", .. Binary(policy, import, cancel)];
+				string import = commit ? "_Import" : "_Import (not available yet)";
+				string cancel = commit ? "Ca_ncel" : "C_lose preview";
+				string[] expected = ["_Reset to defaults", .. Binary(policy, import, cancel)];
 				await Exercise<FmImportCommitResult?>(() => new FmSynthImportPlanPreviewDialog(synths, [synth.Id], destination, commit, null, policy),
 					(d, result) =>
 					{
 						Button[] buttons = CheckFooter(d, expected, import, cancel);
 						Assert.That(Find(buttons, import).IsEnabled, Is.EqualTo(commit));
+						Assert.That(Find(buttons, import).MinWidth, Is.EqualTo(commit ? 90 : 178));
 						if (!commit)
 						{
 							((FmSynthImportPlanPreviewDialog)d).GridControl.Focus();
@@ -388,10 +458,10 @@ internal sealed class RemainingDialogActionOrderTests
 							Assert.That(result.IsCompleted, Is.False);
 							Assert.That(destination.Objects, Is.Empty);
 						}
-						Click(d, Find(buttons, "Reset to defaults"));
+						PressMnemonic(d, "_Reset to defaults");
 						Assert.That(result.IsCompleted, Is.False);
 						Assert.That(CheckFooter(d, expected, import, cancel), Is.EqualTo(buttons));
-						Click(d, Find(buttons, cancel));
+						PressMnemonic(d, cancel);
 					}, result => Assert.That(result, Is.Null));
 			}
 			Assert.That(destination.Objects, Is.Empty);
@@ -410,31 +480,31 @@ internal sealed class RemainingDialogActionOrderTests
 			await Exercise<FmSynthImportSelectionResult?>(() => new FmSynthImportSelectionDialog(input, destination, null, policy),
 				(d, result) =>
 				{
-					Button[] selectorButtons = CheckFooter(d, Binary(policy, "Import selected"), "Import selected", "Cancel");
-					Click(d, Find(selectorButtons, "Import selected"));
+					Button[] selectorButtons = CheckFooter(d, Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel");
+					PressMnemonic(d, "_Import selected");
 					Dispatcher.UIThread.RunJobs();
 					var plan = d.OwnedWindows.OfType<FmSynthImportPlanPreviewDialog>().Single();
-					string[] expected = ["Reset to defaults", .. Binary(policy, "Import")];
-					Button[] buttons = CheckFooter(plan, expected, "Import", "Cancel");
-					Assert.That(Find(selectorButtons, "Import selected").IsEnabled, Is.False);
+					string[] expected = ["_Reset to defaults", .. Binary(policy, "_Import")];
+					Button[] buttons = CheckFooter(plan, expected, "_Import", "Ca_ncel");
+					Assert.That(Find(selectorButtons, "_Import selected").IsEnabled, Is.False);
 					Assert.That(result.IsCompleted, Is.False);
 					var original = synth.Graph;
 					// Stage B detects an unmarked source change, before any
 					// mutation to the destination. The single-action child
 					// must return to the very same plan and button instances.
 					synth.Graph = new FmSynthGraph([new FmConstantNode(0, 2)], 0);
-					Click(plan, Find(buttons, "Import"));
+					Click(plan, Find(buttons, "_Import"));
 					Dispatcher.UIThread.RunJobs();
 					Window failed = plan.OwnedWindows.Single();
 					Button back = Footer(failed).Children.OfType<Button>().Single();
-					Assert.That(back.Content, Is.EqualTo("Return to plan"));
+					Assert.That(back.Content, Is.EqualTo("_Return to plan"));
 					Assert.That(destination.Objects, Is.Empty);
-					Click(failed, back);
+					PressMnemonic(failed, "_Return to plan");
 					Dispatcher.UIThread.RunJobs();
 					Assert.That(plan.IsVisible, Is.True);
-					Assert.That(CheckFooter(plan, expected, "Import", "Cancel"), Is.EqualTo(buttons));
+					Assert.That(CheckFooter(plan, expected, "_Import", "Ca_ncel"), Is.EqualTo(buttons));
 					synth.Graph = original;
-					Click(plan, Find(buttons, "Import"));
+					PressMnemonic(plan, "_Import");
 					Dispatcher.UIThread.RunJobs();
 				}, result =>
 				{
@@ -448,7 +518,6 @@ internal sealed class RemainingDialogActionOrderTests
 	[AvaloniaTest]
 	public void ResizableCustomFootersRetainBottomPlacementAtMinimumSize()
 	{
-		Rect? minimumSpeakerFooter = null;
 		foreach (Order policy in Policies)
 		{
 			SongDocument song = new();
@@ -459,16 +528,16 @@ internal sealed class RemainingDialogActionOrderTests
 			foreach (var (dialog, expected, enter, escape) in new (Window, string[], string?, string?)[]
 			{
 				(new SampleImportSelectionDialog(new SongSampleImportSource("source.hm", song, [sample]), policy),
-					Binary(policy, "Import selected"), "Import selected", "Cancel"),
+					Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel"),
 				(new FmSynthImportSelectionDialog(input, new SongDocument(), null, policy),
-					Binary(policy, "Import selected"), "Import selected", "Cancel"),
+					Binary(policy, "_Import selected"), "_Import selected", "Ca_ncel"),
 				(new FmSynthImportPlanPreviewDialog(input, [synth.Id], new SongDocument(), true, null, policy),
-					["Reset to defaults", .. Binary(policy, "Import")], "Import", "Cancel"),
-				(new SpeakerFilterChainDialog(null, 48000, 0, policy), Binary(policy, "Apply chain"), null, null),
+					["_Reset to defaults", .. Binary(policy, "_Import")], "_Import", "Ca_ncel"),
+				(new SpeakerFilterChainDialog(null, 48000, 0, policy), Binary(policy, "_Apply chain"), null, "Ca_ncel"),
 				(new AudioOutputSettingsDialog(AudioOutputSettings.Preset(48000, 2), policy),
-					Binary(policy, "Apply"), "Apply", "Cancel"),
+					Binary(policy, "_Apply"), "_Apply", "Ca_ncel"),
 				(new SampleConversionDialog(sample, SampleHistoryPayload.Capture(sample), null, null, null, policy),
-					Binary(policy, "OK"), "OK", "Cancel"),
+					Binary(policy, "O_K"), "O_K", "Ca_ncel"),
 			})
 			{
 				dialog.Show();
@@ -481,24 +550,8 @@ internal sealed class RemainingDialogActionOrderTests
 					dialog.Height = dialog.MinHeight;
 					dialog.UpdateLayout();
 					Dispatcher.UIThread.RunJobs();
-					// At the speaker dialog's absolute minimum, long catalogue
-					// help can overrun the available height. D1's original
-					// footer and the migrated footer had identical bounds.
-					// Compare the minimum geometry across policies; at a
-					// usable height all footers must fit.
-					bool speaker = dialog is SpeakerFilterChainDialog;
-					Assert.That(CheckFooter(dialog, expected, enter, escape, tab: false,
-						verifyBottom: !speaker), Is.EqualTo(buttons));
+					Assert.That(CheckFooter(dialog, expected, enter, escape, tab: false), Is.EqualTo(buttons));
 					var footer = Footer(dialog);
-					if (speaker)
-					{
-						minimumSpeakerFooter ??= footer.Bounds;
-						Assert.That(footer.Bounds, Is.EqualTo(minimumSpeakerFooter.Value));
-						dialog.Height = dialog.MinHeight + 120;
-						dialog.UpdateLayout();
-						Dispatcher.UIThread.RunJobs();
-						Assert.That(CheckFooter(dialog, expected, enter, escape, tab: false), Is.EqualTo(buttons));
-					}
 					Assert.That(footer.Bounds.Width, Is.LessThanOrEqualTo(((Grid)dialog.Content!).Bounds.Width));
 					Assert.That(footer.Bounds.Top, Is.GreaterThanOrEqualTo(0));
 				}
@@ -517,7 +570,7 @@ internal sealed class RemainingDialogActionOrderTests
 			Grid body = (Grid)((DockPanel)d.Content!).Children[1];
 			var actions = (StackPanel)body.Children[1];
 			Button close = actions.Children.OfType<Button>().Single();
-			Assert.That(close.Content, Is.EqualTo("Close"));
+			Assert.That(close.Content, Is.EqualTo("C_lose"));
 			Assert.That(close.IsCancel, Is.True);
 			Assert.That(close.IsDefault, Is.False);
 			Click(d, close);
@@ -536,7 +589,7 @@ internal sealed class RemainingDialogActionOrderTests
 			{
 				Dispatcher.UIThread.RunJobs();
 				Button cancel = Footer(progress).Children.OfType<Button>().Single();
-				Assert.That(cancel.Content, Is.EqualTo("Cancel"));
+				Assert.That(cancel.Content, Is.EqualTo("Ca_ncel"));
 				Assert.That(cancel.IsCancel, Is.True);
 				Click(progress, cancel);
 				Assert.That(token.IsCancellationRequested, Is.True);
@@ -553,7 +606,7 @@ internal sealed class RemainingDialogActionOrderTests
 				Dispatcher.UIThread.RunJobs();
 				var grid = (Grid)notice.Content!;
 				var ok = (Button)grid.Children[1];
-				Assert.That(ok.Content, Is.EqualTo("OK"));
+				Assert.That(ok.Content, Is.EqualTo("O_K"));
 				Assert.That(ok.IsDefault && ok.IsCancel, Is.True);
 				var content = (StackPanel)((ScrollViewer)grid.Children[0]).Content!;
 				Assert.That(content.Children.OfType<Button>().Count(), Is.EqualTo(1), "the reveal link remains in content");

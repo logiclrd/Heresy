@@ -65,24 +65,24 @@ public sealed class SampleImportSelectionDialog : Window
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			};
 
-		Button selectAll = new() { Content = "Select all" };
+		Button selectAll = new() { Content = "Select _all" };
 		selectAll.Click += (_, _) =>
 		{
 			foreach (var choice in _choices)
 				choice.CheckBox.IsChecked = true;
 		};
 
-		Button selectNone = new() { Content = "Select none" };
+		Button selectNone = new() { Content = "Select n_one" };
 		selectNone.Click += (_, _) =>
 		{
 			foreach (var choice in _choices)
 				choice.CheckBox.IsChecked = false;
 		};
 
-		Button cancel = new() { Content = "Cancel", MinWidth = 84 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 84 };
 		cancel.Click += (_, _) => Close(null);
 
-		Button import = new() { Content = "Import selected", MinWidth = 112 };
+		Button import = new() { Content = "_Import selected", MinWidth = 112 };
 		import.Click += (_, _) =>
 		{
 			ObjectId[] selected =

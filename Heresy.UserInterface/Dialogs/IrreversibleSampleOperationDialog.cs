@@ -24,8 +24,8 @@ internal sealed class IrreversibleSampleOperationDialog : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var confirm = new Button { Content = affirmative, MinWidth = 90 };
-        var cancel = new Button { Content = "Cancel", MinWidth = 90, IsDefault = true, IsCancel = true };
+        var confirm = new Button { Content = DialogActionLayout.WithConfirmationMnemonic(affirmative), MinWidth = 90 };
+        var cancel = new Button { Content = "Ca_ncel", MinWidth = 90, IsDefault = true, IsCancel = true };
         confirm.Click += (_, _) => Close(true);
         cancel.Click += (_, _) => Close(false);
         Opened += (_, _) => cancel.Focus();

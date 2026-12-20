@@ -86,7 +86,7 @@ public sealed class ScriptInstrumentLocalHistoryTests
             ratio.Text = "invalid";
             Assert.That(ratio.Focus(), Is.True);
             var prompt = await Open(keyboard: true);
-            await Choose(prompt, "_Cancel");
+            await Choose(prompt, "Ca_ncel");
             Assert.That(ratio.Text, Is.EqualTo("invalid"));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision));
             Assert.That(closed, Is.Zero);

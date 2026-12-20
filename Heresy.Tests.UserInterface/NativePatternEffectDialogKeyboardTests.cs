@@ -42,7 +42,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 
 		using Modal clicked = new(new SetSpeedPatternEffect(6));
 		clicked.Input("ticksPerRow").Text = "9";
-		clicked.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		clicked.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(clicked.Result.IsCompletedSuccessfully, Is.True);
 
 		PatternEffect effect = keyboard.Result.Result!.Effect;
@@ -95,7 +95,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			.Single(choice => choice.Kind == NativePatternEffectKind.Speed);
 		keyboard.TypeSelector.SelectedItem = speed;
 		keyboard.Input("ticksPerRow").Text = "8";
-		Assert.That(keyboard.Button("Insert").IsDefault, Is.True);
+		Assert.That(keyboard.Button("_Insert").IsDefault, Is.True);
 		KeyEventArgs pressed = Press(keyboard.Input("ticksPerRow"),
 			Key.Enter, ApplicationShortcutKeys.PrimaryModifier);
 		Assert.That(pressed.Handled, Is.True);
@@ -106,7 +106,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			((IEnumerable<NativePatternEffectChoice>)clicked.TypeSelector.ItemsSource!)
 			.Single(choice => choice.Kind == NativePatternEffectKind.Speed);
 		clicked.Input("ticksPerRow").Text = "8";
-		clicked.Button("Insert").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		clicked.Button("_Insert").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(clicked.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(keyboard.Result.Result!.Effect,
 			Is.EqualTo(clicked.Result.Result!.Effect));
@@ -221,7 +221,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			"stage2.CutoffHz = 1200", id), song);
 		TextBox assignments = modal.Input("assignments");
 		assignments.Text = "stage2.CutoffHz = 1500\nstage2.Invalid = 12";
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.Multiple(() =>
 		{
 			Assert.That(modal.Result.IsCompleted, Is.False);
@@ -230,9 +230,9 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		});
 		// Editing after the warning is a new draft requiring another warning.
 		assignments.Text = "stage2.CutoffHz = 1700\nstage2.Invalid = 12";
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
 			Is.EqualTo(new SetNoteFilterAssignmentsPatternEffect(
@@ -252,7 +252,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		TextBox input = modal.Input("assignments");
 		const string exact = "# Keep this comment  \nstage2.CutoffHz = 1800 \nstage2.Unknown = 3\n";
 		input.Text = exact;
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.Multiple(() =>
 		{
 			Assert.That(modal.Result.IsCompleted, Is.False);
@@ -266,14 +266,14 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		input.Text = exact;
 		Assert.That(modal.Message.Text, Is.Empty,
 			"the old confirmation prompt must not survive an editing gesture");
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.Multiple(() =>
 		{
 			Assert.That(modal.Result.IsCompleted, Is.False);
 			Assert.That(modal.Message.Text, Does.Contain("Assignment warning:"));
 			Assert.That(modal.Message.Text, Does.Contain("again"));
 		});
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
 			Is.EqualTo(new SetNoteFilterAssignmentsPatternEffect(exact, id)),
@@ -296,16 +296,16 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		const string invalid = "stage2.CutoffHz = 1600\nstage2.Missing = 1";
 		using Modal modal = new(new SetChannelFilterAssignmentsPatternEffect(
 			invalid, originalId), song);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False);
 		TextBox selection = modal.Input("filterId");
 		selection.Text = otherId.ToString();
 		selection.Text = originalId.ToString();
 		Assert.That(modal.Message.Text, Is.Empty);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False,
 			"a prior warning is not acknowledgement for an edited-and-restored selection");
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
 			Is.EqualTo(new SetChannelFilterAssignmentsPatternEffect(invalid, originalId)));
@@ -358,7 +358,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			"stage2.CutoffHz = 1200", id), song))
 		{
 			modal.Input("assignments").Text = valid;
-			modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 			Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 			Assert.That(modal.Result.Result!.Effect,
 				Is.EqualTo(new SetNoteFilterAssignmentsPatternEffect(valid, id)));
@@ -367,9 +367,9 @@ public sealed class NativePatternEffectDialogKeyboardTests
 			valid, id), song))
 		{
 			modal.Input("assignments").Text = "stage2.Unknown = 9";
-			modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 			Assert.That(modal.Result.IsCompleted, Is.False);
-			modal.Button("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			modal.Button("Ca_ncel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 			Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 			Assert.That(modal.Result.Result, Is.Null);
 		}
@@ -387,7 +387,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		const string invalid = "stage2.CutoffHz = 1800\nstage2.Unknown = 4";
 		using Modal modal = new(new SetChannelFilterAssignmentsPatternEffect(
 			invalid, id), song);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Message.Text, Does.Contain("Assignment warning:"));
 		// The assistant's independent draft controls count as editing,
 		// even before its Update button changes the effect's raw text.
@@ -396,7 +396,7 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		annotation.Text = "temporary explanation";
 		annotation.Text = originalAnnotation;
 		Assert.That(modal.Message.Text, Is.Empty);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False,
 			"editing then restoring assistant fields still requires a fresh warning");
 		StackPanel selector = modal.Assistant.Children.OfType<StackPanel>().First();
@@ -404,10 +404,10 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		stage.SelectedIndex = 1;
 		stage.SelectedIndex = 0;
 		Assert.That(modal.Message.Text, Is.Empty);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False,
 			"changing and restoring a stage must also revoke acknowledgement");
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result!.Effect,
 			Is.EqualTo(new SetChannelFilterAssignmentsPatternEffect(invalid, id)));
@@ -419,8 +419,8 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		SongDocument song = new();
 		using Modal modal = new(new SetChannelFilterAssignmentsPatternEffect(
 			"stage2.CutoffHz = 1500", (ObjectId)999U), song);
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-		modal.Button("Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("_Apply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompleted, Is.False);
 		Assert.That(modal.Message.Text, Does.Contain("existing shared Filter"));
 	}
@@ -460,10 +460,10 @@ public sealed class NativePatternEffectDialogKeyboardTests
 		InvokeShortcutHandler(modal.Dialog, prior);
 		Assert.That(prior.Handled, Is.True);
 		Assert.That(modal.Result.IsCompleted, Is.False);
-		Assert.That(modal.Button("Cancel").IsCancel, Is.True);
+		Assert.That(modal.Button("Ca_ncel").IsCancel, Is.True);
 
 		// The ordinary Cancel path still closes without a created/edited effect.
-		modal.Button("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+		modal.Button("Ca_ncel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 		Assert.That(modal.Result.IsCompletedSuccessfully, Is.True);
 		Assert.That(modal.Result.Result, Is.Null);
 	}

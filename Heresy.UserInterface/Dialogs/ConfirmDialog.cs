@@ -27,12 +27,13 @@ public sealed class ConfirmDialog : Window
 		CanResize = false;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-		Button cancel = new() { Content = "Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		cancel.Click += (_, _) => Close(false);
 
-		Button confirm = new() { Content = confirmText, MinWidth = 90 };
+		Button confirm = new() { Content = DialogActionLayout.WithConfirmationMnemonic(confirmText), MinWidth = 90 };
 		confirm.Click += (_, _) => Close(true);
 		DialogActionLayout.ConfigureButtons(confirm, cancel);
+		Opened += (_, _) => confirm.Focus();
 
 		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
 			(confirm, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));

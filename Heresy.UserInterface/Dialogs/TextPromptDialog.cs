@@ -36,10 +36,10 @@ public sealed class TextPromptDialog : Window
 				HorizontalAlignment = HorizontalAlignment.Stretch,
 			};
 
-		Button cancel = new() { Content = "Cancel", MinWidth = 80 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 80 };
 		cancel.Click += (_, _) => Close((string?)null);
 
-		Button accept = new() { Content = "OK", MinWidth = 80 };
+		Button accept = new() { Content = "O_K", MinWidth = 80 };
 		accept.Click += (_, _) => Accept();
 		DialogActionLayout.ConfigureButtons(accept, cancel);
 

@@ -76,9 +76,9 @@ public sealed class InstrumentFilterDialog : Window
                 new MenuItem { Header = "_Edit", ItemsSource = new[] { _undo, _redo } },
             },
         };
-        Button ok = new() { Content = "OK", MinWidth = 90 };
+        Button ok = new() { Content = "O_K", MinWidth = 90 };
         ok.Click += (_, _) => Close();
-        Button cancel = new() { Content = "Cancel", MinWidth = 90 };
+        Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
         cancel.Click += (_, _) => Cancel();
         StackPanel footer = DialogActionLayout.CreateButtons(policy, 8,
             (ok, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
