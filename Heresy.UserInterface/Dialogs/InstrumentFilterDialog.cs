@@ -5,7 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
 
 using Heresy.Core.Filters;
 using Heresy.UserInterface.Documents;
@@ -43,6 +42,11 @@ public sealed class InstrumentFilterDialog : Window
 
     public InstrumentFilterDialog(string title, FilterInstance original,
         Action verify, Action<FilterInstance> accept)
+        : this(title, original, verify, accept, DialogActionPolicy.Current)
+    { }
+
+    internal InstrumentFilterDialog(string title, FilterInstance original,
+        Action verify, Action<FilterInstance> accept, DialogActionOrder policy)
     {
         ArgumentNullException.ThrowIfNull(original);
         _verify = verify ?? throw new ArgumentNullException(nameof(verify));
@@ -72,15 +76,14 @@ public sealed class InstrumentFilterDialog : Window
                 new MenuItem { Header = "_Edit", ItemsSource = new[] { _undo, _redo } },
             },
         };
-        Button ok = new() { Content = "OK", MinWidth = 90 };
+        Button ok = new() { Content = "O_K", MinWidth = 90, IsDefault = true };
+        _editor.SetFallbackDefaultButton(ok);
         ok.Click += (_, _) => Close();
-        Button cancel = new() { Content = "Cancel", MinWidth = 90 };
+        Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
         cancel.Click += (_, _) => Cancel();
-        StackPanel footer = new()
-        {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Margin = new Thickness(10), Children = { ok, cancel },
-        };
+        StackPanel footer = DialogActionLayout.CreateButtons(policy, 8,
+            (ok, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
+        footer.Margin = new Thickness(10);
         DockPanel root = new();
         DockPanel.SetDock(menu, Dock.Top);
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -89,6 +92,17 @@ public sealed class InstrumentFilterDialog : Window
         root.Children.Add(_editor);
         Content = root;
         AddHandler(InputElement.KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
+        // The stage ListBox consumes Enter during selection key handling,
+        // before the Window's default button receives it. Route plain
+        // Enter from that list through the same validated close as OK.
+        AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None
+                || !_editor.IsStageListFocused || !ok.IsDefault || !ok.IsEffectivelyEnabled)
+                return;
+            e.Handled = true;
+            Close();
+        }, RoutingStrategies.Tunnel);
         Closing += (_, e) =>
         {
             if (!_cancelled && !_accepted && !TryAccept()) e.Cancel = true;

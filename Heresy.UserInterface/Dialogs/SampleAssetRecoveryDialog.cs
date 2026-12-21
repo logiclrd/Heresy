@@ -2,7 +2,6 @@ using System;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.Core.Persistence;
@@ -23,6 +22,10 @@ public enum SampleAssetRecoveryChoice
 public sealed class SampleAssetRecoveryDialog : Window
 {
 	public SampleAssetRecoveryDialog(SampleAssetRecoveryRequest request)
+	: this(request, DialogActionPolicy.Current)
+	{ }
+
+	internal SampleAssetRecoveryDialog(SampleAssetRecoveryRequest request, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		Title = "Locate missing sample asset";
@@ -34,21 +37,16 @@ public sealed class SampleAssetRecoveryDialog : Window
 
 		Button chooseFile = new() { Content = "Choose _File...", MinWidth = 115 };
 		chooseFile.Click += (_, _) => Close(SampleAssetRecoveryChoice.ChooseFile);
-		Button searchFolder = new() { Content = "Search _Folder...", MinWidth = 125 };
+		Button searchFolder = new() { Content = "_Search Folder...", MinWidth = 125 };
 		searchFolder.Click += (_, _) => Close(SampleAssetRecoveryChoice.SearchFolder);
-		Button cancel = new() { Content = "_Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90, IsCancel = true };
 		cancel.Click += (_, _) => Close(SampleAssetRecoveryChoice.Cancel);
-		DialogActionLayout.ConfigureButtons(chooseFile, cancel);
+		// Neither lookup method is intrinsically the default. Initial
+		// Enter takes the safe focused action, not a global default.
+		Opened += (_, _) => cancel.Focus();
 
-		StackPanel buttons = new()
-		{
-			Orientation = Orientation.Horizontal,
-			HorizontalAlignment = HorizontalAlignment.Right,
-			Spacing = 8,
-		};
-		buttons.Children.Add(chooseFile);
-		buttons.Children.Add(searchFolder);
-		buttons.Children.Add(cancel);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(chooseFile, DialogActionRole.Alternate), (searchFolder, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
 
 		StackPanel details = new() { Spacing = 9 };
 		details.Children.Add(new TextBlock

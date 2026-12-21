@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -30,7 +32,7 @@ internal sealed class SampleConversionDialog : Window
 	// Printable tracker keys belong to the shared audition keyboard, not
 	// ListBox text-search (which can receive separate TextInput events).
 	internal readonly ListBox _options = new() { IsTextSearchEnabled = false };
-	internal readonly CheckBox _group = new() { Content = "Group", IsChecked = true };
+	internal readonly CheckBox _group = new() { Content = "_Group", IsChecked = true };
 	internal readonly ComboBox _bitrateMode = new()
 	{
 		ItemsSource = new[] { "VBR", "CBR" }, SelectedIndex = 0,
@@ -41,7 +43,7 @@ internal sealed class SampleConversionDialog : Window
 	// its obsolete encoded candidate or decoded PCM.
 	private readonly Dictionary<SampleConversionOption, double> _measuredRates = new();
 	private readonly Dictionary<SampleConversionOption, TextBlock> _rateCells = new();
-	internal readonly Button _ok = new() { Content = "OK", IsEnabled = false };
+	internal readonly Button _ok = new() { Content = "O_K", IsEnabled = false };
 	private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
 	internal readonly PianoTestControl _piano;
 	private readonly ClassicCompilationProgressBar _progress = new()
@@ -61,6 +63,12 @@ internal sealed class SampleConversionDialog : Window
 	public SampleConversionDialog(SampleDefinition sample, SampleHistoryPayload source,
 		PatternLiveAuditionActions? audition, Func<Task>? globalStop,
 		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate>? prepare = null)
+	: this(sample, source, audition, globalStop, prepare, DialogActionPolicy.Current)
+	{ }
+
+	internal SampleConversionDialog(SampleDefinition sample, SampleHistoryPayload source,
+		PatternLiveAuditionActions? audition, Func<Task>? globalStop,
+		Func<SampleHistoryPayload, SampleConversionOption, CancellationToken, IProgress<SampleConversionProgress>?, SampleConversionCandidate>? prepare, DialogActionOrder policy)
 	{
 		_sample = sample;
 		_source = source;
@@ -99,13 +107,20 @@ internal sealed class SampleConversionDialog : Window
 			Resort();
 		};
 		Populate(null);
-		_ok.Click += (_, _) =>
+		_ok.Click += (_, _) => AcceptCandidate();
+		// The format list may handle Enter before the Window's default
+		// button sees it. Route plain Enter from that list to the same
+		// acceptance path, but never accept an unqualified candidate.
+		AddHandler(InputElement.KeyDownEvent, (_, e) =>
 		{
-			if (_closed || _candidate is not { } candidate) return;
-			_candidate = null;
-			Close(candidate);
-		};
-		Button cancel = new() { Content = "Cancel" };
+			if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None
+				|| !_options.IsKeyboardFocusWithin || !_ok.IsEnabled)
+				return;
+			e.Handled = true;
+			AcceptCandidate();
+		}, RoutingStrategies.Tunnel);
+
+		Button cancel = new() { Content = "Ca_ncel" };
 		cancel.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(_ok, cancel);
 		Closed += (_, _) =>
@@ -141,9 +156,17 @@ internal sealed class SampleConversionDialog : Window
 		Grid.SetRow(_options, 1); content.Children.Add(_options);
 		Grid.SetRow(_status, 2); content.Children.Add(_status);
 		Grid.SetRow(test, 3); content.Children.Add(test);
-		StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-		buttons.Children.Add(cancel); buttons.Children.Add(_ok);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(_ok, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 		Content = DialogActionLayout.Create(content, buttons, new Thickness(16));
+	}
+
+	private void AcceptCandidate()
+	{
+		if (_closed || _candidate is not { } candidate || !_ok.IsEnabled)
+			return;
+		_candidate = null;
+		Close(candidate);
 	}
 
 	private static Grid RowGrid() => new() { ColumnDefinitions = new ColumnDefinitions("*,175") };
@@ -210,7 +233,7 @@ internal sealed class SampleConversionDialog : Window
 		_populating = true;
 		try
 		{
-			_bitrateHeader.Content = _ascending ? "Bitrate (kb/s) ↑" : "Bitrate (kb/s) ↓";
+			_bitrateHeader.Content = _ascending ? "_Bitrate (kb/s) ↑" : "_Bitrate (kb/s) ↓";
 			var supported = SampleAudioCodec.ConversionOptions.Where(option => option.IsVisibleIn(BitrateMode)
 				&& option.SupportsSource(_source.Pcm))
 				.Select(option => (Option: option, Rate: DisplayBitrate(option)));

@@ -26,6 +26,53 @@ public static class DialogActionLayout
 		cancel.IsCancel = true;
 	}
 
+	/// <summary>Dynamic affirmative captions in binary confirmations.
+	/// Reserve N for Ca_ncel; prefer each conventional common mnemonic,
+	/// otherwise the first available letter in the supplied verb.</summary>
+	internal static string WithConfirmationMnemonic(string caption)
+	{
+		return caption switch
+		{
+			"OK" => "O_K",
+			"Save" => "S_ave",
+			"Close" => "C_lose",
+			_ when caption.Contains('_') => caption,
+			_ => InsertConfirmationMnemonic(caption),
+		};
+	}
+
+	private static string InsertConfirmationMnemonic(string caption)
+	{
+		for (int i = 0; i < caption.Length; i++)
+			if (char.IsLetter(caption[i]) && char.ToUpperInvariant(caption[i]) != 'N')
+				return caption.Insert(i, "_");
+		return caption;
+	}
+
+	/// <summary>Assemble an ordinary horizontal action row without changing
+	/// the buttons' keyboard roles, focus, handlers or captions. For equal
+	/// TabIndex values Avalonia traverses the children in their visual order.</summary>
+	internal static StackPanel CreateButtons(
+		DialogActionOrder policy,
+		double spacing,
+		params (Button Action, DialogActionRole Role)[] actions)
+	{
+		var buttons = new StackPanel
+		{
+			Orientation = Orientation.Horizontal,
+			HorizontalAlignment = HorizontalAlignment.Right,
+			Spacing = spacing,
+		};
+		foreach (Button button in DialogActionPolicy.Order(policy, actions))
+			buttons.Children.Add(button);
+		return buttons;
+	}
+
+	internal static StackPanel CreateButtons(
+		double spacing,
+		params (Button Action, DialogActionRole Role)[] actions)
+		=> CreateButtons(DialogActionPolicy.Current, spacing, actions);
+
 	public static Grid Create(
 		Control content,
 		Control actions,

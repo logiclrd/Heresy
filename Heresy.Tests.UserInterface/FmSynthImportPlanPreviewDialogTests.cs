@@ -229,11 +229,11 @@ public sealed class FmSynthImportPlanPreviewDialogTests
         StackPanel selectActions = (StackPanel)rootGrid.Children[1];
         StackPanel footer = (StackPanel)rootGrid.Children[3];
         Assert.That(selectActions.Children.OfType<Button>().Select(x => x.Content),
-            Is.EquivalentTo(new[] { "Select all", "Select none" }));
+            Is.EquivalentTo(new[] { "Select _all", "Select n_one" }));
         Assert.That(footer.Children.OfType<Button>().Select(x => x.Content),
-            Is.EquivalentTo(new[] { "Import selected", "Cancel" }));
+            Is.EquivalentTo(new[] { "_Import selected", "Ca_ncel" }));
         Assert.That(footer.Children.OfType<Button>().Single(button =>
-            Equals(button.Content, "Import selected")).IsEnabled, Is.True);
+            Equals(button.Content, "_Import selected")).IsEnabled, Is.True);
         Assert.That(((TextBlock)rootGrid.Children[0]).Text,
             Does.Contain("graph-aware dependency plan"));
         Assert.That(((TextBlock)rootGrid.Children[0]).Text,

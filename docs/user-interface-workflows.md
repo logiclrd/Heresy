@@ -803,14 +803,130 @@ and Open.
 Dialog action rows are anchored at the lower-right of their windows using a
 flexible content area and a bottom button row, including in resizable import
 and sample dialogs. Standard accept/confirm buttons are the Enter defaults,
-while Cancel (or the Sample editor's Close button) responds to Escape. In the
-unsaved-changes confirmation, buttons are arranged **Yes / No / Cancel**,
-with Alt+Y / Alt+N / Alt+C access keys. Yes is the Enter default,
+while Cancel (or the Sample editor's Close button) responds to Escape.
+Risky confirmations deliberately use the negative action as both the Enter
+default and Escape action. The shared [dialog action ordering policy](#managed-dialog-action-ordering)
+is independent of those keyboard roles. In the
+unsaved-changes confirmation, the actions are **Yes / No / Cancel** on
+Windows, KDE and fallback, **No / Cancel / Yes** on macOS, and
+**Cancel / No / Yes** on GNOME,
+with Alt+Y / Alt+O / Alt+N access keys. Yes is initially focused and is the Enter default,
 Cancel is the Escape action, and No explicitly discards unsaved changes.
 File → Open now opens its picker **before** prompting: canceling the
 picker does not prompt to save; a chosen usable path is only loaded
 after the existing save/discard/cancel guard permits replacement.
 A failed load preserves the current authoring document and save mode.
+
+
+### Managed dialog action ordering
+
+The managed horizontal footer policy (arc #119) uses
+`DialogActionLayout.CreateButtons` with existing button instances and explicit
+semantic roles. The role is not derived from the caption, result type, current
+position, or keyboard default. The role vocabulary is:
+
+- **Accept**: the primary affirmative closing action, including irreversible
+  Trim/Conversion and closing “Apply”.
+- **Alternate**: another closing choice (e.g. Absolute paths, when Relative is Accept).
+- **Cancel**: abandon the operation (including No in a binary confirmation).
+- **Discard**: proceed without retaining changes (e.g. No in Save/Discard/Cancel).
+- **Apply**, **Help**, **Reset**: nonclosing commit, assistance, and reset respectively.
+
+The following orders are left-to-right, filtered to actions that exist:
+
+| Policy | Role order |
+| --- | --- |
+| Windows / fallback | Reset, Accept, Alternate, Discard, Cancel, Apply, Help |
+| KDE | Help, Reset, Accept, Alternate, Apply, Discard, Cancel |
+| macOS | Help, Reset, Apply, Discard, Alternate, Cancel, Accept |
+| GNOME | Cancel, Help, Reset, Apply, Discard, Alternate, Accept |
+
+GNOME follows its HIG by placing Cancel first in a left-to-right footer
+and Accept last, whereas macOS places Cancel immediately before Accept.
+For Heresy's shared horizontal footer, GNOME's other roles retain their
+relative order, including nonclosing Reset. In particular, the graph-aware
+import plan is Cancel / Reset / Import on GNOME and Reset / Cancel / Import
+on macOS. Binary Accept/Cancel remains identical on those two platforms.
+
+Ordering is stable within a role. Multiple actions sharing a role keep their
+declaration order. Each action identity must be unique. The ordered children
+also provide the normal Avalonia tab traversal for footer buttons with equal
+TabIndex; the layout does not rewrite content navigation, IsDefault, IsCancel,
+focus, captions, access keys, enabled state, or click handlers.
+`ConfigureButtons` remains a separate keyboard-role helper.
+`Create(content, actions, margin, spacing)` remains usable with arbitrary
+action surfaces; the pure `DialogActionPolicy.Order` and horizontal row helper
+can also be used with custom grids.
+
+Runtime Windows and macOS select their own policies. Linux consults
+`XDG_CURRENT_DESKTOP`, a colon-separated list; empty/whitespace tokens are
+ignored, and the first recognized token wins. Exact case-insensitive
+identifiers are KDE, Plasma (KDE policy), and GNOME (GNOME policy); for example
+`ubuntu:GNOME` selects GNOME, `KDE:GNOME` selects KDE, and `GNOME:KDE`
+selects GNOME. An explicitly nonempty list with no recognized token selects
+Windows-style fallback without consulting potentially stale legacy indicators.
+
+Only when the primary list is absent or effectively empty, check
+`XDG_SESSION_DESKTOP`, then `DESKTOP_SESSION`, using the same exact identifiers
+as single values (not colon lists). The first recognized named session wins.
+If neither identifies a supported desktop, `KDE_FULL_SESSION=true` (exact
+case-insensitive value after trimming) selects KDE. Other values, including
+false, 0 and 1, are not accepted. Otherwise use Windows-style fallback, as
+on unsupported runtime platforms. No inference from display server,
+window manager, distribution or toolkit is made. The centralized adapter
+and pure resolution are testable without modifying global process environment.
+
+These are convention-informed Heresy footer layouts, not complete native
+button-box imitations; no additional left-side groups, native widgets or
+dependencies are introduced. References: [Windows keyboard guidance](https://learn.microsoft.com/en-us/windows/win32/uxguide/inter-keyboard),
+[Apple alerts](https://developer.apple.com/design/human-interface-guidelines/alerts),
+[GNOME dialogs](https://developer.gnome.org/hig/patterns/feedback/dialogs.html),
+[Qt button-box conventions](https://doc.qt.io/qt-6/qdialogbuttonbox.html)
+([horizontal role order](https://codebrowser.dev/qt6/qtbase/src/gui/kernel/qplatformdialoghelper.cpp.html)),
+[XDG desktop identifiers](https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html),
+and [KDE session variables](https://planet.kde.org/ivan-cukic-2026-09-07-replacing-startplasma-with-shell-scripts-or-dinit-part-1/).
+
+All managed multi-action dialog footers use the shared policy (D1 and D2).
+ConfirmDialog, both ErrorMessageDialog confirmation variants and the shared
+IrreversibleSampleOperationDialog for Trim and Conversion were migrated first.
+The single OK acknowledgement keeps its original footer and both keyboard
+roles. Simple decision-only prompts explicitly focus their intended default
+button on opening, independent of position. Ordinary confirmation remains
+affirmative by default; managed risky confirmation defaults to and focuses
+No/Cancel, and irreversible operations explicitly focus Cancel. Text-entry
+and editing dialogs retain their content focus behavior. Native pickers and native Windows message boxes retain their
+own platform order and behaviour. The application-wide
+[dialog action inventory](dialog-action-inventory.md) names every audited
+managed window/footer and the intentional exclusions. A new multi-action
+managed footer must use the shared policy; preserve custom content/reset
+groups, keyboard contracts and geometry rather than imposing a uniform
+keyboard default. In the missing Sample recovery dialog neither lookup
+method is preferred: both lookup buttons have Alternate role in declaration
+order (Choose File, Search Folder), with Cancel first on GNOME and last
+elsewhere. Cancel has initial focus and IsCancel, but no action has IsDefault. Enter activates only the focused button. Instrument Filter's
+ordinary Close/OK validates and accepts edits while custom Escape cancels;
+OK is the enclosing dialog's fallback default, yielding to Apply Overrides
+within the editor's existing focus scope so two buttons are never default
+simultaneously. Plain Enter from the stage list runs validated OK explicitly
+because the native list control otherwise consumes that key. Speaker Filter
+Chain uses a multiline editor and explicit closing Apply chain, not a
+global Enter default; Escape cancels through its Cancel button. Alternative choices retain semantic order even when
+the preferred keyboard default changes; disabled actions retain their slot.
+
+Managed dialog action captions use explicit unique access keys within the
+dialog: `O_K`, `Ca_ncel`, `C_lose`, `S_ave`, `_Accept` are the common
+baseline. Yes uses Y and No uses O (so Cancel can consistently use N).
+Assign other static action captions distinct mnemonics, including secondary
+selection and sorting buttons. Repeated speaker actions use the 1–8 keys
+according to physical output row; repeated graph-plan cell actions remain
+row-local keyboard navigable controls, not duplicate window-wide mnemonics.
+Native controls and modeless/embedded editor command surfaces are outside the
+managed modal action contract. Do not bind a generic Enter handler over a
+multiline editor or an unrelated control's editing keys. In Convert Sample,
+plain Enter from the focused format list explicitly accepts only a ready,
+enabled candidate via the same path as OK. The speaker output table uses a
+single Grid for column alignment; long filter catalogue help scrolls at small
+sizes so the action row remains accessible.
 
 ## Pattern and Sequence views
 

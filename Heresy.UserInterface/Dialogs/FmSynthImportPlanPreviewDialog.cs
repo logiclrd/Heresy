@@ -47,6 +47,12 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
         IReadOnlyList<ObjectId> selectedSynths, SongDocument destination,
         bool enableCommit = false,
         SongTreeFolder? destinationFolder = null)
+        : this(source, selectedSynths, destination, enableCommit, destinationFolder, DialogActionPolicy.Current)
+    { }
+
+    internal FmSynthImportPlanPreviewDialog(SongFmSynthImportSource source,
+        IReadOnlyList<ObjectId> selectedSynths, SongDocument destination,
+        bool enableCommit, SongTreeFolder? destinationFolder, DialogActionOrder policy)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(selectedSynths);
@@ -133,23 +139,23 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
 
         Button reset = new()
         {
-            Content = "Reset to defaults",
+            Content = "_Reset to defaults",
             MinWidth = 125,
         };
         reset.Click += (_, _) => _projection.Reset();
 
         Button close = new()
         {
-            Content = enableCommit ? "Cancel" : "Close preview",
+            Content = enableCommit ? "Ca_ncel" : "C_lose preview",
             MinWidth = 112,
         };
         close.Click += (_, _) => Close();
 
         _importButton = new Button
         {
-            Content = enableCommit ? "Import" : "Import (not available yet)",
+            Content = enableCommit ? "_Import" : "_Import (not available yet)",
             IsEnabled = false,
-            MinWidth = 178,
+            MinWidth = enableCommit ? 90 : 178,
         };
         // Import is the acceptance action, not the legacy importer.
         // Escape always cancels/returns; Enter applies only when Stage A
@@ -161,15 +167,8 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             ToolTip.SetTip(_importButton,
                 "This preview does not apply any changes.");
 
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        actions.Children.Add(reset);
-        actions.Children.Add(close);
-        actions.Children.Add(_importButton);
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (reset, DialogActionRole.Reset), (_importButton, DialogActionRole.Accept), (close, DialogActionRole.Cancel));
 
         Grid layout = new()
         {
@@ -267,8 +266,17 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             MinHeight = 220,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
-        Button back = new() { Content = "Return to plan", MinWidth = 115 };
+        Button back = new()
+        {
+            Content = "_Return to plan",
+            MinWidth = 115,
+            IsDefault = true,
+            IsCancel = true,
+        };
         back.Click += (_, _) => failure.Close();
+        // This is an acknowledgement, not a second import decision.
+        // All conventional dismissal keys return to the existing plan.
+        failure.Opened += (_, _) => back.Focus();
         StackPanel actions = new()
         {
             Orientation = Orientation.Horizontal,

@@ -1,8 +1,8 @@
 using System;
+using System.Linq;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 
@@ -12,6 +12,10 @@ public sealed class UnsavedChangesDialog : Window
 {
 	public UnsavedChangesDialog(
 		string documentName)
+	: this(documentName, DialogActionPolicy.Current)
+	{ }
+
+	internal UnsavedChangesDialog(string documentName, DialogActionOrder policy)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(documentName);
 
@@ -22,22 +26,12 @@ public sealed class UnsavedChangesDialog : Window
 		WindowStartupLocation =
 			WindowStartupLocation.CenterOwner;
 
-		// The access keys (_Yes / _No / _Cancel), Enter/Escape roles,
-		// and left-to-right order share one headless-testable definition.
-		Button[] actions = UnsavedChangesDialogActions.Create(
+		// Action identity, keyboard roles and semantic order are shared with the
+		// independently testable action factory.
+		StackPanel buttons = UnsavedChangesDialogActions.CreateRow(policy,
 			choice => Close(choice));
-
-		StackPanel buttons =
-			new()
-			{
-				Orientation =
-					Orientation.Horizontal,
-				HorizontalAlignment =
-					HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		foreach (Button action in actions)
-			buttons.Children.Add(action);
+		// Resolve by semantic default, not position in the platform-ordered row.
+		Opened += (_, _) => buttons.Children.OfType<Button>().Single(button => button.IsDefault).Focus();
 
 		Content =
 			DialogActionLayout.Create(

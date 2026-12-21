@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.Core.Persistence;
@@ -12,6 +11,10 @@ namespace Heresy.UserInterface.Dialogs;
 internal sealed class JsonPathModeDialog : Window
 {
 	public JsonPathModeDialog(JsonAssetPathMode preferredMode)
+	: this(preferredMode, DialogActionPolicy.Current)
+	{ }
+
+	internal JsonPathModeDialog(JsonAssetPathMode preferredMode, DialogActionOrder policy)
 	{
 		Title = "Heresy JSON path mode";
 		Width = 540;
@@ -21,21 +24,16 @@ internal sealed class JsonPathModeDialog : Window
 
 		Button relative = new() { Content = "_Relative paths", MinWidth = 120 };
 		Button absolute = new() { Content = "_Absolute paths", MinWidth = 120 };
-		Button cancel = new() { Content = "_Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		relative.Click += (_, _) => Close(JsonAssetPathMode.Relative);
 		absolute.Click += (_, _) => Close(JsonAssetPathMode.Absolute);
 		cancel.Click += (_, _) => Close();
 		DialogActionLayout.ConfigureButtons(
 			preferredMode == JsonAssetPathMode.Absolute ? absolute : relative, cancel);
+		Opened += (_, _) => (preferredMode == JsonAssetPathMode.Absolute ? absolute : relative).Focus();
 
-		StackPanel buttons = new()
-		{
-			Orientation = Orientation.Horizontal,
-			Spacing = 8,
-		};
-		buttons.Children.Add(relative);
-		buttons.Children.Add(absolute);
-		buttons.Children.Add(cancel);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(relative, DialogActionRole.Accept), (absolute, DialogActionRole.Alternate), (cancel, DialogActionRole.Cancel));
 
 		Content = DialogActionLayout.Create(new TextBlock
 		{

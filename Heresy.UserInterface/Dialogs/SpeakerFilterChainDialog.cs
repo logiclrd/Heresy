@@ -25,6 +25,10 @@ public sealed class SpeakerFilterChainDialog : Window
     private readonly int _speaker;
 
     public SpeakerFilterChainDialog(FilterInstance? initial, int sampleRate, int speaker)
+        : this(initial, sampleRate, speaker, DialogActionPolicy.Current)
+    { }
+
+    internal SpeakerFilterChainDialog(FilterInstance? initial, int sampleRate, int speaker, DialogActionOrder policy)
     {
         _sampleRate = sampleRate;
         _speaker = speaker;
@@ -57,8 +61,8 @@ public sealed class SpeakerFilterChainDialog : Window
                 + "Available kinds: " + kinds,
             TextWrapping = TextWrapping.Wrap,
         };
-        Button accept = new() { Content = "Apply chain", MinWidth = 110 };
-        Button cancel = new() { Content = "Cancel", MinWidth = 100 };
+        Button accept = new() { Content = "_Apply chain", MinWidth = 110 };
+        Button cancel = new() { Content = "Ca_ncel", MinWidth = 100, IsCancel = true };
         accept.Click += (_, _) =>
         {
             try
@@ -74,24 +78,26 @@ public sealed class SpeakerFilterChainDialog : Window
             }
         };
         cancel.Click += (_, _) => Close((FilterInstance?)null);
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { cancel, accept },
-        };
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (accept, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
         Grid layout = new()
         {
             Margin = new Thickness(15),
             RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"),
             RowSpacing = 12,
         };
-        Grid.SetRow(help, 0);
+        var helpScroll = new ScrollViewer
+        {
+            Content = help,
+            MaxHeight = 160,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        };
+        Grid.SetRow(helpScroll, 0);
         Grid.SetRow(_editor, 1);
         Grid.SetRow(_error, 2);
         Grid.SetRow(actions, 3);
-        layout.Children.Add(help);
+        layout.Children.Add(helpScroll);
         layout.Children.Add(_editor);
         layout.Children.Add(_error);
         layout.Children.Add(actions);

@@ -29,13 +29,20 @@ public sealed class FmSynthImportSelectionDialog : Window
 	private readonly SongDocument? _destination;
 	private readonly SongTreeFolder? _destinationFolder;
 	private bool _openingPlan;
+	private readonly DialogActionOrder _policy;
 
 	public FmSynthImportSelectionDialog(
 		SongFmSynthImportSource source, SongDocument? destination = null,
 		SongTreeFolder? destinationFolder = null)
+	: this(source, destination, destinationFolder, DialogActionPolicy.Current)
+	{ }
+
+	internal FmSynthImportSelectionDialog(SongFmSynthImportSource source, SongDocument? destination,
+		SongTreeFolder? destinationFolder, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(source);
 		_source = source;
+		_policy = policy;
 		_destination = destination;
 		_destinationFolder = destination is null ? null
 			: destination.ResolveObjectDestination(
@@ -90,7 +97,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button selectAll =
 			new()
 			{
-				Content = "Select all",
+				Content = "Select _all",
 			};
 		selectAll.Click += (_, _) =>
 		{
@@ -101,7 +108,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button selectNone =
 			new()
 			{
-				Content = "Select none",
+				Content = "Select n_one",
 			};
 		selectNone.Click += (_, _) =>
 		{
@@ -112,7 +119,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button cancel =
 			new()
 			{
-				Content = "Cancel",
+				Content = "Ca_ncel",
 				MinWidth = 84,
 			};
 		cancel.Click += (_, _) =>
@@ -121,7 +128,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 		Button import =
 			new()
 			{
-				Content = "Import selected",
+				Content = "_Import selected",
 				MinWidth = 112,
 				IsEnabled = destination is not null,
 			};
@@ -180,17 +187,8 @@ public sealed class FmSynthImportSelectionDialog : Window
 		selectionActions.Children.Add(
 			selectNone);
 
-		StackPanel dialogActions =
-			new()
-			{
-				Orientation =
-					Orientation.Horizontal,
-				HorizontalAlignment =
-					HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		dialogActions.Children.Add(cancel);
-		dialogActions.Children.Add(import);
+		StackPanel dialogActions = DialogActionLayout.CreateButtons(policy, 8,
+			(import, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 		dialogActions.VerticalAlignment = VerticalAlignment.Bottom;
 
 		Grid root =
@@ -241,7 +239,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 
 		FmSynthImportPlanPreviewDialog plan = new(
 			_source, selected, _destination, enableCommit: true,
-			destinationFolder: _destinationFolder);
+			destinationFolder: _destinationFolder, policy: _policy);
 		FmImportCommitResult? accepted = await present(plan);
 		if (accepted?.IsCommitted != true ||
 			!ReferenceEquals(accepted, plan.CommittedResult))

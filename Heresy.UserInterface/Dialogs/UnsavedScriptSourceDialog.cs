@@ -2,7 +2,6 @@ using System;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 
 using Heresy.UserInterface.Documents;
 
@@ -16,6 +15,10 @@ namespace Heresy.UserInterface.Dialogs;
 public sealed class UnsavedScriptSourceDialog : Window
 {
     public UnsavedScriptSourceDialog(string sourceName, bool includesReleaseLimit = false)
+        : this(sourceName, includesReleaseLimit, DialogActionPolicy.Current)
+    { }
+
+    internal UnsavedScriptSourceDialog(string sourceName, bool includesReleaseLimit, DialogActionOrder policy)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
 
@@ -25,23 +28,17 @@ public sealed class UnsavedScriptSourceDialog : Window
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        Button save = new() { Content = "_Save", MinWidth = 95 };
+        Button save = new() { Content = "S_ave", MinWidth = 95 };
         save.Click += (_, _) => Close(UnsavedChangesChoice.Save);
         Button discard = new() { Content = "_Discard", MinWidth = 95 };
         discard.Click += (_, _) => Close(UnsavedChangesChoice.Discard);
-        Button cancel = new() { Content = "_Cancel", MinWidth = 95 };
+        Button cancel = new() { Content = "Ca_ncel", MinWidth = 95 };
         cancel.Click += (_, _) => Close(UnsavedChangesChoice.Cancel);
         DialogActionLayout.ConfigureButtons(save, cancel);
+        Opened += (_, _) => save.Focus();
 
-        StackPanel actions = new()
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        actions.Children.Add(save);
-        actions.Children.Add(discard);
-        actions.Children.Add(cancel);
+        StackPanel actions = DialogActionLayout.CreateButtons(policy, 8,
+            (save, DialogActionRole.Accept), (discard, DialogActionRole.Discard), (cancel, DialogActionRole.Cancel));
 
         Content = DialogActionLayout.Create(
             new TextBlock

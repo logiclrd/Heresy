@@ -36,6 +36,10 @@ public sealed class PatternNoteEditorDialog : Window
 		int row,
 		int channel,
 		PatternNoteEntry? note)
+	: this(document, row, channel, note, DialogActionPolicy.Current)
+	{ }
+
+	internal PatternNoteEditorDialog(SongDocument document, int row, int channel, PatternNoteEntry? note, DialogActionOrder policy)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 
@@ -86,10 +90,10 @@ public sealed class PatternNoteEditorDialog : Window
 		_kind.SelectionChanged += (_, _) => UpdateStartFields();
 		UpdateStartFields();
 
-		Content = BuildContent();
+		Content = BuildContent(policy);
 	}
 
-	private Control BuildContent()
+	private Control BuildContent(DialogActionOrder policy)
 	{
 		Grid form = new();
 		form.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
@@ -102,22 +106,15 @@ public sealed class PatternNoteEditorDialog : Window
 		AddField(form, ref row, "Playback-speed multiplier", _speed);
 		AddField(form, ref row, string.Empty, _mixdown);
 
-		Button cancel = new() { Content = "Cancel", MinWidth = 90 };
+		Button cancel = new() { Content = "Ca_ncel", MinWidth = 90 };
 		cancel.Click += (_, _) => Close(null);
 
-		Button apply = new() { Content = "Apply", MinWidth = 90 };
+		Button apply = new() { Content = "_Apply", MinWidth = 90 };
 		apply.Click += (_, _) => Apply();
 		DialogActionLayout.ConfigureButtons(apply, cancel);
 
-		StackPanel buttons =
-			new()
-			{
-				Orientation = Orientation.Horizontal,
-				HorizontalAlignment = HorizontalAlignment.Right,
-				Spacing = 8,
-			};
-		buttons.Children.Add(cancel);
-		buttons.Children.Add(apply);
+		StackPanel buttons = DialogActionLayout.CreateButtons(policy, 8,
+			(apply, DialogActionRole.Accept), (cancel, DialogActionRole.Cancel));
 
 		StackPanel content =
 			new()

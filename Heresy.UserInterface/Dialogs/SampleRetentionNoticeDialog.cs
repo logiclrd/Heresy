@@ -75,7 +75,7 @@ internal sealed class SampleRetentionNoticeDialog : Window
             Background = Brushes.Transparent, BorderThickness = new Thickness(0),
             Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Content = new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, TextDecorations = TextDecorations.Underline },
+            Content = new Avalonia.Controls.Primitives.AccessText { Text = "_Reveal " + path.Replace("_", "__"), TextWrapping = TextWrapping.Wrap, TextDecorations = TextDecorations.Underline },
         };
         content.Children.Add(Wrapped("Old file:"));
         content.Children.Add(link);
@@ -84,7 +84,8 @@ internal sealed class SampleRetentionNoticeDialog : Window
             try { await RevealAsync(path); }
             catch (Exception ex) { await MessageBox.Show(this, ex.Message, "Cannot reveal original file"); }
         };
-        var ok = new Button { Content = "OK", IsDefault = true, IsCancel = true, MinWidth = 90 };
+        var ok = new Button { Content = "O_K", IsDefault = true, IsCancel = true, MinWidth = 90 };
+        Opened += (_, _) => ok.Focus();
         ok.Click += (_, _) => Close();
         Content = DialogActionLayout.Create(new ScrollViewer
         {
