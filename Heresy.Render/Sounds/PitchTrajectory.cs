@@ -78,6 +78,8 @@ public sealed class PitchTrajectory
 		_segments[0].SeedPosition(nextFrame, position);
 	}
 
+	internal int RetainedSegmentCount => _segments.Count;
+
 	public double CurrentMultiplier => _segments[^1].Curve.GetMultiplier(0);
 
 	public bool CanProjectEndEfficiently =>

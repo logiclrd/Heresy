@@ -35,6 +35,21 @@ public abstract class SoundState
 
 	public PitchTrajectory PitchTrajectory => _pitchTrajectory;
 
+	// Direct, explicitly controlled previews only. The authored trajectory
+	// remains independently seekable; this scalar must never rescale its
+	// historical integral or a child's original bound Sample pitch.
+	internal bool HasExternalPreviewPitch { get; private set; }
+	internal double ExternalPreviewPitchFactor { get; private set; } = 1.0;
+
+	internal void SetExternalPreviewPitch(double factor)
+	{
+		HasExternalPreviewPitch = true;
+		ExternalPreviewPitchFactor = factor;
+	}
+
+	internal double GetEffectivePitchMultiplier(long frame)
+		=> PitchTrajectory.GetMultiplier(frame) * ExternalPreviewPitchFactor;
+
 	public double PlaybackSpeedMultiplier
 	{
 		get => _playbackSpeedMultiplier;

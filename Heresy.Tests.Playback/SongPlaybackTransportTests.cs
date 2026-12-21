@@ -842,6 +842,35 @@ public sealed class SongPlaybackTransportTests
 	}
 
 	[Test]
+	public async Task ExternalPreviewRetunesNeverOpenOrReplaceAnAuditionSession()
+	{
+		SongDocument document = new(), unrelated = new();
+		var id = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(id, "Oscillator",
+			new FmSynthGraph([new FmOscillatorNode(0, FmOscillatorWaveform.Sine, 440)], 0)));
+		LiveFactory factory = new();
+		TestBackend backend = new();
+		using SongPlaybackTransport transport = new(backend, factory);
+		var target = ChannelTarget.Virtual(42);
+		var token = new PreviewPitchControl();
+		var retune = new SetExternalPreviewPitchCommand(token, 2.0);
+		await transport.SendLiveEventAsync(document, target, [retune]);
+		Assert.That(backend.OpenCount, Is.Zero);
+		await transport.SendLiveEventAsync(document, target,
+			[new StartDirectPreviewCommand(id, 1, new(token, 1.5))]);
+		var snapshot = transport.CurrentPlaybackSnapshot;
+		await transport.SendLiveEventAsync(document, target, [retune]);
+		await transport.SendLiveEventAsync(unrelated, target, [retune]);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(factory.Source.Events.Count, Is.EqualTo(2));
+		Assert.That(transport.CurrentPlaybackSnapshot, Is.EqualTo(snapshot));
+		await transport.StopAsync();
+		await transport.SendLiveEventAsync(document, target, [retune]);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(factory.Source.Events.Count, Is.EqualTo(2));
+	}
+
+	[Test]
 	public async Task PlainSampleEntryReusesSessionAcrossNoteFieldEditsButNotOtherAudioChanges()
 	{
 		SongDocument document = new();

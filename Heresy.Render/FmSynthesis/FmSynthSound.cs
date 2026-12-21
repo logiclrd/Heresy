@@ -832,7 +832,7 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 		// monotonic invocation coordinate.
 		public long NextFrame { get; set; }
 		public double GraphPitchAt(long frame)
-			=> PitchTrajectory.GetMultiplier(checked(PlaybackOriginFrame + frame));
+			=> GetEffectivePitchMultiplier(checked(PlaybackOriginFrame + frame));
 		public TimeSpan? GraphNoteOffTime(int sampleRate)
 			=> NoteOffTime is TimeSpan off && PlaybackOriginFrame != 0
 				? FrameTime.FrameStartTime(Math.Max(0,
@@ -3362,6 +3362,9 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 			}
 		}
 		FmSynthState current = ValidateState(state);
+		if (current.HasExternalPreviewPitch)
+			throw new InvalidOperationException(
+				"A controlled live preview has no historical external pitch log to replay.");
 		int sampleRate = context.Configuration.SampleRate;
 		if (_preparedChildFilterFactory is { } prepared
 			&& prepared.SampleRate != sampleRate)
@@ -3983,6 +3986,9 @@ public sealed class FmSynthSound : IStreamingFiniteSound, IFirPreparationSound
 	{
 		if (state.NextFrame > startFrame)
 		{
+			if (state.HasExternalPreviewPitch)
+				throw new InvalidOperationException(
+					"A controlled live preview cannot rewind its external pitch history.");
 			if (_hasSources)
 				throw new InvalidOperationException(
 					"Backward Synth source playback requires PrepareReplay at a producer/control boundary.");

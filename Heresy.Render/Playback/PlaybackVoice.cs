@@ -15,6 +15,7 @@ using Heresy.Render.Filters;
 using Heresy.Core.Filters;
 using Heresy.Render.Sounds;
 using Heresy.Render.Samples;
+using Heresy.Render.Realtime;
 using Heresy.Render.Timing;
 
 namespace Heresy.Render.Playback;
@@ -356,6 +357,39 @@ public sealed class PlaybackVoice
 	public ISound Sound { get; private set; }
 
 	internal ObjectId OriginSourceId { get; set; } = ObjectId.None;
+
+	// This identity belongs to the articulation, never a channel's
+	// remembered settings or a shared Synth definition.
+	internal PreviewPitchControl? ExternalPitchControl { get; private set; }
+
+	internal bool InitializeExternalPreviewPitch(SetExternalPreviewPitchCommand initial)
+	{
+		if (!TrySetExternalPitchFactor(initial.Factor, StartFrame))
+			return false;
+		ExternalPitchControl = initial.Control;
+		return true;
+	}
+
+	internal void ApplyExternalPreviewPitch(SetExternalPreviewPitchCommand update, long absoluteFrame)
+	{
+		if (ReferenceEquals(ExternalPitchControl, update.Control))
+			TrySetExternalPitchFactor(update.Factor, absoluteFrame);
+	}
+
+	private bool TrySetExternalPitchFactor(double factor, long absoluteFrame)
+	{
+		long relativeFrame = checked(absoluteFrame - StartFrame);
+		double trajectory = SoundState.PitchTrajectory.GetMultiplier(relativeFrame);
+		double effective = trajectory * factor;
+		double composed = SoundState.PitchMultiplier * SoundState.PlaybackSpeedMultiplier * effective;
+		// Validate the actual composed rate at this publication boundary,
+		// not just the independent ratio validated by the caller's command.
+		if (!(composed > 0.0) || !double.IsFinite(composed)
+			|| !double.IsFinite(effective) || !(effective > 0))
+			return false;
+		SoundState.SetExternalPreviewPitch(factor);
+		return true;
+	}
 
 	/// <summary>Author's editor-F6-only Note invocation that actually
 	/// created this voice. It follows the voice into displaced NNA history.</summary>
