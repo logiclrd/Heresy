@@ -1518,6 +1518,113 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		actual[150].Should().BeApproximately(0.5f, 1e-6f);
 	}
 
+	[TestCase(1)]
+	[TestCase(37)]
+	[TestCase(200)]
+	public void TimedExternalPitchAppliesAtExactProducerDeadlines(int block)
+	{
+		SongDocument document = new();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(id, "Oscillator",
+			new FmSynthGraph([new FmOscillatorNode(0, FmOscillatorWaveform.Sine, 13)], 0)));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(1000));
+		var request = AdHocPlaybackRequest.Create(document, new NoteScheduleBuilder().Freeze(),
+			reserveSynthMultiHeadroom: true);
+		var output = factory.Create(request);
+		using var cleanup = (IDisposable)output;
+		var input = (ITimedLiveAudioOutputSource)output;
+		var token = new PreviewPitchControl();
+		var target = ChannelTarget.Virtual(17);
+		long origin = Stopwatch.GetTimestamp() - 2 * Stopwatch.Frequency;
+		LiveEventTiming Timing(int frame) => new(origin + frame * Stopwatch.Frequency / 1000, default);
+		input.EnqueueTimedLiveEvent(target, [new StartDirectPreviewCommand(id, 1.25, new(token, 1.5))], Timing(0));
+		input.EnqueueTimedLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 2)], Timing(20));
+		input.EnqueueTimedLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 0.75)], Timing(20));
+		input.EnqueueTimedLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 1)], Timing(70));
+		float[] pcm = new float[120];
+		for (int at = 0; at < pcm.Length;)
+		{
+			int count = Math.Min(block, pcm.Length - at);
+			output.Render(count, pcm.AsSpan(at, count));
+			at += count;
+		}
+		double phase = 0;
+		for (int i = 0; i < pcm.Length; i++)
+		{
+			Assert.That(pcm[i], Is.EqualTo(Math.Sin(2 * Math.PI * phase)).Within(2e-6));
+			double factor = i < 20 ? 1.5 : i < 70 ? 0.75 : 1;
+			phase = (phase + 13 * 1.25 * factor / 1000) % 1;
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ExternalRetuneOnProductionPcmOwnerDoesNotAllocate(bool twoVoices)
+	{
+		const int rate = 48000, frames = 16, warmup = 512, updates = 8192;
+		SongDocument document = new();
+		ObjectId id = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(id, "Oscillator",
+			new FmSynthGraph([new FmOscillatorNode(0, FmOscillatorWaveform.Sine, 317)], 0)));
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate));
+		var output = factory.Create(AdHocPlaybackRequest.Create(document,
+			new NoteScheduleBuilder().Freeze(), reserveSynthMultiHeadroom: true));
+		using var cleanup = (IDisposable)output;
+		var input = (ILiveAudioOutputSource)output;
+		var a = new PreviewPitchControl();
+		var b = new PreviewPitchControl();
+		var first = ChannelTarget.Virtual(101);
+		var second = ChannelTarget.Virtual(102);
+		input.EnqueueLiveEvent(first, [new StartDirectPreviewCommand(id, 1, new(a, 1))]);
+		if (twoVoices)
+		{
+			var definition = new SampleDefinition(document.AllocateObjectId(), "Loop",
+				new ExternalAssetReference("synthetic.wav"))
+			{ Loop = new SampleLoop(SampleLoopMode.Forward, 0, 64) };
+			float[] samplePcm = Enumerable.Range(0, 64).Select(i => i / 128f).ToArray();
+			var sample = new SampleSound(definition, new MemorySampleData(rate, 1, samplePcm));
+			input.EnqueueLiveEvent(second, [new StartSamplePreviewCommand(sample, 1) { InitialPitch = new(b, 1) }]);
+		}
+		float[] pcm = new float[frames];
+		long allocated = 0;
+		double phase = 0, samplePosition = 0, maxError = 0;
+		// Caller-thread queue construction intentionally occurs outside the
+		// measurement; Render is the production live action/PCM owner.
+		for (int i = 0; i < warmup + updates; i++)
+		{
+			double factor = 0.75 + (i % 17) / 16.0;
+			double other = 1.5 - (i % 11) / 16.0;
+			input.EnqueueLiveEvent(first, [new SetExternalPreviewPitchCommand(a, factor)]);
+			if (twoVoices)
+				input.EnqueueLiveEvent(second, [new SetExternalPreviewPitchCommand(b, other)]);
+			long before = GC.GetAllocatedBytesForCurrentThread();
+			output.Render(frames, pcm);
+			long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+			if (i >= warmup) allocated += delta;
+			for (int j = 0; j < frames; j++)
+			{
+				double expected = Math.Sin(phase * 2 * Math.PI);
+				if (twoVoices)
+				{
+					double mapped = samplePosition % 64;
+					int floor = (int)mapped;
+					double p = mapped - floor;
+					expected += (floor * (1 - p) + ((floor + 1) % 64) * p) / 128;
+					samplePosition += other;
+				}
+				maxError = Math.Max(maxError, Math.Abs(expected - pcm[j]));
+				phase = (phase + 317 * factor / rate) % 1;
+			}
+		}
+		int voices = twoVoices ? 2 : 1;
+		TestContext.Progress.WriteLine($"External preview: voices={voices}, block={frames}, " +
+			$"measured frames={updates * frames}, updates={updates * voices}, PCM owner bytes={allocated}, max error={maxError:R}");
+		Assert.That(maxError, Is.LessThan(3e-6), "every retune must actually change the predicted PCM");
+		Assert.That(allocated, Is.Zero);
+		Assert.That(((Heresy.Render.Playback.IPlaybackCollectionDiagnostics)output).GetCollectionCounts().TargetedVirtualChannels,
+			Is.EqualTo(voices));
+	}
+
 	[Test]
 	public void UntimedCancellableEventsRetainImmediateBatchSemantics()
 	{

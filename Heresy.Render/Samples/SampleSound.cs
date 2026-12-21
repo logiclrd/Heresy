@@ -121,7 +121,7 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		if (_regionStart == next._regionStart && _regionLength == next._regionLength && _loop == next._loop)
 			return true;
 
-		double pitch = state.PitchTrajectory.GetPosition(frame);
+		double pitch = state.GetPlaybackPitchPosition(frame);
 		double step = GetSourceFramesPerOutputFrame(context, state);
 		double unwrapped = state.SeekAnchor is { } anchor
 			? anchor.Target + (pitch - anchor.PitchPosition) * step
@@ -206,7 +206,7 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		SampleSoundState sample = ValidateState(context, state);
 		if (relative && time == TimeSpan.Zero) return;
 		double rate = _data.SampleRate * sample.PitchMultiplier
-			* sample.PlaybackSpeedMultiplier * sample.PitchTrajectory.GetMultiplier(invocationFrame);
+			* sample.PlaybackSpeedMultiplier * sample.GetEffectivePitchMultiplier(invocationFrame);
 		double frames = time == TimeSpan.Zero ? 0 : time.TotalSeconds * rate;
 		SeekCore(context, sample, invocationFrame, frames, relative);
 	}
@@ -226,7 +226,7 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 	{
 		if (invocationFrame < 0)
 			throw new ArgumentOutOfRangeException(nameof(invocationFrame));
-		double pitch = state.PitchTrajectory.GetPosition(invocationFrame);
+		double pitch = state.GetPlaybackPitchPosition(invocationFrame);
 		double step = GetSourceFramesPerOutputFrame(context, state);
 		double current = state.SeekAnchor is { } anchor
 			? anchor.Target + (pitch - anchor.PitchPosition) * step
@@ -269,6 +269,15 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 			return noteOffEnd.HasValue ? Math.Min(end, noteOffEnd.Value) : end;
 		}
 
+		// A live rate target can change at any subsequent PCM boundary.
+		// Don't project using the unbent authored trajectory. Render marks
+		// exact EOF, including when reached at the end of a block.
+		if (sampleState.HasExternalPreviewPitch)
+		{
+			if (sampleState.NaturalEndFrameExclusive is long observed)
+				return noteOffEnd.HasValue ? Math.Min(observed, noteOffEnd.Value) : observed;
+			return noteOffEnd;
+		}
 		if (!sampleState.PitchTrajectory.CanProjectEndEfficiently)
 			return noteOffEnd;
 
@@ -343,7 +352,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 		BuildSpatialGains(context.Configuration, sampleState.Position, gains);
 
 		double pitchPosition =
-			sampleState.PitchTrajectory.GetPosition(startFrame);
+			sampleState.GetPlaybackPitchPosition(startFrame);
+		int advancedFrames = 0;
 
 		for (int outputFrame = 0; outputFrame < activeFrames; outputFrame++)
 		{
@@ -361,7 +371,8 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 				}
 
 				pitchPosition +=
-					sampleState.PitchTrajectory.GetMultiplier(invocationFrame);
+					sampleState.GetEffectivePitchMultiplier(invocationFrame);
+				advancedFrames++;
 				continue;
 			}
 
@@ -380,7 +391,17 @@ public sealed class SampleSound : ISound, ISourceFrameSeekableSound, IPlaybackSe
 			}
 
 			pitchPosition +=
-				sampleState.PitchTrajectory.GetMultiplier(invocationFrame);
+				sampleState.GetEffectivePitchMultiplier(invocationFrame);
+			advancedFrames++;
+		}
+
+		if (sampleState.HasExternalPreviewPitch)
+		{
+			long nextFrame = checked(startFrame + advancedFrames);
+			sampleState.CommitPreviewPitchPosition(nextFrame, pitchPosition);
+			if (_loop.Mode == SampleLoopMode.None
+				&& sourceAnchor + (pitchPosition - pitchAnchor) * step >= _regionLength)
+				sampleState.MarkNaturalEndReached(nextFrame);
 		}
 	}
 

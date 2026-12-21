@@ -239,7 +239,9 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(commands);
-		if (commands.Count == 1 && commands[0] is StartSamplePreviewCommand or UpdateSamplePreviewCommand)
+		if (commands.Count == 1 && commands[0] is StartSamplePreviewCommand
+			or UpdateSamplePreviewCommand or StartDirectPreviewCommand
+			or SetExternalPreviewPitchCommand)
 		{
 			_session.ApplyLiveEvent(target, commands);
 			return;

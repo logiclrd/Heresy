@@ -13,6 +13,7 @@ using Heresy.Render.Configuration;
 using Heresy.Render.Envelopes;
 using Heresy.Render.Filters;
 using Heresy.Render.FmSynthesis;
+using Heresy.Render.Samples;
 using Heresy.Render.Sounds;
 using Heresy.Render.Realtime;
 using Heresy.Render.Timing;
@@ -955,6 +956,10 @@ public sealed class PlaybackSession
 		return state;
 	}
 
+	// Diagnostic access on the session owner only; never creates channels.
+	internal PlaybackVoice? GetTargetedVoiceForTesting(VirtualChannelIdentity id)
+		=> _targetedVirtualChannels.TryGetValue(id, out var channel) ? channel.CurrentVoice : null;
+
 	private PlaybackChannelState GetVirtualChannelState(VirtualChannelIdentity channelId)
 	{
 		if (!_targetedVirtualChannels.TryGetValue(
@@ -1440,14 +1445,39 @@ public sealed class PlaybackSession
 			}
 			return;
 		}
+		if (commands.Count == 1 && commands[0] is SetExternalPreviewPitchCommand retune)
+		{
+			// Runtime-only, explicitly addressed control. Never instantiate
+			// an absent channel, retune a replacement articulation, or let
+			// a stale event recall the channel's remembered ended voice.
+			if (target.Kind == ChannelTargetKind.Virtual
+				&& _targetedVirtualChannels.TryGetValue(target.VirtualIdentity, out var channel)
+				&& ReferenceEquals(channel.CurrentVoice?.ExternalPitchControl, retune.Control))
+			{
+				CullFinishedCurrentVoice(channel, _nextFrame);
+				channel.CurrentVoice?.ApplyExternalPreviewPitch(retune, _nextFrame);
+			}
+			return;
+		}
+		if (commands.Count == 1 && commands[0] is StartDirectPreviewCommand direct)
+		{
+			if (target.Kind == ChannelTargetKind.Virtual
+				&& _soundResolver.TryResolve(direct.Start.SourceId, false, out ISound? resolved)
+				&& resolved is SampleSound or FmSynthSound)
+				StartControlledPreview(target.VirtualIdentity, direct.Start, resolved, direct.InitialPitch);
+			return;
+		}
 		if (target.Kind == ChannelTargetKind.Virtual && commands.Count == 1)
 		{
 			// Dedicated editor commands never enter authored/scoped scheduling.
 			if (commands[0] is StartSamplePreviewCommand start)
 			{
-				StartVirtualNote(GetVirtualChannelState(target.VirtualIdentity),
-					new StartNoteCommand(start.Sound.SourceId, PitchMultiplier: start.PitchMultiplier),
-					_nextFrame, target.VirtualIdentity, null, start.Sound);
+				var note = new StartNoteCommand(start.Sound.SourceId, PitchMultiplier: start.PitchMultiplier);
+				if (start.InitialPitch is { } initial)
+					StartControlledPreview(target.VirtualIdentity, note, start.Sound, initial);
+				else
+					StartVirtualNote(GetVirtualChannelState(target.VirtualIdentity),
+						note, _nextFrame, target.VirtualIdentity, null, start.Sound);
 				return;
 			}
 			if (commands[0] is UpdateSamplePreviewCommand update)
@@ -2091,12 +2121,25 @@ public sealed class PlaybackSession
 		}
 	}
 
+	private void StartControlledPreview(VirtualChannelIdentity channelId,
+		StartNoteCommand start, ISound sound, SetExternalPreviewPitchCommand initial)
+	{
+		double combined = start.PitchMultiplier * start.PlaybackSpeedMultiplier * initial.Factor;
+		if (!(combined > 0.0) || !double.IsFinite(combined)
+			|| !(start.PitchMultiplier > 0.0) || !double.IsFinite(start.PitchMultiplier)
+			|| !initial.Control.TryClaim())
+			return;
+		StartVirtualNote(GetVirtualChannelState(channelId), start, _nextFrame,
+			channelId, null, sound, initial);
+	}
+
 	private void StartVirtualNote(
 		PlaybackChannelState channel,
 		StartNoteCommand start,
 		long eventFrame,
 		VirtualChannelIdentity? virtualChannelId,
-		long? scopedOwner, ISound? preparedSound = null)
+		long? scopedOwner, ISound? preparedSound = null,
+		SetExternalPreviewPitchCommand? initialPitch = null)
 	{
 		// Virtual channels have the same per-note NNA displacement as
 		// physical channels. Previous voices retain their original scope
@@ -2164,6 +2207,8 @@ public sealed class PlaybackSession
 			EditorOriginCallsite = start.EditorOriginCallsite,
 		};
 
+		if (initialPitch is not null && !voice.InitializeExternalPreviewPitch(initialPitch))
+			return;
 		channel.AttachVoice(
 			voice,
 			eventFrame);

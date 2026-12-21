@@ -499,9 +499,10 @@ public sealed class SongPlaybackTransport
 		{
 			if (timing.Cancellation.IsCancellationRequested)
 				return;
-			// Prepared Sample updates are no-ops without the matching live session.
-			// Do not stop song playback or create an idle session just to edit a Sample.
-			if (commands.Count == 1 && (commands[0] is UpdateSamplePreviewCommand or ReplaceSamplePreviewPcmCommand)
+			// Existing-preview controls are no-ops without the matching live
+			// session. A stale retune must never start or replace playback.
+			if (commands.Count == 1 && (commands[0] is UpdateSamplePreviewCommand
+				or ReplaceSamplePreviewPcmCommand or SetExternalPreviewPitchCommand)
 				&& (!_liveAuditionActive || !ReferenceEquals(_liveAuditionDocument, document)))
 				return;
 			ResetManualAudition();
@@ -776,7 +777,7 @@ public sealed class SongPlaybackTransport
 		bool newNote = false;
 		foreach (NoteCommand command in commands)
 		{
-			if (command is StartNoteCommand or StartSamplePreviewCommand)
+			if (command is StartNoteCommand or StartSamplePreviewCommand or StartDirectPreviewCommand)
 			{
 				newNote = true;
 				break;
@@ -875,7 +876,7 @@ public sealed class SongPlaybackTransport
 		bool found = false;
 		foreach (NoteCommand command in commands)
 		{
-			switch (command)
+			switch (command is StartDirectPreviewCommand direct ? direct.Start : command)
 			{
 				case NoteOffCommand:
 				case NoteCutCommand:
@@ -908,7 +909,8 @@ public sealed class SongPlaybackTransport
 		List<ObjectId> found = [];
 		foreach (NoteCommand command in commands)
 		{
-			if (command is not StartNoteCommand start)
+			if ((command is StartDirectPreviewCommand direct ? direct.Start : command)
+				is not StartNoteCommand start)
 				continue;
 			if (start.Mixdown
 				|| !document.TryGet(start.SourceId, out SongObject? source)

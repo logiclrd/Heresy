@@ -203,6 +203,44 @@ public sealed class FmSynthPreviewReleaseTests
 		release[4].Should().Be(0f);
 	}
 
+	[Test]
+	public void ExternalPreviewPitchComposesWithFrequencyModulationAndRetunesRelease()
+	{
+		var session = Session(new FmSynthGraph(
+		[
+			new FmEnvelopeNode(1, EnvelopeId),
+			new FmConstantNode(2, 1.5),
+			new FmOscillatorNode(3, FmOscillatorWaveform.Sine, 1,
+				multiplierNodeId: 2),
+			new FmOperatorNode(4, FmOperatorKind.Multiply, [1,3]),
+		], outputNodeId: 4));
+		var input = new PlaybackSessionAudioSource(session);
+		var target = ChannelTarget.Virtual(55);
+		var token = new PreviewPitchControl();
+		input.EnqueueLiveEvent(target, [new StartDirectPreviewCommand(SourceId, 1.25, new(token, 1.5))]);
+		float[] pcm = new float[10];
+		input.Render(2, pcm.AsSpan(0, 2));
+		input.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 0.5)]);
+		input.Render(1, pcm.AsSpan(2, 1));
+		input.EnqueueLiveEvent(target, [new NoteOffCommand()]);
+		input.Render(1, pcm.AsSpan(3, 1));
+		input.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 2)]);
+		input.Render(6, pcm.AsSpan(4, 6));
+		double phase = 0;
+		for (int i = 0; i < pcm.Length; i++)
+		{
+			double factor = i < 2 ? 1.5 : i < 4 ? 0.5 : 2;
+			double volume = i <= 3 ? 0.8 : Math.Max(0, 0.8 * (6 - i) / 3);
+			Assert.That(pcm[i], Is.EqualTo(Math.Sin(phase * 2 * Math.PI) * volume).Within(2e-6),
+				$"release and oscillator phase at frame {i}");
+			phase = (phase + 1.25 * 1.5 * factor / 10) % 1;
+		}
+		input.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 0.5)]);
+		float[] after = new float[4];
+		input.Render(4, after);
+		Assert.That(after, Is.EqualTo(new float[4]));
+	}
+
 	private static FmSynthGraph GraphWithEnvelopeOutput()
 		=> new([new FmEnvelopeNode(1, EnvelopeId)], outputNodeId: 1);
 
