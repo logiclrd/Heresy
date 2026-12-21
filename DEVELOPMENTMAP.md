@@ -6,6 +6,46 @@ roadmap: open work belongs in [GitHub Issues](https://github.com/logiclrd/Heresy
 or [docs/todo.md](docs/todo.md). Current behavior is defined by the
 [documentation index](docs/README.md), source and regression tests.
 
+## 2026-12-20 — Platform-idiomatic dialog action ordering
+
+[Arc #119](https://github.com/logiclrd/Heresy/issues/119), D1–D3
+([PR #132](https://github.com/logiclrd/Heresy/pull/132)), complete.
+Merged at `d8bfe035b0bfe67390ac1ff4eebbde0748153beb`.
+
+- Centralized managed dialog action placement in `DialogActionPolicy` and
+  `DialogActionLayout.CreateButtons`: stable semantic roles and original
+  Button identities, independent of captions, default/cancel keys, focus,
+  enabled state and result. Separate Windows, KDE Plasma, macOS and GNOME
+  conventions; Windows-style deterministic fallback for unidentified Linux
+  desktops. Exact desktop-token detection and documented legacy precedence
+  need no additional native toolkit. Native OS dialogs retain native order.
+- Migrated every multi-action managed dialog, including staged changes,
+  asset recovery, import/preview plans, editors and irreversible Trim/Convert
+  confirmations. GNOME places Cancel first; macOS places it before a primary
+  Accept or last when there is none. Equal-priority recovery methods retain
+  File/Folder declaration order, with initially focused Cancel and no
+  unconditional default. Risky confirmations preserve safe negative actions.
+- Standardized distinct action mnemonics and appropriate initial actual focus;
+  preserved editor keyboard routes and independent selection/commit semantics.
+  Corrected Audio Output shared header/row columns, speaker-chain help
+  scrolling/minimum size and numeric access keys, Tone Filter local Apply vs
+  global validated OK (including list Enter), Conversion ready-candidate Enter,
+  and nested FM import acknowledgement/disabled preview sizing.
+- D3 qualification-only: deterministic all-five-policy actual-window tests,
+  physical KDE/GNOME/Windows/macOS qualification and a controlled unknown
+  desktop resolver check. [Final PR CI 50684520489](https://github.com/logiclrd/Heresy/actions/runs/50684520489):
+  6,660 passed, 23 platform-specific skips, zero failures; additional
+  build/package/smoke checks passed. Owner accepted automated-only native-bypassed
+  fallback prompts, exceptional risky OK/Cancel and preview-only Synth plan;
+  no physical pass claimed for unreachable variants. No D3 code changes.
+- Separate follow-ups #133–#142 (storage/codecs, native dialogs, input and
+  diagnostic routing), including #140 macOS access-key activation; #144 initial
+  focus indication (actual focus works) and #143 Tone Filter unapplied-draft
+  cancellation UX. These are not resolved by this arc.
+
+Permanent contracts: [UI workflows](docs/user-interface-workflows.md) and
+[managed dialog inventory](docs/dialog-action-inventory.md).
+
 ## 2026-12-19 — Sample format conversion
 
 [Arc #118](https://github.com/logiclrd/Heresy/issues/118), Steps 1–6
