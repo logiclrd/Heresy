@@ -1555,6 +1555,24 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			double factor = i < 20 ? 1.5 : i < 70 ? 0.75 : 1;
 			phase = (phase + 13 * 1.25 * factor / 1000) % 1;
 		}
+		using CancellationTokenSource cancelled = new();
+		cancelled.Cancel();
+		input.EnqueueTimedLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 4)],
+			new LiveEventTiming(origin, cancelled.Token));
+		float[] stillNeutral = new float[4];
+		output.Render(4, stillNeutral);
+		for (int i = 0; i < stillNeutral.Length; i++)
+		{
+			Assert.That(stillNeutral[i], Is.EqualTo(Math.Sin(2 * Math.PI * phase)).Within(2e-6));
+			phase = (phase + 13 * 1.25 / 1000) % 1;
+		}
+		input.EnqueueLiveEvent(target, [new NoteCutCommand()]);
+		input.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 4)]);
+		float[] tail = new float[64];
+		output.Render(tail.Length, tail);
+		Assert.That(tail[^1], Is.Zero);
+		Assert.That(((Heresy.Render.Playback.IPlaybackCollectionDiagnostics)output)
+			.GetCollectionCounts().TargetedVirtualChannels, Is.Zero);
 	}
 
 	[TestCase(false)]

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 
 using Heresy.Core.Assets;
 using Heresy.Core.FmSynthesis;
@@ -10,6 +11,7 @@ using Heresy.Core.Sequencing;
 using Heresy.Render.Configuration;
 using Heresy.Render.Envelopes;
 using Heresy.Render.FmSynthesis;
+using Heresy.Render.Filters;
 using Heresy.Render.Playback;
 using Heresy.Render.Realtime;
 using Heresy.Render.Samples;
@@ -80,6 +82,34 @@ public sealed class ExternalPreviewPitchTests
 	}
 
 	[Test]
+	public void ControlledSampleComposesMicrotonalTargetsWithChangingMusicalCurveAndSpeed()
+	{
+		var sample = Ramp(128, 8);
+		var session = Session(16, new Resolver((SampleId, sample)));
+		// Exercise shared engine modulation explicitly: the normal
+		// direct audition session does not itself install this inherited
+		// musical-pitch provider. Its existing OperatorPitchCurve is used.
+		session.InheritedPitchAtFrame = frame => 1.0 + frame / 100.0;
+		var token = new PreviewPitchControl();
+		double high = Math.Pow(2, 2.0 * (16383 - 8192) / (12 * 8192));
+		double low = Math.Pow(2, -2.0 / 12);
+		session.ApplyLiveEvent(First, [new StartDirectPreviewCommand(SampleId, 1.2, new(token, high), 0.75)]);
+		var first = Render(session, 8);
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, low)]);
+		var second = Render(session, 7);
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 1)]);
+		var third = Render(session, 12);
+		float[] pcm = [..first, ..second, ..third];
+		double position = 0;
+		for (int i = 0; i < pcm.Length; i++)
+		{
+			Assert.That(pcm[i], Is.EqualTo(1 + position).Within(3e-6));
+			double factor = i < 8 ? high : i < 15 ? low : 1;
+			position += 8.0 / 16 * 1.2 * 0.75 * (1.0 + i / 100.0) * factor;
+		}
+	}
+
+	[Test]
 	public void EqualOnsetPitchesRetuneIndependentlyAndOldTokenCannotControlReplacement()
 	{
 		var sample = Ramp(64, 8);
@@ -130,6 +160,81 @@ public sealed class ExternalPreviewPitchTests
 		Assert.That(Render(session, 3), Is.EqualTo(new float[] {2, 2.5f, 3}));
 		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 1)]);
 		Assert.That(Render(session, 2), Is.EqualTo(new float[] {3.5f, 4.5f}));
+	}
+
+	[Test]
+	public void IntentionalRegionRestartPreservesAbsoluteFactorAndNoteOrigin()
+	{
+		var definition = Definition();
+		definition.Loop = new SampleLoop(SampleLoopMode.Forward, 0, 4);
+		var data = new MemorySampleData(8, 1, Enumerable.Range(1, 16).Select(i => (float)i).ToArray());
+		var sample = new SampleSound(definition, data);
+		var session = Session(8, new Resolver((SampleId, sample)));
+		var token = new PreviewPitchControl();
+		session.ApplyLiveEvent(First, [new StartSamplePreviewCommand(sample, 1) { InitialPitch = new(token, 1.25) }]);
+		Render(session, 4);
+		var voice = session.GetTargetedVoiceForTesting(First.VirtualIdentity)!;
+		var state = (SampleSoundState)voice.SoundState;
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 0.5)]);
+		definition.Region = new SampleRegion(8, 16);
+		definition.Loop = new SampleLoop(SampleLoopMode.None, 0, 0);
+		session.ApplyLiveEvent(First, [new UpdateSamplePreviewCommand(new SampleSound(definition, data))]);
+		var restarted = Render(session, 4);
+		// The first frame has the existing anti-click residue. By the
+		// next frame (8-Hz fixture) it is gone; rate must still be 0.5.
+		Assert.That(restarted.AsSpan(1).ToArray(), Is.EqualTo(new float[] { 9.5f, 10, 10.5f }));
+		Assert.That(session.GetTargetedVoiceForTesting(First.VirtualIdentity), Is.SameAs(voice));
+		Assert.That(voice.StartFrame, Is.Zero);
+		Assert.That(state.GetPlaybackPitchPosition(8), Is.EqualTo(7));
+		Assert.That(state.ExternalPreviewPitchFactor, Is.EqualTo(0.5));
+		// Restoring neutral, then a relative source seek, keeps the note
+		// clock and anchors at the actual bent coordinate, not unbent history.
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 1)]);
+		session.ApplyLiveEvent(First, [new SeekSourceFrameCommand(1, true)]);
+		Assert.That(Render(session, 2), Is.EqualTo(new float[] {12, 13}));
+	}
+
+	[Test]
+	public void PreparedMixedMultiOnsetPublicationTransfersBentSamplePosition()
+	{
+		const int rate = 48000;
+		var sample = Ramp(8192, rate);
+		var resolver = new Resolver((SampleId, sample));
+		FmSynthSound Make(bool random) => new(new FmSynthGraph([
+			// Retain an actual oscillator in the mixed graph to require
+			// worker-prepared onset histories. Its tiny, bounded amplitude
+			// permits a separate, accurate reference for the Sample term.
+			new FmOscillatorNode(1, FmOscillatorWaveform.Sine, 1270, -0.00001, 0.00001),
+			new FmSoundSourceNode(2, SampleId, FmMultiNode.NeutralFrequencyHz),
+			new FmOperatorNode(3, FmOperatorKind.Add, [1,2]),
+			new FmMultiNode(4, 3, voiceCount: 2, detune: 0, randomizePhase: random,
+				cycleLength: 100, gainCompensation: true),
+		], 4), resolver, soundResolver: resolver, enableLiveMultiExpansion: true);
+		var original = Make(false);
+		var revised = Make(true);
+		var session = Session(rate, new Resolver((SynthId, original)));
+		var token = new PreviewPitchControl();
+		session.ApplyLiveEvent(First, [new StartDirectPreviewCommand(SynthId, 1, new(token, 1.25))]);
+		Render(session, 80);
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 0.75)]);
+		Render(session, 48);
+		var voice = session.GetTargetedVoiceForTesting(First.VirtualIdentity)!;
+		session.AdoptLiveSynthParameters(SynthId, original, revised);
+		using FirPreparationScheduler worker = new();
+		session.QueuePendingFirControls(worker);
+		Assert.That(SpinWait.SpinUntil(() => worker.CompletedMultiExpansionCount >= 1,
+			TimeSpan.FromSeconds(5)), Is.True);
+		// Another bend while the worker result is pending is the current
+		// target at adoption, not the value at preparation request time.
+		session.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(token, 1.5)]);
+		session.AdoptPreparedFirControls();
+		Assert.That(voice.Sound, Is.SameAs(revised));
+		Assert.That(voice.SoundState.ExternalPreviewPitchFactor, Is.EqualTo(1.5));
+		var output = Render(session, 180);
+		for (int i = 0; i < output.Length; i++)
+			Assert.That(output[i], Is.EqualTo(1 + 80 * 1.25 + 48 * 0.75 + i * 1.5).Within(0.0002),
+				"Sample integral must survive the actual prepared onset transition");
+		Assert.That(worker.Fault, Is.Null);
 	}
 
 	[Test]

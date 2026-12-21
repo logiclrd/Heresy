@@ -96,13 +96,13 @@ semantics and supported dispatch paths are unchanged.
 
 ExternalPreviewPitchTests exercises independent native-frame reference
 integration, identity, absolute targets, region/PCM transitions, retained
-segment count and direct/compound FM Sample migration. FmSynthPreviewReleaseTests
+segment count, authored/inherited curve composition, intentional region restart, and direct/compound FM Sample migration (including a worker-prepared mixed Multi onset). FmSynthPreviewReleaseTests
 checks independent phase and release origin. PlaybackRequestAudioSourceFactoryTests
 exercises timestamp cohorts across block partitions and measures PCM-owner
 allocated bytes on the real prepared live source, excluding caller queue
 allocation. The stress profile is 512 warmup blocks followed by 8192
 16-frame blocks at 48 kHz, with one Synth or one Synth and one looping
-Sample; 8192/16384 timed-immediate retunes, 131072 measured frames and
+Sample; 8192/16384 immediate retunes, 131072 measured frames and
 independent PCM expectations. SongPlaybackTransportTests checks no-session
 and wrong-document controls, snapshot reuse and Stop. Results must be
 recorded from the actual Release/CI runs, not inferred from source.

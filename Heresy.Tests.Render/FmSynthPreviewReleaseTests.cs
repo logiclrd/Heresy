@@ -209,9 +209,8 @@ public sealed class FmSynthPreviewReleaseTests
 		var session = Session(new FmSynthGraph(
 		[
 			new FmEnvelopeNode(1, EnvelopeId),
-			new FmConstantNode(2, 1.5),
 			new FmOscillatorNode(3, FmOscillatorWaveform.Sine, 1,
-				multiplierNodeId: 2),
+				multiplierNodeId: 1),
 			new FmOperatorNode(4, FmOperatorKind.Multiply, [1,3]),
 		], outputNodeId: 4));
 		var input = new PlaybackSessionAudioSource(session);
@@ -233,7 +232,7 @@ public sealed class FmSynthPreviewReleaseTests
 			double volume = i <= 3 ? 0.8 : Math.Max(0, 0.8 * (6 - i) / 3);
 			Assert.That(pcm[i], Is.EqualTo(Math.Sin(phase * 2 * Math.PI) * volume).Within(2e-6),
 				$"release and oscillator phase at frame {i}");
-			phase = (phase + 1.25 * 1.5 * factor / 10) % 1;
+			phase = (phase + 1.25 * volume * factor / 10) % 1;
 		}
 		input.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 0.5)]);
 		float[] after = new float[4];
