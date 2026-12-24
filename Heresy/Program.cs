@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using Avalonia;
 
@@ -8,8 +9,9 @@ internal static class Program
 {
 	[STAThread]
 	public static int Main(string[] args)
-		=> BuildAvaloniaApp()
-			.StartWithClassicDesktopLifetime(args);
+		=> args.FirstOrDefault() == "--midi-diagnostic"
+			? MidiDeviceDiagnostic.Run(args[1..])
+			: BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
 
 	public static AppBuilder BuildAvaloniaApp()
 	{

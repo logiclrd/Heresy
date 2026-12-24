@@ -10,6 +10,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="Avalonia" Version="12.1.5" />
+		<PackageReference Include="DQD.MIDI" Version="[1.0.0]" />
 		<!-- Same D-Bus protocol version used by Avalonia.FreeDesktop 12.1.5.
 		     Direct FileChooser calls add import choices without private Avalonia APIs. -->
 		<PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
