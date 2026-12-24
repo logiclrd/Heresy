@@ -27,6 +27,26 @@ public sealed class ManualSongRevisionTests
 			.OfType<StartNoteCommand>().ToArray();
 
 	[Test]
+	public void AuditionVolumeUsesSeparatePlaybackCaptureWhileValidatingAuthoredRevision()
+	{
+		var song = new SongDocument();
+		var pattern = AddPattern(song, "Pattern");
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote();
+		cell.Volume = .25;
+		var original = pattern.CaptureRow(0, 0);
+		var preview = original.WithAuditionNoteVolume(.75);
+		var pinned = song.CaptureManualPatternRow(pattern.Id, 0, selectedChannel: 0, capture: preview);
+		Assert.That(Starts(pinned.Row).Single().Volume, Is.EqualTo(.75));
+		Assert.That(Starts(original).Single().Volume, Is.EqualTo(.25));
+		Assert.That(cell.Volume, Is.EqualTo(.25));
+		cell.Volume = .5;
+		song.MarkPatternNoteFieldsChanged(pattern, 0, 0);
+		Assert.Throws<InvalidOperationException>(() => song.CaptureManualPatternRow(pattern.Id, 0,
+			selectedChannel: 0, capture: preview));
+	}
+
+	[Test]
 	public void CompatibleGesturesPinExactSongAndRowWithoutReplacingTheBase()
 	{
 		SongDocument song = new();

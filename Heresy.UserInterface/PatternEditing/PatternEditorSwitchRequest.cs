@@ -16,7 +16,10 @@ public sealed record PatternEditorOpenState(
 	PatternEditMask EditMask = PatternEditMask.Default,
 	double? CurrentVolume = null,
 	PatternChordInputSnapshot? Chord = null,
-	int SkipRows = 1);
+	int SkipRows = 1,
+	PatternInputMode InputMode = PatternInputMode.Pause,
+	PatternVelocityMode? Velocity = null,
+	bool VelocityExplicit = false);
 
 public sealed record PatternEditorSwitchRequest(
 	int Delta,

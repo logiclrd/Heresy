@@ -22,6 +22,16 @@ public sealed class PatternSourceNavigationTests
 	];
 
 	[Test]
+	public void ArbitraryDeltaClampsWithoutOverflowAndZeroPreservesSelection()
+	{
+		Assert.That(PatternSourceNavigation.Move(Sources, Sources[1], int.MaxValue), Is.SameAs(Sources[2]));
+		Assert.That(PatternSourceNavigation.Move(Sources, Sources[1], int.MinValue), Is.SameAs(Sources[0]));
+		Assert.That(PatternSourceNavigation.Move(Sources, null, 0), Is.Null);
+		Assert.That(PatternSourceNavigation.Move([], Sources[1], 0), Is.SameAs(Sources[1]));
+		Assert.That(PatternSourceNavigation.Move(Sources, Sources[0], 2), Is.SameAs(Sources[2]));
+	}
+
+	[Test]
 	public void ForwardSelectsNextSource()
 	{
 		PatternSourceNavigation.Move(

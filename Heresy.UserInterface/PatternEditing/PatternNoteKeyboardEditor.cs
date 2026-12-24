@@ -119,7 +119,7 @@ public static class PatternNoteKeyboardEditor
 		if (cursor.Field != PatternCellField.Note)
 			return new PatternNoteInputResult(false, false, false);
 
-		PatternNoteEntry? note;
+		PatternNoteEntry note;
 		if (value == '1')
 		{
 			note = new PatternNoteCut();
@@ -132,25 +132,9 @@ public static class PatternNoteKeyboardEditor
 			value,
 			out int semitoneOffset))
 		{
-			PatternCell? existingCell =
-				pattern.Grid[cursor.Row, cursor.Channel];
-			StartPatternNote? existing =
-				existingCell?.Note as StartPatternNote;
-
-			int relativeSemitone =
-				((state.BaseOctave - 4) * 12)
-					+ semitoneOffset;
-			double pitchMultiplier =
-				Math.Pow(
-					2.0,
-					relativeSemitone / 12.0);
-
-			note =
-				new StartPatternNote(
-					existing?.SourceId ?? ObjectId.None,
-					pitchMultiplier,
-					existing?.PlaybackSpeedMultiplier ?? 1.0,
-					existing?.Mixdown ?? false);
+			int relativeSemitone = ((state.BaseOctave - 4) * 12) + semitoneOffset;
+			return ApplyPitch(workspace, pattern, cursor, state,
+				Math.Pow(2.0, relativeSemitone / 12.0), state.CurrentVolume, advance: true);
 		}
 		else
 		{
@@ -160,6 +144,32 @@ public static class PatternNoteKeyboardEditor
 				false);
 		}
 
+		return ApplyEntry(workspace, pattern, cursor, state, note, state.CurrentVolume, advance: true);
+	}
+
+	/// <summary>Apply an already-decoded pitch, independently of its input device.</summary>
+	public static PatternNoteInputResult ApplyPitch(
+		DocumentWorkspace workspace, DataPatternDefinition pattern,
+		PatternEffectCursor cursor, PatternNoteInputState state,
+		double pitchMultiplier, double? offeredVolume, bool advance = false)
+	{
+		Validate(workspace, pattern, cursor, state);
+		if (cursor.Field != PatternCellField.Note)
+			return new(false, false, false);
+		if (!double.IsFinite(pitchMultiplier) || pitchMultiplier <= 0)
+			throw new ArgumentOutOfRangeException(nameof(pitchMultiplier));
+		StartPatternNote? existing = pattern.Grid[cursor.Row, cursor.Channel]?.Note as StartPatternNote;
+		var note = new StartPatternNote(existing?.SourceId ?? ObjectId.None,
+			pitchMultiplier, existing?.PlaybackSpeedMultiplier ?? 1.0, existing?.Mixdown ?? false,
+			existing?.EventFilterDefinitionId);
+		return ApplyEntry(workspace, pattern, cursor, state, note, offeredVolume, advance);
+	}
+
+	private static PatternNoteInputResult ApplyEntry(
+		DocumentWorkspace workspace, DataPatternDefinition pattern,
+		PatternEffectCursor cursor, PatternNoteInputState state,
+		PatternNoteEntry note, double? offeredVolume, bool advance)
+	{
 		bool noteApplied =
 			(state.EditMask & PatternEditMask.Note) != 0;
 		bool changed =
@@ -171,9 +181,10 @@ public static class PatternNoteKeyboardEditor
 				state.EditMask,
 				note,
 				state.SourceId,
-				state.CurrentVolume);
+				offeredVolume);
 
-		cursor.AdvanceDown(pattern.RowCount, state.SkipRows);
+		if (advance)
+			cursor.AdvanceDown(pattern.RowCount, state.SkipRows);
 
 		return new PatternNoteInputResult(
 			true,

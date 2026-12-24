@@ -33,7 +33,7 @@ using Heresy.UserInterface.Midi;
 
 namespace Heresy.UserInterface.Views;
 
-public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands
+public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands, IMidiPreviewTarget
 {
 	// 10% wider than the original 280-DIP cell. All 28 extra DIPs are
 	// allocated to Source, not the Note/Octave or Volume/Effect stops.
@@ -317,7 +317,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
+		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false)
 		: this(
 			owner,
 			workspace,
@@ -330,7 +331,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			liveAudition,
 			switchPattern,
 			initialState,
-			manualRowAudition)
+			manualRowAudition, inputAudition, midiConnected)
 	{
 	}
 
@@ -346,7 +347,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternLiveAuditionActions? liveAudition = null,
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
-		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null)
+		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
+		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -355,6 +357,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		_audition = audition;
 		_manualRowAudition = manualRowAudition;
+		_inputAudition = inputAudition;
+		_inputMode.Select(initialState?.InputMode ?? PatternInputMode.Pause);
+		_velocity = new(midiConnected, initialState?.Velocity, initialState?.VelocityExplicit ?? false);
 		_liveAudition = liveAudition;
 		_previewRepeatKeys = new HeldPhysicalKeyRepeatFilter(
 			key => _ = OnConfirmedPreviewKeyUpAsync(key));
@@ -790,7 +795,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, _close);
+		EditorBackNavigation.Bind(this, back, _close, keyboardBack: () =>
+		{
+			InterruptPatternHistory();
+			_inputMode.Escape();
+			RefreshInputModeControls();
+		});
 
 		UpdateCurrentPatternControls();
 
@@ -805,6 +815,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				Spacing = 6,
 				VerticalAlignment = VerticalAlignment.Center,
 			};
+		AddInputModeControls(layout);
 		layout.Children.Add(new TextBlock
 		{
 			Text = "Source",
@@ -1850,6 +1861,26 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 		PatternEditorRow editorRow = _context.GetRow(row);
 
+		if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
+		{
+			if (_volumeInput.PendingTensDigit.HasValue)
+			{
+				_volumeInput.Reset();
+				RefreshVolumePreview();
+				NotifyPatternHistory();
+			}
+			else if (_expandedCell is not null)
+				CollapseVisualEffects(collapseCursor: true);
+			else
+			{
+				InterruptPatternHistory();
+				_inputMode.Escape();
+				RefreshInputModeControls();
+			}
+			e.Handled = true;
+			return;
+		}
+
 		if (PatternSkipKeyboard.TryGetValue(
 			e.PhysicalKey, e.KeyModifiers, out int skipRows))
 		{
@@ -1909,9 +1940,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			}
 		}
 
+		bool stopPiano = _inputMode.Mode == PatternInputMode.Stop
+			&& PatternNoteKeyboard.TryGetSemitoneOffset(e.PhysicalKey, out _)
+			&& (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0;
 		if ((_cursor.Field == PatternCellField.Note || lifecyclePitchEntry)
-			&& PatternPreviewKeyRouting.IsPreviewOnly(
-				_heldPreviewKeys, e.PhysicalKey, e.KeyModifiers))
+			&& (stopPiano || PatternPreviewKeyRouting.IsPreviewOnly(
+				_heldPreviewKeys, e.PhysicalKey, e.KeyModifiers)))
 		{
 			// Shift+piano previews; an already previewing key remains
 			// preview-only until its own release, even if Shift goes up.
@@ -1922,9 +1956,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (!firstPress)
 				return;
 			HeldNotePreviewAction? action = _heldPreviewKeys.KeyDown(
-				e.PhysicalKey, _noteInputState.BaseOctave, e.KeyModifiers);
-			if (_liveAudition is not null
-				&& action is StartHeldNotePreviewAction preview)
+				e.PhysicalKey, _noteInputState.BaseOctave, e.KeyModifiers, forcePreview: stopPiano);
+			if (action is StartHeldNotePreviewAction preview)
 				await StartHeldPreviewAsync(editorRow, channel, preview, inputTimestamp);
 			return;
 		}
@@ -2338,55 +2371,22 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (lifecyclePitchEntry)
 				_cursor.SetPosition(editedRow, editedChannel, PatternCellField.Note);
 
-			if (_chordInputState.IsActive)
+			if (PatternNoteKeyboard.TryGetSemitoneOffset(e.PhysicalKey, out int offset))
 			{
-				PatternChordInputResult chordResult =
-					EditCurrentPattern(
-						_context,
-						_cursor,
-						mapped =>
-							PatternChordEditor.TypeRootPhysical(
-								_workspace,
-								mapped.Pattern,
-								_cursor,
-								_noteInputState,
-								_chordInputState,
-								e.PhysicalKey));
-
-				if (chordResult.Handled)
-				{
-					if (lifecyclePitchEntry && edited.Pattern.Grid[edited.PatternRow, editedChannel]?.Note is not StartPatternNote)
-						_cursor.SetPosition(_cursor.Row, _cursor.Channel, PatternCellField.Octave);
-					// The edit and Skip have already moved the cursor. Consume
-					// the physical key and redirect focus before awaiting audio:
-					// an old-cell TextInput can arrive during the await.
-					_suppressHandledTrackerKeyTextInput = true;
-					e.Handled = true;
-					if (chordResult.Changed)
-					{
-						foreach (int chordChannel in chordResult.Channels)
-						{
-							RefreshUnderlyingCell(
-								edited.Pattern,
-								edited.PatternRow,
-								chordChannel);
-						}
-						_changed(
-							$"Entered chord in {edited.Pattern.Name} row {edited.PatternRow}, starting at channel {editedChannel + 1}");
-					}
-
-					UpdateChordStatus();
-					UpdateCurrentPatternControls();
-					RefreshCursorVisuals();
-					FocusCursorCell();
-
-					if (chordResult.NoteApplied)
-					{
-						await PlayEnteredNotesAsync(edited, entryCursor,
-							chordResult.Channels, inputTimestamp);
-					}
-					return;
-				}
+				int relative = (_noteInputState.BaseOctave - 4) * 12 + offset;
+				_suppressHandledTrackerKeyTextInput = true;
+				e.Handled = true;
+				await EnterPitchedGestureAsync(new(relative, Math.Pow(2.0, relative / 12.0),
+					null, inputTimestamp), lifecyclePitchEntry);
+				return;
+			}
+			if (_inputMode.Mode == PatternInputMode.Stop
+				&& PatternNoteKeyboard.TryGetTrackerCharacter(e.PhysicalKey, out char trackerKey)
+				&& trackerKey is '1' or '`' or '~')
+			{
+				_suppressHandledTrackerKeyTextInput = true;
+				e.Handled = true;
+				return;
 			}
 
 			PatternNoteInputResult noteResult =
@@ -2652,7 +2652,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private async Task PlayEnteredNotesAsync(PatternEditorRow editorRow,
-		PatternEditorPlaybackCursor playbackCursor, IReadOnlyList<int> channels, long inputTimestamp)
+		PatternEditorPlaybackCursor playbackCursor, IReadOnlyList<int> channels, long inputTimestamp, double? auditionVolume = null)
 	{
 		if (channels.Count == 0)
 			return;
@@ -2665,6 +2665,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				var capture = selectedChannel is int channel
 					? editorRow.Pattern.CaptureRow(editorRow.PatternRow, channel)
 					: editorRow.Pattern.CaptureChannels(editorRow.PatternRow, channels);
+				if (auditionVolume.HasValue)
+					capture = capture.WithAuditionNoteVolume(auditionVolume.Value);
 				await _manualRowAudition(playbackCursor, inputTimestamp, selectedChannel, capture);
 			}
 			catch (Exception ex)
@@ -2805,6 +2807,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_followRepeatKeys.Clear();
 		_previewRepeatKeys.Clear();
 		_ = ReleaseAllHeldPreviewsAsync();
+		_ = StopMidiAsync();
 		base.OnDetachedFromVisualTree(e);
 	}
 
@@ -2813,6 +2816,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		IReadOnlyList<ReleaseHeldNotePreviewAction> releases =
 			_heldPreviewKeys.ReleaseAll();
 
+		if (_inputAudition is not null)
+		{
+			await CutPatternVoicesAsync(midi: false);
+			return;
+		}
 		if (_liveAudition is null)
 			return;
 
@@ -2848,6 +2856,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		HeldNotePreviewAction? action = _heldPreviewKeys.KeyUp(key);
 		if (action is not ReleaseHeldNotePreviewAction release)
 			return;
+		if (_inputAudition is not null)
+		{
+			await ReleasePatternPressAsync(false, (uint)release.VoiceId, inputTimestamp);
+			return;
+		}
 		if (_liveAudition is null)
 			return;
 		try
@@ -2868,13 +2881,29 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		StartHeldNotePreviewAction preview, long inputTimestamp)
 	{
+		if (_inputAudition is not null)
+		{
+			var cursor = _context.GetPlaybackCursor(_cursor.Row);
+			double volume = _inputAudition.ReadChannelVolume(cursor, channel);
+			StartNoteCommand? start = _inputMode.Mode == PatternInputMode.Stop
+				? SelectedSourceStart(preview.PitchMultiplier)
+				: PatternAuditionCompiler.CompileHeldNoteStart(editorRow.Pattern,
+					editorRow.PatternRow, channel, preview.PitchMultiplier);
+			if (start is not null)
+				await StartPatternVoiceAsync(false, (uint)preview.VoiceId, null, cursor,
+					start with { Volume = volume }, 1.0, inputTimestamp);
+			return;
+		}
 		if (_liveAudition is null)
 			return;
 
 		try
 		{
-			var liveEvent =
-				PatternLiveEventCompiler.CompileHeldPreviewStart(
+			var liveEvent = _inputMode.Mode == PatternInputMode.Stop
+				? SelectedSourceStart(preview.PitchMultiplier) is { } selected
+					? new LivePlaybackEvent(ChannelTarget.Virtual((uint)preview.VoiceId), [selected])
+					: null
+				: PatternLiveEventCompiler.CompileHeldPreviewStart(
 					editorRow.Pattern,
 					editorRow.PatternRow,
 					channel,
@@ -3115,7 +3144,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows)));
+					_noteInputState.SkipRows, _inputMode.Mode, _velocity.Mode, _velocity.ExplicitChoice)));
 		return true;
 	}
 
@@ -3187,7 +3216,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows)));
+					_noteInputState.SkipRows, _inputMode.Mode, _velocity.Mode, _velocity.ExplicitChoice)));
 	}
 
 	private void HandleChordCommand(

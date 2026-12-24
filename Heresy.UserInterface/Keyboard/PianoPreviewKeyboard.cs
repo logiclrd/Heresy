@@ -19,6 +19,8 @@ public sealed record PianoPreviewNoteOn(
 {
     // Null denotes computer-keyboard input, regardless of Hold or Latch.
     public int? MidiChannel { get; init; }
+    public int? MidiVelocity { get; init; }
+    public double? ExactOnsetPitch { get; init; }
     public double Level { get; init; } = 1;
     public double BendFactor { get; init; } = 1;
 }

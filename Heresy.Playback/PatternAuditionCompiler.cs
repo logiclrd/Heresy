@@ -63,15 +63,14 @@ public static class PatternAuditionCompiler
 				nameof(pitchMultiplier));
 		}
 
-		SequencingContext context =
-			CreatePrimedContext(
-				pattern,
-				row);
+		PatternCell? source = pattern.Grid[row, channel];
+		StartPatternNote? existing = source?.Note as StartPatternNote;
+		if (source is not null && !source.EffectiveSourceSelectionId.IsNone)
+			return new StartNoteCommand(source.EffectiveSourceSelectionId, pitchMultiplier,
+				existing?.PlaybackSpeedMultiplier ?? 1.0, existing?.Mixdown ?? false, source.Volume)
+				{ EventFilterDefinitionId = existing?.EventFilterDefinitionId };
 
-		PatternCell? source =
-			pattern.Grid[row, channel];
-		StartPatternNote? existing =
-			source?.Note as StartPatternNote;
+		SequencingContext context = CreatePrimedContext(pattern, row);
 
 		DataPatternDefinition slice =
 			new(
@@ -97,7 +96,7 @@ public static class PatternAuditionCompiler
 				existing?.PlaybackSpeedMultiplier
 					?? 1.0,
 				existing?.Mixdown
-					?? false);
+					?? false, existing?.EventFilterDefinitionId);
 
 		NoteSchedule schedule =
 			CompileSlice(

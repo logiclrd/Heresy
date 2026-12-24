@@ -122,19 +122,21 @@ the physical computer-keyboard tracker piano alike. The editor has four
   may contain non-editable script/missing separators or repeated references;
   traversing these cases must be explicitly handled without silently
   writing an uneditable row. P/S remains selected in Stop and Pause.
-- The independent **Velocity** toggle governs how an incoming pitched note
-  obtains audition volume and what value is *offered* for the Pattern's
-  explicit Volume field:
-  - **Velocity off:** MIDI and computer-keyboard piano audition at the
-    **current channel volume**, and a newly inserted note provides a
-    **blank Volume value**, rather than baking in that loudness.
-  - **Velocity on, MIDI:** convert incoming MIDI velocity into a normalized
-    volume. Use it for audition and, when recording/entering, as the note's
-    proposed explicit Volume value. The exact 1..127-to-00..64 conversion
-    curve and rounding must be defined and tested before implementation.
-  - **Velocity on, computer-keyboard piano:** there is no hardware velocity,
-    so use the **current channel volume** for audition **and** provide that
-    value as the note's explicit Volume.
+- The always-visible **Velocity** selector has three policies, separate
+  from MIDI Control and the edit mask:
+  - **Off:** audition at the actual current channel note Volume; offer blank.
+  - **Channel:** audition at that same Volume and offer its explicit value.
+  - **MIDI:** for a positive input velocity v, use
+    `max(1, (64*v + 63)/127)` (integer division) divided by 64 for
+    audition and explicit Volume. PC piano falls back to Channel; velocity
+    zero remains Note Off. M3's other editors retain their linear velocity.
+  The live manual renderer publishes remembered root note Volume, including
+  actual voice/flattened volume curves, without accessing mutable renderer
+  state from the UI or reconstructing prior notation. Absent live context
+  uses the normal initial unity value. The offered field and audition
+  level are independent. An editor starts in MIDI with active input,
+  otherwise automatic Channel; connecting promotes only untouched
+  automatic Channel, with no disconnect demotion or explicit-choice reset.
   - **The Pattern edit mask always wins.** Both normal Skip entry and
     record-head entry modify **only fields enabled by the mask**, with the
     same semantics as existing tracker-piano entry. When Volume is masked
@@ -153,6 +155,20 @@ the physical computer-keyboard tracker piano alike. The editor has four
   channel. The scheduling policy for a note recorded exactly on the playing
   row boundary, and re-entry when changing modes, requires a deterministic
   implementation/test contract rather than an implied UI-timer race.
+
+### M4 implementation boundary
+
+Stop and Pause are the only exposed transport modes; the pure transition
+model additionally represents the two future recording states. MIDI and PC
+entry share exact-pitch/chord editing and synchronous projected cursor
+advancement. Manual row playback and Hold audition have independent
+recursive render states attached to the same output. MIDI Note Off and
+bend control address unique press-owned virtual articulations (including
+chord fan-out). Direct non-mixdown Sample and FM Synth notes without an
+event-local Filter can use the existing absolute pitch token. Other
+Sources and event-filtered/mixdown starts capture the bent onset but do
+not continuously retune through that token. No continuous pitch automation
+or Program Change controls are introduced by M4.
 
 ## Pattern Editor: Program Change controls current Source
 

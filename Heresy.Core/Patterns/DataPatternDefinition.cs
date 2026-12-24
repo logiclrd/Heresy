@@ -110,6 +110,7 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 	{
 		private readonly PatternCell?[] _cells;
 		private readonly HashSet<int>? _included;
+		private PatternCell?[]? _auditionCells;
 
 		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel,
 			HashSet<int>? included = null)
@@ -184,10 +185,30 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 				throw new ArgumentException("Captured row does not match delivery identity.");
 		}
 
+		/// <summary>Derive a playback-only capture with an onset level for
+		/// precisely the selected pitched notes. Authored content remains
+		/// unchanged and is still what revision validation checks.</summary>
+		public CapturedRow WithAuditionNoteVolume(double volume)
+		{
+			if (!(volume >= 0 && volume <= 1))
+				throw new ArgumentOutOfRangeException(nameof(volume));
+			var result = (CapturedRow)MemberwiseClone();
+			result._auditionCells = (PatternCell?[])_cells.Clone();
+			for (int i = 0; i < _cells.Length; i++)
+			{
+				if (_cells[i] is not { Note: StartPatternNote } cell)
+					continue;
+				var copy = new PatternCell { Note = cell.Note, SourceId = cell.SourceId, Volume = volume };
+				copy.Effects.AddRange(cell.Effects);
+				result._auditionCells[i] = copy;
+			}
+			return result;
+		}
+
 		/// <summary>Translate only when delivered, with the producer's
 		/// current sequencing context and effect/Source memory.</summary>
 		public IEnumerable<RawPatternStep> EnumerateRawSteps(SequencingContext context)
-			=> EnumerateRawRange(context, Row, Row + 1, SelectedChannel, null, _cells);
+			=> EnumerateRawRange(context, Row, Row + 1, SelectedChannel, null, _auditionCells ?? _cells);
 	}
 
 	private IEnumerable<RawPatternStep> EnumerateRawRange(

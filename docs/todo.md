@@ -286,13 +286,11 @@ Do not reintroduce completed-task checklists here.
   the other resting state and updates the memory used by the next recording
   session. Clicking a depressed Play/Record half also returns to the
   remembered resting state.
-  Include a **Velocity** toggle for MIDI and the physical keyboard piano:
-  off uses current-channel volume for preview without writing it; on
-  uses translated MIDI velocity (or keyboard current-channel volume) for
-  both preview and Volume insertion, with edit-mask precedence. Preserve
-  Note/Volume/Source/effect mask semantics, source navigation and playback
-  scheduling. Numeric MIDI velocity mapping and a few boundary policies
-  remain for explicit implementation decisions in the design.
+  The Pattern **Velocity** selector is Off / Channel / MIDI:
+  Off offers blank, Channel offers live channel note Volume, MIDI offers
+  quantized input velocity (or Channel fallback for PC); audition level
+  is independent of the edit mask. M4 establishes onset entry and Hold;
+  recording-clock and Program Change behavior remain separate subsequent work.
   Program Change navigation uses raw base program **100**, sends reset
   Program Change back to the keyboard, moves Source by signed delta with
   **clamping**, and is gated by an independent, default-checked
@@ -306,6 +304,21 @@ Do not reintroduce completed-task checklists here.
   virtual-port tests before physical hardware acceptance; the MIDIPLUS
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
+
+- [ ] **Design continuous recorded Pattern pitch bend.** Separate spanning
+  Pattern effect with dynamically packed time/value nodes, automatically
+  culling redundant points while retaining full temporal resolution where
+  needed; display vertically (X bend, Y time). Row-granular selection,
+  independent fragment cut/copy/paste/delete and seamless split/reassembly;
+  complete copies apply equivalent bend to another note, partial row copies
+  are stand-alone data. Cutting a note carries bend through the next
+  break/next note exclusive. Double-click a row chunk for a horizontal
+  graph above editable node text, blank lines separating disjoint chunks;
+  mouse drawing uses the capture simplification and text commits on focus
+  loss like Envelope editing. Independently design representation, time
+  basis, duration, association/disassociation, reference to onset pitch
+  (avoid double bend), interpolation, loss bounds, persistence, editing
+  and playback. No committed format or implementation yet.
 
 - [ ] **Calibrate MIDI pitch-bend wheel endpoints and centre.** Some wheels
   report less than the nominal full-scale range (EK490+: MIN=0, ZERO=8192,
