@@ -79,6 +79,8 @@ jobs:
           -o "$output"
         dotnet run --project build/ReleaseVersionCheck/ReleaseVersionCheck.csproj \
           -c Release -- "$output" "$version"
+        python3 build/verify-midi-publish.py "$output" linux-x64
+        python3 build/smoke-midi-runtime.py "$output" linux-x64
         bash build/package-release.sh "$output" "$version" linux-x64 \
           "$(git rev-parse HEAD)" "$RUNNER_TEMP/heresy-release-smoke"
         archive="$RUNNER_TEMP/heresy-release-smoke/Heresy-${version}-linux-x64.tar.bz2"
@@ -86,6 +88,7 @@ jobs:
         bzip2 -t "$archive"
         tar -tjf "$archive" | grep -Fx 'Heresy/README.md' >/dev/null
         test "$(tar -xOjf "$archive" Heresy/BUILD-COMMIT.txt)" = "$(git rev-parse HEAD)"
+        python3 build/verify-midi-publish.py "$RUNNER_TEMP/heresy-win-x64" win-x64
         bash build/package-release.sh "$RUNNER_TEMP/heresy-win-x64" "$version" win-x64 \
           "$(git rev-parse HEAD)" "$RUNNER_TEMP/heresy-release-smoke"
         windows_archive="$RUNNER_TEMP/heresy-release-smoke/Heresy-${version}-win-x64.zip"
@@ -129,6 +132,8 @@ jobs:
           python3 build/stage-linux-arm64-sndfile.py "$output"
           dotnet run --project build/ReleaseVersionCheck/ReleaseVersionCheck.csproj \
             -c Release -- "$output" "$version"
+          python3 build/verify-midi-publish.py "$output" linux-arm64
+          python3 build/smoke-midi-runtime.py "$output" linux-arm64
           readelf -h "$output/Heresy" | grep -q 'Machine:.*AArch64'
           bash build/package-release.sh "$output" "$version" linux-arm64 \
             "$(git rev-parse HEAD)" "$RUNNER_TEMP/heresy-release-smoke"
@@ -137,3 +142,35 @@ jobs:
           tar -tjf "$archive" | grep -Fx 'Heresy/README.md' >/dev/null
           tar -tjf "$archive" | grep -Fx 'Heresy/libsndfile.so.1' >/dev/null
           test "$(tar -xOjf "$archive" Heresy/BUILD-COMMIT.txt)" = "$(git rev-parse HEAD)"
+
+
+  midi-native-publish-smoke:
+    name: MIDI native package and service smoke (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025, rid: win-x64 }
+          - { runner: windows-11-arm, rid: win-arm64 }
+          - { runner: macos-15-intel, rid: osx-x64 }
+          - { runner: macos-15, rid: osx-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Publish, verify exact package assets and smoke native service
+        shell: bash
+        run: |
+          dotnet publish Heresy/Heresy.csproj -c Release -r "${{ matrix.rid }}" \
+            --self-contained true -p:UseAppHost=true -o midi-smoke
+          python build/verify-midi-publish.py midi-smoke "${{ matrix.rid }}"
+          python build/smoke-midi-runtime.py midi-smoke "${{ matrix.rid }}"

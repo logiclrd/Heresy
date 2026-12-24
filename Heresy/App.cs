@@ -16,6 +16,7 @@ using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Startup;
 using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.Midi;
 
 namespace Heresy;
 
@@ -83,13 +84,32 @@ public sealed class App : Application
 			AudioOutputSettings settings = new(
 				AudioOutputPreference.ForCurrentUser());
 			AudioOutputWaveformCapture scopeCapture = new();
+			// Framework initialization is on the actual native main thread.
+			// Prepare before any audio/editor dependency can use MIDI.
+			MidiDeviceService midi = MidiDeviceService.Start(action => Dispatcher.UIThread.Post(action));
 			MainWindow mainWindow =
 				new(
 					new LazySongPlaybackTransport(
 						() => CreatePlaybackTransport(settings, scopeCapture)),
 					settings,
-					scopeCapture);
+					scopeCapture, midi);
 			desktop.MainWindow = mainWindow;
+			// The document guard is installed by MainWindow first. Only an
+			// approved close starts MIDI teardown, with the main event loop
+			// still serviced; never wait synchronously for the native worker.
+			bool stoppingMidi = false, midiStopped = false;
+			mainWindow.Closing += async (_, e) =>
+			{
+				if (e.Cancel || midiStopped) return;
+				e.Cancel = true;
+				if (stoppingMidi) return;
+				stoppingMidi = true;
+				mainWindow.IsEnabled = false;
+				await midi.StopAsync();
+				midiStopped = true;
+				mainWindow.Close();
+			};
+			desktop.Exit += (_, _) => { _ = midi.StopAsync(); };
 
 			// The persisted maximization preference is local desktop UI
 			// state, never song data. The platform may ignore pre-Show

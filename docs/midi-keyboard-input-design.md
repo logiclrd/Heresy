@@ -1,19 +1,24 @@
-# MIDI keyboard input — proposed design (not yet implemented)
+# MIDI keyboard input — design and implementation status
 
-**Status:** Design captured 8 November 2026 and refined 16 November 2026 with Pattern Editor recording transport and velocity semantics; pending implementation and physical MIDI hardware acceptance. This document preserves decisions and test obligations across chat migrations; it is **not** a description of implemented behavior. The intended hardware candidate is the **MIDIPLUS EK490+** USB MIDI keyboard. Its published specifications list USB MIDI IN/OUT, 49 velocity-sensitive keys, 128 GM sounds, a pitch-bend wheel, and Windows XP-through-modern/macOS compatibility. Linux USB MIDI plug-and-play is likely if the device presents standard USB MIDI interfaces, but must be physically verified. Its ability to accept incoming MIDI is documented; the precise instrument-selector reset effect of incoming Program Change must be proven on hardware.
+**Status:** Design captured 8 November 2026 and refined 16 November 2026 with Pattern Editor recording transport and velocity semantics; with implementation proceeding in separately qualified steps. The application device transport is M2 (see [actual transport contract](midi-device-transport.md)); the editor behavior below remains planned, pending implementation and physical acceptance. The intended hardware candidate is the **MIDIPLUS EK490+** USB MIDI keyboard. Its published specifications list USB MIDI IN/OUT, 49 velocity-sensitive keys, 128 GM sounds, a pitch-bend wheel, and Windows XP-through-modern/macOS compatibility. Linux USB MIDI plug-and-play is likely if the device presents standard USB MIDI interfaces, but must be physically verified. Its ability to accept incoming MIDI is documented; the precise instrument-selector reset effect of incoming Program Change must be proven on hardware.
 
 ## Scope and sequencing
 
 The three main surfaces are (1) Pattern Editor note entry, shared keyboard/MIDI transport and musical-time recording, (2) relative current Source selection driven by Program Change, and (3) always-Hold Synth/Sample live preview, with arbitrary microtonal pitches and continuous pitch bend. MIDI input is an additional external controller, not a General MIDI mapping for song Sources and not a replacement for physical-computer-keyboard editing. No MIDI hardware is yet available, so favor a pure event/state layer, fake ports, deterministic tests, and virtual-port acceptance before physical verification.
 
-**Dependency/order:** Realtime Synth parameter audition was completed under PR #12 and provides the safe-audio-boundary publication/control infrastructure that MIDI can build on. M1 provides a runtime-only generalized direct live preview pitch control (see [live preview pitch](live-preview-pitch.md)); qualification is tracked in PR #146. MIDI device I/O and editor routing, including the Pattern Editor's shared MIDI/keyboard input state machine, remain unimplemented.
+**Dependency/order:** Realtime Synth parameter audition was completed under PR #12 and provides the safe-audio-boundary publication/control infrastructure that MIDI can build on. M1 provides a runtime-only generalized direct live preview pitch control (see [live preview pitch](live-preview-pitch.md)); qualification is tracked in PR #146. M2 establishes MIDI device I/O using DQD.MIDI 1.0.0. Editor routing, including the Pattern Editor's shared MIDI/keyboard input state machine, remains unimplemented.
 
-## Application-level MIDI transport
+## Application-level MIDI transport (M2)
 
-- Provide an application-owned cross-platform MIDI service with device enumeration, input/output port open/close, connection and disconnection notifications, and ordered normalized event delivery. Use a native MIDI library or host APIs below Avalonia; input must not depend on whether the app is running under Windows, macOS, X11, XWayland, Xephyr or native Wayland. **RtMidi** (ALSA/CoreMIDI/Windows) and **libremidi** (broader backend options) are candidates, not yet a committed dependency. Assess native packaging, hotplug, platform compatibility, and threading before selecting. Make MIDI entirely optional; a missing library or device must not prevent Heresy from starting.
-- Native MIDI callbacks must not touch Avalonia controls or mutate documents directly. Marshal normalized events onto the UI/editor dispatch queue, maintaining order per input device/channel (especially Note On, Pitch Bend, Note Off). Keep slow graph/DSP preparation outside realtime and MIDI callback threads. Device reconnection, port selection, stale callbacks and unexpected disconnect must have predictable cleanup.
-- Initially support one explicitly selected MIDI input and a separately determined/paired output port for Program Change reset, with visible device/status selection. Port matching and per-channel filtering are policy decisions to refine during implementation; preserve original device/channel identities. A selected device controls only the active editing context; do not write notes to a Pattern while another page/editor has focus. No MIDI Control checkbox if no MIDI input is active.
-- Parse MIDI 1.0 channel messages (Note On, Note Off, Program Change, Pitch Bend). Treat Note On with velocity zero as Note Off. Normalize 7-bit program/note/velocity and 14-bit bend with validation; ignore unsupported events safely. Preserve ordering and distinguish two devices/channels with otherwise identical notes. **Optional MIDI velocity-to-volume conversion is now in scope for the Pattern Editor**, although its numeric curve is still to be specified. Sustain pedal, aftertouch, modulation and MIDI clock remain outside the agreed initial behavior; reserve room to add them without inventing rules.
+The application-owned optional [transport implementation and diagnostics](midi-device-transport.md)
+uses DQD.MIDI 1.0.0, a dedicated consumer worker, generation-fenced
+dispatcher delivery, explicit independent input/output presence and group
+selection, and session-only preferences. Neither opening nor receiving
+causes automatic transmission or editor/audio changes. Note On/Off,
+Pitch Bend and Program Change are normalized, all 16 channels are retained,
+and timestamps remain in the Stopwatch domain. M3 and subsequent steps
+consume these events and terminate generation-owned state using the service's
+lifecycle notifications; no such editor behavior is implemented in M2.
 
 ## Pattern Editor: direct pitched note entry
 

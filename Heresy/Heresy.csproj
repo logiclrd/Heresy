@@ -28,6 +28,13 @@
 	<Import Project="..\build\SndFileNativeRuntime.targets" />
 
 	<ItemGroup>
+		<!-- Exact MIT notice from the pinned DQD.MIDI 1.0.0 package. -->
+		<Content Include="../release/THIRD-PARTY-LICENSES/DQD.MIDI-LICENSE.md"
+			Link="THIRD-PARTY-LICENSES/DQD.MIDI-LICENSE.md"
+			CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<InternalsVisibleTo Include="Heresy.Tests.UserInterface" />
 	</ItemGroup>
 

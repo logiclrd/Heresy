@@ -98,3 +98,16 @@ hash** used to build this exact archive. The release filename and
 embedded .NET assembly metadata identify the release version.
 The project source, issue tracker and development documentation are at
 https://github.com/logiclrd/Heresy .
+
+## Optional MIDI devices
+
+Use **Options → MIDI Devices** to choose an input and an independent
+optional output, or None. Selections last for this running application only.
+A removed device is not reopened automatically. Refresh the list and select
+a current port again if needed. MIDI transport availability/status is
+independent of audio; the M2 transport does not yet control editors or
+playback. Linux requires an accessible ALSA sequencer and compatible
+libasound.so.2/glibc/libstdc++ (GLIBCXX_3.4.30); Windows uses classic WinRT
+MIDI, and macOS uses CoreMIDI. DQD.MIDI 1.0.0 is included (MIT notice in
+THIRD-PARTY-LICENSES). No MIDI hardware or developer SDK is required
+to start Heresy.

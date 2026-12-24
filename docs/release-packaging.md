@@ -104,3 +104,18 @@ The Linux ARM64 build links against Ubuntu 24.04 libraries; other
 Linux distributions may require a sufficiently recent glibc and other
 standard system services. This is not a claim of universal Linux
 distribution binary compatibility.
+
+## Optional MIDI native runtime (M2)
+
+DQD.MIDI 1.0.0 is pinned and carries all six native RID assets; ordinary
+NuGet publish selection applies, with no separate native build or copying.
+The MIT notice is included under THIRD-PARTY-LICENSES. For each RID
+`build/verify-midi-publish.py` checks the managed and correct native
+file byte digests from the public package, native format/architecture,
+absence of wrong native files and the notice. Normal CI adds matching-
+host headless service startup and deliberately absent-native smoke on
+all six RIDs without making a release. Linux hosted sequencer access may
+be unavailable; this is recorded separately from actual MIDI exchange.
+The release packagers retain Windows icon, version, provenance, and
+ARM64 shared codec checks. See [MIDI device transport](midi-device-transport.md)
+for provider requirements, limitations, and diagnostic/physical tests.

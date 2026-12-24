@@ -77,6 +77,10 @@ jobs:
           python3 build/stage-linux-arm64-sndfile.py \
             "$RUNNER_TEMP/heresy-publish/$RID"
 
+      - name: Validate pinned MIDI runtime and notice
+        shell: bash
+        run: python3 build/verify-midi-publish.py "$RUNNER_TEMP/heresy-publish/$RID" "$RID"
+
       - name: Verify every Heresy assembly's embedded release version
         shell: bash
         run: |

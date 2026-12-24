@@ -40,6 +40,7 @@ using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Exporting;
 using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.Midi;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
 using Heresy.UserInterface.ViewModels;
@@ -95,6 +96,7 @@ public sealed class MainWindow : Window
 	private readonly ISongPlaybackTransport? _playbackTransport;
 	private readonly SongExportService _exportService;
 	private readonly AudioOutputSettings _audioOutputSettings;
+	private readonly MidiDeviceService? _midi;
 	private readonly IPlaybackPositionTransport? _playbackPositionTransport;
 	private readonly IPlaybackRuntimeDiagnosticsTransport?
 		_runtimeDiagnosticsTransport;
@@ -202,9 +204,10 @@ public sealed class MainWindow : Window
 	public MainWindow(
 		ISongPlaybackTransport playbackTransport,
 		AudioOutputSettings settings,
-		AudioOutputWaveformCapture? scopeCapture = null)
+		AudioOutputWaveformCapture? scopeCapture = null,
+		MidiDeviceService? midi = null)
 		: this(new DocumentWorkspace(), playbackTransport, null,
-			settings, scopeCapture) { }
+			settings, scopeCapture, midi) { }
 
 	public MainWindow(
 		ISongPlaybackTransport playbackTransport,
@@ -230,7 +233,8 @@ public sealed class MainWindow : Window
 		ISongPlaybackTransport? playbackTransport,
 		SongExportService? exportService,
 		AudioOutputSettings? audioOutputSettings = null,
-		AudioOutputWaveformCapture? scopeCapture = null)
+		AudioOutputWaveformCapture? scopeCapture = null,
+		MidiDeviceService? midi = null)
 	{
 		_scopeHost = new OutputScopeDockHost(_mainContent,
 			scopeCapture ?? new AudioOutputWaveformCapture());
@@ -247,6 +251,7 @@ public sealed class MainWindow : Window
 		_playbackTransport = playbackTransport;
 		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
+		_midi = midi;
 		_exportService = exportService ??
 			new SongExportService(new OfflineSongRenderPlanFactory(
 				() => _audioOutputSettings.Current));
@@ -709,6 +714,8 @@ public sealed class MainWindow : Window
 			new() { Header = "_Audio Output..." };
 		audioOutputItem.Click += async (_, _) =>
 			await ConfigureAudioOutputAsync();
+		MenuItem midiDevicesItem = new() { Header = "_MIDI Devices...", IsEnabled = _midi is not null };
+		midiDevicesItem.Click += async (_, _) => await ConfigureMidiDevicesAsync();
 		MenuItem expensiveSeekHintsItem = new()
 		{
 			Header = "Show expensive source _seek hints",
@@ -728,6 +735,7 @@ public sealed class MainWindow : Window
 			ItemsSource = new object[]
 			{
 				audioOutputItem,
+				midiDevicesItem,
 				new Separator(),
 				expensiveSeekHintsItem,
 			},
@@ -1266,6 +1274,22 @@ public sealed class MainWindow : Window
 			StringComparison.Ordinal))
 			return WavePcmBitDepth.Pcm32;
 		return WavePcmBitDepth.Pcm16;
+	}
+
+	private async Task ConfigureMidiDevicesAsync()
+	{
+		if (_midi is not { } midi)
+			return;
+		var selection = await new MidiDeviceDialog(midi).ShowDialog<MidiDeviceDialog.Selection?>(this);
+		if (selection is null)
+			return;
+		try
+		{
+			await midi.ApplySelectionsAsync(!selection.Input.Keep, selection.Input.Port,
+				!selection.Output.Keep, selection.Output.Port);
+			SetStatus($"MIDI input: {midi.State.Input.Status}; output: {midi.State.Output.Status}");
+		}
+		catch (OperationCanceledException) { }
 	}
 
 	private async Task ConfigureAudioOutputAsync()
