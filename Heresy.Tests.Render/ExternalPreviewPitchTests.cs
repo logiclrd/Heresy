@@ -44,6 +44,54 @@ public sealed class ExternalPreviewPitchTests
 		}
 	}
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void InitialPreviewVolumeScalesEarliestFramesWithoutChangingPitch(bool resolverBacked)
+    {
+        var sample = Ramp(64, 8);
+        var resolver = new Resolver((SampleId, sample));
+        var full = Session(8, resolver);
+        var quiet = Session(8, resolver);
+        NoteCommand Start(double volume) => resolverBacked
+            ? new StartDirectPreviewCommand(SampleId, 1, new(new PreviewPitchControl(), 1.5), initialVolume: volume)
+            : new StartSamplePreviewCommand(sample, 1) { InitialPitch = new(new PreviewPitchControl(), 1.5), InitialVolume = volume };
+        full.ApplyLiveEvent(First, [Start(1)]);
+        quiet.ApplyLiveEvent(First, [Start(64 / 127.0)]);
+        var reference = Render(full, 8);
+        var actual = Render(quiet, 8);
+        Assert.That(reference[0], Is.Not.Zero);
+        for (int i = 0; i < actual.Length; i++)
+            Assert.That(actual[i], Is.EqualTo(reference[i] * 64 / 127.0).Within(2e-6));
+    }
+
+    [Test]
+    public void SynthOnsetVolumeAndExternalBendComposeWithoutChangingAuthoredGraph()
+    {
+        var sourceResolver = new Resolver();
+        var graph = new FmSynthGraph([
+            new FmOscillatorNode(1, FmOscillatorWaveform.Sine, 440, -0.5, 0.5),
+        ], 1);
+        var synth = new FmSynthSound(graph, sourceResolver, soundResolver: sourceResolver);
+        var resolver = new Resolver((SynthId, synth));
+        var full = Session(48000, resolver);
+        var quiet = Session(48000, resolver);
+        var fullToken = new PreviewPitchControl();
+        var quietToken = new PreviewPitchControl();
+        full.ApplyLiveEvent(First, [new StartDirectPreviewCommand(SynthId, 1, new(fullToken, 1.2))]);
+        quiet.ApplyLiveEvent(First, [new StartDirectPreviewCommand(SynthId, 1, new(quietToken, 1.2), initialVolume: 0.25)]);
+        var reference = Render(full, 64);
+        var actual = Render(quiet, 64);
+        Assert.That(reference.Any(x => Math.Abs(x) > 0.01), Is.True);
+        for (int i = 0; i < actual.Length; i++)
+            Assert.That(actual[i], Is.EqualTo(reference[i] * 0.25).Within(2e-6));
+        full.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(fullToken, 0.8)]);
+        quiet.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(quietToken, 0.8)]);
+        reference = Render(full, 64);
+        actual = Render(quiet, 64);
+        for (int i = 0; i < actual.Length; i++)
+            Assert.That(actual[i], Is.EqualTo(reference[i] * 0.25).Within(2e-6));
+    }
+
 	[TestCase(1)]
 	[TestCase(4)]
 	[TestCase(64)]

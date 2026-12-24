@@ -1472,7 +1472,8 @@ public sealed class PlaybackSession
 			// Dedicated editor commands never enter authored/scoped scheduling.
 			if (commands[0] is StartSamplePreviewCommand start)
 			{
-				var note = new StartNoteCommand(start.Sound.SourceId, PitchMultiplier: start.PitchMultiplier);
+				var note = new StartNoteCommand(start.Sound.SourceId, PitchMultiplier: start.PitchMultiplier,
+					Volume: start.InitialVolume);
 				if (start.InitialPitch is { } initial)
 					StartControlledPreview(target.VirtualIdentity, note, start.Sound, initial);
 				else
@@ -1492,8 +1493,12 @@ public sealed class PlaybackSession
 			}
 		}
 		if (target.Kind == ChannelTargetKind.Virtual)
-		{
-			ApplyVirtualEvent(
+        {
+            // Release/cut of a retired preview must not materialize a channel.
+            if (commands.Count == 1 && (commands[0] is NoteOffCommand or NoteCutCommand)
+                && !_targetedVirtualChannels.ContainsKey(target.VirtualIdentity))
+                return;
+            ApplyVirtualEvent(
 				target.VirtualIdentity,
 				commands,
 				_nextFrame,

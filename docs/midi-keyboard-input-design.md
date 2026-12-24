@@ -141,7 +141,39 @@ the physical computer-keyboard tracker piano alike. The editor has four
 - Every newly started MIDI preview voice captures the channel bend currently in effect. Pitch Bend then retunes **all currently active MIDI voices belonging to that input/channel**, without retriggering, resetting oscillator phase, envelope, Sample position or compatible DSP state. Preserve each voice's **unbent MIDI note number** for absolute target recomputation, rather than repeatedly multiplying the last bent pitch. Consider audible release tails where still live. Bend does not affect PC-keyboard voices, other MIDI channels/devices, or authored graph parameters.
 - Use the same 14-bit pitch formula as Pattern entry. Default bend sensitivity is **±2 semitones** (consistent with the EK490+ wheel's described whole-step bend), but expose/configure sensitivity and optionally recognize RPN 0 bend-sensitivity messages. Do not assume device/controller range is synchronized unless observed or configured.
 - Use M1's [external preview pitch control](live-preview-pitch.md): supply the initial factor atomically with onset, then send an absolute factor to that articulation's explicit virtual channel and control token. The existing `SetPlaybackFrequencyCommand` retains its C4-referenced absolute-frequency semantics and is not enabled on explicit virtual channels. Do not reuse graph-definition parameter edits as MIDI pitch bend. A consumer must retain the current factor and unbent note pitch for an incompatible preview restart with a fresh token; account for fast wheel events, stop/release ordering and unusual MIDI Note On/Off repetitions.
-- Pattern Editor MIDI velocity support is specified below, including preview loudness and optional baked Volume-column values. Whether the same velocity policy should be exposed in Synth/Sample audition is not yet specified; sustain pedal and other MIDI expression controls remain deferred.
+- Pattern Editor MIDI velocity support is specified below, including preview loudness and optional baked Volume-column values. Synth/Sample/Conversion Test share a session-only MIDI Velocity checkbox, checked by default and hidden without a connected input. Checked yields velocity / 127 at onset; unchecked is full velocity. Sustain pedal and other MIDI expression controls remain deferred.
+
+### M3 editor audition contract
+
+- The single application MIDI consumer routes to the selected Synth, Sample or
+  Conversion Test, independent of OS activation and Test keyboard focus.
+  Modeless Synth Envelope/Filter child windows retain their graph's target; a
+  genuine non-audition modal suspends routing. Returning never replays old
+  held keys. Note Off applies to its original owned articulation.
+- One held mapping per input generation/channel/note. A second Note On
+  releases the previous articulation and starts a fresh voice/token, so its
+  release tail may coexist. The next Off releases only the new articulation.
+  Extra Offs do nothing. PC Latch neighbour suppression never cuts MIDI.
+- Input generation owns sixteen raw wheel values (8192 on connect).
+  Application-session sensitivity defaults to ±2 semitones and accepts
+  finite 0–96 values; use absolute factor
+  `2^(sensitivity * (raw - 8192) / (8192 * 12))` for held notes and
+  retained tails. F8 and target changes preserve the connected raw values.
+  No automatic centering. A new generation resets them.
+- The shared preview controller retains bounded PC and MIDI histories, uses
+  distinct process-wide editor voice IDs and per-articulation pitch tokens,
+  carries normalized ingress timestamps to the live producer, and cancels
+  pending onset/retune work at target, generation and panic boundaries.
+  Sample compatible updates keep playhead, direction, bend and onset level;
+  an incompatible MIDI restart uses fresh control and the current bend.
+- Conversion no-selection audition uses original PCM. During a replacement
+  prepare, retain the last ready audio for both already sounding and newly
+  started notes. When no audio is ready, Hold/Latch/MIDI starts become silent
+  placeholders; release before readiness forgets the placeholder, while
+  a still-held or latched placeholder starts afresh on publication with its
+  captured level and current bend. Failure and closing cut all voices and
+  discard placeholders. Candidate supersession cannot publish late data.
+  A compatible publication updates actual held voices without restarting.
 
 ## Hardware-independent tests and pending physical acceptance
 

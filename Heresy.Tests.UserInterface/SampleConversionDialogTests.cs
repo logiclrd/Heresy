@@ -121,7 +121,7 @@ public sealed class SampleConversionDialogTests
 
 			// Hidden ready row: restore original without a new note/candidate.
 			dialog._bitrateMode.SelectedIndex = 0;
-			await WaitFor(() => dialog._piano.IsEnabled);
+			await WaitFor(() => dialog.CurrentCandidate is null && !dialog._ok.IsEnabled);
 			Assert.That(dialog.CurrentCandidate, Is.Null);
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			Assert.That(dialog._options.SelectedItem, Is.Null);
@@ -138,7 +138,7 @@ public sealed class SampleConversionDialogTests
 			await WaitFor(() => dialog.CurrentCandidate?.Option == vbr);
 			string vbrRate = BitrateText(dialog, vbr)!;
 			dialog._bitrateMode.SelectedIndex = 1;
-			await WaitFor(() => dialog._piano.IsEnabled);
+			await WaitFor(() => dialog.CurrentCandidate is null && !dialog._ok.IsEnabled);
 			Assert.That(dialog._options.SelectedItem, Is.Null);
 			Assert.That(BitrateText(dialog, target), Is.EqualTo(rate));
 			Assert.That(preparations, Is.EqualTo(2));
@@ -228,14 +228,14 @@ public sealed class SampleConversionDialogTests
 			dialog._bitrateMode.SelectedIndex = startingMode;
 			dialog._options.SelectedItem = Row(dialog, first);
 			CancellationToken token = await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-			Assert.That(dialog._piano.IsEnabled, Is.False);
+			Assert.That(dialog._piano.IsEnabled, Is.True);
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			dialog._bitrateMode.SelectedIndex = 1 - startingMode;
 			if (first.BitrateMode is null)
 			{
 				Assert.That(token.IsCancellationRequested, Is.False);
 				Assert.That(dialog._options.SelectedItem, Is.SameAs(Row(dialog, first)));
-				Assert.That(dialog._piano.IsEnabled, Is.False);
+				Assert.That(dialog._piano.IsEnabled, Is.True);
 				dialog._bitrateMode.SelectedIndex = startingMode;
 				Assert.That(preparations, Is.EqualTo(1));
 				gate.Set();
@@ -247,7 +247,7 @@ public sealed class SampleConversionDialogTests
 			{
 				Assert.That(token.IsCancellationRequested, Is.True);
 				Assert.That(dialog._options.SelectedItem, Is.Null);
-				await WaitFor(() => dialog._piano.IsEnabled);
+				await WaitFor(() => dialog.CurrentCandidate is null && !dialog._ok.IsEnabled);
 				Assert.That(dialog._ok.IsEnabled, Is.False);
 				dialog._bitrateMode.SelectedIndex = startingMode;
 				Assert.That(dialog._options.SelectedItem, Is.Null);
@@ -626,10 +626,13 @@ public sealed class SampleConversionDialogTests
 
 			pending = dialog.SelectAsync(option);
 			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-			Assert.That(dialog._piano.IsEnabled, Is.False);
+			Assert.That(dialog._piano.IsEnabled, Is.True);
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 12, 2, true));
-			Assert.That(events, Is.Empty, "original notes keep playing; no new notes while busy");
+			Assert.That(events.Count, Is.EqualTo(1), "new notes start on retained original PCM");
+			Assert.That(((StartSamplePreviewCommand)events[0].Commands.Single()).Sound, Is.SameAs(original));
+			voiceIds = [..voiceIds, events[0].Target.VirtualChannelId];
+			events.Clear();
 			gate.Set();
 			await pending;
 			Assert.That(dialog.CurrentCandidate!.Option, Is.EqualTo(option));
@@ -651,7 +654,7 @@ public sealed class SampleConversionDialogTests
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			Assert.That(dialog._piano.IsEnabled, Is.True);
 			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(5, 12, 2, true));
-			Assert.That(((StartSamplePreviewCommand)events[1].Commands.Single()).Sound, Is.SameAs(original));
+			Assert.That(((StartSamplePreviewCommand)events[^1].Commands.Single()).Sound, Is.SameAs(original));
 			Assert.That(sample.PcmData, Is.SameAs(source.Pcm));
 			Assert.That(sample.PendingAsset, Is.SameAs(source.Encoding));
 			Assert.That(preparations, Is.EqualTo(1));
@@ -709,7 +712,10 @@ public sealed class SampleConversionDialogTests
 			await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 			Assert.That(dialog._ok.IsEnabled, Is.False);
 			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(3, 12, 2, true));
-			Assert.That(events, Is.Empty, "no cuts, new starts or unqualified PCM during conversion");
+			Assert.That(events.Count, Is.EqualTo(1));
+			Assert.That(((StartSamplePreviewCommand)events.Single().Commands.Single()).Sound, Is.SameAs(firstSound));
+			originalIds = [..originalIds, events.Single().Target.VirtualChannelId];
+			events.Clear();
 			await dialog.SelectAsync(latest);
 			Assert.That(events.Count, Is.EqualTo(1));
 			Assert.That(events[0].Target, Is.EqualTo(ChannelTarget.AllVirtual));
@@ -720,12 +726,12 @@ public sealed class SampleConversionDialogTests
 			await pending;
 			Assert.That(events.Count, Is.EqualTo(1), "the obsolete conversion cannot publish");
 			await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 12, 2, true));
-			Assert.That(((StartSamplePreviewCommand)events[1].Commands.Single()).Sound, Is.SameAs(replace.Sound));
+			Assert.That(((StartSamplePreviewCommand)events[^1].Commands.Single()).Sound, Is.SameAs(replace.Sound));
 
 			events.Clear();
 			await dialog.SelectAsync(fail);
 			Assert.That(dialog._ok.IsEnabled, Is.False);
-			Assert.That(events, Is.Empty, "failure retains the last qualified audition");
+			Assert.That(events.Count, Is.EqualTo(3), "failure cuts all retained voices");
 			await dialog.HandleAuditionAsync(new PianoPreviewStopAll());
 			Assert.That(events.Count, Is.EqualTo(3));
 			Assert.That(events.Select(e => e.Commands.Single()), Is.All.TypeOf<NoteCutCommand>());
@@ -741,6 +747,80 @@ public sealed class SampleConversionDialogTests
 			await dialog.StopAuditionAsync();
 		}
 	}
+
+    [AvaloniaTest]
+    public async Task FailedPreparationLeavesSilentPlaceholdersUntilReadyAndPromotesOnlyLiveNotes()
+    {
+        var sample = Add(new SongDocument());
+        var source = SampleHistoryPayload.Capture(sample);
+        var first = Option(SampleConversionEncoding.WavePcm8);
+        var fail = Option(SampleConversionEncoding.WavePcm24);
+        var slow = Option(SampleConversionEncoding.WavePcm16);
+        using var gate = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<LivePlaybackEvent> events = [];
+        var dialog = new SampleConversionDialog(sample, source, new PatternLiveAuditionActions(e =>
+        {
+            events.Add(e);
+            return Task.CompletedTask;
+        }), null, (s, option, ct, progress) =>
+        {
+            if (option == fail) throw new InvalidOperationException("failed");
+            if (option == slow)
+            {
+                entered.TrySetResult();
+                if (!gate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            }
+            return SampleAudioCodec.PrepareConversion(s, option, ct, progress);
+        });
+        dialog.Show();
+        Task pending = Task.CompletedTask;
+        try
+        {
+            await dialog.SelectAsync(first);
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(1, 0, 1, false));
+            await dialog.SelectAsync(fail);
+            Assert.That(events[^1].Commands.Single(), Is.TypeOf<NoteCutCommand>());
+            events.Clear();
+            pending = dialog.SelectAsync(slow);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // PC Hold released before readiness, PC Latch replaced by a
+            // neighbour, and MIDI Hold with the same pitch as the latter.
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(2, 0, 1, false));
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOff(2));
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(3, 5, 1.3, true));
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 6, 1.4, true));
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(4, 6, 1.4, false)
+                { MidiChannel = 2, Level = 0.5, BendFactor = 1.2, InputTimestamp = 123 });
+            await dialog.PreviewPlayback.SetMidiBendAsync(2, 0.75, 124);
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOn(5, 12, 2, false)
+                { MidiChannel = 2 });
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOff(5) { IsMidi = true });
+            Assert.That(events, Is.Empty);
+            Assert.That(dialog.PreviewPlayback.SoundingNotes.Count, Is.EqualTo(2));
+            gate.Set();
+            await pending;
+            Assert.That(events.Count, Is.EqualTo(2));
+            var starts = events.Select(e => (StartSamplePreviewCommand)e.Commands.Single()).ToArray();
+            Assert.That(starts[0].Sound, Is.SameAs(starts[1].Sound));
+            Assert.That(starts[0].InitialPitch, Is.Null);
+            Assert.That(starts[1].InitialPitch!.Factor, Is.EqualTo(0.75));
+            Assert.That(starts[1].InitialVolume, Is.EqualTo(0.5));
+            Assert.That(events.All(e => e.InputTimestamp is null), Is.True, "promotion is a fresh onset");
+            await dialog.HandleAuditionAsync(new PianoPreviewNoteOff(4) { IsMidi = true });
+            Assert.That(events[^1].Target, Is.EqualTo(events[1].Target));
+            await dialog.HandleAuditionAsync(new PianoPreviewStopAll());
+            Assert.That(dialog.PreviewPlayback.HasVoices, Is.False);
+        }
+        finally
+        {
+            gate.Set();
+            await pending;
+            dialog.Close();
+            await dialog.StopAuditionAsync();
+        }
+    }
 
 	[AvaloniaTest]
 	public void PendingConversionIsHistoryBoundaryButIdenticalEncodingIsNot()

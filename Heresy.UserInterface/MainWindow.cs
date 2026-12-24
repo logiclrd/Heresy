@@ -97,6 +97,7 @@ public sealed class MainWindow : Window
 	private readonly SongExportService _exportService;
 	private readonly AudioOutputSettings _audioOutputSettings;
 	private readonly MidiDeviceService? _midi;
+	private readonly MidiPreviewRouter _midiPreview;
 	private readonly IPlaybackPositionTransport? _playbackPositionTransport;
 	private readonly IPlaybackRuntimeDiagnosticsTransport?
 		_runtimeDiagnosticsTransport;
@@ -252,6 +253,8 @@ public sealed class MainWindow : Window
 		_audioActivity = playbackTransport as IAudioOutputActivity;
 		_audioOutputSettings = audioOutputSettings ?? new AudioOutputSettings();
 		_midi = midi;
+		_midiPreview = new MidiPreviewRouter(midi);
+		MidiPreviewWindowContext.Register(this, _midiPreview);
 		_exportService = exportService ??
 			new SongExportService(new OfflineSongRenderPlanFactory(
 				() => _audioOutputSettings.Current));
@@ -320,6 +323,7 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			_midiPreview.Dispose();
 			if (_audioActivity is not null) _audioActivity.IsActiveChanged -= OnAudioActivityChanged;
 			ActualThemeVariantChanged -= OnAudioActivityThemeChanged;
 			_preparationTimer.Stop();
@@ -892,7 +896,7 @@ public sealed class MainWindow : Window
 		{
 			SampleAssetRecoveryChoice choice =
 				await new SampleAssetRecoveryDialog(request)
-					.ShowDialog<SampleAssetRecoveryChoice>(this);
+					.ShowAuditionDialog<SampleAssetRecoveryChoice>(this);
 			if (choice == SampleAssetRecoveryChoice.Cancel)
 				return null;
 
@@ -953,6 +957,7 @@ public sealed class MainWindow : Window
 
 	private async Task<string?> SelectDocumentPathAsync()
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(this);
 		IReadOnlyList<IStorageFile> files =
 			await StorageProvider.OpenFilePickerAsync(
 				new FilePickerOpenOptions
@@ -1051,7 +1056,7 @@ public sealed class MainWindow : Window
 				{
 					choice = await new JsonPathModeDialog(
 						_workspace.JsonPathMode ?? JsonAssetPathMode.Relative)
-						.ShowDialog<JsonAssetPathMode?>(this);
+						.ShowAuditionDialog<JsonAssetPathMode?>(this);
 				}
 				if (choice is null)
 					return false;
@@ -1107,6 +1112,7 @@ public sealed class MainWindow : Window
 
 	private async Task RenderAudioCoreAsync()
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(this);
 		if (_exportCancellation is not null)
 		{
 			SetStatus("An audio export is already running.");
@@ -1280,11 +1286,12 @@ public sealed class MainWindow : Window
 	{
 		if (_midi is not { } midi)
 			return;
-		var selection = await new MidiDeviceDialog(midi).ShowDialog<MidiDeviceDialog.Selection?>(this);
+		var selection = await new MidiDeviceDialog(midi, _midiPreview.Sensitivity).ShowAuditionDialog<MidiDeviceDialog.Selection?>(this);
 		if (selection is null)
 			return;
 		try
 		{
+			_midiPreview.Sensitivity = selection.Sensitivity;
 			await midi.ApplySelectionsAsync(!selection.Input.Keep, selection.Input.Port,
 				!selection.Output.Keep, selection.Output.Port);
 			SetStatus($"MIDI input: {midi.State.Input.Status}; output: {midi.State.Output.Status}");
@@ -1296,7 +1303,7 @@ public sealed class MainWindow : Window
 	{
 		AudioOutputSettingsDialog dialog = new(_audioOutputSettings.Current);
 		RenderConfiguration? configuration =
-			await dialog.ShowDialog<RenderConfiguration?>(this);
+			await dialog.ShowAuditionDialog<RenderConfiguration?>(this);
 		if (configuration is null)
 			return;
 		try
@@ -1306,7 +1313,10 @@ public sealed class MainWindow : Window
 			// fully stops the old session before the new configuration
 			// becomes visible to the next playback request.
 			if (_playbackTransport is not null)
+			{
+				_midiPreview.InvalidateTransport();
 				await _playbackTransport.StopAsync();
+			}
 			_audioOutputSettings.Set(configuration);
 			SetStatus($"Audio output: {configuration.SampleRate:N0} Hz, "
 				+ $"{configuration.OutputChannelCount} speaker feeds. "
@@ -1397,7 +1407,7 @@ public sealed class MainWindow : Window
 			{
 				UnsavedScriptSourceDialog dialog =
 					new(source.ScriptSourceDisplayName, includesReleaseLimit: source is ScriptEnvelopeEditorControl);
-				return await dialog.ShowDialog<UnsavedChangesChoice?>(this)
+				return await dialog.ShowAuditionDialog<UnsavedChangesChoice?>(this)
 					?? UnsavedChangesChoice.Cancel;
 			});
 	}
@@ -1501,6 +1511,8 @@ public sealed class MainWindow : Window
 				departingEnvelopeScript.EndHistorySession();
 			if (_mainContent.Content is ScriptInstrumentEditorControl departingInstrumentScript)
 				departingInstrumentScript.EndHistorySession();
+			_midiPreview.SetBaseTarget((editor as FmSynthEditorControl)?.PreviewPlayback);
+			if (editor is FmSynthEditorControl incomingSynth) incomingSynth.PianoTest.BindMidi(_midiPreview);
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
@@ -1527,7 +1539,7 @@ public sealed class MainWindow : Window
 				UnsavedChangesDialog dialog =
 					new(_workspace.DisplayName);
 				UnsavedChangesChoice? choice =
-					await dialog.ShowDialog<UnsavedChangesChoice?>(
+					await dialog.ShowAuditionDialog<UnsavedChangesChoice?>(
 						this);
 				return choice
 					?? UnsavedChangesChoice.Cancel;
@@ -1581,7 +1593,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New sequence", "Sequence name:", "New Sequence");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1612,7 +1624,7 @@ public sealed class MainWindow : Window
 				"New script sequence",
 				"Sequence name:",
 				"New Script Sequence");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1644,7 +1656,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New pattern", "Pattern name:", "New Pattern");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1675,7 +1687,7 @@ public sealed class MainWindow : Window
 				"New script pattern",
 				"Pattern name:",
 				"New Script Pattern");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1707,7 +1719,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New instrument", "Instrument name:", "New Instrument");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1735,7 +1747,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog = new(
 			"New script Instrument", "Instrument name:", "Script Instrument");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1762,7 +1774,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New Filter", "Filter name:", "New Filter");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1787,7 +1799,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New envelope", "Envelope name:", "New Envelope");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1815,7 +1827,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New script envelope", "Envelope name:", "Script Envelope");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1842,7 +1854,7 @@ public sealed class MainWindow : Window
 	{
 		TextPromptDialog dialog =
 			new("New Synth", "Synth name:", "New Synth");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -1874,6 +1886,7 @@ public sealed class MainWindow : Window
 
 	private async Task ImportFmSynthsAsync()
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(this);
 		SongTreeFolder destinationFolder;
 		try
 		{
@@ -1933,7 +1946,7 @@ public sealed class MainWindow : Window
 				FmSynthImportSelectionDialog dialog =
 					new(source, _workspace.Document, destinationFolder);
 				FmSynthImportSelectionResult? accepted =
-					await dialog.ShowDialog<FmSynthImportSelectionResult?>(this);
+					await dialog.ShowAuditionDialog<FmSynthImportSelectionResult?>(this);
 				if (accepted is null)
 					continue; // selection/plan cancellation does not mutate the song
 
@@ -2049,7 +2062,7 @@ public sealed class MainWindow : Window
 						new(source);
 					var songSelectionContext = SampleImportContext.Capture(_workspace);
 					ObjectId[]? selected =
-						await dialog.ShowDialog<ObjectId[]?>(this);
+						await dialog.ShowAuditionDialog<ObjectId[]?>(this);
 					try { songSelectionContext.RequireCurrent(_workspace); }
 					catch (InvalidOperationException error)
 					{
@@ -2133,7 +2146,7 @@ public sealed class MainWindow : Window
 		SongTreeFolder parent = GetFolderForNewChild(section);
 		TextPromptDialog dialog =
 			new("New folder", "Folder name:", "New Folder");
-		string? name = await dialog.ShowDialog<string?>(this);
+		string? name = await dialog.ShowAuditionDialog<string?>(this);
 		if (name is null)
 			return;
 
@@ -2239,7 +2252,7 @@ public sealed class MainWindow : Window
 		_activeRenamePrompt = dialog;
 		try
 		{
-			return await dialog.ShowDialog<string?>(this);
+			return await dialog.ShowAuditionDialog<string?>(this);
 		}
 		finally
 		{
@@ -2340,7 +2353,7 @@ public sealed class MainWindow : Window
 					$"Remove the missing reference '{selected.DisplayName}' from this folder? "
 					+ "Other unresolved references to the same object ID are not changed.",
 					"Remove");
-			if (!await missingDialog.ShowDialog<bool>(this))
+			if (!await missingDialog.ShowAuditionDialog<bool>(this))
 				return;
 
 			SongTreeEditor.RemoveNode(_workspace.Document, objectNode);
@@ -2364,7 +2377,7 @@ public sealed class MainWindow : Window
 			analysis.HasOpaqueScriptReferences);
 		ConfirmDialog deleteDialog =
 			new("Delete object", message, "Delete");
-		if (!await deleteDialog.ShowDialog<bool>(this))
+		if (!await deleteDialog.ShowAuditionDialog<bool>(this))
 			return;
 
 		SongTreeEditor.DeleteObject(_workspace.Document, objectId);
@@ -2402,7 +2415,7 @@ public sealed class MainWindow : Window
 				message.Append("\n\nDeletion will not rewrite those references; they remain unresolved until restored or edited.");
 			ConfirmDialog dialog = new("Delete folder", message.ToString(), "Delete");
 			uint revision = document.DocumentRevision;
-			if (!await dialog.ShowDialog<bool>(this)
+			if (!await dialog.ShowAuditionDialog<bool>(this)
 				|| !ReferenceEquals(_workspace.Document, document)
 				|| document.DocumentRevision != revision)
 				return;
@@ -3473,6 +3486,7 @@ public sealed class MainWindow : Window
 		FmSynthDefinition synth,
 		SongTreeNode? selectNode)
 	{
+		var document = _workspace.Document;
 		FmSynthEditorControl editor =
 			new(
 				_workspace,
@@ -3491,8 +3505,7 @@ public sealed class MainWindow : Window
 						liveEvent =>
 						{
 							_compilationWarmup.Cancel();
-							return _playbackTransport.SendLiveEventAsync(
-								_workspace.Document, liveEvent.Target, liveEvent.Commands);
+							return SendEditorAuditionAsync(document, liveEvent);
 						}),
 				_playbackTransport is ILiveSynthEditTransport synthEdits
 					? () => synthEdits.PublishSynthEditAsync(
@@ -3522,6 +3535,7 @@ public sealed class MainWindow : Window
 		SongTreeNode? selectNode,
 		bool initialImport = false)
 	{
+		var document = _workspace.Document;
 		SampleEditorDialog dialog = new(
 			_workspace, sample,
 			_playbackTransport is null
@@ -3529,17 +3543,23 @@ public sealed class MainWindow : Window
 				: new PatternLiveAuditionActions(liveEvent =>
 				{
 					_compilationWarmup.Cancel();
-					return _playbackTransport.SendLiveEventAsync(
-						_workspace.Document, liveEvent.Target, liveEvent.Commands);
+					return SendEditorAuditionAsync(document, liveEvent);
 				}),
 			_playbackTransport is null
-				? null : () => _playbackTransport.StopAsync(),
+				? null : () => { _midiPreview.InvalidateTransport(); return _playbackTransport.StopAsync(); },
 			initialImport: initialImport);
-		await dialog.ShowDialog(this);
+		await dialog.ShowAuditionDialog(this);
 		RefreshDocumentView($"Updated sample {sample.Name}", selectNode);
 		if (selectNode is not null && _selectedTree is TreeView origin)
 			RestoreTreeSelectionFocus(origin, selectNode);
 	}
+
+    private Task SendEditorAuditionAsync(SongDocument document, LivePlaybackEvent evt)
+    {
+        if (_playbackTransport is null || !ReferenceEquals(document, _workspace.Document) || _windowClosed)
+            return Task.CompletedTask;
+        return _playbackTransport.SendLiveEventAsync(document, evt);
+    }
 
 	private static SongTreeObject? FindTreeObject(
 		SongTreeFolder folder,
@@ -4312,6 +4332,8 @@ public sealed class MainWindow : Window
 
 		try
 		{
+			if (key is Key.F5 or Key.F6 or Key.F7 or Key.F8)
+				_midiPreview.InvalidateTransport();
 			if (key is Key.F5 or Key.F6 or Key.F7)
 				_compilationWarmup.Cancel();
 			if ((key is Key.F5 or Key.F6 or Key.F8)

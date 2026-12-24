@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 public enum MessageBoxIcon
@@ -27,12 +29,13 @@ public static class MessageBox
 	public static Task Show(Window owner, string message, string caption)
 		=> Show(owner, message, caption, MessageBoxIcon.Error);
 
-	public static Task Show(Window owner, string message, string caption, MessageBoxIcon icon)
+	public static async Task Show(Window owner, string message, string caption, MessageBoxIcon icon)
 	{
 		ArgumentNullException.ThrowIfNull(owner);
 		ArgumentNullException.ThrowIfNull(message);
 		ArgumentNullException.ThrowIfNull(caption);
 		Dispatcher.UIThread.VerifyAccess();
+        using var suspension = MidiPreviewWindowContext.Suspend(owner);
 
 		if (OperatingSystem.IsWindows())
 		{
@@ -40,19 +43,20 @@ public static class MessageBox
 			if (platform is not null && platform.Handle != IntPtr.Zero
 				&& string.Equals(platform.HandleDescriptor, "HWND", StringComparison.Ordinal)
 				&& TryShowWindows(platform.Handle, message, caption, icon))
-				return Task.CompletedTask;
+				return;
 		}
 
-		return new ErrorMessageDialog(caption, message).ShowDialog(owner);
+		await new ErrorMessageDialog(caption, message).ShowAuditionDialog(owner);
 	}
 
 	/// <summary>Ask an explicit Yes/No question; No is the safe default.</summary>
-	public static Task<bool> AskYesNo(Window owner, string message, string caption)
+	public static async Task<bool> AskYesNo(Window owner, string message, string caption)
 	{
 		ArgumentNullException.ThrowIfNull(owner);
 		ArgumentNullException.ThrowIfNull(message);
 		ArgumentNullException.ThrowIfNull(caption);
 		Dispatcher.UIThread.VerifyAccess();
+        using var suspension = MidiPreviewWindowContext.Suspend(owner);
 		if (OperatingSystem.IsWindows())
 		{
 			var platform = owner.TryGetPlatformHandle();
@@ -61,19 +65,20 @@ public static class MessageBox
 			{
 				bool? result = AskYesNoWindows(platform.Handle, message, caption);
 				if (result.HasValue)
-					return Task.FromResult(result.Value);
+					return result.Value;
 			}
 		}
-		return new ErrorMessageDialog(caption, message, confirm: true).ShowDialog<bool>(owner);
+		return await new ErrorMessageDialog(caption, message, confirm: true).ShowAuditionDialog<bool>(owner);
 	}
 
 	/// <summary>Confirm a risky operation with OK/Cancel and Cancel as default.</summary>
-	public static Task<bool> AskOkCancel(Window owner, string message, string caption)
+	public static async Task<bool> AskOkCancel(Window owner, string message, string caption)
 	{
 		ArgumentNullException.ThrowIfNull(owner);
 		ArgumentNullException.ThrowIfNull(message);
 		ArgumentNullException.ThrowIfNull(caption);
 		Dispatcher.UIThread.VerifyAccess();
+        using var suspension = MidiPreviewWindowContext.Suspend(owner);
 		if (OperatingSystem.IsWindows())
 		{
 			var platform = owner.TryGetPlatformHandle();
@@ -81,10 +86,10 @@ public static class MessageBox
 				&& string.Equals(platform.HandleDescriptor, "HWND", StringComparison.Ordinal))
 			{
 				int result = MessageBoxW(platform.Handle, message, caption, 0x131); // MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2
-				if (result != 0) return Task.FromResult(result == 1); // IDOK
+				if (result != 0) return result == 1; // IDOK
 			}
 		}
-		return new ErrorMessageDialog(caption, message, confirm: true, okCancel: true).ShowDialog<bool>(owner);
+		return await new ErrorMessageDialog(caption, message, confirm: true, okCancel: true).ShowAuditionDialog<bool>(owner);
 	}
 
 	// Also used by native Common Item Dialog callbacks, whose owner is the

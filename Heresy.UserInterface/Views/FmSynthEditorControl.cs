@@ -26,6 +26,8 @@ using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Views;
 
 /// <summary>
@@ -44,6 +46,8 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 	internal readonly FmSynthGraphCanvas _canvas;
 	private readonly PianoPreviewPlaybackController _previewPlayback;
 	private readonly PianoTestControl _pianoTest;
+    internal PianoPreviewPlaybackController PreviewPlayback => _previewPlayback;
+    internal PianoTestControl PianoTest => _pianoTest;
 	private readonly Dictionary<ObjectId, Window> _sharedVolumeEditors = [];
 	internal IReadOnlyDictionary<ObjectId, Window> SharedVolumeEditorsForTesting
 		=> new System.Collections.ObjectModel.ReadOnlyDictionary<ObjectId, Window>(_sharedVolumeEditors);
@@ -141,6 +145,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 		// preview's view; leaving this view still stops its voices.
 		DetachedFromVisualTree += (_, _) =>
 		{
+			_ = _previewPlayback.CloseAsync();
 			// Parent navigation normally preflights this; retain a final
 			// best-effort commit if another host detaches us unexpectedly.
 			if (!_historyEnded)
@@ -533,7 +538,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 				{
 					UnsavedScriptSourceDialog dialog =
 						new(editor.ScriptSourceDisplayName, includesReleaseLimit: true);
-					return await dialog.ShowDialog<UnsavedChangesChoice?>(owner)
+					return await dialog.ShowAuditionDialog<UnsavedChangesChoice?>(owner)
 						?? UnsavedChangesChoice.Cancel;
 				});
 			if (canLeave && ReferenceEquals(ActiveScriptSourceEditor, editor))
@@ -1377,6 +1382,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			NotifyHistory();
 		};
 		UpdateActions(null, EventArgs.Empty);
+		MidiPreviewWindowContext.RegisterSynthChild(editor, owner);
 		editor.Show(owner);
 	}
 
@@ -1470,7 +1476,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 
 					TextPromptDialog prompt = new(
 						"New envelope", "Envelope name:", "New Envelope");
-					string? name = await prompt.ShowDialog<string?>(owner);
+					string? name = await prompt.ShowAuditionDialog<string?>(owner);
 					if (name is not null && IsCurrentHistoryControl(envelopeBox))
 					{
 						RunHistoryField(envelopeBox, () =>
@@ -1917,7 +1923,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 							"Open the FM editor in a window to create a Filter.");
 					TextPromptDialog prompt = new(
 						"New Filter", "Filter name:", "New Filter");
-					string? name = await prompt.ShowDialog<string?>(owner);
+					string? name = await prompt.ShowAuditionDialog<string?>(owner);
 					if (name is not null && IsCurrentHistoryControl(selected))
 					{
 						RunHistoryField(selected, () =>
@@ -2146,6 +2152,7 @@ public sealed partial class FmSynthEditorControl : UserControl, IEditorHistoryCo
 			NotifyHistory();
 		};
 		UpdateActions(null, EventArgs.Empty);
+		MidiPreviewWindowContext.RegisterSynthChild(popup, owner);
 		popup.Show(owner);
 	}
 

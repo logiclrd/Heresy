@@ -684,13 +684,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					_pendingFrame = now;
 					if (InputTiming(_pendingAction) is LiveEventTiming timing)
 					{
-						if (timing.PreserveSpacing && !timing.Cancellation.IsCancellationRequested)
+						if (timing.PreserveSpacing && !timing.IsCancelled)
 							_pendingFrame = _liveClock.Schedule(timing.InputTimestamp,
 								Stopwatch.GetTimestamp(), now, Format.SampleRate);
 					}
 				}
 				if (InputTiming(_pendingAction!) is LiveEventTiming pending
-					&& pending.Cancellation.IsCancellationRequested)
+					&& pending.IsCancelled)
 				{
 					_pendingAction = null;
 					_liveClock.Reset();

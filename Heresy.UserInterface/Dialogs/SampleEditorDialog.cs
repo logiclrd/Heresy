@@ -27,6 +27,8 @@ using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.SampleEditing;
 using Heresy.UserInterface.Views;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 public sealed class SampleEditorDialog : Window
@@ -57,6 +59,8 @@ public sealed class SampleEditorDialog : Window
 	private readonly TextBlock _waveformSummary;
 	private readonly TextBlock _message;
 	internal readonly PianoPreviewPlaybackController _previewPlayback;
+    internal PianoPreviewPlaybackController PreviewPlayback => _previewPlayback;
+    internal PianoTestControl PianoTest => _pianoTest;
 	private readonly PianoTestControl _pianoTest;
 	private readonly SongDocument _sessionDocument;
 	private readonly EditorHistorySession<SampleHistoryState> _history;
@@ -184,7 +188,7 @@ public sealed class SampleEditorDialog : Window
 		{
 			_closed = true;
 			_history.Dispose();
-			_ = _previewPlayback.StopOwnVoicesAsync();
+			_ = _previewPlayback.CloseAsync();
 		};
 		_closeMenuItem.Click += (_, _) => Close();
 		_undo.Click += (_, _) => ReplayHistory(false);
@@ -779,7 +783,7 @@ public sealed class SampleEditorDialog : Window
 			mode = SongSaveFilePicker.GetSelectedJsonMode(savePath, selection.SelectedFileType);
 			if (SongDocumentStorage.IsJsonPath(savePath) && mode is null)
 			{
-				mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowDialog<JsonAssetPathMode?>(this);
+				mode = await new JsonPathModeDialog(JsonAssetPathMode.Relative).ShowAuditionDialog<JsonAssetPathMode?>(this);
 				if (mode is null || _closed) return;
 				verifyUnchanged();
 			}
@@ -798,7 +802,7 @@ public sealed class SampleEditorDialog : Window
 		if (commit(out var result, out var failure, savePath, mode, approved))
 		{
 			if (result.RetainedOriginalPath is not null && !_closed)
-				await new SampleRetentionNoticeDialog(this, result).ShowDialog(this);
+				await new SampleRetentionNoticeDialog(this, result).ShowAuditionDialog(this);
 		}
 		else if (failure is not null && !_closed)
 			await ReportPhysicalFailureAsync(operation, failure);
@@ -830,7 +834,7 @@ public sealed class SampleEditorDialog : Window
 			await _previewPlayback.StopOwnVoicesAsync();
 			VerifyUnchanged();
 			var dialog = new SampleConversionDialog(_sample, source, _liveAudition, _stopAuditionAsync);
-			using var candidate = await dialog.ShowDialog<SampleConversionCandidate?>(this);
+			using var candidate = await dialog.ShowAuditionDialog<SampleConversionCandidate?>(this);
 			await dialog.StopAuditionAsync();
 			if (candidate is null || _closed) return;
 			VerifyUnchanged();
@@ -971,6 +975,7 @@ public sealed class SampleEditorDialog : Window
 
 	private async Task RelinkAsync()
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(this);
 		if (!_relinkButton.IsEnabled || !CommitPendingFields()) return;
 		if (!StorageProvider.CanOpen)
 		{
@@ -1041,7 +1046,7 @@ public sealed class SampleEditorDialog : Window
 		else
 			await MoveWithPickerAsync((directory, name) => PickMovePathAsync(directory, name, false),
 				async destination => await new ConfirmDialog("Reuse existing Sample file",
-					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowDialog<bool>(this), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
+					$"The existing file '{destination}' has exactly the retained encoded bytes. Use it without modifying it? The song will be saved.", "Reuse").ShowAuditionDialog<bool>(this), ShowMoveErrorAsync, ShowMoveSharedDestinationAsync, ConfirmUninspectableManifestsAsync);
 	}
 
 	private Task<bool> ConfirmUninspectableManifestsAsync(string message)
@@ -1058,6 +1063,7 @@ public sealed class SampleEditorDialog : Window
 
 	private async Task<string?> PickMovePathAsync(string directory, string fileName, bool overwritePrompt)
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(this);
 		IStorageFolder? folder = await StorageProvider.TryGetFolderFromPathAsync(new Uri(directory));
 		string extension = Path.GetExtension(fileName);
 		var file = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions

@@ -22,7 +22,7 @@ public sealed class InstrumentEditorVirtualizationTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Eleven");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Eleven", offset: 0);
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
 		var widths = InstrumentEditorControl.ColumnWidthsForTesting;
@@ -55,7 +55,7 @@ public sealed class InstrumentEditorVirtualizationTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
 

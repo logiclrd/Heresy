@@ -36,7 +36,7 @@ public sealed class InstrumentNnaEditorControlTests
             int closed = 0;
             InstrumentDefinitionBase definition = scripted
                 ? ScriptInstrumentDocumentEditor.Create(workspace, "Script")
-                : InstrumentDocumentEditor.CreateInstrument(workspace, "Data");
+                : InstrumentDocumentEditor.CreateInstrument(workspace, "Data", offset: 0);
             Control editor = definition is ScriptInstrumentDefinition script
                 ? new ScriptInstrumentEditorControl(workspace, script, () => closed++, _ => { })
                 : new InstrumentEditorControl(workspace, (InstrumentDefinition)definition, () => closed++, _ => { });
@@ -85,7 +85,7 @@ public sealed class InstrumentNnaEditorControlTests
     public async Task InvalidToneFadeSurvivesRowRebuildAndPreventsDismissal()
     {
         var workspace = new DocumentWorkspace();
-        var definition = InstrumentDocumentEditor.CreateInstrument(workspace, "Tone");
+        var definition = InstrumentDocumentEditor.CreateInstrument(workspace, "Tone", offset: 0);
         int closed = 0;
         var editor = new InstrumentEditorControl(workspace, definition, () => closed++, _ => { });
         var window = new Window { Width = 1800, Height = 850, Content = editor };
@@ -135,7 +135,7 @@ public sealed class InstrumentNnaEditorControlTests
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
-            InstrumentDocumentEditor.CreateInstrument(workspace, "NNA data");
+            InstrumentDocumentEditor.CreateInstrument(workspace, "NNA data", offset: 0);
         InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
         ComboBox action = editor._nnaOverride;
         TextBox fade = editor._nnaFadeMilliseconds;
@@ -169,7 +169,7 @@ public sealed class InstrumentNnaEditorControlTests
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
-            InstrumentDocumentEditor.CreateInstrument(workspace, "Continue selector");
+            InstrumentDocumentEditor.CreateInstrument(workspace, "Continue selector", offset: 0);
         int changed = 0;
         InstrumentEditorControl editor = new(workspace, instrument,
             () => { }, _ => changed++);
@@ -217,7 +217,7 @@ public sealed class InstrumentNnaEditorControlTests
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
-            InstrumentDocumentEditor.CreateInstrument(workspace, "Draft");
+            InstrumentDocumentEditor.CreateInstrument(workspace, "Draft", offset: 0);
         ObjectId sourceId = AddPattern(workspace);
         InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
         Grid row = BuildToneRow(editor, 0);
@@ -260,7 +260,7 @@ public sealed class InstrumentNnaEditorControlTests
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
-            InstrumentDocumentEditor.CreateInstrument(workspace, "Shared");
+            InstrumentDocumentEditor.CreateInstrument(workspace, "Shared", offset: 0);
         ObjectId source = AddPattern(workspace);
         InstrumentToneGridModel prior = new(workspace, instrument);
         prior.SetRow(0, new InstrumentToneGridCells(SourceId: source));

@@ -21,7 +21,7 @@ public static class InstrumentDocumentEditor
 		DocumentWorkspace workspace,
 		string name,
 		double divisions = 12.0,
-		int offset = 0,
+		int offset = 36, // C-1 at the default 12 divisions per octave
 		SongTreeFolder? destinationFolder = null)
 	{
 		ArgumentNullException.ThrowIfNull(workspace);

@@ -66,7 +66,7 @@ delay/padding qualification, belong to follow-up slices.
 | Test | Procedure | Expected |
 | --- | --- | --- |
 | W4a-T1 | Import stereo audio; define a partial region and loop; open Convert. | Five PCM options, nominal bitrate column toggles ascending/descending; selection shows actual bytes and bitrate. |
-| W4a-T2 | Select 8-bit, audition in Hold/Latch directly from the focused format list or Test, select 32-bit float using mouse or arrows; try rapid changes and close during preparation. | Existing latched notes continue uninterrupted on last ready PCM, switch together at the current playhead/direction when the new candidate qualifies, and can be stopped with F8 even while busy. Test/OK disable new notes, arrows still work, busy presses do not replay; Cancel cuts audition and leaves storage/history unchanged. |
+| W4a-T2 | Select 8-bit, audition in Hold/Latch directly from the focused format list or Test, select 32-bit float using mouse or arrows; try rapid changes and close during preparation. | Existing latched notes continue uninterrupted on last ready PCM, switch together at the current playhead/direction when the new candidate qualifies, and can be stopped with F8 even while busy. OK disables acceptance while busy; Test remains enabled, new notes use ready audio or silently wait for publication; Cancel cuts audition and leaves storage/history unchanged. |
 | W4a-T2b | Use a distinctive PingPong loop and latch multiple pitches, switch formats during a backward traversal; choose a large asset to observe encode and decode separately. | Retain phase/direction and pitch across replacement; no retrigger. Previously ended notes remain ended. Progress advances through weighted encode/decode portions without jumping back. |
 | W4a-T3 | Select 8/16/24/32-bit integer and float32 in turn on a non-integer-grid float source. | Each is independently prepared from original; float32 is bit-exact; lower integer precision normally differs. Verify actual format using ffprobe and compare frame counts. |
 | W4a-T4 | Convert pending imported audio in a new song. | No forced save, both undo/redo tiers reset, region/loop and full asset duration unchanged; later save and reopen produce the chosen encoding. |
@@ -249,7 +249,7 @@ Reference APIs: Xiph libvorbisenc VBR overview
 | Test | Procedure | Expected |
 | --- | --- | --- |
 | W4d-T1 | Open Convert on a 44.1/48 kHz stereo source; inspect the eleven Ogg Vorbis settings with/without Group, both sort directions. Select several quality values (0, 4/5, 10). | Group is initially checked and keeps AIFF/FLAC/Ogg Vorbis/WAVE ascending; the bitrate direction applies within each group. With Group unchecked, quality-specific estimated rates interleave with other formats. Completed rates become actual in place. |
-| W4d-T2 | Latch notes on the original looping Sample before any selection; switch among low/high Vorbis qualities and PCM/FLAC. Use large audio, change targets rapidly and F8 while preparing. | Last ready audio remains sounding; qualified candidates replace it at the same playheads, pitch and direction. New notes disabled while busy, weighting covers separate encoding/decoding stages, Cancel/F8 and supersession work as before. |
+| W4d-T2 | Latch notes on the original looping Sample before any selection; switch among low/high Vorbis qualities and PCM/FLAC. Use large audio, change targets rapidly and F8 while preparing. | Last ready audio remains sounding; qualified candidates replace it at the same playheads, pitch and direction. New notes use last ready audio or remain silent placeholders until qualification; weighting covers separate encoding/decoding stages, Cancel/F8 and supersession work as before. |
 | W4d-T3 | Convert short and long mono/stereo Samples, preferably odd frame lengths and transients. Save, reopen and inspect with ffprobe; compare Sample and Loop coordinates. | Codec vorbis in .ogg, rate/channels and exact decoded frame count unchanged, no loop shift; decoded PCM can differ and is labelled lossy. Automated tests check native format, zero-origin/end granules, channel alignment and fresh decoding. |
 | W4d-T4 | Convert a source at 96 kHz, if available. | Keep native rate, no resampling. Vorbis estimates initially Unknown, with the settings grouped together by default; an actual measured bitrate replaces Unknown without sorting the row. Unchecking Group sorts unknown bitrates last. |
 | W4d-T5 | Convert pending, saved owned and linked Samples, including a packed/unpacked save/reopen. | Correct suffix, complete asset/geometry preserved, established irreversible transaction and original-source retention. Converting an existing Vorbis to the same quality may be lossy; do not call it a no-op unless bytes and PCM match. |
@@ -417,3 +417,18 @@ unless practical demand emerges. Ogg Opus import is a separate backlog
 item ([#131](https://github.com/logiclrd/Heresy/issues/131)); no encoder
 is required for import. Temporary NAudio build migration is tracked in
 [#130](https://github.com/logiclrd/Heresy/issues/130).
+
+### M3 — Test audition lifetime during qualification
+
+The unselected original remains a ready reference. Conversion Test no longer
+disables the piano when encoding: PC Hold/Latch and MIDI use the same preview
+controller. Actual held notes continue with the most recent ready PCM and
+new notes may start against that same PCM. If preparation has failed and
+there is no ready audio, starts are silent logical placeholders. A released
+placeholder is discarded (there is no rendered note or release tail);
+latched placeholders obey ordinary PC neighbour suppression. When the
+current candidate qualifies, existing held voices receive the compatible
+PCM replacement, and surviving placeholders begin at the normal initial
+playhead with captured onset gain and current pitch. No stale candidate may
+publish. F8, preparation failure and closing retire placeholders and cut
+actual notes, including tails; no stopped note is recreated on completion.

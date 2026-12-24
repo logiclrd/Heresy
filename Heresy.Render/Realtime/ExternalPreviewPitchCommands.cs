@@ -43,14 +43,17 @@ public sealed record SetExternalPreviewPitchCommand : NoteCommand
 public sealed record StartDirectPreviewCommand : NoteCommand
 {
 	public StartDirectPreviewCommand(ObjectId sourceId, double pitchMultiplier,
-		SetExternalPreviewPitchCommand initialPitch, double playbackSpeedMultiplier = 1.0)
+		SetExternalPreviewPitchCommand initialPitch, double playbackSpeedMultiplier = 1.0,
+		double initialVolume = 1.0)
 	{
 		ArgumentNullException.ThrowIfNull(initialPitch);
 		if (!(pitchMultiplier > 0) || !double.IsFinite(pitchMultiplier))
 			throw new ArgumentOutOfRangeException(nameof(pitchMultiplier));
 		if (!(playbackSpeedMultiplier > 0) || !double.IsFinite(playbackSpeedMultiplier))
 			throw new ArgumentOutOfRangeException(nameof(playbackSpeedMultiplier));
-		Start = new StartNoteCommand(sourceId, pitchMultiplier, playbackSpeedMultiplier);
+		if (!(initialVolume >= 0 && initialVolume <= 1))
+			throw new ArgumentOutOfRangeException(nameof(initialVolume));
+		Start = new StartNoteCommand(sourceId, pitchMultiplier, playbackSpeedMultiplier, Volume: initialVolume);
 		InitialPitch = initialPitch;
 	}
 

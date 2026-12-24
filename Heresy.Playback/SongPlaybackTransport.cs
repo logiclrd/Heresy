@@ -47,6 +47,12 @@ public interface ISongPlaybackTransport
 		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
 		=> SendLiveEventAsync(document, target, commands);
 
+    Task SendLiveEventAsync(SongDocument document, LivePlaybackEvent evt)
+        => evt.AdmissionCancellation.IsCancellationRequested ? Task.CompletedTask
+            : evt.InputTimestamp is long timestamp
+                ? SendLiveEventAsync(document, evt.Target, evt.Commands, timestamp)
+                : SendLiveEventAsync(document, evt.Target, evt.Commands);
+
 	Task StopAsync();
 }
 
@@ -481,10 +487,13 @@ public sealed class SongPlaybackTransport
 		IReadOnlyList<NoteCommand> commands, long inputTimestamp)
 		=> SendLiveEventCoreAsync(document, target, commands, inputTimestamp);
 
-	private async Task SendLiveEventCoreAsync(
+	public Task SendLiveEventAsync(SongDocument document, LivePlaybackEvent evt)
+        => SendLiveEventCoreAsync(document, evt.Target, evt.Commands, evt.InputTimestamp, evt.AdmissionCancellation);
+
+    private async Task SendLiveEventCoreAsync(
 		SongDocument document,
 		ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands, long? inputTimestamp)
+		IReadOnlyList<NoteCommand> commands, long? inputTimestamp, CancellationToken admission = default)
 	{
 		ArgumentNullException.ThrowIfNull(document);
 		ArgumentNullException.ThrowIfNull(commands);
@@ -493,23 +502,24 @@ public sealed class SongPlaybackTransport
 		// spacing. Explicit/programmatic commands retain immediate semantics
 		// but still participate in input epoch cancellation.
 		LiveEventTiming timing = new(inputTimestamp ?? Stopwatch.GetTimestamp(),
-			Volatile.Read(ref _liveInputEpoch).Token, inputTimestamp.HasValue);
+			Volatile.Read(ref _liveInputEpoch).Token, inputTimestamp.HasValue, admission);
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
-			if (timing.Cancellation.IsCancellationRequested)
+			if (timing.IsCancelled)
 				return;
 			// Existing-preview controls are no-ops without the matching live
 			// session. A stale retune must never start or replace playback.
 			if (commands.Count == 1 && (commands[0] is UpdateSamplePreviewCommand
-				or ReplaceSamplePreviewPcmCommand or SetExternalPreviewPitchCommand)
-				&& (!_liveAuditionActive || !ReferenceEquals(_liveAuditionDocument, document)))
+				or ReplaceSamplePreviewPcmCommand or SetExternalPreviewPitchCommand
+                || (target.Kind == ChannelTargetKind.Virtual && (commands[0] is NoteOffCommand or NoteCutCommand)))
+                && (!_liveAuditionActive || !ReferenceEquals(_liveAuditionDocument, document)))
 				return;
 			ResetManualAudition();
 			StopPositionTracking(keepAudioMonitoring: true);
 			await EnsureLiveAuditionCoreAsync(document, commands)
 				.ConfigureAwait(false);
-			if (timing.Cancellation.IsCancellationRequested)
+			if (timing.IsCancelled)
 				return;
 			await _controller.SendLiveEventAsync(
 					target,

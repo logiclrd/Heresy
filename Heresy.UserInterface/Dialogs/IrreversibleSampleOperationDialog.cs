@@ -5,13 +5,15 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 /// <summary>Shared precommit confirmation for physical Trim and Conversion.</summary>
 internal sealed class IrreversibleSampleOperationDialog : Window
 {
     internal static Task<bool> AskAsync(Window owner, string title, string affirmative, string details, bool songWillBeSaved)
-        => new IrreversibleSampleOperationDialog(title, affirmative, details, songWillBeSaved).ShowDialog<bool>(owner);
+        => new IrreversibleSampleOperationDialog(title, affirmative, details, songWillBeSaved).ShowAuditionDialog<bool>(owner);
 
     internal IrreversibleSampleOperationDialog(string title, string affirmative, string details, bool songWillBeSaved)
         : this(title, affirmative, details, songWillBeSaved, DialogActionPolicy.Current)

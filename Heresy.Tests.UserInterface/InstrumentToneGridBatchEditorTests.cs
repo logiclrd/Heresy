@@ -38,7 +38,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public async Task KeyboardPopupOwnsNavigationAndEditsInsideOrOutsideRange()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Popup");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Popup", offset: 0);
 		ObjectId sound = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		var window = new Window { Width = 1700, Height = 850, Content = editor };
@@ -162,7 +162,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public async Task KeyboardVisitsBothFadeAndNnaAndPreservesPopupFocus()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Fade navigation");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Fade navigation", offset: 0);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		var window = new Window { Width = 1800, Height = 850, Content = editor };
 		window.Show();
@@ -223,7 +223,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "UI source");
+			workspace, "UI source", offset: 0);
 		ObjectId sourceId = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
@@ -256,7 +256,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Selective fields");
+			workspace, "Selective fields", offset: 0);
 		ObjectId source = AddSource(workspace);
 		ObjectId envelope = workspace.Document.AllocateObjectId();
 		workspace.Document.Add(new NodeEnvelopeDefinition(envelope, "Volume"));
@@ -295,7 +295,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Forty-eight", divisions: 48);
+			workspace, "Forty-eight", divisions: 48, offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
@@ -324,7 +324,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Rollback");
+			workspace, "Rollback", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentEditorControl editor = new(workspace, instrument,
 			() => { }, _ => { });
@@ -349,7 +349,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Exact", divisions: 48);
+			workspace, "Exact", divisions: 48, offset: 0);
 		ObjectId source = AddSource(workspace);
 		double exact = Math.Pow(2, 5.0 / 48);
 		InstrumentToneGridModel before = new(workspace, instrument);
@@ -370,7 +370,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Filters");
+			workspace, "Filters", offset: 0);
 		ObjectId source = AddSource(workspace);
 		ObjectId filterId = workspace.Document.AllocateObjectId();
 		Heresy.Core.Filters.FilterDefinition filter = new(filterId, "Filter");
@@ -404,7 +404,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public void LocalHistoryRestoresMultiRowBatchIncludingSourceLessDrafts()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "History");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "History", offset: 0);
 		ObjectId sourceId = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		editor.SetModelRowForTesting(1, new(PitchMultiplier: 1.25));
@@ -452,7 +452,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public void LookupAndBlanketNnaReplayPreserveExactToneMappingButClearEntryTemplate()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Lookup");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Lookup", offset: 0);
 		ObjectId sourceId = AddSource(workspace);
 		var filter = FilterDocumentEditor.CreateFilter(workspace, "Shared");
 		var use = new Heresy.Core.Filters.FilterInstance(filter);
@@ -503,7 +503,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 		window.Show();
 		try
 		{
-			var instrument = InstrumentDocumentEditor.CreateInstrument(work, "History");
+			var instrument = InstrumentDocumentEditor.CreateInstrument(work, "History", offset: 0);
 			window.RefreshDocumentView("Created", null);
 			window.ShowInstrumentEditor(instrument, null);
 			window.UpdateLayout();
@@ -548,7 +548,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public async Task UndoInsertionClearsTemplateAndFocusLossDoesNotReinsert()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Insertion", offset: 0);
 		ObjectId source = AddSource(workspace);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		Window window = new() { Width = 1700, Height = 850, Content = editor };
@@ -617,7 +617,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public async Task NestedFilterDialogOwnsHistoryAndAcceptsOneParentBatch()
 	{
 		DocumentWorkspace work = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Nested");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Nested", offset: 0);
 		ObjectId source = AddSource(work);
 		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
 		FilterDocumentEditor.AddStage(work, filter);
@@ -775,7 +775,7 @@ public sealed class InstrumentToneGridBatchEditorTests
 	public async Task NestedFilterOnEntryTemplateDoesNotCommitUntilLeavingEntryRow()
 	{
 		DocumentWorkspace work = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Entry Filter");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(work, "Entry Filter", offset: 0);
 		ObjectId source = AddSource(work);
 		var filter = FilterDocumentEditor.CreateFilter(work, "Shared");
 		var editor = new InstrumentEditorControl(work, instrument, () => { }, _ => { });

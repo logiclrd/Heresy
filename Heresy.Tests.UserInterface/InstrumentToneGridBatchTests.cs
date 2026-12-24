@@ -24,7 +24,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Drafts");
+			workspace, "Drafts", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		model.SetEntryDraft(47, new InstrumentToneGridCells(PitchMultiplier: 2.5));
@@ -49,7 +49,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Shared");
+			workspace, "Shared", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		foreach (int i in new[] { 1, 2, 3 })
@@ -80,7 +80,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Atomic");
+			workspace, "Atomic", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		model.SetRow(1, new(PitchMultiplier: 1.5));
@@ -109,7 +109,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Invalid references");
+			workspace, "Invalid references", offset: 0);
 		ObjectId sound = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		model.SetRow(0, new(SourceId: sound));
@@ -135,7 +135,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Clear source");
+			workspace, "Clear source", offset: 0);
 		ObjectId sound = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		model.SetRow(0, new(SourceId: sound, PitchMultiplier: 1.25));
@@ -155,7 +155,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Unpublished");
+			workspace, "Unpublished", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		uint revision = workspace.Document.DocumentRevision;
@@ -177,7 +177,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Filter batch");
+			workspace, "Filter batch", offset: 0);
 		ObjectId source = AddSource(workspace);
 		ObjectId id = workspace.Document.AllocateObjectId();
 		FilterDefinition definition = new(id, "Filter");
@@ -245,7 +245,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Reject");
+			workspace, "Reject", offset: 0);
 		ObjectId source = AddSource(workspace);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		model.SetRow(0, new(SourceId: source));
@@ -268,7 +268,7 @@ public sealed class InstrumentToneGridBatchTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Selection");
+			workspace, "Selection", offset: 0);
 		InstrumentToneGridRow[] rows =
 			new InstrumentToneGridModel(workspace, instrument).Rows.ToArray();
 		InstrumentToneGridSelection selection = new();

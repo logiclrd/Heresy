@@ -64,6 +64,7 @@ public sealed class SampleAuditionLoopUpdateTests
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
         Assert.That(events.Single().Commands.Single(), Is.TypeOf<StartSamplePreviewCommand>());
+        var target = events.Single().Target;
         events.Clear();
 
         SampleLoop updated = new(SampleLoopMode.Forward, 12, 40);
@@ -71,7 +72,7 @@ public sealed class SampleAuditionLoopUpdateTests
         sample.Loop.Should().Be(updated);
         events.Should().ContainSingle();
         events[0].Target.Should().Be(
-            ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase));
+            target);
         Assert.That(events[0].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
         Assert.That(((UpdateSamplePreviewCommand)events[0].Commands.Single()).Sound.SourceId, Is.EqualTo(sample.Id));
 
@@ -88,9 +89,11 @@ public sealed class SampleAuditionLoopUpdateTests
         var (dialog, sample, playback, events, _) = Setup();
         playback.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, true))
             .GetAwaiter().GetResult();
+        var firstTarget = events.Single().Target;
         double fifth = Math.Pow(2, 7.0 / 12);
         playback.HandleAsync(new PianoPreviewNoteOn(2, 7, fifth, true))
             .GetAwaiter().GetResult();
+        var secondTarget = events[1].Target;
         dialog._loopMode.SelectedItem =
             SampleLoopMode.Forward;
         sample.Loop.Should().Be(new SampleLoop(SampleLoopMode.Forward, 0, 64));
@@ -104,9 +107,9 @@ public sealed class SampleAuditionLoopUpdateTests
             new SampleLoop(SampleLoopMode.Forward, 7, 35));
         events.Should().HaveCount(2);
         events[0].Target.Should().Be(
-            ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase));
+            firstTarget);
         events[1].Target.Should().Be(
-            ChannelTarget.Virtual(PianoPreviewPlaybackController.SampleVoiceIdBase + 1));
+            secondTarget);
         Assert.That(events[0].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
         Assert.That(events[1].Commands.Single(), Is.TypeOf<UpdateSamplePreviewCommand>());
         Assert.That(((UpdateSamplePreviewCommand)events[0].Commands.Single()).Sound,

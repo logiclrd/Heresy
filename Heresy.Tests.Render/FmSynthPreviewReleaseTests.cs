@@ -1,18 +1,24 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using AwesomeAssertions;
 
+using Heresy.Core.Assets;
 using Heresy.Core.Envelopes;
 using Heresy.Core.FmSynthesis;
+using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
+using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Configuration;
 using Heresy.Render.Envelopes;
 using Heresy.Render.FmSynthesis;
+using Heresy.Render.Instruments;
 using Heresy.Render.Playback;
 using Heresy.Render.Realtime;
+using Heresy.Render.Samples;
 using Heresy.Render.Sounds;
 
 using NUnit.Framework;
@@ -238,6 +244,69 @@ public sealed class FmSynthPreviewReleaseTests
 		float[] after = new float[4];
 		input.Render(4, after);
 		Assert.That(after, Is.EqualTo(new float[4]));
+	}
+
+	// Physical MIDI and keyboard-piano starts of the same pitch must
+	// produce the same Instrument-backed graph output at neutral bend and
+	// unit velocity, including its separately authored Volume envelope.
+	[TestCase(false)]
+	[TestCase(true)]
+	public void InstrumentSourceOutputAuditionsWithAndWithoutExternalPitch(bool nestedSynth)
+	{
+		ObjectId instrumentId = (ObjectId)13U;
+		ObjectId leafId = (ObjectId)14U;
+		var envelopes = new Resolver((EnvelopeId, EnvelopeCurve(400)));
+		ISound leaf;
+		if (nestedSynth)
+		{
+			leaf = new FmSynthSound(new FmSynthGraph([
+				new FmOscillatorNode(1, FmOscillatorWaveform.Sine, 1),
+			], 1), envelopes);
+		}
+		else
+		{
+			var sample = new SampleDefinition(leafId, "Loop",
+				new ExternalAssetReference("loop.wav"))
+			{
+				Loop = new SampleLoop(SampleLoopMode.Forward, 0, 4),
+			};
+			leaf = new SampleSound(sample, new MemorySampleData(10, 1, [0.25f, 0.5f, 0.75f, 1f]));
+		}
+		var instrument = new InstrumentDefinition(instrumentId, "Only C4 mapped");
+		instrument.ToneSpecifications.Add(new ToneSpecification
+			{ SourceId = leafId, VolumeEnvelopeId = EnvelopeId });
+		instrument.ToneTable.Add(0);
+		var instrumentSound = new InstrumentSound(instrument,
+			new SoundResolver(leafId, leaf), envelopes);
+		var graph = new FmSynthGraph([
+			new FmSoundSourceNode(1, instrumentId, FmMultiNode.NeutralFrequencyHz),
+		], 1);
+		PlaybackSession MakeSession() => new(Context(), new NoteScheduleBuilder().Freeze(),
+			new SoundResolver(SourceId, new FmSynthSound(graph, envelopes,
+				soundResolver: new SoundResolver(instrumentId, instrumentSound))));
+		var keyboard = new PlaybackSessionAudioSource(MakeSession());
+		var midiSession = MakeSession();
+		var midi = new PlaybackSessionAudioSource(midiSession);
+		var target = ChannelTarget.Virtual(55);
+		var token = new PreviewPitchControl();
+		keyboard.EnqueueLiveEvent(target, [new StartNoteCommand(SourceId)]);
+		midi.EnqueueLiveEvent(target, [new StartDirectPreviewCommand(SourceId, 1, new(token, 1))]);
+		float[] keyboardPcm = new float[8], midiPcm = new float[8];
+		keyboard.Render(8, keyboardPcm);
+		midi.Render(8, midiPcm);
+		Assert.That(keyboardPcm.Any(x => Math.Abs(x) > 0.01), Is.True);
+		Assert.That(midiPcm, Is.EqualTo(keyboardPcm).Within(2e-6));
+		var voice = midiSession.GetTargetedVoiceForTesting(target.VirtualIdentity);
+		Assert.That(voice, Is.Not.Null);
+		// Bend beyond the one mapped tone: a held articulation must not
+		// repeat tone-table selection or silently discard its bound child.
+		midi.EnqueueLiveEvent(target, [new SetExternalPreviewPitchCommand(token, 2)]);
+		midi.Render(8, midiPcm);
+		Assert.That(midiPcm.Any(x => Math.Abs(x) > 0.01), Is.True);
+		Assert.That(midiSession.GetTargetedVoiceForTesting(target.VirtualIdentity), Is.SameAs(voice));
+		midi.EnqueueLiveEvent(target, [new NoteOffCommand()]);
+		midi.Render(8, midiPcm);
+		Assert.That(midiPcm[^1], Is.Zero.Within(2e-6));
 	}
 
 	private static FmSynthGraph GraphWithEnvelopeOutput()

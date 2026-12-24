@@ -13,6 +13,8 @@ using Tmds.DBus.Protocol;
 using Heresy.Core.Persistence;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 internal sealed record SampleImportSelection(IReadOnlyList<string> Paths, SampleImportMode Mode);
@@ -85,6 +87,7 @@ internal static class SampleImportPicker
 	internal static async Task<SampleImportSelection?> PickAsync(Window owner,
 		FilePickerOpenOptions options)
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(owner);
 		Func<Task<NativeSampleImportSelection?>>? native = null;
 		if (OperatingSystem.IsWindows())
 		{
@@ -130,7 +133,7 @@ internal static class SampleImportPicker
 			if (files.Count != 0 && paths.Length == 0)
 				throw new InvalidOperationException("The selected files do not expose local filesystem paths.");
 			return paths;
-		}, () => new SampleImportModeDialog().ShowDialog<SampleImportMode?>(owner));
+		}, () => new SampleImportModeDialog().ShowAuditionDialog<SampleImportMode?>(owner));
 	}
 
 	private static async Task<NativeSampleImportSelection?> PickLinuxAsync(Window owner, FilePickerOpenOptions options)

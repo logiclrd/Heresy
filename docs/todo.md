@@ -84,6 +84,22 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
+### macOS desktop integration
+
+- [ ] **Show the Heresy application icon in the macOS Dock.** The owner
+  observed the wrong/missing Dock icon when switching applications during
+  M3 acceptance. Preserve the current standalone executable-directory
+  release format; do not require a .app bundle solely for the icon.
+  Investigate using the existing Heresy icon asset to create an AppKit
+  `NSImage` and setting `[NSApp setApplicationIconImage:nsImage]` via
+  macOS-specific interop on the application main thread after AppKit
+  initialization. This approach and the absence of an Avalonia API are
+  owner hypotheses, not yet verified. Handle native image lifetime and
+  platform gating safely. Verify the proper icon in the Dock and
+  application switcher from a normal standalone launch on macOS, and
+  preserve current Windows and Linux icon behavior. See
+  [release packaging](release-packaging.md).
+
 ## Sample storage
 
 - [ ] **Requalify KDE Save As initial JSON filter selection after adopting
@@ -290,6 +306,61 @@ Do not reintroduce completed-task checklists here.
   virtual-port tests before physical hardware acceptance; the MIDIPLUS
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
+
+- [ ] **Calibrate MIDI pitch-bend wheel endpoints and centre.** Some wheels
+  report less than the nominal full-scale range (EK490+: MIN=0, ZERO=8192,
+  MAX=16256; the current symmetric mapping uses the theoretical endpoint
+  16384, although the largest encodable 14-bit value is 16383). Expose
+  independently configurable MIN, ZERO and MAX, with strict ordering and
+  valid raw-domain limits. Retain symmetric defaults and a bend range
+  `a` in semitones (existing sensitivity setting). Keep the per-channel raw
+  bend values so changing calibration/range can recompute active preview
+  factors and the bend captured by future note entry.
+
+  Use a saturating, piecewise cubic Hermite mapping, with curvature
+  compensation `k = 0.8` initially internal. Return zero for `a == 0`.
+  For positive `a`:
+
+  ```text
+  dL = ZERO - MIN; dR = MAX - ZERO
+  m1 = 2a / (MAX - MIN)
+  mL = a / dL; mR = a / dR
+  sL = m1 / mL = 2dL / (dL + dR)
+  sR = m1 / mR = 2dR / (dL + dR)
+  bL = 1 + k(1 - sL); bR = 1 + k(1 - sR)
+  t = (raw - MIN) / dL; u = (raw - ZERO) / dR
+  fL(t) = a(-1 + bL*t + (3 - 2*bL - sL)*t^2 + (bL + sL - 2)*t^3)
+  fR(u) = a(sR*u + (3 - 2*sR - bR)*u^2 + (sR + bR - 2)*u^3)
+
+  raw < MIN  : -a
+  raw < ZERO : fL(t)
+  raw < MAX  : fR(u)
+  otherwise  : +a
+  pitch factor = 2^(semitones / 12)
+  ```
+
+  Qualify exact endpoints and centre, matched first derivatives `m1`
+  at ZERO, strictly monotonic interpolation inside the calibrated range,
+  saturation outside it, and the linear special case of symmetric halves.
+  Do not require derivative continuity across the outer saturation
+  boundaries. Test asymmetric calibration, sensitivity zero, and the
+  nominal and observed hardware extremes, including retuning held voices.
+  This is a future enhancement, not an M3 qualification failure.
+
+- [ ] **Add auditioning to the Instrument Editor.** Provide a Test piano
+  and audition the Instrument being edited, along the same lines as the
+  Synth Editor. Support computer-keyboard Hold/Latch and independent MIDI
+  Hold voices, MIDI velocity and continuous per-channel pitch bend, reusing
+  the shared preview and routing infrastructure rather than adding a
+  separate MIDI consumer. Resolve notes through the Instrument's actual
+  tone mapping and playback semantics, not directly through a selected
+  constituent Sound. Preserve normal editing and focus behavior. Qualify
+  polyphonic MIDI onset/release, bend and velocity, concurrent computer
+  and MIDI audition, response to Instrument edits, F8, editor changes and
+  device disconnect, on the supported desktop platforms. See
+  [MIDI keyboard design](midi-keyboard-input-design.md) and
+  [Instrument tone-grid model](instrument-tone-grid-model.md).
+  This is future work, not an M3 qualification requirement.
 
 ## Audio continuity under CPU contention
 
