@@ -12,6 +12,7 @@ public sealed record StartSamplePreviewCommand(SampleSound Sound, double PitchMu
 	/// <summary>Optional, atomic onset control. Ordinary Test starts remain
 	/// on the existing seekable trajectory path.</summary>
 	public SetExternalPreviewPitchCommand? InitialPitch { get; init; }
+	public double InitialVolume { get; init; } = 1;
 }
 
 /// <summary>Target an existing direct Sample Test voice at an ordered PCM

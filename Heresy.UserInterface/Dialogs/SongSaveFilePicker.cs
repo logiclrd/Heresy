@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 
 using Heresy.Core.Persistence;
+using Heresy.UserInterface.Midi;
 
 namespace Heresy.UserInterface.Dialogs;
 
@@ -87,6 +88,7 @@ internal static class SongSaveFilePicker
 
 	internal static async Task<Selection?> PickAsync(Window owner, string? currentPath, JsonAssetPathMode? currentMode)
 	{
+		using var suspension = MidiPreviewWindowContext.Suspend(owner);
 		var options = CreateOptions(currentPath, currentMode);
 		if (OperatingSystem.IsWindows())
 		{

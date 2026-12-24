@@ -29,6 +29,8 @@ using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
 using Heresy.UserInterface.ViewModels;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Views;
 
 public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands
@@ -1173,7 +1175,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 						"Shrink pattern",
 						"Shrinking this pattern will discard one or more populated cells outside the new dimensions. Continue?",
 						"Shrink");
-				if (!await confirm.ShowDialog<bool>(_owner))
+				if (!await confirm.ShowAuditionDialog<bool>(_owner))
 					return;
 			}
 
@@ -3897,7 +3899,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 		NativePatternEffectEditorDialog dialog = new(_workspace.Document);
 		NativePatternEffectEditResult? result =
-			await dialog.ShowDialog<NativePatternEffectEditResult?>(
+			await dialog.ShowAuditionDialog<NativePatternEffectEditResult?>(
 				_owner);
 		if (result is null)
 		{
@@ -3969,7 +3971,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		NativePatternEffectEditorDialog dialog =
 			new(effect, _workspace.Document);
 		NativePatternEffectEditResult? result =
-			await dialog.ShowDialog<NativePatternEffectEditResult?>(
+			await dialog.ShowAuditionDialog<NativePatternEffectEditResult?>(
 				_owner);
 		if (result is null)
 		{
@@ -4395,7 +4397,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				channel,
 				cell?.Note);
 		PatternNoteEditResult? result =
-			await dialog.ShowDialog<PatternNoteEditResult?>(_owner);
+			await dialog.ShowAuditionDialog<PatternNoteEditResult?>(_owner);
 		if (result is null)
 			return;
 

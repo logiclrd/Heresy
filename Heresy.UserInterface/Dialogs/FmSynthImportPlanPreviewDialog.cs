@@ -20,6 +20,8 @@ using Heresy.Core.Objects;
 using Heresy.Core.Samples;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 /// <summary>
@@ -295,7 +297,7 @@ public sealed class FmSynthImportPlanPreviewDialog : Window
             },
             actions,
             new Thickness(16), spacing: 12);
-        await failure.ShowDialog(this);
+        await failure.ShowAuditionDialog(this);
         RefreshSummary();
     }
 

@@ -20,6 +20,8 @@ using Heresy.UserInterface.PatternEditing;
 
 using HistoryField = Heresy.UserInterface.Documents.ScriptInstrumentHistoryState.EditorField;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Views;
 
 /// <summary>
@@ -618,7 +620,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                 });
             _activeFilterDialog = dialog;
             NotifyInstrumentHistory();
-            try { await dialog.ShowDialog(owner); }
+            try { await dialog.ShowAuditionDialog(owner); }
             finally
             {
                 _activeFilterDialog = null;
@@ -735,7 +737,7 @@ public sealed partial class ScriptInstrumentEditorControl : UserControl, IScript
                 var dialog = new UnsavedToneChangesDialog(index);
                 _toneCloseDialog = dialog;
                 UnsavedChangesChoice? choice;
-                try { choice = await dialog.ShowDialog<UnsavedChangesChoice?>(owner); }
+                try { choice = await dialog.ShowAuditionDialog<UnsavedChangesChoice?>(owner); }
                 finally { _toneCloseDialog = null; }
                 if (_historyEnded) return;
                 if (choice is not (UnsavedChangesChoice.Save or UnsavedChangesChoice.Discard))

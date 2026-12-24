@@ -293,14 +293,14 @@ public sealed class BackgroundPlaybackController
 						break;
 
 					case LiveEventCommand live:
-						if (live.Timing?.Cancellation.IsCancellationRequested != true)
+						if (live.Timing?.IsCancelled != true)
 							SendLiveEvent(live.Target, live.Commands, live.Timing);
 						command.Completion.SetResult();
 						break;
 
 					case ManualRowCommand row:
 						if (ReferenceEquals(_activeRequest, row.Request)
-							&& row.Timing?.Cancellation.IsCancellationRequested != true)
+							&& row.Timing?.IsCancelled != true)
 						{
 							if (_source is not IManualPatternAudioOutputSource manual)
 								throw new InvalidOperationException("The active source does not accept manual rows.");

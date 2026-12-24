@@ -12,6 +12,8 @@ using Avalonia.Media;
 using Heresy.Render.Configuration;
 using Heresy.Core.Filters;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 /// <summary>Per-session output settings. Accept produces an immutable
@@ -215,7 +217,7 @@ public sealed class AudioOutputSettingsDialog : Window
                 {
                     FilterInstance? proposed = await new SpeakerFilterChainDialog(
                         state.Inline, ReadSampleRateOrDefault(), speakerIndex, _policy)
-                        .ShowDialog<FilterInstance?>(this);
+                        .ShowAuditionDialog<FilterInstance?>(this);
                     if (proposed is not null)
                         state.Inline = proposed;
                 }

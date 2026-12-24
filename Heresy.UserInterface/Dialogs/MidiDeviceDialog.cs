@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -18,7 +19,7 @@ internal sealed class MidiDeviceDialog : Window
 	{
 		public override string ToString() => Label;
 	}
-	internal sealed record Selection(Choice Input, Choice Output);
+	internal sealed record Selection(Choice Input, Choice Output, double Sensitivity);
 
 	private readonly MidiDeviceService _service;
 	private readonly ComboBox _input = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -27,12 +28,12 @@ internal sealed class MidiDeviceDialog : Window
 	private readonly TextBlock _inputStatus = new() { TextWrapping = TextWrapping.Wrap };
 	private readonly TextBlock _outputStatus = new() { TextWrapping = TextWrapping.Wrap };
 
-	internal MidiDeviceDialog(MidiDeviceService service)
+	internal MidiDeviceDialog(MidiDeviceService service, double sensitivity = 2)
 	{
 		_service = service;
 		Title = "MIDI Devices";
 		Width = 650;
-		Height = 390;
+		Height = 450;
 		MinWidth = 440;
 		MinHeight = 300;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -43,7 +44,9 @@ internal sealed class MidiDeviceDialog : Window
 			try { await _service.RefreshAsync(); }
 			catch (OperationCanceledException) { }
 		};
-		var main = new StackPanel
+		var bend = new TextBox { Text = sensitivity.ToString(CultureInfo.CurrentCulture) };
+        var validation = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var main = new StackPanel
 		{
 			Spacing = 9,
 			Children =
@@ -51,16 +54,27 @@ internal sealed class MidiDeviceDialog : Window
 				_availability, refresh,
 				new TextBlock { Text = "MIDI input (all 16 channels)" }, _input, _inputStatus,
 				new TextBlock { Text = "MIDI output (optional)" }, _output, _outputStatus,
+                new TextBlock { Text = "Pitch bend sensitivity (semitones each direction)" }, bend, validation,
 				new TextBlock {
 					Text = "Selections are for this application session only. " +
-						"Choose a current port again to reconnect. MIDI does not yet control editors or playback.",
+						"Choose a current port again to reconnect. MIDI auditions Sample and Synth Test previews.",
 					TextWrapping = TextWrapping.Wrap,
 				},
 			},
 		};
 		Button accept = new() { Content = "O_K", MinWidth = 85 };
 		Button cancel = new() { Content = "Ca_ncel", MinWidth = 85 };
-		accept.Click += (_, _) => Close(new Selection((Choice)_input.SelectedItem!, (Choice)_output.SelectedItem!));
+		accept.Click += (_, _) =>
+        {
+            if (!double.TryParse(bend.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double range)
+                || !(range >= 0 && range <= 96))
+            {
+                validation.Text = "Enter a finite sensitivity from 0 to 96 semitones.";
+                bend.Focus();
+                return;
+            }
+            Close(new Selection((Choice)_input.SelectedItem!, (Choice)_output.SelectedItem!, range));
+        };
 		cancel.Click += (_, _) => Close((Selection?)null);
 		DialogActionLayout.ConfigureButtons(accept, cancel);
 		var buttons = DialogActionLayout.CreateButtons(8,

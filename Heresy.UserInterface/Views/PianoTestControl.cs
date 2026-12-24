@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 
 using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.Midi;
 
 namespace Heresy.UserInterface.Views;
 
@@ -34,6 +35,30 @@ public sealed class PianoTestControl : UserControl
     private readonly TextBlock _octave = new();
     internal readonly TextBlock _mode = new();
     private Window? _owner;
+    private MidiPreviewRouter? _midiRouter;
+    private readonly CheckBox _midiVelocity = new() { Content = "MIDI Velocity", IsChecked = true, IsVisible = false };
+    private bool _updatingMidi;
+    internal CheckBox MidiVelocityForTesting => _midiVelocity;
+
+    internal void BindMidi(MidiPreviewRouter router)
+    {
+        if (ReferenceEquals(_midiRouter, router)) return;
+        if (_midiRouter is not null) _midiRouter.PreferencesChanged -= UpdateMidi;
+        _midiRouter = router;
+        router.PreferencesChanged += UpdateMidi;
+        UpdateMidi();
+    }
+
+    private void UpdateMidi()
+    {
+        _updatingMidi = true;
+        try
+        {
+            _midiVelocity.IsVisible = _midiRouter?.InputConnected == true;
+            _midiVelocity.IsChecked = _midiRouter?.UseVelocity ?? true;
+        }
+        finally { _updatingMidi = false; }
+    }
     public PianoTestControl(
         Func<PianoPreviewEvent, Task> onEvent,
         Func<bool> hasVoices,
@@ -97,6 +122,12 @@ public sealed class PianoTestControl : UserControl
         };
         description.Children.Add(_octave);
         description.Children.Add(_mode);
+        description.Children.Add(_midiVelocity);
+        _midiVelocity.IsCheckedChanged += (_, _) =>
+        {
+            if (!_updatingMidi && _midiRouter is not null)
+                _midiRouter.UseVelocity = _midiVelocity.IsChecked == true;
+        };
         description.Children.Add(new TextBlock
         {
             Text = (additionalAuditionTarget is null
@@ -137,9 +168,8 @@ public sealed class PianoTestControl : UserControl
         if (!PianoPreviewKeyboard.IsApplicable(e.PhysicalKey, e.KeyModifiers))
             return;
         e.Handled = true;
-        // The additional target stays enabled so the user can switch
-        // candidates while Test is disabled. Track physical presses during
-        // that interval, but never start a note or replay it when Test resumes.
+        // An explicitly disabled host cannot begin new notes. Conversion
+        // Test now stays enabled and lets its controller track placeholders.
         if (!_repeats.KeyDown(e.PhysicalKey) || !IsEnabled)
             return;
         // Refresh authoritative OS state for each newly started note.
@@ -284,6 +314,11 @@ public sealed class PianoTestControl : UserControl
             _owner.RemoveHandler(InputElement.KeyDownEvent, OnOwnerKeyDown);
             _owner.RemoveHandler(InputElement.KeyUpEvent, OnOwnerKeyUp);
             _owner = null;
+        }
+        if (_midiRouter is not null)
+        {
+            _midiRouter.PreferencesChanged -= UpdateMidi;
+            _midiRouter = null;
         }
         ReleaseHeldKeys();
         _capsRepeats.Clear();

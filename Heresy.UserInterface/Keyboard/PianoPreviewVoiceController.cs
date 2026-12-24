@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
@@ -15,7 +16,13 @@ public enum PianoVoiceActionKind { Start, Release, Cut }
 
 public sealed record PianoPreviewVoice(
     uint VoiceId, uint PressId, int ChromaticNote,
-    double PitchMultiplier, bool Released = false);
+    double PitchMultiplier, bool Released = false)
+{
+    public int? MidiChannel { get; init; }
+    public double Level { get; init; } = 1;
+    public double BendFactor { get; init; } = 1;
+    public bool IsMidi => MidiChannel.HasValue;
+}
 
 public sealed record PianoVoiceAction(
     PianoVoiceActionKind Kind, PianoPreviewVoice Voice);
@@ -32,11 +39,15 @@ public sealed class PianoPreviewVoiceController
     public const int MaximumTrackedVoices = 512;
 
     private readonly List<PianoPreviewVoice> _voices = [];
-    private readonly Dictionary<uint, uint> _voiceForPress = [];
+    private readonly Dictionary<(bool Midi, uint Press), uint> _voiceForPress = [];
+    private readonly Func<uint>? _allocateVoiceId;
     private uint _nextVoiceId;
 
-    public PianoPreviewVoiceController(uint voiceIdBase) =>
+    public PianoPreviewVoiceController(uint voiceIdBase, Func<uint>? allocateVoiceId = null)
+    {
         _nextVoiceId = voiceIdBase;
+        _allocateVoiceId = allocateVoiceId;
+    }
 
     public IReadOnlyList<PianoPreviewVoice> Voices => _voices.ToArray();
     public IReadOnlyList<PianoPreviewVoice> SoundingNotes =>
@@ -50,32 +61,39 @@ public sealed class PianoPreviewVoiceController
         switch (evt)
         {
             case PianoPreviewNoteOn start:
-                if (_voiceForPress.ContainsKey(start.PressId))
+                if (_voiceForPress.ContainsKey((start.MidiChannel.HasValue, start.PressId)))
                     return actions;
 
-                if (start.SuppressNeighbours)
+                if (start.SuppressNeighbours && !start.MidiChannel.HasValue)
                     foreach (PianoPreviewVoice previous in _voices.ToArray())
-                        if (Math.Abs(previous.ChromaticNote - start.ChromaticNote) < 3)
+                        if (!previous.IsMidi && Math.Abs(previous.ChromaticNote - start.ChromaticNote) < 3)
                             Cut(previous, actions);
 
                 // Also cap release-tail history, which may have naturally
                 // finished long ago. Never let editor-side tracking grow
                 // without bound during repeated one-shot previews.
-                if (_voices.Count >= MaximumTrackedVoices)
-                    Cut(_voices[0], actions);
+                // Each domain has its own cap: MIDI saturation cannot evict PC notes.
+                var domain = _voices.Where(v => v.IsMidi == start.MidiChannel.HasValue).ToArray();
+                if (domain.Length >= MaximumTrackedVoices)
+                    Cut(domain.FirstOrDefault(v => v.Released) ?? domain[0], actions);
 
                 if (_nextVoiceId == uint.MaxValue)
                     throw new InvalidOperationException("Preview voice IDs exhausted.");
                 PianoPreviewVoice voice = new(
-                    _nextVoiceId++, start.PressId,
-                    start.ChromaticNote, start.PitchMultiplier);
+                    _allocateVoiceId?.Invoke() ?? _nextVoiceId++, start.PressId,
+                    start.ChromaticNote, start.PitchMultiplier)
+                {
+                    MidiChannel = start.MidiChannel,
+                    Level = start.Level,
+                    BendFactor = start.BendFactor
+                };
                 _voices.Add(voice);
-                _voiceForPress.Add(start.PressId, voice.VoiceId);
+                _voiceForPress.Add((voice.IsMidi, start.PressId), voice.VoiceId);
                 actions.Add(new(PianoVoiceActionKind.Start, voice));
                 break;
 
             case PianoPreviewNoteOff off:
-                if (_voiceForPress.Remove(off.PressId, out uint voiceId))
+                if (_voiceForPress.Remove((off.IsMidi, off.PressId), out uint voiceId))
                 {
                     int index = _voices.FindIndex(v => v.VoiceId == voiceId);
                     if (index >= 0)
@@ -103,20 +121,41 @@ public sealed class PianoPreviewVoiceController
         return actions;
     }
 
+    public IReadOnlyList<PianoVoiceAction> CutMidi()
+    {
+        List<PianoVoiceAction> actions = [];
+        foreach (var voice in _voices.ToArray())
+            if (voice.IsMidi) Cut(voice, actions);
+        return actions;
+    }
+
+    public IReadOnlyList<PianoPreviewVoice> SetMidiBend(int channel, double factor)
+    {
+        List<PianoPreviewVoice> changed = [];
+        for (int i = 0; i < _voices.Count; i++)
+        {
+            if (_voices[i].MidiChannel != channel) continue;
+            var voice = _voices[i] with { BendFactor = factor };
+            _voices[i] = voice;
+            changed.Add(voice);
+        }
+        return changed;
+    }
+
     public void Discard(PianoPreviewVoice voice)
     {
         _voices.RemoveAll(v => v.VoiceId == voice.VoiceId);
-        if (_voiceForPress.TryGetValue(voice.PressId, out uint found)
+        if (_voiceForPress.TryGetValue((voice.IsMidi, voice.PressId), out uint found)
             && found == voice.VoiceId)
-            _voiceForPress.Remove(voice.PressId);
+            _voiceForPress.Remove((voice.IsMidi, voice.PressId));
     }
 
     private void Cut(PianoPreviewVoice voice, List<PianoVoiceAction> actions)
     {
         _voices.Remove(voice);
-        if (_voiceForPress.TryGetValue(voice.PressId, out uint id)
+        if (_voiceForPress.TryGetValue((voice.IsMidi, voice.PressId), out uint id)
             && id == voice.VoiceId)
-            _voiceForPress.Remove(voice.PressId);
+            _voiceForPress.Remove((voice.IsMidi, voice.PressId));
         actions.Add(new(PianoVoiceActionKind.Cut, voice));
     }
 }
@@ -131,144 +170,309 @@ public sealed class PianoPreviewPlaybackController
     public const uint SynthVoiceIdBase = 0x464D0000;
     public const uint SampleVoiceIdBase = 0x53410000;
 
+    // One process-wide identity space for editor-owned voices, rather than
+    // restarting the old per-editor counter when a dialog or graph opens.
+    private static long _nextEditorVoiceId = 0x60000000;
+    private static uint AllocateVoiceId() => checked((uint)Interlocked.Increment(ref _nextEditorVoiceId));
+
     private readonly PianoPreviewVoiceController _voices;
     private readonly ObjectId _sourceId;
     private readonly PatternLiveAuditionActions? _audition;
     private readonly Func<Task>? _globalStop;
     private readonly Action<string>? _onError;
-    private readonly Func<SampleSound>? _prepareSamplePreview;
+    private readonly Func<SampleSound?>? _prepareSamplePreview;
+    // Entries exist only for actual starts; null token denotes ordinary PC
+    // playback. A tracked note with no entry is a silent placeholder.
+    private readonly Dictionary<uint, PreviewPitchControl?> _started = [];
     private Task _queue = Task.CompletedTask;
+    private long _allEpoch, _midiEpoch;
+    private CancellationTokenSource _allCancellation = new(), _midiCancellation = new();
+    private int _pendingMidi;
+    private bool _closed, _overloaded;
 
     public PianoPreviewPlaybackController(
         ObjectId sourceId, uint voiceIdBase,
         PatternLiveAuditionActions? audition,
         Func<Task>? globalStop = null, Action<string>? onError = null,
-        Func<SampleSound>? prepareSamplePreview = null)
+        Func<SampleSound?>? prepareSamplePreview = null)
     {
         _sourceId = sourceId;
-        _voices = new PianoPreviewVoiceController(voiceIdBase);
+        _voices = new PianoPreviewVoiceController(voiceIdBase, AllocateVoiceId);
         _audition = audition;
         _globalStop = globalStop;
         _onError = onError;
         _prepareSamplePreview = prepareSamplePreview;
     }
 
-    public bool HasVoices => _voices.Voices.Count != 0;
-    public IReadOnlyList<PianoPreviewVoice> SoundingNotes =>
-        _voices.SoundingNotes;
+    internal event Action? OwnershipInvalidated;
+
+    public bool HasVoices => _voices.Voices.Count != 0 || _pendingMidi != 0;
+    public IReadOnlyList<PianoPreviewVoice> SoundingNotes => _voices.SoundingNotes;
 
     public Task HandleAsync(PianoPreviewEvent evt)
-        => Append(async () =>
+    {
+        if (_closed) return Task.CompletedTask;
+        if (evt is PianoPreviewStopAll)
         {
-            IReadOnlyList<PianoVoiceAction> actions = _voices.Apply(evt);
-            if (evt is PianoPreviewStopAll && _globalStop is not null)
+            OwnershipInvalidated?.Invoke();
+            CancelAll();
+            Task? globalStop = _globalStop?.Invoke();
+            return Append(async () =>
             {
-                await _globalStop();
-                return;
-            }
-            await SendActionsAsync(actions);
-        });
+                var actions = _voices.Apply(evt);
+                if (globalStop is not null)
+                {
+                    _started.Clear();
+                    await globalStop;
+                }
+                else await SendActionsAsync(actions, null);
+            });
+        }
 
-    /// <summary>Explicit restart for incompatible Sample encoding replacement
-    /// (and legacy hosts). Metadata-only changes use UpdateSampleSoundingAsync.</summary>
+        bool midi = evt is PianoPreviewNoteOn { MidiChannel: not null }
+            or PianoPreviewNoteOff { IsMidi: true };
+        return Admit(async () => await SendActionsAsync(_voices.Apply(evt), evt.InputTimestamp), midi);
+    }
+
+    public Task SetMidiBendAsync(int channel, double factor, long? timestamp)
+        => Admit(async () =>
+        {
+            foreach (var voice in _voices.SetMidiBend(channel, factor))
+                if (_activeAllEpoch == _allEpoch && _activeMidiEpoch == _midiEpoch
+                    && _started.TryGetValue(voice.VoiceId, out var control) && control is not null)
+                    await SendAsync(voice, [new SetExternalPreviewPitchCommand(control, factor)], timestamp, Admission(voice));
+        }, midi: true);
+
+    public Task StopMidiAsync()
+    {
+        CancelMidi();
+        return Append(() => SendActionsAsync(_voices.CutMidi(), null));
+    }
+
+    // Global transport replacement has already cut PCM; fence queued
+    // starts and forget ownership without issuing commands into that session.
+    public void Invalidate()
+    {
+        OwnershipInvalidated?.Invoke();
+        CancelAll();
+        _ = Append(() =>
+        {
+            _voices.Apply(new PianoPreviewStopAll());
+            _started.Clear();
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>Explicit restart for incompatible Sample encoding replacement.
+    /// Placeholder notes remain silent until a source is published.</summary>
     public Task RestartSoundingAsync()
-        => Append(async () =>
+        => Admit(async () =>
         {
-            if (_audition is null)
-                return;
-            foreach (PianoPreviewVoice voice in _voices.SoundingNotes)
-                await _audition.SendEventAsync(
-                    Compile(voice, PianoVoiceActionKind.Start, restart: true));
+            foreach (var voice in _voices.SoundingNotes)
+            {
+                if (_activeAllEpoch != _allEpoch || (voice.IsMidi && _activeMidiEpoch != _midiEpoch)) continue;
+                if (!_started.ContainsKey(voice.VoiceId)) continue;
+                if (!voice.IsMidi)
+                {
+                    await SendAsync(voice, [new NoteCutCommand(),
+                        new StartNoteCommand(_sourceId, PitchMultiplier: voice.PitchMultiplier)], null, Admission(voice));
+                }
+                else
+                {
+                    await SendAsync(voice, [new NoteCutCommand()], null);
+                    _started.Remove(voice.VoiceId);
+                    await StartAsync(voice, null);
+                }
+            }
         });
 
-    /// <summary>Send a frozen replacement to existing editor voices only.
-    /// Renderer ignores expired or incompatible voices.</summary>
     public Task UpdateSampleSoundingAsync(SampleSound prepared)
-        => Append(async () =>
+        => Admit(async () =>
         {
-            if (_audition is null) return;
-            foreach (PianoPreviewVoice voice in _voices.SoundingNotes)
-                await _audition.SendEventAsync(new LivePlaybackEvent(
-                    ChannelTarget.Virtual(voice.VoiceId), [new UpdateSamplePreviewCommand(prepared)]));
+            foreach (var voice in _voices.SoundingNotes)
+                if (_activeAllEpoch == _allEpoch && (!voice.IsMidi || _activeMidiEpoch == _midiEpoch) && _started.ContainsKey(voice.VoiceId))
+                    await SendAsync(voice, [new UpdateSamplePreviewCommand(prepared)], null, Admission(voice));
         });
 
-    /// <summary>Convert Sample publishes only the current qualified candidate.
-    /// Explicit voice IDs in one command make the PCM transition simultaneous.
-    /// The predicate is checked inside the ordered UI transport queue.</summary>
-    public async Task<bool> ReplaceSampleSoundingPcmAsync(SampleSound prepared, Func<bool> isCurrent)
+    /// <summary>Publish one current qualified sound, replacing existing PCM
+    /// without restart and starting the still-live placeholders at frame zero.
+    /// The source assignment shares the same ordered queue as both input domains.</summary>
+    public async Task<bool> ReplaceSampleSoundingPcmAsync(SampleSound prepared,
+        Func<bool> isCurrent, Action? publish = null)
     {
         bool completed = false;
+        long epoch = _allEpoch, midiEpoch = _midiEpoch;
         await Append(async () =>
         {
-            if (!isCurrent()) return;
-            uint[] voiceIds = _voices.SoundingNotes.Select(voice => voice.VoiceId).ToArray();
+            if (!isCurrent() || _closed) return;
+            _activeAllEpoch = epoch;
+            _activeMidiEpoch = midiEpoch;
+            // A panic may have been admitted while this publication was
+            // queued. Publish the ready source, but do not resurrect its voices.
+            publish?.Invoke();
+            if (epoch != _allEpoch)
+            {
+                completed = true;
+                return;
+            }
+            var held = _voices.SoundingNotes
+                .Where(v => !v.IsMidi || midiEpoch == _midiEpoch).ToArray();
+            uint[] voiceIds = held.Where(v => _started.ContainsKey(v.VoiceId))
+                .Select(v => v.VoiceId).ToArray();
             if (_audition is not null && voiceIds.Length != 0)
                 await _audition.SendEventAsync(new LivePlaybackEvent(
-                    ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(prepared, voiceIds)]));
+                    ChannelTarget.AllVirtual, [new ReplaceSamplePreviewPcmCommand(prepared, voiceIds)]) { AdmissionCancellation = _allCancellation.Token });
+            // An intervening panic/closure must not promote another placeholder.
+            if (!isCurrent() || _activeAllEpoch != _allEpoch) return;
+            foreach (var voice in held)
+            {
+                if (_activeAllEpoch != _allEpoch || !isCurrent()) return;
+                if (!_started.ContainsKey(voice.VoiceId))
+                    await StartAsync(voice, null, prepared);
+            }
             completed = true;
         });
         return completed;
     }
 
-    /// <summary>Closing a window cuts only its own voices. An F8 command
-    /// may instead invoke the Sample editor's legacy global stop action.</summary>
     public Task StopOwnVoicesAsync()
-        => Append(async () =>
-            await SendActionsAsync(_voices.Apply(new PianoPreviewStopAll())));
+    {
+        OwnershipInvalidated?.Invoke();
+        CancelAll();
+        return Append(() => SendActionsAsync(_voices.Apply(new PianoPreviewStopAll()), null));
+    }
+
+    public Task CloseAsync()
+    {
+        _closed = true;
+        return StopOwnVoicesAsync();
+    }
+
+    private long _activeAllEpoch, _activeMidiEpoch;
+
+    private void CancelMidi()
+    {
+        _midiEpoch++;
+        _midiCancellation.Cancel();
+        _midiCancellation.Dispose();
+        _midiCancellation = new();
+    }
+
+    private void CancelAll()
+    {
+        _allEpoch++;
+        _allCancellation.Cancel();
+        _allCancellation.Dispose();
+        _allCancellation = new();
+        CancelMidi();
+    }
+
+    private CancellationToken Admission(PianoPreviewVoice voice)
+        => voice.IsMidi ? _midiCancellation.Token : _allCancellation.Token;
+
+    private Task Admit(Func<Task> operation, bool midi = false)
+    {
+        if (_closed) return Task.CompletedTask;
+        if (midi && _pendingMidi >= 4096)
+        {
+            if (_overloaded) return Task.CompletedTask;
+            _overloaded = true;
+            _onError?.Invoke("MIDI preview backlog exceeded; MIDI notes stopped.");
+            return StopMidiAsync();
+        }
+        long epoch = _allEpoch, midiEpoch = _midiEpoch;
+        if (midi) _pendingMidi++;
+        return Append(async () =>
+        {
+            try
+            {
+                if (_closed || epoch != _allEpoch || (midi && midiEpoch != _midiEpoch)) return;
+                _activeAllEpoch = epoch;
+                _activeMidiEpoch = midiEpoch;
+                await operation();
+            }
+            finally { if (midi && --_pendingMidi == 0) _overloaded = false; }
+        });
+    }
 
     private Task Append(Func<Task> operation)
     {
         Task predecessor = _queue;
-        _queue = RunAfterAsync(predecessor, operation);
-        return _queue;
+        TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _queue = completion.Task;
+        _ = RunAfterAsync(predecessor, operation, completion);
+        return completion.Task;
     }
 
-    private async Task RunAfterAsync(Task predecessor, Func<Task> operation)
+    private async Task RunAfterAsync(Task predecessor, Func<Task> operation, TaskCompletionSource completion)
     {
         try
         {
             await predecessor;
             await operation();
         }
-        catch (Exception ex)
+        catch (Exception ex) { _onError?.Invoke($"Preview playback failed: {ex.Message}"); }
+        finally { completion.TrySetResult(); }
+    }
+
+    private async Task SendActionsAsync(IReadOnlyList<PianoVoiceAction> actions, long? timestamp)
+    {
+        foreach (var action in actions)
         {
-            _onError?.Invoke($"Preview playback failed: {ex.Message}");
+            var voice = action.Voice;
+            if (action.Kind == PianoVoiceActionKind.Start)
+            {
+                if (_closed || _activeAllEpoch != _allEpoch || (voice.IsMidi && _activeMidiEpoch != _midiEpoch))
+                {
+                    _voices.Discard(voice);
+                    continue;
+                }
+                await StartAsync(voice, timestamp);
+            }
+            else if (_started.ContainsKey(voice.VoiceId))
+            {
+                if (action.Kind == PianoVoiceActionKind.Cut) _started.Remove(voice.VoiceId);
+                await SendAsync(voice, [action.Kind == PianoVoiceActionKind.Cut
+                    ? new NoteCutCommand() : new NoteOffCommand()], timestamp);
+            }
+            else if (action.Kind == PianoVoiceActionKind.Release)
+                _voices.Discard(voice); // no release tail for a silent placeholder
         }
     }
 
-    private async Task SendActionsAsync(IReadOnlyList<PianoVoiceAction> actions)
+    private async Task StartAsync(PianoPreviewVoice voice, long? timestamp, SampleSound? supplied = null)
     {
+        if (_closed || _activeAllEpoch != _allEpoch || (voice.IsMidi && _activeMidiEpoch != _midiEpoch)) return;
         if (_audition is null)
         {
-            if (actions.Any(a => a.Kind == PianoVoiceActionKind.Start))
-                _onError?.Invoke("Realtime audition is unavailable in this host.");
+            _voices.Discard(voice);
+            _onError?.Invoke("Realtime audition is unavailable in this host.");
             return;
         }
-
-        foreach (PianoVoiceAction action in actions)
-            await _audition.SendEventAsync(Compile(action.Voice, action.Kind));
-    }
-
-    public LivePlaybackEvent Compile(PianoPreviewVoice voice,
-        PianoVoiceActionKind kind, bool restart = false)
-    {
-        if (kind == PianoVoiceActionKind.Start && !restart && _prepareSamplePreview is not null)
-            return new LivePlaybackEvent(ChannelTarget.Virtual(voice.VoiceId),
-                [new StartSamplePreviewCommand(_prepareSamplePreview(), voice.PitchMultiplier)]);
-        NoteCommand[] commands = kind switch
+        try
         {
-            PianoVoiceActionKind.Start when restart =>
-                [new NoteCutCommand(),
-                    new StartNoteCommand(_sourceId,
-                        PitchMultiplier: voice.PitchMultiplier)],
-            PianoVoiceActionKind.Start =>
-                [new StartNoteCommand(_sourceId,
-                    PitchMultiplier: voice.PitchMultiplier)],
-            PianoVoiceActionKind.Release => [new NoteOffCommand()],
-            PianoVoiceActionKind.Cut => [new NoteCutCommand()],
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        return new LivePlaybackEvent(
-            ChannelTarget.Virtual(voice.VoiceId), commands);
+            SampleSound? sample = supplied ?? _prepareSamplePreview?.Invoke();
+            if (_prepareSamplePreview is not null && sample is null) return;
+            PreviewPitchControl? token = voice.IsMidi ? new() : null;
+            SetExternalPreviewPitchCommand? pitch = token is null ? null : new(token, voice.BendFactor);
+            NoteCommand command = sample is not null
+                ? new StartSamplePreviewCommand(sample, voice.PitchMultiplier)
+                    { InitialPitch = pitch, InitialVolume = voice.Level }
+                : pitch is not null
+                    ? new StartDirectPreviewCommand(_sourceId, voice.PitchMultiplier, pitch, initialVolume: voice.Level)
+                    : new StartNoteCommand(_sourceId, PitchMultiplier: voice.PitchMultiplier);
+            _started.Add(voice.VoiceId, token);
+            await SendAsync(voice, [command], timestamp, Admission(voice));
+        }
+        catch
+        {
+            _started.Remove(voice.VoiceId);
+            _voices.Discard(voice);
+            throw;
+        }
     }
+
+    private Task SendAsync(PianoPreviewVoice voice, IReadOnlyList<NoteCommand> commands, long? timestamp, CancellationToken admission = default)
+        => _audition?.SendEventAsync(new LivePlaybackEvent(ChannelTarget.Virtual(voice.VoiceId), commands)
+            { InputTimestamp = timestamp, AdmissionCancellation = admission }) ?? Task.CompletedTask;
 }

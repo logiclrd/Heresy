@@ -12,6 +12,8 @@ using Heresy.Core.FmSynthesis;
 using Heresy.Core.Objects;
 using Heresy.UserInterface.Documents;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Dialogs;
 
 /// <summary>
@@ -156,7 +158,7 @@ public sealed class FmSynthImportSelectionDialog : Window
 			{
 				FmSynthImportSelectionResult? accepted =
 					await ReviewAndCommitAsync(selected,
-						plan => plan.ShowDialog<FmImportCommitResult?>(this));
+						plan => plan.ShowAuditionDialog<FmImportCommitResult?>(this));
 				if (accepted is not null)
 					Close(accepted);
 			}

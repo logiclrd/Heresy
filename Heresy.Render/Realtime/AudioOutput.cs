@@ -103,6 +103,7 @@ public sealed record LivePlaybackEvent(
 	/// <summary>Optional input-gesture timestamp in Stopwatch ticks.
 	/// Programmatic events without a timestamp retain immediate semantics.</summary>
 	public long? InputTimestamp { get; init; }
+	public CancellationToken AdmissionCancellation { get; init; }
 }
 
 public interface ILiveAudioOutputSource : IAudioOutputSource
@@ -118,7 +119,11 @@ public interface ILiveAudioOutputSource : IAudioOutputSource
 /// registration on the PCM producer.
 /// </summary>
 public readonly record struct LiveEventTiming(
-	long InputTimestamp, CancellationToken Cancellation, bool PreserveSpacing = true);
+	long InputTimestamp, CancellationToken Cancellation, bool PreserveSpacing = true,
+    CancellationToken AdmissionCancellation = default)
+{
+    public bool IsCancelled => Cancellation.IsCancellationRequested || AdmissionCancellation.IsCancellationRequested;
+}
 
 /// <summary>
 /// Optional timestamped input path. Untimed callers retain the existing

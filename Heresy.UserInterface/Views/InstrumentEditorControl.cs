@@ -26,6 +26,8 @@ using Heresy.UserInterface.InstrumentEditing;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Styling;
 
+using Heresy.UserInterface.Midi;
+
 namespace Heresy.UserInterface.Views;
 
 /// <summary>
@@ -849,7 +851,7 @@ public sealed class InstrumentEditorControl : UserControl, IEditorHistoryCommand
 						}
 					});
 				_activeFilterDialog = dialog;
-				try { await dialog.ShowDialog(owner); }
+				try { await dialog.ShowAuditionDialog(owner); }
 				finally { _activeFilterDialog = null; }
 				if (_ended || !ReferenceEquals(_workspace.Document, _document)) return;
 				if (changed)

@@ -199,8 +199,10 @@ public sealed class PianoPreviewControllerTests
                 .Which.Should().BeOfType<NoteCutCommand>();
             sent[4].Commands.Should().ContainSingle()
                 .Which.Should().BeOfType<NoteCutCommand>();
-            sent[0].Target.Should().Be(ChannelTarget.Virtual(baseId));
-            sent[2].Target.Should().Be(ChannelTarget.Virtual(baseId + 1));
+            sent[0].Target.Should().Be(sent[1].Target);
+            sent[0].Target.Should().Be(sent[3].Target);
+            sent[2].Target.Should().Be(sent[4].Target);
+            sent[0].Target.Should().NotBe(sent[2].Target);
         }
     }
 

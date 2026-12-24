@@ -9,11 +9,23 @@ namespace Heresy.UserInterface.Keyboard;
 
 /// <summary>Musical intent emitted by the Test keyboard. There are no voice
 /// IDs or renderer-specific types at this boundary.</summary>
-public abstract record PianoPreviewEvent;
+public abstract record PianoPreviewEvent
+{
+    public long? InputTimestamp { get; init; }
+}
 public sealed record PianoPreviewNoteOn(
     uint PressId, int ChromaticNote, double PitchMultiplier,
-    bool SuppressNeighbours) : PianoPreviewEvent;
-public sealed record PianoPreviewNoteOff(uint PressId) : PianoPreviewEvent;
+    bool SuppressNeighbours) : PianoPreviewEvent
+{
+    // Null denotes computer-keyboard input, regardless of Hold or Latch.
+    public int? MidiChannel { get; init; }
+    public double Level { get; init; } = 1;
+    public double BendFactor { get; init; } = 1;
+}
+public sealed record PianoPreviewNoteOff(uint PressId) : PianoPreviewEvent
+{
+    public bool IsMidi { get; init; }
+}
 public sealed record PianoPreviewStopAll : PianoPreviewEvent;
 
 /// <summary>
