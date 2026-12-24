@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
@@ -11,9 +12,14 @@ using Avalonia.Input;
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.Core.Persistence;
+using Heresy.Core.Sequences;
 using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
+using Heresy.Render.Configuration;
+using Heresy.Render.Samples;
+using Heresy.Playback;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.Midi;
@@ -206,6 +212,183 @@ public sealed class PatternInputPolicyTests
 		Assert.That(events.Skip(3).Select(e => e.Target), Is.EquivalentTo(targets));
 		Assert.That(events.Skip(3).All(e => e.Commands.Single() is NoteOffCommand), Is.True);
 		await editor.StopMidiAsync();
+	}
+
+	[AvaloniaTest]
+	public async Task StopUsesToolbarRegardlessOfMaskAndKeepsPhysicalAndMidiHoldSeparate()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Stop", 4, 1);
+		var old = workspace.Document.AllocateObjectId();
+		var selected = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(old, "Cell", new ExternalAssetReference(Path.GetFullPath("cell.wav"))));
+		workspace.Document.Add(new SampleDefinition(selected, "Toolbar", new ExternalAssetReference(Path.GetFullPath("toolbar.wav"))));
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.SourceId = old;
+		cell.Note = new StartPatternNote();
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		var events = new List<LivePlaybackEvent>();
+		var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { },
+			initialState: new PatternEditorOpenState(selected, 7, 0, 0, PatternCellField.Note,
+				EditMask: PatternEditMask.None, InputMode: PatternInputMode.Stop),
+			inputAudition: new PatternInputAuditionActions((_, evt) =>
+				{ events.Add(evt); return Task.CompletedTask; }, (_, _) => .75));
+		var initialRevision = workspace.Document.DocumentRevision;
+		await editor.OnCellKeyDownAsync(0, 0, new KeyEventArgs { Key = Key.Z, PhysicalKey = PhysicalKey.Z });
+		var pc = (StartNoteCommand)events.Single().Commands.Single();
+		Assert.That(pc.SourceId, Is.EqualTo(selected));
+		Assert.That(pc.PitchMultiplier, Is.EqualTo(8));
+		Assert.That(pc.Volume, Is.EqualTo(.75));
+		await editor.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, false)
+			{ MidiChannel = 0, MidiVelocity = 127 });
+		Assert.That(((StartDirectPreviewCommand)events[1].Commands.Single()).Start.SourceId, Is.EqualTo(selected));
+		Assert.That(events[1].Target, Is.Not.EqualTo(events[0].Target));
+		await editor.StopMidiAsync();
+		Assert.That(events.Count, Is.EqualTo(3));
+		Assert.That(events[2].Commands.Single(), Is.TypeOf<NoteCutCommand>());
+		Assert.That(events[2].Target, Is.EqualTo(events[1].Target));
+		Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(initialRevision));
+		Assert.That(editor.CursorForTesting.Row, Is.Zero);
+		Assert.That(editor.CanUndo, Is.False);
+		editor.Invalidate(); // transport panic; physical key is still down
+		await editor.OnCellKeyDownAsync(0, 0, new KeyEventArgs { Key = Key.Z, PhysicalKey = PhysicalKey.Z });
+		Assert.That(events.Count, Is.EqualTo(3), "autorepeat must not resurrect the voice after panic");
+		await editor.OnCellKeyDownAsync(0, 0, new KeyEventArgs { Key = Key.D1, PhysicalKey = PhysicalKey.Digit1 });
+		Assert.That(cell.Note, Is.TypeOf<StartPatternNote>(), "Stop lifecycle keys must not author Cut/Off");
+		Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(initialRevision));
+	}
+
+	[AvaloniaTest]
+	public async Task RapidMidiGesturesCaptureDistinctSequenceOccurrencesAndPersistExactPitch()
+	{
+		var workspace = new DocumentWorkspace();
+		var wide = PatternDocumentEditor.CreateDataPattern(workspace, "Wide", 2, 2);
+		var narrow = PatternDocumentEditor.CreateDataPattern(workspace, "Narrow", 1, 1);
+		var sample = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(sample, "Source", new ExternalAssetReference(Path.GetFullPath("seq.wav"))));
+		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Sequence");
+		sequence.Entries.AddRange([new(wide.Id), new(narrow.Id), new(wide.Id)]);
+		workspace.Document.Add(sequence);
+		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+		var gates = new List<PatternEditorPlaybackCursor>();
+		var playback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var editor = new PatternEditorControl(new Window(), workspace, context, () => { }, _ => { },
+			inputAudition: new PatternInputAuditionActions((cursor, _) =>
+			{ gates.Add(cursor); return playback.Task; }, (_, _) => .5));
+		editor.SetInputSourceForTesting(sample);
+		editor.SetInputSkipRowsForTesting(2);
+		editor.SetCursorPositionForTesting(1, 1, PatternCellField.Volume);
+		double first = Math.Pow(2, (67 - 60 + 2.0 * (12345 - 8192) / 8192) / 12);
+		double second = Math.Pow(2, -60 / 12.0);
+		Task a = editor.HandleAsync(new PianoPreviewNoteOn(1, 7, Math.Pow(2, 7 / 12.0), false)
+			{ MidiChannel = 0, MidiVelocity = 96, ExactOnsetPitch = first });
+		Task b = Task.CompletedTask;
+		try
+		{
+			Assert.That(a.IsCompleted, Is.False);
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
+			Assert.That(editor.CursorForTesting.Channel, Is.Zero);
+			b = editor.HandleAsync(new PianoPreviewNoteOn(2, -60, second, false)
+				{ MidiChannel = 0, MidiVelocity = 32, ExactOnsetPitch = second });
+			Assert.That(b.IsCompleted, Is.False);
+			Assert.That(gates, Is.EqualTo(new[]
+			{
+				new PatternEditorPlaybackCursor(wide.Id, 1, sequence.Id, 0),
+				new PatternEditorPlaybackCursor(wide.Id, 0, sequence.Id, 2)
+			}));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
+			Assert.That(((StartPatternNote)wide.Grid[1, 1]!.Note!).PitchMultiplier, Is.EqualTo(first));
+			Assert.That(((StartPatternNote)wide.Grid[0, 0]!.Note!).PitchMultiplier, Is.EqualTo(second));
+			string path = Path.GetFullPath("m4-exact.hm.json");
+			var restored = SongDocumentJson.Deserialize(SongDocumentJson.Serialize(workspace.Document, path), path);
+			var restoredPattern = (DataPatternDefinition)restored.Objects[wide.Id];
+			Assert.That(((StartPatternNote)restoredPattern.Grid[1, 1]!.Note!).PitchMultiplier, Is.EqualTo(first));
+			Assert.That(((StartPatternNote)restoredPattern.Grid[0, 0]!.Note!).PitchMultiplier, Is.EqualTo(second));
+		}
+		finally
+		{
+			playback.TrySetResult();
+			await Task.WhenAll(a, b);
+			await editor.StopMidiAsync();
+		}
+		Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
+	}
+
+	[AvaloniaTest]
+	public async Task RealProducerVolumeDrivesEntryAndAuditionRatherThanUndeliveredNotation()
+	{
+		const int rate = 1000;
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Volume", 5, 1);
+		var sample = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(sample, "Source", new ExternalAssetReference(Path.GetFullPath("volume.wav"))));
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Volume = .75;
+		pattern.Grid.GetOrCreateCell(1, 0).Volume = .25;
+		pattern.Grid.GetOrCreateCell(3, 0).Volume = .25;
+		pattern.Grid.GetOrCreateCell(4, 0).Volume = .25;
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		var gesture = workspace.Document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture) with { IndependentHold = true };
+		var factory = new PlaybackRequestAudioSourceFactory(new RenderConfiguration(rate,
+			[new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0)]),
+			new ConstantSamples(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, 2000).ToArray())));
+		var output = factory.Create(request);
+		using var cleanup = (IDisposable)output;
+		var hold = (IPatternHoldAudioOutputSource)output;
+		var manual = (IRevisionManualPatternAudioOutputSource)output;
+		float[] pcm = new float[64];
+		void RenderLevel(double expected)
+		{
+			output.Render(pcm.Length, pcm);
+			Assert.That(pcm[^1], Is.EqualTo(expected).Within(1e-6));
+		}
+		ManualPatternRowCapture Pin(PatternEditorPlaybackCursor cursor, int? channel = null,
+			DataPatternDefinition.CapturedRow? row = null)
+		{
+			var pinned = workspace.Document.CaptureManualPatternRow(cursor.PatternId, cursor.PatternRow,
+				channel, cursor.SequenceId, cursor.SequenceEntryIndex, row);
+			PreparedManualSongRevision.Prepare(pinned.Revision);
+			return pinned;
+		}
+		var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { },
+			manualRowAudition: (cursor, _, channel, row) =>
+			{ manual.EnqueueRevisionRow(Pin(cursor, channel, row)); return Task.CompletedTask; },
+			inputAudition: new PatternInputAuditionActions((cursor, evt) =>
+			{
+				bool onset = evt.Commands[0] is StartNoteCommand or StartDirectPreviewCommand;
+				hold.EnqueuePatternHold(evt.Target, evt.Commands, onset ? Pin(cursor) : null);
+				return Task.CompletedTask;
+			}, (_, channel) =>
+			{
+				Assert.That(factory.TryReadManualChannelVolume(request, channel, out double actual), Is.True);
+				return actual;
+			}));
+		RenderLevel(.1875);
+		editor.SetInputSourceForTesting(sample);
+		editor.SetCursorPositionForTesting(2, 0, PatternCellField.Note);
+		await editor.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, false)
+			{ MidiChannel = 0, MidiVelocity = 1 });
+		Assert.That(pattern.Grid[2, 0]!.Volume, Is.EqualTo(.75));
+		RenderLevel(.375); // existing manual voice + independent MIDI Hold
+		await editor.StopMidiAsync();
+		RenderLevel(.1875);
+
+		editor.SelectVelocityForTesting(PatternVelocityMode.Off);
+		editor.SetInputEditMaskForTesting(PatternEditMask.Note | PatternEditMask.Source);
+		await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.Z, PhysicalKey = PhysicalKey.Z });
+		Assert.That(pattern.Grid[3, 0]!.Volume, Is.EqualTo(.25));
+		RenderLevel(.1875); // masked written Volume does not change gesture volume
+		editor.SetInputEditMaskForTesting(PatternEditMask.Default);
+		await editor.OnCellKeyDownAsync(4, 0, new KeyEventArgs { Key = Key.X, PhysicalKey = PhysicalKey.X });
+		Assert.That(pattern.Grid[4, 0]!.Volume, Is.Null);
+		RenderLevel(.1875); // Off does not mean silence
+	}
+
+	private sealed class ConstantSamples(ISampleData data) : ISampleDataProvider
+	{
+		public ISampleData GetSampleData(SampleDefinition sample) => data;
 	}
 
 }

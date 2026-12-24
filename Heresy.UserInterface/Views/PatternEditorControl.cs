@@ -1005,6 +1005,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			OnFollowKeyUp,
 			RoutingStrategies.Tunnel,
 			handledEventsToo: true);
+		// Release a physically held preview even if focus moved to a
+		// toolbar control between the press and release. Unrelated text
+		// keys never enter this repeat filter.
+		root.AddHandler(InputElement.KeyUpEvent, (_, e) =>
+		{
+			if (_previewRepeatKeys.IsHeld(e.PhysicalKey))
+				OnCellKeyUp(e);
+		}, RoutingStrategies.Tunnel, handledEventsToo: true);
 		root.AddHandler(
 			InputElement.TextInputEvent,
 			OnFollowTextInput,
@@ -2889,15 +2897,25 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	{
 		if (_inputAudition is not null)
 		{
-			var cursor = _context.GetPlaybackCursor(_cursor.Row);
-			double volume = _inputAudition.ReadChannelVolume(cursor, channel);
-			StartNoteCommand? start = _inputMode.Mode == PatternInputMode.Stop
-				? SelectedSourceStart(preview.PitchMultiplier)
-				: PatternAuditionCompiler.CompileHeldNoteStart(editorRow.Pattern,
-					editorRow.PatternRow, channel, preview.PitchMultiplier);
-			if (start is not null)
-				await StartPatternVoiceAsync(false, (uint)preview.VoiceId, null, cursor,
-					start with { Volume = volume }, 1.0, inputTimestamp);
+			try
+			{
+				if (_inputMode.Mode == PatternInputMode.Stop)
+				{
+					await EnterPitchedGestureAsync(new(
+						(_noteInputState.BaseOctave - 4) * 12 + preview.VoiceId,
+						preview.PitchMultiplier, null, inputTimestamp),
+						pcHoldPress: (uint)preview.VoiceId);
+					return;
+				}
+				var cursor = _context.GetPlaybackCursor(_cursor.Row);
+				double volume = _inputAudition.ReadChannelVolume(cursor, channel);
+				StartNoteCommand? start = PatternAuditionCompiler.CompileHeldNoteStart(
+					editorRow.Pattern, editorRow.PatternRow, channel, preview.PitchMultiplier);
+				if (start is not null)
+					await StartPatternVoiceAsync(false, (uint)preview.VoiceId, null, cursor,
+						start with { Volume = volume }, 1.0, inputTimestamp);
+			}
+			catch (Exception ex) { _message.Text = $"Preview failed: {ex.Message}"; }
 			return;
 		}
 		if (_liveAudition is null)

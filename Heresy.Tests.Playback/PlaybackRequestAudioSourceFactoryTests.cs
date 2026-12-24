@@ -1220,6 +1220,50 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void PatternHoldNoteOffReleasesInstrumentEnvelopeWithoutReleasingManualVoice()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Sustain");
+		var envelope = new ScriptEnvelopeDefinition(document.AllocateObjectId(), "Release")
+		{
+			Source = "releaseSeconds < 0 ? 1.0 : Math.Max(0.0, 1.0 - releaseSeconds / 0.08)",
+			ReleaseDuration = TimeSpan.FromMilliseconds(80),
+		};
+		document.Add(envelope);
+		var instrument = new InstrumentDefinition(document.AllocateObjectId(), "Instrument");
+		instrument.ToneSpecifications.Add(new ToneSpecification { SourceId = sample, VolumeEnvelopeId = envelope.Id });
+		instrument.ToneTable.AddRange(Enumerable.Repeat(0, 13));
+		document.Add(instrument);
+		var root = new DataPatternDefinition(document.AllocateObjectId(), "Editor")
+		{ RowCount = 1, ChannelCount = 1 };
+		var cell = root.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = .5;
+		document.Add(root);
+		var onset = document.CaptureManualPatternRow(root.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(onset) with { IndependentHold = true };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, 2000).ToArray())));
+		var source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var hold = (IPatternHoldAudioOutputSource)source;
+		var target = ChannelTarget.Virtual(0x60000001);
+		hold.EnqueuePatternHold(target, [new StartNoteCommand(instrument.Id, 1.5, Volume: .5)], onset);
+		float[] pcm = new float[40];
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(.25f).Within(1e-6));
+		hold.EnqueuePatternHold(target, [new NoteOffCommand()], null);
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[0], Is.EqualTo(.25f).Within(1e-6));
+		Assert.That(pcm[^1], Is.GreaterThan(.125f).And.LessThan(.25f));
+		source.Render(pcm.Length, pcm);
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(.125f).Within(1e-6),
+			"The Instrument's release tail ends, but the separate manual voice stays active.");
+	}
+
+	[Test]
 	public void PatternHoldFmRetunePreservesPhaseAcrossManualRowDelivery()
 	{
 		const int rate = 1000;

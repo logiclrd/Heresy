@@ -104,7 +104,7 @@ public sealed partial class PatternEditorControl
 	// All cursor/mask/history work, including projection and capture of the
 	// complete audition group, occurs on the dispatcher before any audio await.
 	private Task EnterPitchedGestureAsync(PatternPitchedGesture gesture, bool lifecyclePitchEntry = false,
-		PianoPreviewNoteOn? midi = null)
+		PianoPreviewNoteOn? midi = null, uint? pcHoldPress = null)
 	{
 		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document) || _historyReplaying)
 			return Task.CompletedTask;
@@ -131,10 +131,16 @@ public sealed partial class PatternEditorControl
 
 		if (_inputMode.Mode == PatternInputMode.Stop)
 		{
-			if (midi is not null && SelectedSourceStart(gesture.PitchMultiplier) is { } selected)
-				return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, playbackCursor,
-					selected with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp);
-			return Task.CompletedTask; // ordinary PC Stop uses the held-key repeat filter
+			if (SelectedSourceStart(gesture.PitchMultiplier) is { } selected)
+			{
+				if (midi is not null)
+					return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, playbackCursor,
+						selected with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp);
+				if (pcHoldPress is uint press)
+					return StartPatternVoiceAsync(false, press, null, playbackCursor,
+						selected with { Volume = level.Audition }, 1, gesture.Timestamp);
+			}
+			return Task.CompletedTask;
 		}
 		if (_inputMode.Mode != PatternInputMode.Pause)
 			return Task.CompletedTask;
