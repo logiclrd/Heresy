@@ -9,7 +9,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.VisualTree;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -29,6 +28,8 @@ public sealed partial class PatternEditorControl
 	private readonly ToggleButton _stopInput = new() { Content = "Stop" };
 	private readonly ToggleButton _pauseInput = new() { Content = "Pause" };
 	private readonly ComboBox _velocityInput = new();
+	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
+		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
 	private bool _refreshingInputControls;
 	internal PatternInputMode InputModeForTesting => _inputMode.Mode;
 	internal PatternVelocityMode VelocityForTesting => _velocity.Mode;
@@ -40,31 +41,27 @@ public sealed partial class PatternEditorControl
 		layout.Children.Add(_stopInput);
 		layout.Children.Add(_pauseInput);
 		layout.Children.Add(new TextBlock { Text = "Velocity", VerticalAlignment = VerticalAlignment.Center });
-		_velocityInput.ItemsSource = Enum.GetValues<PatternVelocityMode>();
+		_velocityInput.ItemsSource = _velocityChoices;
 		layout.Children.Add(_velocityInput);
 		RefreshInputModeControls();
 		_stopInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Stop);
 		_pauseInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Pause);
 		// SelectionChanged cannot observe deliberate re-selection of the
 		// current Channel item (the initial automatic choice).
-		_velocityInput.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
-		{
-			if (e.Source is Avalonia.Visual visual)
+		foreach (var item in _velocityChoices)
+			item.AddHandler(InputElement.PointerPressedEvent, (_, _) =>
 			{
-				var item = visual as ComboBoxItem ?? visual.GetVisualAncestors().OfType<ComboBoxItem>().FirstOrDefault();
-				if (item?.Content is PatternVelocityMode chosen)
-					_velocity.Select(chosen);
-			}
-		}, RoutingStrategies.Tunnel, handledEventsToo: true);
+				if (item.Tag is PatternVelocityMode chosen) _velocity.Select(chosen);
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
 		_velocityInput.AddHandler(InputElement.KeyDownEvent, (_, e) =>
 		{
 			if (_velocityInput.IsDropDownOpen && e.Key == Key.Enter
-				&& _velocityInput.SelectedItem is PatternVelocityMode chosen)
+				&& _velocityInput.SelectedItem is ComboBoxItem { Tag: PatternVelocityMode chosen })
 				_velocity.Select(chosen);
 		}, RoutingStrategies.Tunnel);
 		_velocityInput.SelectionChanged += (_, _) =>
 		{
-			if (_refreshingInputControls || _velocityInput.SelectedItem is not PatternVelocityMode mode)
+			if (_refreshingInputControls || _velocityInput.SelectedItem is not ComboBoxItem { Tag: PatternVelocityMode mode })
 				return;
 			InterruptPatternHistory();
 			_velocity.Select(mode);
@@ -85,7 +82,7 @@ public sealed partial class PatternEditorControl
 		{
 			_stopInput.IsChecked = _inputMode.Mode == PatternInputMode.Stop;
 			_pauseInput.IsChecked = _inputMode.Mode == PatternInputMode.Pause;
-			_velocityInput.SelectedItem = _velocity.Mode;
+			_velocityInput.SelectedItem = _velocityChoices.First(item => Equals(item.Tag, _velocity.Mode));
 		}
 		finally { _refreshingInputControls = false; }
 	}
@@ -109,9 +106,20 @@ public sealed partial class PatternEditorControl
 	private Task EnterPitchedGestureAsync(PatternPitchedGesture gesture, bool lifecyclePitchEntry = false,
 		PianoPreviewNoteOn? midi = null)
 	{
-		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document)
-			|| _historyReplaying || (uint)_cursor.Row >= (uint)_context.Rows.Count)
+		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document) || _historyReplaying)
 			return Task.CompletedTask;
+		if ((uint)_cursor.Row >= (uint)_context.Rows.Count)
+		{
+			// A zero-row Pattern has no manual row context to prepare.
+			// Stop remains a selected-Source audition, with ordinary
+			// ad-hoc Hold and the normal initial channel volume.
+			if (_inputMode.Mode == PatternInputMode.Stop && midi is not null
+				&& SelectedSourceStart(gesture.PitchMultiplier) is { } emptySource)
+				return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, null,
+					emptySource with { Volume = _velocity.Resolve(1, gesture.MidiVelocity).Audition },
+					midi.BendFactor, gesture.Timestamp);
+			return Task.CompletedTask;
+		}
 
 		int displayRow = _cursor.Row, channel = _cursor.Channel;
 		PatternEditorRow row = _context.GetRow(displayRow);
@@ -130,8 +138,16 @@ public sealed partial class PatternEditorControl
 		}
 		if (_inputMode.Mode != PatternInputMode.Pause)
 			return Task.CompletedTask;
+		ObjectId[] rememberedSources = [];
 		if (midi is not null)
 		{
+			int count = _chordInputState.IsActive
+				? Math.Min(row.Pattern.ChannelCount - channel, _chordInputState.EnabledTones.Count(enabled => enabled))
+				: 1;
+			rememberedSources = new ObjectId[count];
+			if (_inputAudition?.ReadChannelSource is { } readSource)
+				for (int i = 0; i < count; i++)
+					rememberedSources[i] = readSource(playbackCursor, channel + i);
 			CommitPendingVolumeOnFocusLoss();
 			if (_editingTitlePattern is not null) CloseTitleEdit(commit: true);
 			_volumeInput.Reset();
@@ -177,25 +193,27 @@ public sealed partial class PatternEditorControl
 		foreach (int edited in channels)
 		{
 			if (row.Pattern.Grid[row.PatternRow, edited]?.Note is not StartPatternNote note) continue;
-			var start = PatternAuditionCompiler.CompileHeldNoteStart(row.Pattern,
-				row.PatternRow, edited, note.PitchMultiplier);
-			if (start is null && _context.IsSequence)
+			// The new cell's explicit selection wins. Otherwise prefer the
+			// real live sequencing context; if no Source has yet been
+			// selected there, use the legacy held-preview inheritance,
+			// extended across the displayed Sequence occurrences.
+			ObjectId resolved = row.Pattern.Grid[row.PatternRow, edited]!.EffectiveSourceSelectionId;
+			if (resolved.IsNone && (uint)(edited - channel) < (uint)rememberedSources.Length)
+				resolved = rememberedSources[edited - channel];
+			if (resolved.IsNone)
 			{
-				// Source-only inheritance across projected occurrences.
-				// Never inspect authored Volume or replay volume effects.
 				for (int prior = displayRow - 1; prior >= 0; prior--)
 				{
 					var previous = _context.GetRow(prior);
 					if (edited >= previous.Pattern.ChannelCount) continue;
-					var inherited = previous.Pattern.Grid[previous.PatternRow, edited]?.EffectiveSourceSelectionId
+					resolved = previous.Pattern.Grid[previous.PatternRow, edited]?.EffectiveSourceSelectionId
 						?? ObjectId.None;
-					if (inherited.IsNone) continue;
-					start = new StartNoteCommand(inherited, note.PitchMultiplier,
-						note.PlaybackSpeedMultiplier, note.Mixdown)
-						{ EventFilterDefinitionId = note.EventFilterDefinitionId };
-					break;
+					if (!resolved.IsNone) break;
 				}
 			}
+			StartNoteCommand? start = resolved.IsNone ? null : new StartNoteCommand(resolved,
+				note.PitchMultiplier, note.PlaybackSpeedMultiplier, note.Mixdown)
+				{ EventFilterDefinitionId = note.EventFilterDefinitionId };
 			if (start is null) continue;
 			starts.Add(StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel,
 				playbackCursor, start with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp));
@@ -207,7 +225,7 @@ public sealed partial class PatternEditorControl
 	// retirement, limiting the total in each ownership domain. Voice IDs
 	// never repeat when a context, key or MIDI channel is reused.
 	private sealed record PatternHeldVoice(bool Midi, uint Press, int? MidiChannel, uint Voice,
-		PatternEditorPlaybackCursor Cursor, PreviewPitchControl? Pitch)
+		PatternEditorPlaybackCursor? Cursor, PreviewPitchControl? Pitch)
 	{
 		public bool Released { get; set; }
 	}
@@ -242,9 +260,9 @@ public sealed partial class PatternEditorControl
 	}
 
 	private Task StartPatternVoiceAsync(bool midi, uint press, int? midiChannel,
-		PatternEditorPlaybackCursor cursor, StartNoteCommand start, double bend, long timestamp)
+		PatternEditorPlaybackCursor? cursor, StartNoteCommand start, double bend, long timestamp)
 	{
-		if (_inputAudition is null || _historyEnded) return Task.CompletedTask;
+		if ((_inputAudition is null && _liveAudition is null) || _historyEnded) return Task.CompletedTask;
 		if ((midi ? _pendingMidiHold : _pendingPcHold) >= MaximumHeldVoices)
 		{
 			// Do not retain an unbounded backlog when preparation is stalled.
@@ -279,13 +297,16 @@ public sealed partial class PatternEditorControl
 	private async Task SendHoldAsync(PatternHeldVoice voice, NoteCommand command, long? timestamp,
 		CancellationToken cancellation = default)
 	{
-		if (_inputAudition is null) return;
+		if (_inputAudition is null && _liveAudition is null) return;
 		if (voice.Midi) _pendingMidiHold++; else _pendingPcHold++;
 		try
 		{
-			await _inputAudition.SendHoldAsync(voice.Cursor,
-				new LivePlaybackEvent(ChannelTarget.Virtual(voice.Voice), [command])
-				{ InputTimestamp = timestamp, AdmissionCancellation = cancellation });
+			var evt = new LivePlaybackEvent(ChannelTarget.Virtual(voice.Voice), [command])
+				{ InputTimestamp = timestamp, AdmissionCancellation = cancellation };
+			if (voice.Cursor is { } cursor && _inputAudition is not null)
+				await _inputAudition.SendHoldAsync(cursor, evt);
+			else if (_liveAudition is not null)
+				await _liveAudition.SendEventAsync(evt);
 		}
 		catch (Exception ex)
 		{
@@ -344,7 +365,8 @@ public sealed partial class PatternEditorControl
 		CancelAdmissions(true);
 		CancelAdmissions(false);
 		_inputVoices.Clear();
-		_heldPreviewKeys.ReleaseAll();
-		_previewRepeatKeys.Clear();
+		// Keep currently held physical keys disarmed until confirmed KeyUp.
+		// Clearing the repeat filter here would restart a held key after F8.
+		// Focus loss/editor teardown still clears the physical input state.
 	}
 }

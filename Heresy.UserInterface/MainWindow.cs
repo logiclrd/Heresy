@@ -3217,6 +3217,12 @@ public sealed class MainWindow : Window
 							input.TryReadManualChannelVolume(_workspace.Document, cursor.PatternId,
 								cursor.SequenceId, channel, out double volume);
 							return volume;
+						},
+						(cursor, channel) =>
+						{
+							input.TryReadManualChannelSource(_workspace.Document, cursor.PatternId,
+								cursor.SequenceId, channel, out ObjectId source);
+							return source;
 						})
 					: null,
 				midiConnected: _midiPreview.InputConnected);

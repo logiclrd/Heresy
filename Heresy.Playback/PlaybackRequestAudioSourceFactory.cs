@@ -435,17 +435,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		// Geometry is part of manual preparation compatibility; a wider
 		// Pattern in the same Sequence must not require producer allocation.
 		double[]? manualVolumes = null;
+		uint[]? manualSources = null;
 		if (request is ManualPatternPlaybackRequest)
 		{
 			int channelCapacity = request.Snapshot.Document.Objects.Values
 				.OfType<DataPatternDefinition>().Select(p => p.ChannelCount).DefaultIfEmpty().Max();
 			manualVolumes = new double[channelCapacity];
+			manualSources = new uint[channelCapacity];
 			Array.Fill(manualVolumes, 1.0);
 		}
 		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, canBecomeIdle,
 			request as ManualPatternPlaybackRequest,
 			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null,
-			manualVolumes);
+			manualVolumes, manualSources);
 		IAudioOutputSource output = live;
 		try
 		{
@@ -470,7 +472,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					var previewFactory = new PreparedIncrementalPlaybackFactory(configuration, _samples);
 					var previewPlan = previewFactory.CreateAdHoc(interactive.Snapshot,
 						new NoteScheduleBuilder().Freeze(), reserveSynthMultiHeadroom: true);
-					return new LiveRecursiveSource(previewPlan, null, false, true, null, null, null);
+					return new LiveRecursiveSource(previewPlan, null, false, true, null, null, null, null);
 				});
 			}
 		}
@@ -537,6 +539,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return false;
 	}
 
+	/// <summary>Published Source selection from the same root sequencing
+	/// context that delivers ordinary manual rows; no mutable map access
+	/// from the UI.</summary>
+	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
+		int channel, out ObjectId source)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out LiveRecursiveSource? live))
+				return live.TryReadManualChannelSource(channel, out source);
+		source = ObjectId.None;
+		return false;
+	}
+
 	public bool TryTakeRuntimeDiagnostics(PlaybackRequest request,
 		out SequencingDiagnostic[] diagnostics)
 	{
@@ -561,7 +576,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		Func<LiveRecursiveSource> createHold) :
 		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource,
-		IRenderQuiescenceSource, IRenderActivityObserver, IDisposable
+		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		private const int ScratchFrames = 1024;
 		private readonly float[] _scratch = new float[checked(ScratchFrames * manual.Format.ChannelCount)];
@@ -690,6 +705,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			_quiescent = quiescent;
 			_observer?.RenderActivityChanged(this, quiescent);
 		}
+		public PlaybackCollectionCounts GetCollectionCounts()
+		{
+			var a = manual.GetCollectionCounts();
+			var b = Volatile.Read(ref _hold)?.GetCollectionCounts() ?? default;
+			return new(a.PhysicalChannels + b.PhysicalChannels,
+				a.TargetedVirtualChannels + b.TargetedVirtualChannels,
+				a.ScopedVirtualChannels + b.ScopedVirtualChannels,
+				a.PhysicalFilters + b.PhysicalFilters,
+				a.TargetedVirtualFilters + b.TargetedVirtualFilters,
+				a.ScopedVirtualFilters + b.ScopedVirtualFilters,
+				a.GlobalVolumeSlides + b.GlobalVolumeSlides);
+		}
+
 		public void RequestStop()
 		{
 			manual.RequestStop();
@@ -706,7 +734,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired,
-		double[]? manualVolumes) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -846,13 +874,29 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			return false;
 		}
 
+		public bool TryReadManualChannelSource(int channel, out ObjectId source)
+		{
+			if (manualSources is not null && (uint)channel < (uint)manualSources.Length)
+			{
+				source = new(Volatile.Read(ref manualSources[channel]));
+				return true;
+			}
+			source = ObjectId.None;
+			return false;
+		}
+
 		public void Render(int frameCount, Span<float> destination)
 		{
 			RenderLiveCommands(frameCount, destination);
 			if (manualVolumes is not null)
 				for (int channel = 0; channel < manualVolumes.Length; channel++)
-					Volatile.Write(ref manualVolumes[channel],
-						plan.Source.Session.ReadRootNoteVolume(channel));
+				{
+					Volatile.Write(ref manualVolumes[channel], plan.Source.Session.ReadRootNoteVolume(channel));
+					if (manualSources is not null)
+						Volatile.Write(ref manualSources[channel],
+							plan.SequencingContext.ChannelStates.TryGetPhysical(channel, out var state)
+								? state!.CurrentSourceId.Value : 0U);
+				}
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
 			Volatile.Write(ref _olderAudioVoiceCount,

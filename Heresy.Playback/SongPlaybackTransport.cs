@@ -85,6 +85,13 @@ public interface IManualPatternPlaybackTransport
 		volume = 1.0;
 		return false;
 	}
+	bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out ObjectId source)
+	{
+		source = ObjectId.None;
+		return false;
+	}
+
 }
 
 /// <summary>Explicit opt-in for an editor-F6 Script Sequence trace.
@@ -392,6 +399,23 @@ public sealed class SongPlaybackTransport
 			&& !owner.Input.IsCancellationRequested)
 			return true;
 		volume = 1.0;
+		return false;
+	}
+
+	public bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out ObjectId source)
+	{
+		var owner = Volatile.Read(ref _manualAudition);
+		if (owner is not null && ReferenceEquals(owner.Document, document)
+			&& owner.Request.SequenceId == sequenceId
+			&& (sequenceId.HasValue || owner.Request.PatternId == patternId)
+			&& !owner.Input.IsCancellationRequested
+			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory
+			&& factory.TryReadManualChannelSource(owner.Request, channel, out source)
+			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
+			&& !owner.Input.IsCancellationRequested)
+			return true;
+		source = ObjectId.None;
 		return false;
 	}
 

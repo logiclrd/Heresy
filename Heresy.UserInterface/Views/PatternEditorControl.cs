@@ -2806,7 +2806,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_cursor.ChannelChanging -= OnHistoryChannelChanging;
 		_followRepeatKeys.Clear();
 		_previewRepeatKeys.Clear();
-		_ = ReleaseAllHeldPreviewsAsync();
+		if (_inputAudition is not null)
+		{
+			_heldPreviewKeys.ReleaseAll();
+			_ = CutPatternVoicesAsync(false);
+		}
+		else _ = ReleaseAllHeldPreviewsAsync();
 		_ = StopMidiAsync();
 		base.OnDetachedFromVisualTree(e);
 	}
@@ -2818,7 +2823,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 		if (_inputAudition is not null)
 		{
-			await CutPatternVoicesAsync(midi: false);
+			await Task.WhenAll(releases.Select(release =>
+				ReleasePatternPressAsync(false, (uint)release.VoiceId, Stopwatch.GetTimestamp())));
 			return;
 		}
 		if (_liveAudition is null)

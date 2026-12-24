@@ -162,8 +162,13 @@ Stop and Pause are the only exposed transport modes; the pure transition
 model additionally represents the two future recording states. MIDI and PC
 entry share exact-pitch/chord editing and synchronous projected cursor
 advancement. Manual row playback and Hold audition have independent
-recursive render states attached to the same output. MIDI Note Off and
-bend control address unique press-owned virtual articulations (including
+recursive render states attached to the same output. With no editable row,
+Stop's MIDI audition can still use the selected Source via the existing
+ad-hoc preview contract. In Pause the resulting explicit Source wins;
+omitted Sources prefer the actual published root sequencing selection,
+with the established Source-column inheritance across displayed rows
+as fallback when no live Source has been selected. Volume is never
+inferred from that notation. MIDI Note Off and bend control address unique press-owned virtual articulations (including
 chord fan-out). Direct non-mixdown Sample and FM Synth notes without an
 event-local Filter can use the existing absolute pitch token. Other
 Sources and event-filtered/mixdown starts capture the bent onset but do

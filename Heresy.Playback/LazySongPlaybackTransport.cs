@@ -319,6 +319,15 @@ public sealed class LazySongPlaybackTransport
 		return false;
 	}
 
+	public bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out ObjectId source)
+	{
+		if (Volatile.Read(ref _inner) is IManualPatternPlaybackTransport manual)
+			return manual.TryReadManualChannelSource(document, patternId, sequenceId, channel, out source);
+		source = ObjectId.None;
+		return false;
+	}
+
 	public Task PlayAdHocAsync(
 		SongDocument document,
 		NoteSchedule schedule)

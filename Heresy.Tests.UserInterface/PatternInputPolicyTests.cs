@@ -156,4 +156,56 @@ public sealed class PatternInputPolicyTests
 			await editor.StopMidiAsync();
 		}
 	}
+	[AvaloniaTest]
+	public async Task SharedChordEntryUsesMasksAndReleasesOnlyItsOwnGroup()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Chord", 4, 3);
+		ObjectId AddSource(string name)
+		{
+			var id = workspace.Document.AllocateObjectId();
+			workspace.Document.Add(new SampleDefinition(id, name,
+				new ExternalAssetReference(Path.GetFullPath("m4-test-not-loaded.wav"))));
+			return id;
+		}
+		var live = AddSource("Live");
+		var adjacent = AddSource("Written but not delivered");
+		for (int ch = 0; ch < 3; ch++)
+		{
+			pattern.Grid.GetOrCreateCell(0, ch).SourceId = adjacent;
+			pattern.Grid.GetOrCreateCell(1, ch).Volume = .25;
+		}
+		workspace.Document.MarkDataPatternChanged(affectsAudio: true);
+		var events = new List<LivePlaybackEvent>();
+		var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { },
+			inputAudition: new PatternInputAuditionActions((_, evt) =>
+			{ events.Add(evt); return Task.CompletedTask; }, (_, _) => .75, (_, _) => live));
+		editor.SetCursorPositionForTesting(1, 0, PatternCellField.Note);
+		editor.SetInputSkipRowsForTesting(0);
+		editor.SetInputSourceForTesting(adjacent);
+		editor.SetInputEditMaskForTesting(PatternEditMask.Note);
+		editor.SelectInputChordForTesting(PatternChordType.Major);
+		const double pitch = 1.037;
+		await editor.HandleAsync(new PianoPreviewNoteOn(7, 0, 1, false)
+			{ MidiChannel = 2, MidiVelocity = 127, BendFactor = pitch, ExactOnsetPitch = pitch });
+		Assert.That(events.Count, Is.EqualTo(3));
+		int[] intervals = [0, 4, 7];
+		for (int ch = 0; ch < 3; ch++)
+		{
+			var cell = pattern.Grid[1, ch]!;
+			Assert.That(cell.SourceId, Is.EqualTo(ObjectId.None));
+			Assert.That(cell.Volume, Is.EqualTo(.25));
+			Assert.That(((StartPatternNote)cell.Note!).PitchMultiplier, Is.EqualTo(pitch * Math.Pow(2, intervals[ch] / 12.0)));
+			var command = (StartDirectPreviewCommand)events[ch].Commands.Single();
+			Assert.That(command.Start.SourceId, Is.EqualTo(live));
+			Assert.That(command.Start.Volume, Is.EqualTo(.75));
+		}
+		Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
+		var targets = events.Select(e => e.Target).ToArray();
+		await editor.HandleAsync(new PianoPreviewNoteOff(7) { IsMidi = true });
+		Assert.That(events.Skip(3).Select(e => e.Target), Is.EquivalentTo(targets));
+		Assert.That(events.Skip(3).All(e => e.Commands.Single() is NoteOffCommand), Is.True);
+		await editor.StopMidiAsync();
+	}
+
 }
