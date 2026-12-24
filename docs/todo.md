@@ -84,6 +84,22 @@ Do not reintroduce completed-task checklists here.
   physical-device and codec evidence is still required. See
   [audio output](audio-output.md) and [export workflow](export-workflow.md).
 
+### macOS desktop integration
+
+- [ ] **Show the Heresy application icon in the macOS Dock.** The owner
+  observed the wrong/missing Dock icon when switching applications during
+  M3 acceptance. Preserve the current standalone executable-directory
+  release format; do not require a .app bundle solely for the icon.
+  Investigate using the existing Heresy icon asset to create an AppKit
+  `NSImage` and setting `[NSApp setApplicationIconImage:nsImage]` via
+  macOS-specific interop on the application main thread after AppKit
+  initialization. This approach and the absence of an Avalonia API are
+  owner hypotheses, not yet verified. Handle native image lifetime and
+  platform gating safely. Verify the proper icon in the Dock and
+  application switcher from a normal standalone launch on macOS, and
+  preserve current Windows and Linux icon behavior. See
+  [release packaging](release-packaging.md).
+
 ## Sample storage
 
 - [ ] **Requalify KDE Save As initial JSON filter selection after adopting
@@ -330,6 +346,21 @@ Do not reintroduce completed-task checklists here.
   boundaries. Test asymmetric calibration, sensitivity zero, and the
   nominal and observed hardware extremes, including retuning held voices.
   This is a future enhancement, not an M3 qualification failure.
+
+- [ ] **Add auditioning to the Instrument Editor.** Provide a Test piano
+  and audition the Instrument being edited, along the same lines as the
+  Synth Editor. Support computer-keyboard Hold/Latch and independent MIDI
+  Hold voices, MIDI velocity and continuous per-channel pitch bend, reusing
+  the shared preview and routing infrastructure rather than adding a
+  separate MIDI consumer. Resolve notes through the Instrument's actual
+  tone mapping and playback semantics, not directly through a selected
+  constituent Sound. Preserve normal editing and focus behavior. Qualify
+  polyphonic MIDI onset/release, bend and velocity, concurrent computer
+  and MIDI audition, response to Instrument edits, F8, editor changes and
+  device disconnect, on the supported desktop platforms. See
+  [MIDI keyboard design](midi-keyboard-input-design.md) and
+  [Instrument tone-grid model](instrument-tone-grid-model.md).
+  This is future work, not an M3 qualification requirement.
 
 ## Audio continuity under CPU contention
 
