@@ -193,7 +193,7 @@ public sealed class InstrumentToneRowDensityTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Dense");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Dense", offset: 0);
 		ObjectId sound = workspace.Document.AllocateObjectId();
 		workspace.Document.Add(new DataPatternDefinition(sound, "Source"));
 		ObjectId filterId = workspace.Document.AllocateObjectId();

@@ -148,7 +148,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Stable");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Stable", offset: 0);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		InstrumentToneGridRow[] first = model.Rows.ToArray();
 		InstrumentToneGridSelection selection = new();
@@ -178,7 +178,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Focus fallback");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Focus fallback", offset: 0);
 		InstrumentToneGridModel model = new(workspace, instrument);
 		foreach (int index in new[] { 100, 101, 102 })
 			model.SetRow(index, new(PitchMultiplier: 1.5));
@@ -203,7 +203,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Entry");
+			workspace, "Entry", offset: 0);
 		InstrumentToneGridRow[] rows = new InstrumentToneGridModel(
 			workspace, instrument).Rows.ToArray();
 		InstrumentToneGridSelection selection = new();
@@ -235,7 +235,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Keyboard");
+			workspace, "Keyboard", offset: 0);
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
 		Window owner = new() { Content = editor, Width = 900, Height = 700 };
@@ -313,7 +313,7 @@ public sealed class InstrumentToneGridSelectionTests
 	public async Task RowFocusEntersCellsAndHomeEndUseCellOrRowBoundaries()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Navigation");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Navigation", offset: 0);
 		InstrumentEditorControl editor = new(workspace, instrument, () => { }, _ => { });
 		Menu menu = new() { ItemsSource = new[] { new MenuItem { Header = "_File" } } };
 		DockPanel host = new();
@@ -391,7 +391,7 @@ public sealed class InstrumentToneGridSelectionTests
 	public async Task RowOnlyAndCellShiftNavigationPreserveAnchorAcrossReentry()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Shift navigation");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Shift navigation", offset: 0);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		Window window = new() { Width = 1700, Height = 850, Content = editor };
 		window.Show();
@@ -468,7 +468,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Pointer and select all");
+			workspace, "Pointer and select all", offset: 0);
 		InstrumentEditorControl editor = new(
 			workspace, instrument, () => { }, _ => { });
 		Window window = new() { Content = editor, Width = 1700, Height = 750 };
@@ -517,7 +517,7 @@ public sealed class InstrumentToneGridSelectionTests
 	public async Task OrdinaryRowClicksResetRangeAndMouseDropdownPreservesBatch()
 	{
 		DocumentWorkspace workspace = new();
-		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Pointer selection");
+		var instrument = InstrumentDocumentEditor.CreateInstrument(workspace, "Pointer selection", offset: 0);
 		var editor = new InstrumentEditorControl(workspace, instrument, () => { }, _ => { });
 		Window window = new() { Width = 1700, Height = 850, Content = editor };
 		window.Show();
@@ -588,7 +588,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Projected");
+			workspace, "Projected", offset: 0);
 		InstrumentEditorControl editor =
 			new(workspace, instrument, () => { }, _ => { });
 		ListBox rows = editor._rows;
@@ -631,7 +631,7 @@ public sealed class InstrumentToneGridSelectionTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Selector");
+			workspace, "Selector", offset: 0);
 		return (new InstrumentToneGridModel(workspace, instrument).Rows.ToArray(),
 			new InstrumentToneGridSelection());
 	}

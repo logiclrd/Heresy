@@ -8,7 +8,9 @@ using Heresy.Core.Instruments;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Samples;
+using Heresy.Render.Instruments;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.InstrumentEditing;
 
 using NUnit.Framework;
 
@@ -42,6 +44,41 @@ public sealed class InstrumentDocumentEditorTests
 				.Children.Cast<SongTreeObject>()
 				.Single();
 		node.ObjectId.Should().Be(instrument.Id);
+	}
+
+	[Test]
+	public void NewInstrumentDefaultsToC1AndMapsC4AtIndex36()
+	{
+		DocumentWorkspace workspace = new();
+		InstrumentDefinition instrument =
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Default");
+		instrument.Divisions.Should().Be(12.0);
+		instrument.Offset.Should().Be(36);
+
+		var rows = new InstrumentToneGridModel(workspace, instrument).Rows;
+		rows.Should().HaveCount(121); // entry row + 120 semitones
+		InstrumentToneNoteNotation.Format(rows[^1].Index!.Value,
+			instrument.Divisions, instrument.Offset).Should().Be("C-1");
+		InstrumentToneNoteNotation.Format(rows[1].Index!.Value,
+			instrument.Divisions, instrument.Offset).Should().Be("B-10");
+
+		ObjectId sourceId = AddSample(workspace, "Osc");
+		InstrumentDocumentEditor.AddToneSpecification(workspace, instrument, sourceId);
+		InstrumentDocumentEditor.ResizeToneTable(workspace, instrument, 120);
+		InstrumentDocumentEditor.SetToneMapping(workspace, instrument, 0, 0);
+		InstrumentDocumentEditor.SetToneMapping(workspace, instrument, 36, 0);
+		InstrumentSound.SelectTone(instrument, 0.125).Should().BeSameAs(instrument.ToneSpecifications[0]);
+		InstrumentSound.SelectTone(instrument, 1.0).Should().BeSameAs(instrument.ToneSpecifications[0]);
+		InstrumentSound.SelectTone(instrument, Math.Pow(2, -37.0 / 12)).Should().BeNull();
+
+		// Explicit offset zero still has its original C-4 lower boundary.
+		InstrumentDefinition explicitZero =
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Explicit zero", offset: 0);
+		InstrumentDocumentEditor.AddToneSpecification(workspace, explicitZero, sourceId);
+		InstrumentDocumentEditor.ResizeToneTable(workspace, explicitZero, 1);
+		InstrumentDocumentEditor.SetToneMapping(workspace, explicitZero, 0, 0);
+		InstrumentSound.SelectTone(explicitZero, 1.0).Should().BeSameAs(explicitZero.ToneSpecifications[0]);
+		InstrumentSound.SelectTone(explicitZero, 0.125).Should().BeNull();
 	}
 
 	[Test]

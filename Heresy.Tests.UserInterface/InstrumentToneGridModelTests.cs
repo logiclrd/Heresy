@@ -24,7 +24,7 @@ public sealed class InstrumentToneGridModelTests
     {
         DocumentWorkspace workspace = new();
         InstrumentDefinition instrument =
-            InstrumentDocumentEditor.CreateInstrument(workspace, "NNA tones");
+            InstrumentDocumentEditor.CreateInstrument(workspace, "NNA tones", offset: 0);
         ObjectId sample = AddSample(workspace);
         InstrumentToneGridModel model = new(workspace, instrument);
         InstrumentNnaSetting policy = InstrumentNnaSetting.Fade(
@@ -48,11 +48,11 @@ public sealed class InstrumentToneGridModelTests
     }
 
 	[Test]
-	public void DefaultTwelveDivisionsUsesC11IndexAndDescendingVisualRows()
+	public void ZeroOffsetUsesC11IndexAndDescendingVisualRows()
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 
 		InstrumentToneGridRow[] rows =
 			new InstrumentToneGridModel(workspace, instrument).Rows.ToArray();
@@ -86,7 +86,7 @@ public sealed class InstrumentToneGridModelTests
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
 			InstrumentDocumentEditor.CreateInstrument(
-				workspace, "Microtonal", divisions: 2.5);
+				workspace, "Microtonal", divisions: 2.5, offset: 0);
 
 		// C11 is continuous index 17.5 -> AwayFromZero rounds to 18.
 		// 10*2.5 allows indices 0..24; C11 caps this at 18.
@@ -121,7 +121,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId sample = AddSample(workspace);
 		InstrumentDocumentEditor.AddToneSpecification(workspace, instrument, sample);
 		InstrumentDocumentEditor.ResizeToneTable(workspace, instrument, 126);
@@ -143,7 +143,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		uint audioRevision = workspace.Document.AudioRevision;
 
@@ -174,7 +174,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId envelope = AddEnvelope(workspace);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		model.SetRow(2, new(PitchMultiplier: 0.4, FilterEnvelopeId: envelope));
@@ -204,7 +204,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId a = AddSample(workspace, "A");
 		ObjectId b = AddSample(workspace, "B");
 		InstrumentDocumentEditor.AddToneSpecification(workspace, instrument, a);
@@ -233,7 +233,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId a = AddSample(workspace, "A");
 		ObjectId b = AddSample(workspace, "B");
 		var model = new InstrumentToneGridModel(workspace, instrument);
@@ -262,7 +262,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId sample = AddSample(workspace);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		model.SetRow(150, new(SourceId: sample));
@@ -281,7 +281,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId a = AddSample(workspace, "A");
 		ObjectId b = AddSample(workspace, "B");
 		var model = new InstrumentToneGridModel(workspace, instrument);
@@ -302,7 +302,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		model.SetRow(6, new(PitchMultiplier: 1.5));
 		uint before = workspace.Document.AudioRevision;
@@ -321,7 +321,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId sample = AddSample(workspace);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		model.SetRow(2, new(SourceId: sample, PitchMultiplier: 0.75));
@@ -336,7 +336,7 @@ public sealed class InstrumentToneGridModelTests
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
 			InstrumentDocumentEditor.CreateInstrument(
-				workspace, "Huge", divisions: 100_000);
+				workspace, "Huge", divisions: 100_000, offset: 0);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		Action project = () => { _ = model.Rows; };
 		project.Should().Throw<InvalidOperationException>()
@@ -348,7 +348,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId first = AddSample(workspace, "First");
 		ObjectId second = AddSample(workspace, "Second");
 		var model = new InstrumentToneGridModel(workspace, instrument);
@@ -374,7 +374,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId sample = AddSample(workspace);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		const int oversizedIndex = 100_001;
@@ -394,7 +394,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Lead", offset: 0);
 		ObjectId sample = AddSample(workspace);
 		var model = new InstrumentToneGridModel(workspace, instrument);
 		uint revision = workspace.Document.AudioRevision;
@@ -416,7 +416,7 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Filtered");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Filtered", offset: 0);
 		ObjectId source = AddSample(workspace);
 		ObjectId filterId = workspace.Document.AllocateObjectId();
 		FilterDefinition definition = new(filterId, "One Pole");
@@ -469,13 +469,13 @@ public sealed class InstrumentToneGridModelTests
 	{
 		DocumentWorkspace workspace = new();
 		InstrumentDefinition instrument =
-			InstrumentDocumentEditor.CreateInstrument(workspace, "Mapped");
+			InstrumentDocumentEditor.CreateInstrument(workspace, "Mapped", offset: 0);
 		ScriptInstrumentDefinition scripted =
 			ScriptInstrumentDocumentEditor.Create(workspace, "Scripted", "0");
 		// Use a valid nested sound source without requiring an external
 		// sample asset to exist during the JSON/snapshot round trip.
 		ObjectId sample = InstrumentDocumentEditor.CreateInstrument(
-			workspace, "Nested").Id;
+			workspace, "Nested", offset: 0).Id;
 		ObjectId filterId = workspace.Document.AllocateObjectId();
 		FilterDefinition definition = new(filterId, "Tone Filter");
 		workspace.Document.Add(definition);
