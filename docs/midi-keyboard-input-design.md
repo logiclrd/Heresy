@@ -27,6 +27,35 @@ lifecycle notifications; no such editor behavior is implemented in M2.
 - MIDI note numbers are absolute pitches independent of the Pattern Editor's **Base Octave** selector: MIDI 60 = Heresy's reference **C4**, pitch multiplier 1. For note number `n`, bend `b`, bend sensitivity `R` semitones, entry pitch is `2^((n - 60 + R*(b - 8192)/8192)/12)`. Values 0..16383 are valid, center is 8192; maximum upward deflection is just short of +R using the conventional signed scaling. Preserve the exact positive finite floating point multiplier in `StartPatternNote`. The renderer already supports non-semitone pitches; current visual fallback is a numeric pitch multiplier (a cents display could be a separate UI improvement).
 - Pitch bend is tracked per MIDI input/channel. The current bend is **sampled at Note On** and persisted in that note's pitch multiplier. **Later bend messages do not retroactively edit already-entered pattern notes.** Continuous bend automation recording is explicitly out of scope; it would need its own song representation and design.
 
+### M4 implementation decision: live channel state and independent Hold
+
+Effective channel **note Volume** is the remembered value of the actual
+manual playback root for the editor, not a backward search of authored rows
+or the current nullable editing stamp. For example, a rendered Volume of
+48 remains authoritative when the cursor is after a notation-only 16
+that has not been played. The PCM owner publishes the same recalled value
+used by recursive sequencing, including the current voice/flattened source
+curve, at producer render boundaries. A synchronous editor gesture reads
+the last published value of the matching live request; it does not wait for
+pending row deliveries or read mutable channel/voice objects. A channel
+with no live state has the renderer's ordinary initial note Volume (64).
+Note Volume is distinct from overall channel volume, source gain, and
+master level. Neither the snapshot nor a reader reinterprets effects.
+
+Manual rows and independently held preview notes have separate recursive
+rendering states on the same output attachment. The Hold renderer is
+prepared on demand on the non-render control worker; it cannot be affected
+by the manual renderer's physical-channel replacement, virtual broadcasts
+or effects. A first Hold can establish a compatible parked manual root
+without playing the captured row. The first subsequent row uses that root;
+neither input class replaces the other during compatible row/Pattern edits.
+Both use the existing exact captured revision and input fencing. Explicit
+transport reset or incompatible preparation/context replacement retires
+the attachment, including both states. Per-articulation Hold release and
+pitch controls address only the Hold renderer and do not create an audio
+session. These are M4 transport foundations; Pattern UI routing and
+qualification are tracked separately in the step.
+
 ## Pattern Editor: input modes, transport, velocity and record head (refined 16 November 2026)
 
 Controls sit **at the top of the Pattern Editor** and apply to MIDI and

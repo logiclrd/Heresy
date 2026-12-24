@@ -39,6 +39,10 @@ public sealed class BackgroundPlaybackController
 		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion,
 		ManualPatternRowCapture? Gesture = null) : Command(Completion);
 
+	private sealed record PatternHoldCommand(ManualPatternPlaybackRequest Request,
+		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
+		ManualPatternRowCapture? Onset, TaskCompletionSource Completion) : Command(Completion);
+
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
 		bool ApplyToExistingVoices, TaskCompletionSource Completion)
@@ -197,6 +201,17 @@ public sealed class BackgroundPlaybackController
 		return completion.Task;
 	}
 
+	/// <summary>Deliver to the exact installed interactive source's Hold
+	/// renderer, never to the manual row renderer or a replacement session.</summary>
+	public Task SendPatternHoldAsync(ManualPatternPlaybackRequest request,
+		ChannelTarget target, IReadOnlyList<NoteCommand> commands,
+		LiveEventTiming timing, ManualPatternRowCapture? onset = null)
+	{
+		TaskCompletionSource completion = NewCompletion();
+		Enqueue(new PatternHoldCommand(request, target, commands, timing, onset, completion));
+		return completion.Task;
+	}
+
 	/// <summary>True only when source preparation is supported. The live
 	/// output still validates publication when the worker executes it.</summary>
 	public bool SupportsLiveSynthPublication =>
@@ -312,6 +327,17 @@ public sealed class BackgroundPlaybackController
 							}
 							else
 								manual.EnqueueManualRow(row.Row, row.Timing, row.SelectedChannel, row.PatternId, row.SequenceEntryIndex, row.Capture);
+							NotifyAcceptedInput();
+						}
+						command.Completion.SetResult();
+						break;
+
+					case PatternHoldCommand hold:
+						if (ReferenceEquals(_activeRequest, hold.Request) && !hold.Timing.IsCancelled)
+						{
+							if (_source is not IPatternHoldAudioOutputSource independent)
+								throw new InvalidOperationException("The active source has no independent Hold renderer.");
+							independent.EnqueuePatternHold(hold.Target, hold.Commands, hold.Onset, hold.Timing);
 							NotifyAcceptedInput();
 						}
 						command.Completion.SetResult();

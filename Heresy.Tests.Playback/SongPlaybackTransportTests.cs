@@ -616,6 +616,49 @@ public sealed class SongPlaybackTransportTests
 		factory.Requests.Should().HaveCount(2);
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public async Task PatternHoldAndManualRowsReuseExactInteractiveRequest(bool holdFirst)
+	{
+		var document = new SongDocument();
+		var pattern = AddManualPattern(document);
+		var factory = new ManualFactory();
+		var backend = new TestBackend();
+		using var transport = new SongPlaybackTransport(backend, factory);
+		ChannelTarget voice = ChannelTarget.Virtual(0x60000001);
+		var start = new LivePlaybackEvent(voice, [new StartNoteCommand((ObjectId)17U)]);
+		var release = new LivePlaybackEvent(voice, [new NoteOffCommand()]);
+		Task Hold(LivePlaybackEvent evt) => transport.SendPatternHoldEventAsync(document,
+			pattern.Id, 0, null, null, evt);
+		await Hold(release);
+		factory.Requests.Should().BeEmpty("release cannot establish a session");
+		if (holdFirst)
+		{
+			await Hold(start);
+			await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		}
+		else
+		{
+			await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+			await Hold(start);
+		}
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1);
+		await Hold(release);
+		factory.Requests.Should().HaveCount(1);
+		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
+		request.IndependentHold.Should().BeTrue();
+		request.DeliverInitialRow.Should().Be(!holdFirst);
+		factory.Sources[0].HoldEvents.Should().HaveCount(2);
+		factory.Sources[0].HoldEvents[0].Onset.Should().NotBeNull();
+		factory.Sources[0].HoldEvents[1].Onset.Should().BeNull();
+		factory.Sources[0].Gestures.Should().HaveCount(holdFirst ? 2 : 1);
+		backend.OpenCount.Should().Be(1);
+		await transport.StopAsync();
+		await Hold(release);
+		factory.Requests.Should().HaveCount(1);
+		factory.Sources[0].HoldEvents.Should().HaveCount(2);
+	}
+
 	private sealed class ManualFactory : IBackgroundPlaybackSourceFactory
 	{
 		public List<PlaybackRequest> Requests { get; } = [];
@@ -638,7 +681,8 @@ public sealed class SongPlaybackTransportTests
 		}
 	}
 
-	private sealed class ManualSource : IRevisionManualPatternAudioOutputSource, ILiveAudioOutputSource, IDisposable
+	private sealed class ManualSource : IRevisionManualPatternAudioOutputSource, ILiveAudioOutputSource,
+		IPatternHoldAudioOutputSource, IDisposable
 	{
 		public List<int> Rows { get; } = [];
 		public List<LiveEventTiming?> Timings { get; } = [];
@@ -646,6 +690,10 @@ public sealed class SongPlaybackTransportTests
 		public List<(ObjectId? Pattern, int? Order)> Occurrences { get; } = [];
 		public List<DataPatternDefinition.CapturedRow?> Captures { get; } = [];
 		public List<ManualPatternRowCapture> Gestures { get; } = [];
+		public List<(ChannelTarget Target, ManualPatternRowCapture? Onset)> HoldEvents { get; } = [];
+		public void EnqueuePatternHold(ChannelTarget target, IReadOnlyList<NoteCommand> commands,
+			ManualPatternRowCapture? onset, LiveEventTiming? timing = null)
+			=> HoldEvents.Add((target, onset));
 		public bool FailDelivery { get; set; }
 		public bool Disposed { get; private set; }
 		public void Dispose() => Disposed = true;

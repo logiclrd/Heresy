@@ -122,6 +122,14 @@ public sealed record ManualPatternPlaybackRequest(
 	ManualPatternRowCapture? InitialGesture = null)
 	: PlaybackRequest(Snapshot)
 {
+	/// <summary>Pattern Editor Hold shares the output device but has its
+	/// own independent recursive renderer, channel memory and virtual pool.</summary>
+	public bool IndependentHold { get; init; }
+
+	/// <summary>A Hold may establish the compatible parked manual root
+	/// without delivering (or sounding) its captured row.</summary>
+	public bool DeliverInitialRow { get; init; } = true;
+
 	/// <summary>Construct the cold request from a gesture already captured
 	/// on the authoring thread. Never re-read the live document after a gate.</summary>
 	public static ManualPatternPlaybackRequest CreateRevisionAware(ManualPatternRowCapture gesture,

@@ -1060,6 +1060,82 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			=> Changes.Add(quiescent);
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ManualAndHoldRenderIndependentlyWithLiveRememberedVolume(bool holdFirst)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Manual/Hold");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Pattern")
+		{ RowCount = 4, ChannelCount = 2 };
+		var firstCell = pattern.Grid.GetOrCreateCell(0, 0);
+		firstCell.Note = new StartPatternNote(sample);
+		firstCell.Volume = 48 / 64.0;
+		// This authored predecessor is deliberately NOT played. The
+		// live state must not be reconstructed from its Volume.
+		pattern.Grid.GetOrCreateCell(1, 0).Volume = 16 / 64.0;
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var first = document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(first) with
+		{
+			IndependentHold = true,
+			DeliverInitialRow = !holdFirst,
+		};
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate * 2).ToArray())));
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IRevisionManualPatternAudioOutputSource)source;
+		var held = (IPatternHoldAudioOutputSource)source;
+		var voice = ChannelTarget.Virtual(0x60000001);
+		float[] block = new float[64];
+		void CheckVolume(double expected)
+		{
+			factory.TryReadManualChannelVolume(request, 0, out double volume).Should().BeTrue();
+			volume.Should().Be(expected);
+			factory.TryReadManualChannelVolume(request, 1, out double unused).Should().BeTrue();
+			unused.Should().Be(1);
+		}
+		void RenderLevel(float expected)
+		{
+			source.Render(block.Length, block);
+			block[^1].Should().BeApproximately(expected, 1e-6f);
+		}
+		CheckVolume(1);
+		if (holdFirst)
+		{
+			held.EnqueuePatternHold(voice, [new StartNoteCommand(sample, Volume: .5)], first);
+			RenderLevel(.125f);
+			CheckVolume(1); // Hold's own note Volume is not the manual channel's.
+			rows.EnqueueRevisionRow(first);
+		}
+		else
+		{
+			RenderLevel(.1875f);
+			CheckVolume(.75);
+			held.EnqueuePatternHold(voice, [new StartNoteCommand(sample, Volume: .5)], first);
+		}
+		RenderLevel(.3125f);
+		CheckVolume(.75);
+		// Blank row 2 did not look back through the undelivered row 1.
+		var blank = document.CaptureManualPatternRow(pattern.Id, 2);
+		rows.EnqueueRevisionRow(blank);
+		RenderLevel(.3125f);
+		CheckVolume(.75);
+		var cut = document.CaptureManualPatternRow(pattern.Id, 3);
+		rows.EnqueueRevisionRow(cut);
+		RenderLevel(.125f);
+		CheckVolume(.75);
+		rows.EnqueueRevisionRow(first);
+		RenderLevel(.3125f);
+		held.EnqueuePatternHold(voice, [new NoteCutCommand()], null);
+		RenderLevel(.1875f);
+		CheckVolume(.75);
+	}
+
 	[Test]
 	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
 	{

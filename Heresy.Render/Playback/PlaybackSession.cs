@@ -922,11 +922,22 @@ public sealed class PlaybackSession
 	/// boundary, including the currently playing voice's volume curve.</summary>
 	public double GetRememberedNoteVolume(int host, long owner, long frame)
 	{
-		PlaybackChannelState channel = GetChannelState(host, owner);
-		return channel.CurrentFlattenedSource?.Read(frame)
+		return ReadRememberedNoteVolume(GetChannelState(host, owner), frame);
+	}
+
+	/// <summary>Producer-owned read of the root channel's current remembered
+	/// note Volume. An absent channel has its normal initial value; observing
+	/// that value must not allocate/initialize channel state. Use the same
+	/// live voice and flattened-source rules as recursive sequencing.</summary>
+	public double ReadRootNoteVolume(int host)
+		=> TryGetChannelState(host, out PlaybackChannelState? channel)
+			? ReadRememberedNoteVolume(channel!, NextFrame)
+			: 1.0;
+
+	private static double ReadRememberedNoteVolume(PlaybackChannelState channel, long frame)
+		=> channel.CurrentFlattenedSource?.Read(frame)
 			?? channel.CurrentVoice?.GetRememberedNoteVolume(frame)
 			?? channel.NoteVolume;
-	}
 
 	/// <summary>Owner 0 selects the ordinary parent physical channel;
 	/// positive owners have independent logical channels at that host.</summary>

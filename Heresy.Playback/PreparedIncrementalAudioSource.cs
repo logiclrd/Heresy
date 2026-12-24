@@ -235,7 +235,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// identical recursive-source transformation as scripted note starts.
 	/// </summary>
 	public void ApplyLiveEvent(ChannelTarget target,
-		IReadOnlyList<NoteCommand> commands)
+		IReadOnlyList<NoteCommand> commands, ManualCatalog? revision = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(commands);
@@ -251,7 +251,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			new Heresy.Core.Timing.MusicalTime(
 				FrameTime.FrameStartTime(frame, Format.SampleRate), 0),
 			target, commands);
-		NoteEvent prepared = TransformEvent(raw, frame, -1, null);
+		NoteEvent prepared = TransformEvent(raw, frame, -1, revision);
 		_session.ApplyLiveEvent(prepared.Target, prepared.Commands);
 	}
 

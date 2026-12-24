@@ -295,6 +295,30 @@ public sealed class LazySongPlaybackTransport
 			.AuditionPatternRowAsync(document, patternId, row, sequenceId,
 				sequenceEntryIndex, inputTimestamp, selectedChannel, capture);
 
+	public Task SendPatternHoldEventAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId, int? sequenceEntryIndex, LivePlaybackEvent evt)
+	{
+		if (evt.AdmissionCancellation.IsCancellationRequested) return Task.CompletedTask;
+		foreach (var command in evt.Commands)
+			if (command is StartNoteCommand or StartDirectPreviewCommand or StartSamplePreviewCommand)
+				return (GetInner() as IManualPatternPlaybackTransport
+					?? throw new NotSupportedException("Independent Pattern Hold is unavailable."))
+					.SendPatternHoldEventAsync(document, patternId, row, sequenceId, sequenceEntryIndex, evt);
+		return (Volatile.Read(ref _inner) as IManualPatternPlaybackTransport)
+			?.SendPatternHoldEventAsync(document, patternId, row, sequenceId, sequenceEntryIndex, evt)
+			?? Task.CompletedTask;
+	}
+
+	public bool TryReadManualChannelVolume(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out double volume)
+	{
+		// Observation must not initialize the audio device.
+		if (Volatile.Read(ref _inner) is IManualPatternPlaybackTransport manual)
+			return manual.TryReadManualChannelVolume(document, patternId, sequenceId, channel, out volume);
+		volume = 1.0;
+		return false;
+	}
+
 	public Task PlayAdHocAsync(
 		SongDocument document,
 		NoteSchedule schedule)
