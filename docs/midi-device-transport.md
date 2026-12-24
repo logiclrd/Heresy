@@ -112,12 +112,17 @@ the same service and normalization path as the desktop host.
   with an explicitly reselected current ID. New service invocations have
   independent generation namespaces; for fresh-generation verification in
   one process use the live dialog (connected status includes generation) or the fake tests.
-- `./Heresy --midi-diagnostic send 0 42` — after explicitly choosing an
-  intended output/group, sends exactly one Program Change C0 2A. Run only
-  against a designated test receiver or with an explicitly chosen real
-  device/channel/program. Use channel 15, program 127 for CF 7F. No send
-  takes place on opening or receiving. A return of 0 means success/cancel,
-  2 invalid arguments/choice, 3 unavailable/route failure.
+- `./Heresy --midi-diagnostic send CHANNEL PROGRAM` — both arguments are
+  decimal, zero-based integers (channel 0–15, raw program 0–127). For
+  example, `./Heresy --midi-diagnostic send 0 42` prompts for the output ID
+  (including group) from the current invocation and sends exactly one
+  Program Change, hexadecimal bytes `C0 2A`. The group is selected by
+  endpoint ID, not a separate command-line argument. Run only against a
+  designated test receiver or with an explicitly chosen real device/channel/
+  program. A successful SEND reports native acceptance, not delivery
+  confirmation; verify receipt separately. No send takes place on opening
+  or receiving. A return of 0 means success/cancel, 2 invalid arguments/
+  choice, 3 unavailable/route failure.
 - No-device / unavailable: list must report the difference between
   authoritative empty and unavailable. Temporarily remove only the native
   MIDI library in a disposable copy of a RID publish; list must report
@@ -153,23 +158,125 @@ add
 ```
 
 After drop the listener should report terminal loss; after add start a
-new listener and explicitly select the newly present source. In a separate
-Heresy diagnostic send invocation choose Heresy M2 Sink; enter recv
-in the fixture to see the exact accepted bytes. The fixture is a manual
-test tool, not a dependency of Heresy.
+new listener and explicitly select the newly present source. For output,
+leave the fixture running. In a second terminal at the Heresy repository root:
+
+```sh
+dotnet run --project Heresy -c Release -- --midi-diagnostic send 0 42
+```
+
+Select the output ID for Heresy M2 Sink, group 0, when prompted. After
+the send returns, enter `recv` in the fixture. Expect one `RECEIVED C0 2A`
+line (with sender address); another `recv` should show no extra messages.
+The fixture is a manual test tool, not a dependency of Heresy.
+
+#### Windows and macOS virtual-port fixtures
 
 On Windows create two unique loopMIDI ports, Heresy M2 Source and Heresy M2
-Sink. Set VMPK output to Source only; use Heresy listen on Source.
-Play/release a key and move pitch bend, then remove Source in loopMIDI.
-For output run an independent MIDI monitor (or DQD.MIDI.Diagnostic listen)
-on Sink and explicitly select Sink in Heresy send. Recreate Source and
-select its fresh observation. On macOS use IAC with two intentionally
-named buses and the same two-direction arrangement, or the independent
-DQD.MIDI peer from its qualified macOS artifact: enter add 0, choose its
-source group 0 in Heresy listen, enter
-emit 0 20903c64 20e01153 20e01153 20803c07 209f3d00 20cf7f00;
-drop 0/ add 0 remove/recreate. For output select its destination in
-Heresy send and enter recv in the peer.
+Sink. On macOS create two intentionally named IAC buses with those names
+in Audio MIDI Setup, with the IAC Driver online. Use only these designated
+test ports. Set VMPK output to Source only, and avoid MIDI echo/Thru.
+Start Heresy from the repository root:
+
+```sh
+dotnet run --project Heresy -c Release -- --midi-diagnostic listen 60
+```
+
+Select the input ID for Source, group 0. Play/release a key, move pitch
+bend, and change program/channel where the fixture allows it. The
+listener exits after 60 seconds; restart it if necessary. Remove Source
+while listening (or disable the IAC endpoint so removal is observable),
+verify terminal loss, then recreate/re-enable it and explicitly select
+the fresh observation.
+
+For output, use a separate raw MIDI monitor or the DQD.MIDI 1.0.0
+standalone diagnostic as a receiving process. The latter is provided in
+the `diagnostic/` directory of the matching OS/architecture consumer
+artifact from the [qualified release workflow](https://github.com/logiclrd/DQD.MIDI/actions/runs/51491226737).
+Extract the complete directory with all runtime companions, not just the
+executable. On Windows use the matching `windows-2025` (x64) or
+`windows-11-arm` consumer; on macOS use `macos-15-intel` / `macos-26-intel`
+(x64) or `macos-15` / `macos-26` (arm64) consumer. The diagnostic is not
+part of the DQD.MIDI NuGet package or the Heresy release.
+
+In the extracted diagnostic directory, run on Windows (PowerShell):
+
+```powershell
+.\DQD.MIDI.Diagnostic.exe listen 0 300
+```
+
+On macOS (or Linux), the executable has no .exe extension:
+
+```sh
+chmod +x DQD.MIDI.Diagnostic
+./DQD.MIDI.Diagnostic listen 0 300
+```
+
+Here the DQD.MIDI arguments mean group 0 and a duration of 300 seconds,
+unlike Heresy's listen command which takes only the duration. Choose the
+input **index** of Sink from DQD.MIDI's current snapshot; leave it running
+until the sends finish. It prints raw `RX` bytes, group, generation,
+sequence and Stopwatch ticks, without echoing.
+
+A source-checkout alternative on macOS (with .NET 10 SDK and matching
+native build tools) is to build the diagnostic from the exact
+`release-1.0.0` DQD.MIDI checkout. Its ProjectReference build does not
+automatically provide the native library; build and copy the matching
+native library alongside the executable:
+
+```sh
+cmake -S native/macos -B build-macos -DCMAKE_BUILD_TYPE=Release
+cmake --build build-macos --config Release --target DQD.MIDI.Native
+dotnet build tools/DQD.MIDI.Diagnostic -c Release -o build-macos/diagnostic
+cp build-macos/libDQD.MIDI.Native.dylib build-macos/diagnostic/
+./build-macos/diagnostic/DQD.MIDI.Diagnostic listen 0 300
+```
+
+This is a source-built receiver, not the exact independent packaged
+consumer; prefer the qualified artifact when available. The existing
+CMake `build-macos/macos_peer` is another option (see below), but it owns
+its own virtual ports rather than listening on the existing IAC bus.
+
+In a separate terminal at the Heresy repository root, run one send per
+invocation, starting with:
+
+```sh
+dotnet run --project Heresy -c Release -- --midi-diagnostic send 0 42
+```
+
+Select the output ID for Sink, group 0, and verify native acceptance and
+exactly one matching message on the receiver. The following are useful
+additional boundary/channel checks (all arguments decimal; expected
+bytes hexadecimal):
+
+| Arguments after `--midi-diagnostic` | Expected receiver bytes |
+| --- | --- |
+| `send 0 42` | `C0 2A` |
+| `send 0 100` | `C0 64` |
+| `send 5 42` | `C5 2A` |
+| `send 15 127` | `CF 7F` |
+| `send 0 0` | `C0 00` |
+
+The receiver should see these in order, with no messages on opening or
+closing the Heresy output connection. Stop the listener with Ctrl+C
+when finished, or let its timer expire. Program 100 is just a raw value
+in M2, not a reset command.
+
+#### Alternative macOS independent CoreMIDI peer
+
+Run `macos_peer` from the qualified consumer artifact's root (or
+`./build-macos/macos_peer` from the matching DQD.MIDI source build).
+Enter `add 0`; choose its source group 0 in Heresy listen, then enter
+`emit 0 20903c64 20e01153 20e01153 20803c07 209f3d00 20cf7f00`.
+The peer identifies its source/destination by the returned references
+and unique IDs, not name alone. Remove/recreate with `drop 0` and
+`add 0`. For output, use the same Heresy send command above with the
+peer's destination group 0, then enter `recv` in the peer. For
+`send 0 42`, expect `OK 1 0 20c02a00` (one UMP MIDI 1.0 word at
+sink 0, encoding the two-byte message `C0 2A` in group 0); a subsequent
+`recv` should return `OK 0`. Enter `quit` to stop the fixture.
+
+#### Common input and physical checks
 
 Choose the intended input ID in listen mode.
 Send Note On 90 3C 64, bend E0 11 53, Note Off 80 3C 07, followed by
