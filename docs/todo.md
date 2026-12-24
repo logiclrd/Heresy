@@ -291,6 +291,46 @@ Do not reintroduce completed-task checklists here.
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
 
+- [ ] **Calibrate MIDI pitch-bend wheel endpoints and centre.** Some wheels
+  report less than the nominal full-scale range (EK490+: MIN=0, ZERO=8192,
+  MAX=16256; the current symmetric mapping uses the theoretical endpoint
+  16384, although the largest encodable 14-bit value is 16383). Expose
+  independently configurable MIN, ZERO and MAX, with strict ordering and
+  valid raw-domain limits. Retain symmetric defaults and a bend range
+  `a` in semitones (existing sensitivity setting). Keep the per-channel raw
+  bend values so changing calibration/range can recompute active preview
+  factors and the bend captured by future note entry.
+
+  Use a saturating, piecewise cubic Hermite mapping, with curvature
+  compensation `k = 0.8` initially internal. Return zero for `a == 0`.
+  For positive `a`:
+
+  ```text
+  dL = ZERO - MIN; dR = MAX - ZERO
+  m1 = 2a / (MAX - MIN)
+  mL = a / dL; mR = a / dR
+  sL = m1 / mL = 2dL / (dL + dR)
+  sR = m1 / mR = 2dR / (dL + dR)
+  bL = 1 + k(1 - sL); bR = 1 + k(1 - sR)
+  t = (raw - MIN) / dL; u = (raw - ZERO) / dR
+  fL(t) = a(-1 + bL*t + (3 - 2*bL - sL)*t^2 + (bL + sL - 2)*t^3)
+  fR(u) = a(sR*u + (3 - 2*sR - bR)*u^2 + (sR + bR - 2)*u^3)
+
+  raw < MIN  : -a
+  raw < ZERO : fL(t)
+  raw < MAX  : fR(u)
+  otherwise  : +a
+  pitch factor = 2^(semitones / 12)
+  ```
+
+  Qualify exact endpoints and centre, matched first derivatives `m1`
+  at ZERO, strictly monotonic interpolation inside the calibrated range,
+  saturation outside it, and the linear special case of symmetric halves.
+  Do not require derivative continuity across the outer saturation
+  boundaries. Test asymmetric calibration, sensitivity zero, and the
+  nominal and observed hardware extremes, including retuning held voices.
+  This is a future enhancement, not an M3 qualification failure.
+
 ## Audio continuity under CPU contention
 
 - [ ] **Qualify native audio continuity across devices and platforms.**
