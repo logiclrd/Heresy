@@ -717,3 +717,13 @@ all process memory. Owner merge approval was received. Exact head `d44d7b2751fd4
 cases; all 26 historical IL probes and release/ARM64 checks passed. PR #75
 merged as `b35e644422d25ed89dc5681d2dbf201244287692` and issue #68 closed.
 No further acceptance is required for this feature.
+
+## Shared M4 Pattern and Trace pitch notation refinement
+
+The Pattern Editor and Generation Trace now share one display-only chromatic
+classifier. A deviation at or within 0.1 cent produces the unmarked named
+pitch; a larger deviation at or within 5 cents produces the name followed by
+a superscript `⁺` or `⁻` (e.g. `G#2⁻`). The Trace retains the ratio next to
+such annotated names, e.g. `G#2⁻ (×0.39624)`, and the existing `~name (×ratio)`
+presentation outside 5 cents. Ratio formatting remains accurate to 0.1 cent
+and the captured binary64 multiplier is not changed.

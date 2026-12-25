@@ -1721,7 +1721,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		content.Children.Add(effects);
 		ApplyEditorIndications(note, octaveText, noteSuffix,
 			noteField, octaveField, volumeField,
-			effects, view.NoteText, indication, seek);
+			effects, view.NoteText, indication, seek, view.PitchDetail);
 
 		Border cell =
 			new()
@@ -4696,9 +4696,15 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				editorRow.PatternRow,
 				channel);
 		if (_octaveTexts.TryGetValue((row, channel), out TextBlock? octave)
-			&& _noteSuffixTexts.TryGetValue((row, channel), out TextBlock? suffix))
+			&& _noteSuffixTexts.TryGetValue((row, channel), out TextBlock? suffix)
+			&& _noteFields.TryGetValue((row, channel), out Border? noteField)
+			&& _octaveFields.TryGetValue((row, channel), out Border? octaveField)
+			&& _volumeFields.TryGetValue((row, channel), out Border? volumeField))
 		{
-			SetNoteParts(note, octave, suffix, view.NoteText, string.Empty);
+			_flattenedIndications.TryGetValue((row, channel), out var indication);
+			_seekIndications.TryGetValue((row, channel), out var seek);
+			ApplyEditorIndications(note, octave, suffix, noteField, octaveField, volumeField,
+				effects, view.NoteText, indication, seek, view.PitchDetail);
 		}
 		if (_sourceNameBadges.TryGetValue(
 			(row, channel), out Border? badge))
@@ -4718,15 +4724,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Border noteField, Border octaveField, Border volumeField,
 		PatternEffectStripControl effects, string noteText,
 		FlattenedSourceEditorIndication? indication,
-		ReplayRequiredSeekIndication? seek)
+		ReplayRequiredSeekIndication? seek, string? pitchDetail)
 	{
 		if (!_configuration.ShowReplayRequiredSeekHints)
 			seek = null;
 		string? tip = indication is null ? seek?.Message
 			: seek is null ? indication.Message
 			: indication.Message + " " + seek.Message;
-		ToolTip.SetTip(noteField, tip);
-		ToolTip.SetTip(octaveField, tip);
+		string? pitchTip = pitchDetail is null ? tip
+			: tip is null ? pitchDetail : pitchDetail + "\n" + tip;
+		ToolTip.SetTip(noteField, pitchTip);
+		ToolTip.SetTip(octaveField, pitchTip);
 		ToolTip.SetTip(volumeField, tip);
 		ToolTip.SetTip(effects, tip);
 		// '⚠' describes incompatible flattened operations; '↳'
@@ -4771,6 +4779,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			int end = octaveStart;
 			while (end < noteText.Length && char.IsDigit(noteText[end]))
+				end++;
+			// Keep a pitch's superscript direction with its octave glyphs,
+			// immediately after the note rather than in the indicator column.
+			if (end < noteText.Length && noteText[end] is '⁺' or '⁻')
 				end++;
 			note.Text = noteText[..2];
 			octave.Text = noteText[2..end];
@@ -4856,9 +4868,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					out PatternEffectStripControl? effects))
 				continue;
 			PatternEditorRow editorRow = _context.GetRow(row);
-			string noteText = PatternCellViewModel.Create(
+			PatternCellViewModel view = PatternCellViewModel.Create(
 				_workspace.Document, editorRow.Pattern,
-				editorRow.PatternRow, channel).NoteText;
+				editorRow.PatternRow, channel);
 			_flattenedIndications.TryGetValue(
 				(row, channel), out FlattenedSourceEditorIndication? indication);
 			_seekIndications.TryGetValue(
@@ -4869,7 +4881,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				continue;
 			ApplyEditorIndications(note, octave, suffix,
 				noteField, octaveField, volumeField,
-				effects, noteText, indication, seek);
+				effects, view.NoteText, indication, seek, view.PitchDetail);
 		}
 	}
 

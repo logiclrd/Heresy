@@ -459,7 +459,7 @@ public sealed class PatternNoteKeyboardTests
 			PatternDocumentEditor.CreateDataPattern(workspace, "Pattern");
 		PatternCell arbitraryCell = pattern.Grid.GetOrCreateCell(0, 0);
 		arbitraryCell.SourceId = sample.Id;
-		arbitraryCell.Note = new StartPatternNote(1.001);
+		arbitraryCell.Note = new StartPatternNote(1.01);
 
 		PatternCellViewModel view =
 			PatternCellViewModel.Create(
@@ -468,7 +468,40 @@ public sealed class PatternNoteKeyboardTests
 				0,
 				0);
 
-		view.NoteText.Should().Contain("p×1.001");
+		view.NoteText.Should().Contain("p×1.01");
+		view.PitchDetail.Should().Contain("×1.01");
+	}
+
+	[TestCase(0, -0.1, "C-4")]
+	[TestCase(0, 0.1, "C-4")]
+	[TestCase(0, -0.101, "C-4⁻")]
+	[TestCase(0, 0.101, "C-4⁺")]
+	[TestCase(0, -5, "C-4⁻")]
+	[TestCase(0, 5, "C-4⁺")]
+	[TestCase(2, -3.125, "D-4⁻")] // actual EK490+ upper wheel endpoint
+	[TestCase(-1, 1.5, "B-3⁺")]
+	[TestCase(1, -1.5, "C#4⁻")]
+	[TestCase(-60, 2, "C--1⁺")]
+	[TestCase(0, -5.01, null)]
+	[TestCase(0, 5.01, null)]
+	public void CellProjectionClassifiesPitchByCentsWithoutChangingStoredMultiplier(
+		int semitone, double cents, string? expectedName)
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pitch");
+		double multiplier = Math.Pow(2.0, (semitone + cents / 100.0) / 12.0);
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(multiplier);
+		var view = PatternCellViewModel.Create(workspace.Document, pattern, 0, 0);
+		if (expectedName is null)
+			view.NoteText.Should().StartWith("p×");
+		else
+			view.NoteText.Should().Be(expectedName);
+		if (Math.Abs(cents) <= 0.1)
+			view.PitchDetail.Should().BeNull();
+		else
+			view.PitchDetail.Should().Contain(multiplier.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+		((StartPatternNote)cell.Note!).PitchMultiplier.Should().Be(multiplier);
 	}
 
 	[Test]

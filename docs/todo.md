@@ -305,13 +305,12 @@ Do not reintroduce completed-task checklists here.
   EK490+ input response and program-counter reset semantics remain
   **unverified**.
 
-- [ ] **Compact microtonal Pattern note notation.** Display arbitrary stored
-  pitch multipliers intelligibly in the narrow Note column, instead of a
-  clipped multiplier. Design relative chromatic pitch suffixes or other
-  compact notation (Instrument Editor index-step suffixes are a precedent,
-  not a fixed pitch unit for Patterns); consider the Generation Trace's
-  0.1-cent display-only tolerance. Preserve the exact binary64 pitch and
-  provide access to the precise value independently of display rounding.
+- [ ] **Compact notation for Pattern pitches beyond the 5-cent named range.**
+  M4 uses the named pitch within 5 cents, with superscript direction beyond
+  0.1 cent, and exposes the exact multiplier and signed cents by tooltip
+  for detuned notes. Outside 5 cents the compact grid still uses the numeric
+  multiplier fallback, which may clip. Consider a more useful compact display
+  for these genuinely microtonal pitches without changing the stored ratio.
 
 - [ ] **Design continuous recorded Pattern pitch bend.** Separate spanning
   Pattern effect with dynamically packed time/value nodes, automatically
