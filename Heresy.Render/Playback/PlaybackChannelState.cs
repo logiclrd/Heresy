@@ -117,6 +117,14 @@ public sealed class PlaybackChannelState
 	/// </summary>
 	public double NoteVolume { get; private set; } = 1.0;
 
+	// PCM-owner timestamp of an actual new note or explicit note-volume
+	// operation. Merely sampling/remembering an aging voice is not a new
+	// logical volume event. A composite audition can arbitrate independent
+	// voices using their actual delivery frames, without decoding rows.
+	internal long NoteVolumeEventFrame { get; private set; } = -1;
+	internal void MarkNoteVolumeEvent(long frame)
+		=> NoteVolumeEventFrame = frame;
+
 	/// <summary>
 	/// Persistent overall playback-channel volume.
 	/// </summary>
@@ -935,6 +943,7 @@ public sealed class PlaybackChannelState
 		SynchronizeContinuousState(absoluteFrame);
 
 		CurrentVoice = voice;
+		MarkNoteVolumeEvent(absoluteFrame);
 		voice.NoteVolume = NoteVolume;
 		voice.OverallVolume = OverallVolume;
 		voice.Surround = Surround;

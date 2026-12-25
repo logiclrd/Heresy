@@ -113,7 +113,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Increment = 1,
 		FormatString = "0",
 		ParsingNumberStyle = NumberStyles.None,
-		Width = 106,
+		Width = 136,
 		VerticalAlignment = VerticalAlignment.Center,
 	};
 	internal readonly PatternEditMaskStatusCell _editMaskDisplay = new();

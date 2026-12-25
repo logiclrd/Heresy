@@ -569,8 +569,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	/// <summary>Two distinct musical authorities under one committed output
 	/// attachment. The control thread queues input into its selected lane;
-	/// the PCM owner alone renders/observes them. No cross-lane commands,
-	/// source reconstruction, or per-block allocation.</summary>
+	/// the PCM owner alone renders/observes them. A successful Pause MIDI
+	/// onset contributes its actual renderer volume to logical channel
+	/// capture, without changing the manual lane's voice or effects.</summary>
 	private sealed class IndependentPatternAuditionSource(
 		LiveRecursiveSource manual, ManualPatternPlaybackRequest request,
 		Func<LiveRecursiveSource> createHold) :
@@ -598,7 +599,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			=> manual.EnqueueRevisionRow(gesture, timing);
 
 		public void EnqueuePatternHold(ChannelTarget target, IReadOnlyList<NoteCommand> commands,
-			ManualPatternRowCapture? onset, LiveEventTiming? timing = null)
+			ManualPatternRowCapture? onset, LiveEventTiming? timing = null, int? patternEntryChannel = null)
 		{
 			if (target.Kind != ChannelTargetKind.Virtual)
 				throw new ArgumentException("Hold requires an individually owned virtual note.", nameof(target));
@@ -622,11 +623,11 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				hold.CommitForBufferedPlayback();
 				// Queue the initial event before publishing so the first
 				// render cannot observe an apparently empty lane.
-				hold.EnqueueNote(target, commands, timing, onset);
+				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
 				Volatile.Write(ref _hold, hold);
 			}
 			else
-				hold.EnqueueNote(target, commands, timing, onset);
+				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
 		}
 
 		public void Render(int frameCount, Span<float> destination)
@@ -655,9 +656,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				int frames = Math.Min(ScratchFrames, frameCount - offset);
 				Span<float> result = destination.Slice(offset * channels, frames * channels);
 				Span<float> scratch = _scratch.AsSpan(0, result.Length);
-				manual.Render(frames, result);
+				// The second lane may have been created later, so its
+				// local frame zero is not the manual lane's frame zero.
+				long holdFrameOffset = manual.NextFrame - hold.NextFrame;
+				manual.Render(frames, result, publishManualState: false);
 				scratch.Clear();
-				hold.Render(frames, scratch);
+				hold.Render(frames, scratch, volumeOwner: manual, frameOffset: holdFrameOffset);
+				manual.PublishManualState();
 				for (int i = 0; i < result.Length; i++)
 					result[i] += scratch[i];
 				offset += frames;
@@ -740,7 +745,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event,
-			LiveEventTiming? Timing, ManualPatternRowCapture? Onset = null) : LiveAction;
+			LiveEventTiming? Timing, ManualPatternRowCapture? Onset = null, int? PatternEntryChannel = null) : LiveAction;
 		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel,
 			ObjectId PatternId, int? SequenceEntryIndex, DataPatternDefinition.CapturedRow? Capture,
 			ManualPatternRowCapture? Gesture = null) : LiveAction;
@@ -755,6 +760,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
 		private readonly LiveEventFrameClock _liveClock = new();
+		// Actual admitted Hold note volume, retained even after Note Off.
+		// Allocated with the manual context, owned exclusively by the PCM
+		// producer. Not document history and not a UI-side velocity cache.
+		private readonly record struct HeldVolume(long Frame, double Value);
+		private readonly HeldVolume?[]? _heldVolumes = manualVolumes is null ? null : new HeldVolume?[manualVolumes.Length];
+
+		internal long NextFrame => plan.Source.NextFrame;
+
+		internal void RememberHeldVolume(int channel, long frame, double volume)
+		{
+			if (_heldVolumes is not null && (uint)channel < (uint)_heldVolumes.Length)
+				_heldVolumes[channel] = new(frame, volume);
+		}
 		// One producer-owned pending command. Keep it across render calls;
 		// never reorder a Synth publication around a future note.
 		private LiveAction? _pendingAction;
@@ -806,12 +824,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		internal void EnqueueNote(ChannelTarget target,
 			IReadOnlyList<NoteCommand> commands, LiveEventTiming? timing,
-			ManualPatternRowCapture? onset = null)
+			ManualPatternRowCapture? onset = null, int? patternEntryChannel = null)
 		{
 			ArgumentNullException.ThrowIfNull(commands);
 			_commands.Enqueue(new NoteAction(
 				new LivePlaybackEvent(target, commands.ToArray()),
-				timing, onset));
+				timing, onset, patternEntryChannel));
 		}
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
 			ObjectId? patternId = null, int? sequenceEntryIndex = null,
@@ -885,18 +903,38 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			return false;
 		}
 
-		public void Render(int frameCount, Span<float> destination)
+		internal void PublishManualState()
 		{
-			RenderLiveCommands(frameCount, destination);
 			if (manualVolumes is not null)
 				for (int channel = 0; channel < manualVolumes.Length; channel++)
 				{
-					Volatile.Write(ref manualVolumes[channel], plan.Source.Session.ReadRootNoteVolume(channel));
+					double volume = plan.Source.Session.ReadRootNoteVolume(channel, out long manualFrame);
+					if (_heldVolumes?[channel] is { } held)
+					{
+						// Later actual manual volume operations regain the
+						// logical channel. Simultaneous events resolve in
+						// the render order (manual then Hold).
+						if (manualFrame > held.Frame)
+							_heldVolumes![channel] = null;
+						else
+							volume = held.Value;
+					}
+					Volatile.Write(ref manualVolumes[channel], volume);
 					if (manualSources is not null)
 						Volatile.Write(ref manualSources[channel],
 							plan.SequencingContext.ChannelStates.TryGetPhysical(channel, out var state)
 								? state!.CurrentSourceId.Value : 0U);
 				}
+		}
+
+		public void Render(int frameCount, Span<float> destination)
+			=> Render(frameCount, destination, publishManualState: true);
+
+		internal void Render(int frameCount, Span<float> destination, bool publishManualState = true,
+			LiveRecursiveSource? volumeOwner = null, long frameOffset = 0)
+		{
+			RenderLiveCommands(frameCount, destination, volumeOwner, frameOffset);
+			if (publishManualState) PublishManualState();
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
 			Volatile.Write(ref _olderAudioVoiceCount,
@@ -920,7 +958,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				&& plan.Source.IsAwaitingExternalInput)
 				SetQuiescent(true);
 		}
-		private void RenderLiveCommands(int frameCount, Span<float> destination)
+		private void RenderLiveCommands(int frameCount, Span<float> destination,
+			LiveRecursiveSource? volumeOwner, long frameOffset)
 		{
 			if (frameCount < 0 || destination.Length != checked(frameCount * Format.ChannelCount))
 				throw new ArgumentException("Destination must match the requested interleaved frames.");
@@ -973,6 +1012,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 							_liveClock.Reset();
 						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands,
 							note.Onset?.Revision);
+						if (volumeOwner is not null && note.Onset is not null
+							&& note.PatternEntryChannel is int logicalChannel
+							&& plan.Source.Session.TryReadVirtualOnsetVolume(note.Event.Target, out double volume))
+							volumeOwner.RememberHeldVolume(logicalChannel, now + frameOffset, volume);
 						break;
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })

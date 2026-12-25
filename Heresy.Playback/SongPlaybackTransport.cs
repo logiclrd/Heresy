@@ -524,7 +524,7 @@ public sealed class SongPlaybackTransport
 						.ConfigureAwait(false);
 				else
 					await _controller.SendPatternHoldAsync(existing.Request, holdEvent.Target,
-						holdEvent.Commands, timing, gesture).ConfigureAwait(false);
+						holdEvent.Commands, timing, gesture, holdEvent.PatternEntryChannel).ConfigureAwait(false);
 				return;
 			}
 
@@ -556,7 +556,7 @@ public sealed class SongPlaybackTransport
 				if (holdEvent is not null && !admission.IsCancellationRequested
 					&& revision == document.ManualPreparationRevision)
 					await _controller.SendPatternHoldAsync(request, holdEvent.Target, holdEvent.Commands,
-						new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue, admission), gesture)
+						new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue, admission), gesture, holdEvent.PatternEntryChannel)
 						.ConfigureAwait(false);
 				PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
 				lock (_positionGate)

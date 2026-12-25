@@ -30,17 +30,30 @@ lifecycle notifications; no such editor behavior is implemented in M2.
 ### M4 implementation decision: live channel state and independent Hold
 
 Effective channel **note Volume** is the remembered value of the actual
-manual playback root for the editor, not a backward search of authored rows
+composite playback state for the editor, not a backward search of authored rows
 or the current nullable editing stamp. For example, a rendered Volume of
 48 remains authoritative when the cursor is after a notation-only 16
 that has not been played. The PCM owner publishes the same recalled value
 used by recursive sequencing, including the current voice/flattened source
-curve, at producer render boundaries. A synchronous editor gesture reads
+curve, at producer render boundaries when manual playback is authoritative. A synchronous editor gesture reads
 the last published value of the matching live request; it does not wait for
 pending row deliveries or read mutable channel/voice objects. A channel
 with no live state has the renderer's ordinary initial note Volume (64).
 Note Volume is distinct from overall channel volume, source gain, and
 master level. Neither the snapshot nor a reader reinterprets effects.
+
+A successfully rendered Pause MIDI entry establishes the logical destination
+channel's current note Volume from its actual individual Hold renderer
+onset. The other lane's manual voice is unaffected: for example manual 48
+and MIDI 60 sound independently, and a subsequent PC entry in Channel or
+MIDI-fallback mode captures 60. This logical memory remains after Hold
+release/cut; undelivered, rejected or preview-only (Stop/Shift) onsets do
+not establish it. A later real manual note or note-volume operation regains
+capture authority, using the live manual curve, not the cell text.
+The composite PCM owner compares actual event frames on a shared output
+timeline (manual then Hold if simultaneous), including the offset of a
+lazily created Hold renderer. It publishes the resulting scalar at the
+render boundary; the UI only reads that publication.
 
 Manual rows and independently held preview notes have separate recursive
 rendering states on the same output attachment. The Hold renderer is

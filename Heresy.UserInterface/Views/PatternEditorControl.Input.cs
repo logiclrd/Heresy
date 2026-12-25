@@ -222,7 +222,7 @@ public sealed partial class PatternEditorControl
 				{ EventFilterDefinitionId = note.EventFilterDefinitionId };
 			if (start is null) continue;
 			starts.Add(StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel,
-				playbackCursor, start with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp));
+				playbackCursor, start with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp, edited));
 		}
 		return Task.WhenAll(starts);
 	}
@@ -266,7 +266,7 @@ public sealed partial class PatternEditorControl
 	}
 
 	private Task StartPatternVoiceAsync(bool midi, uint press, int? midiChannel,
-		PatternEditorPlaybackCursor? cursor, StartNoteCommand start, double bend, long timestamp)
+		PatternEditorPlaybackCursor? cursor, StartNoteCommand start, double bend, long timestamp, int? logicalChannel = null)
 	{
 		if ((_inputAudition is null && _liveAudition is null) || _historyEnded) return Task.CompletedTask;
 		if ((midi ? _pendingMidiHold : _pendingPcHold) >= MaximumHeldVoices)
@@ -295,20 +295,20 @@ public sealed partial class PatternEditorControl
 		var voice = new PatternHeldVoice(midi, press, midiChannel,
 			PianoPreviewPlaybackController.AllocateVoiceId(), cursor, control);
 		_inputVoices.Add(voice);
-		return SendHoldAsync(voice, command, timestamp, Admission(midi));
+		return SendHoldAsync(voice, command, timestamp, Admission(midi), logicalChannel);
 	}
 
 	private CancellationToken Admission(bool midi) => (midi ? _midiAdmissions : _pcAdmissions).Token;
 
 	private async Task SendHoldAsync(PatternHeldVoice voice, NoteCommand command, long? timestamp,
-		CancellationToken cancellation = default)
+		CancellationToken cancellation = default, int? logicalChannel = null)
 	{
 		if (_inputAudition is null && _liveAudition is null) return;
 		if (voice.Midi) _pendingMidiHold++; else _pendingPcHold++;
 		try
 		{
 			var evt = new LivePlaybackEvent(ChannelTarget.Virtual(voice.Voice), [command])
-				{ InputTimestamp = timestamp, AdmissionCancellation = cancellation };
+				{ InputTimestamp = timestamp, AdmissionCancellation = cancellation, PatternEntryChannel = logicalChannel };
 			if (voice.Cursor is { } cursor && _inputAudition is not null)
 				await _inputAudition.SendHoldAsync(cursor, evt);
 			else if (_liveAudition is not null)

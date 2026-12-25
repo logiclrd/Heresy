@@ -930,9 +930,36 @@ public sealed class PlaybackSession
 	/// that value must not allocate/initialize channel state. Use the same
 	/// live voice and flattened-source rules as recursive sequencing.</summary>
 	public double ReadRootNoteVolume(int host)
-		=> TryGetChannelState(host, out PlaybackChannelState? channel)
-			? ReadRememberedNoteVolume(channel!, NextFrame)
-			: 1.0;
+		=> ReadRootNoteVolume(host, out _);
+
+	/// <summary>Read the actual current volume and the last note-volume
+	/// event's producer frame. Recalling an ended voice does not advance
+	/// this marker. Both values are read only by the PCM owner.</summary>
+	public double ReadRootNoteVolume(int host, out long eventFrame)
+	{
+		if (TryGetChannelState(host, out PlaybackChannelState? channel))
+		{
+			eventFrame = channel!.NoteVolumeEventFrame;
+			return ReadRememberedNoteVolume(channel!, NextFrame);
+		}
+		eventFrame = -1;
+		return 1.0;
+	}
+
+	/// <summary>Read an actual newly started, individually targeted Hold
+	/// voice. A missing or rejected start must not establish channel memory.</summary>
+	public bool TryReadVirtualOnsetVolume(ChannelTarget target, out double volume)
+	{
+		if (target.Kind == ChannelTargetKind.Virtual
+			&& _targetedVirtualChannels.TryGetValue(target.VirtualIdentity, out var channel)
+			&& channel.CurrentVoice is { } voice && voice.StartFrame == NextFrame)
+		{
+			volume = ReadRememberedNoteVolume(channel, NextFrame);
+			return true;
+		}
+		volume = 1.0;
+		return false;
+	}
 
 	private static double ReadRememberedNoteVolume(PlaybackChannelState channel, long frame)
 		=> channel.CurrentFlattenedSource?.Read(frame)
@@ -2329,6 +2356,7 @@ public sealed class PlaybackSession
 				break;
 
 			case SetNoteVolumeCommand volume:
+				channel.MarkNoteVolumeEvent(eventFrame);
 				if (channel.CurrentFlattenedSource is { } source)
 				{
 					source.Set(eventFrame, volume.Volume);
@@ -2342,14 +2370,21 @@ public sealed class PlaybackSession
 				// Starting a flattened collection is a logical note start,
 				// not a modification of an older live physical voice.
 				channel.CaptureCurrentNoteVolume(remembered.Volume);
+				channel.MarkNoteVolumeEvent(eventFrame);
 				break;
 
 			case StartParametricEffectCommand parametric:
 				if (parametric.Parameter is
 					ParametricEffectParameter.NoteVolume or
 					ParametricEffectParameter.PitchLinearUnits)
-					channel.CurrentVoice?.BeginNativeParametric(parametric, eventFrame,
-						_activePatternCursorId);
+					{
+					if (channel.CurrentVoice is { } current)
+					{
+						current.BeginNativeParametric(parametric, eventFrame, _activePatternCursorId);
+						if (parametric.Parameter == ParametricEffectParameter.NoteVolume)
+							channel.MarkNoteVolumeEvent(eventFrame);
+					}
+				}
 				else
 					channel.BeginParametric(parametric, eventFrame, _activePatternCursorId);
 				break;
@@ -2456,6 +2491,8 @@ public sealed class PlaybackSession
 				break;
 
 			case AdjustCurrentNoteVolumeCommand adjust:
+				if (channel.CurrentFlattenedSource is not null || channel.CurrentVoice is not null)
+					channel.MarkNoteVolumeEvent(eventFrame);
 				if (channel.CurrentFlattenedSource is { } currentVolumeSource)
 				{
 					channel.CaptureCurrentNoteVolume(
@@ -2472,6 +2509,7 @@ public sealed class PlaybackSession
 				break;
 
 			case AdjustNoteVolumeCommand adjust:
+				channel.MarkNoteVolumeEvent(eventFrame);
 				if (channel.CurrentFlattenedSource is { } adjustedVolumeSource)
 				{
 					channel.CaptureCurrentNoteVolume(
@@ -2554,6 +2592,8 @@ public sealed class PlaybackSession
 				break;
 
 			case SetNoteVolumeSlideCommand slide:
+				if (channel.CurrentFlattenedSource is not null || channel.CurrentVoice is not null)
+					channel.MarkNoteVolumeEvent(eventFrame);
 				if (channel.CurrentFlattenedSource is { } slidingVolumeSource)
 					slidingVolumeSource.Slide(eventFrame,
 						slide.TicksPerRow ?? _speed, slide.TrackerUnitsPerTick);
@@ -2627,6 +2667,7 @@ public sealed class PlaybackSession
 							recalled.RestoreRetriggerBaseVolume(remembered.BaseVolume);
 							recalled.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
 							channel.CaptureCurrentNoteVolume(recalled.GetRememberedNoteVolume(eventFrame));
+							channel.MarkNoteVolumeEvent(eventFrame);
 						}
 					}
 				}
@@ -2637,6 +2678,7 @@ public sealed class PlaybackSession
 
 					voice.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
 					channel.CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(eventFrame));
+					channel.MarkNoteVolumeEvent(eventFrame);
 
 					voice.Retrigger(eventFrame);
 					if (voice.Sound is ISourceFrameSeekableSound retriggerSeekable
@@ -3270,6 +3312,7 @@ public sealed class PlaybackSession
 		channel.CurrentFlattenedSource = source;
 		channel.LastNote = null;
 		channel.CaptureCurrentNoteVolume(begin.InitialVolume);
+		channel.MarkNoteVolumeEvent(frame);
 	}
 
 	private static FilterChain? BuildEnclosingEventFilters(

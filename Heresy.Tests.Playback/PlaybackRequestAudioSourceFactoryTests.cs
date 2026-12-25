@@ -1136,6 +1136,25 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		held.EnqueuePatternHold(voice, [new NoteCutCommand()], null);
 		RenderLevel(.1875f);
 		CheckVolume(.75);
+
+		// A Pause MIDI entry, unlike audition-only Hold, establishes the
+		// logical destination's volume only when the real onset renders.
+		var entered = ChannelTarget.Virtual(0x60000003);
+		held.EnqueuePatternHold(entered, [new StartNoteCommand(sample, Volume: 60 / 64.0)],
+			first, patternEntryChannel: 0);
+		CheckVolume(.75);
+		RenderLevel(.421875f); // manual remains at 48, new voice sounds at 60
+		CheckVolume(60 / 64.0);
+		rows.EnqueueRevisionRow(blank);
+		RenderLevel(.421875f);
+		CheckVolume(60 / 64.0);
+		held.EnqueuePatternHold(entered, [new NoteCutCommand()], null);
+		RenderLevel(.1875f); // releasing the held articulation cannot change the manual voice
+		CheckVolume(60 / 64.0);
+		// The real later manual volume operation regains the logical channel.
+		rows.EnqueueRevisionRow(document.CaptureManualPatternRow(pattern.Id, 1));
+		RenderLevel(.0625f);
+		CheckVolume(.25);
 	}
 
 	[TestCase("Sample")]
@@ -1197,9 +1216,11 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		NoteCommand start = kind == "Sample"
 			? new StartDirectPreviewCommand(sourceId, 1, new(token, 2), initialVolume: .5)
 			: new StartNoteCommand(sourceId, 2, Volume: .5);
-		hold.EnqueuePatternHold(target, [start], onset);
+		hold.EnqueuePatternHold(target, [start], onset, patternEntryChannel: 0);
 		float[] pcm = new float[8];
 		source.Render(pcm.Length, pcm);
+		factory.TryReadManualChannelVolume(request, 0, out double entryVolume).Should().BeTrue();
+		entryVolume.Should().Be(.5, "each supported Source must establish actual onset volume");
 		for (int frame = 0; frame < pcm.Length; frame++)
 			Assert.That(pcm[frame], Is.EqualTo((.125f + frame * 2 / 4096f) * .5f).Within(2e-5f),
 				$"{kind} must use the bent onset once at frame {frame}");

@@ -41,7 +41,7 @@ public sealed class BackgroundPlaybackController
 
 	private sealed record PatternHoldCommand(ManualPatternPlaybackRequest Request,
 		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
-		ManualPatternRowCapture? Onset, TaskCompletionSource Completion) : Command(Completion);
+		ManualPatternRowCapture? Onset, int? PatternEntryChannel, TaskCompletionSource Completion) : Command(Completion);
 
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
@@ -205,10 +205,10 @@ public sealed class BackgroundPlaybackController
 	/// renderer, never to the manual row renderer or a replacement session.</summary>
 	public Task SendPatternHoldAsync(ManualPatternPlaybackRequest request,
 		ChannelTarget target, IReadOnlyList<NoteCommand> commands,
-		LiveEventTiming timing, ManualPatternRowCapture? onset = null)
+		LiveEventTiming timing, ManualPatternRowCapture? onset = null, int? patternEntryChannel = null)
 	{
 		TaskCompletionSource completion = NewCompletion();
-		Enqueue(new PatternHoldCommand(request, target, commands, timing, onset, completion));
+		Enqueue(new PatternHoldCommand(request, target, commands, timing, onset, patternEntryChannel, completion));
 		return completion.Task;
 	}
 
@@ -337,7 +337,7 @@ public sealed class BackgroundPlaybackController
 						{
 							if (_source is not IPatternHoldAudioOutputSource independent)
 								throw new InvalidOperationException("The active source has no independent Hold renderer.");
-							independent.EnqueuePatternHold(hold.Target, hold.Commands, hold.Onset, hold.Timing);
+							independent.EnqueuePatternHold(hold.Target, hold.Commands, hold.Onset, hold.Timing, hold.PatternEntryChannel);
 							NotifyAcceptedInput();
 						}
 						command.Completion.SetResult();

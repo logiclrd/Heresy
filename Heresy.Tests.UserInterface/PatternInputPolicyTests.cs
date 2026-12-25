@@ -11,6 +11,7 @@ using Avalonia.Input;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
+using Heresy.Core.Instruments;
 using Heresy.Core.Patterns;
 using Heresy.Core.Persistence;
 using Heresy.Core.Sequences;
@@ -265,7 +266,7 @@ public sealed class PatternInputPolicyTests
 		var wide = PatternDocumentEditor.CreateDataPattern(workspace, "Wide", 2, 2);
 		var narrow = PatternDocumentEditor.CreateDataPattern(workspace, "Narrow", 1, 1);
 		var sample = workspace.Document.AllocateObjectId();
-		workspace.Document.Add(new SampleDefinition(sample, "Source", new ExternalAssetReference(Path.GetFullPath("seq.wav"))));
+		workspace.Document.Add(new InstrumentDefinition(sample, "Source"));
 		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Sequence");
 		sequence.Entries.AddRange([new(wide.Id), new(narrow.Id), new(wide.Id)]);
 		workspace.Document.Add(sequence);
@@ -358,7 +359,7 @@ public sealed class PatternInputPolicyTests
 			inputAudition: new PatternInputAuditionActions((cursor, evt) =>
 			{
 				bool onset = evt.Commands[0] is StartNoteCommand or StartDirectPreviewCommand;
-				hold.EnqueuePatternHold(evt.Target, evt.Commands, onset ? Pin(cursor) : null);
+				hold.EnqueuePatternHold(evt.Target, evt.Commands, onset ? Pin(cursor) : null, patternEntryChannel: evt.PatternEntryChannel);
 				return Task.CompletedTask;
 			}, (_, channel) =>
 			{
@@ -384,6 +385,21 @@ public sealed class PatternInputPolicyTests
 		await editor.OnCellKeyDownAsync(4, 0, new KeyEventArgs { Key = Key.X, PhysicalKey = PhysicalKey.X });
 		Assert.That(pattern.Grid[4, 0]!.Volume, Is.Null);
 		RenderLevel(.1875); // Off does not mean silence
+
+		// Owner's T8d example: perform a real MIDI-velocity onset after a
+		// 48-volume manual note, then use the PC keyboard in MIDI mode.
+		editor.SelectVelocityForTesting(PatternVelocityMode.MIDI);
+		editor.SetCursorPositionForTesting(2, 0, PatternCellField.Note);
+		await editor.HandleAsync(new PianoPreviewNoteOn(2, 0, 1, false)
+			{ MidiChannel = 0, MidiVelocity = 119 });
+		Assert.That(pattern.Grid[2, 0]!.Volume, Is.EqualTo(60 / 64.0));
+		RenderLevel(.421875);
+		await editor.StopMidiAsync();
+		RenderLevel(.1875);
+		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Note);
+		await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.C, PhysicalKey = PhysicalKey.C });
+		Assert.That(pattern.Grid[3, 0]!.Volume, Is.EqualTo(60 / 64.0));
+		RenderLevel(.234375);
 	}
 
 	private sealed class ConstantSamples(ISampleData data) : ISampleDataProvider
