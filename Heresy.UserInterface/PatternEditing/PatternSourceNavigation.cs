@@ -15,8 +15,8 @@ public static class PatternSourceNavigation
 		int delta)
 	{
 		ArgumentNullException.ThrowIfNull(sources);
-		if (delta is not -1 and not 1)
-			throw new ArgumentOutOfRangeException(nameof(delta));
+		if (delta == 0)
+			return current;
 
 		if (sources.Count == 0)
 			return null;
@@ -38,8 +38,8 @@ public static class PatternSourceNavigation
 			return delta > 0 ? sources[0] : sources[^1];
 
 		int nextIndex =
-			Math.Clamp(
-				currentIndex + delta,
+			(int)Math.Clamp(
+				(long)currentIndex + delta,
 				0,
 				sources.Count - 1);
 		return sources[nextIndex];

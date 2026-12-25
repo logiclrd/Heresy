@@ -277,6 +277,43 @@ public sealed class PatternCellIndicatorLayoutTests
         });
     }
     [AvaloniaTest]
+    public void DetuningSuperscriptIsAdjacentToOctaveAndDoesNotConsumeIndicatorSpace()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace,
+            "Pitch direction", rowCount: 1, channelCount: 1);
+        var cell = pattern.Grid.GetOrCreateCell(0, 0);
+        double multiplier = Math.Pow(2, 3.125 / 1200);
+        cell.Note = new StartPatternNote(multiplier);
+        var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { });
+        var note = editor.NoteTextsForTesting[(0, 0)];
+        var octave = editor.OctaveTextsForTesting[(0, 0)];
+        var suffix = editor.NoteSuffixTextsForTesting[(0, 0)];
+        ArrangeCell(editor, 0);
+        Assert.That(note.Text, Is.EqualTo("C-"));
+        Assert.That(octave.Text, Is.EqualTo("4⁺"));
+        Assert.That(octave.Bounds.Left, Is.EqualTo(note.Bounds.Right).Within(0.1));
+        Assert.That(IndicatorArea(editor, 0).IsVisible, Is.False);
+        Assert.That(ToolTip.GetTip(editor.NoteFieldsForTesting[(0, 0)])?.ToString(),
+            Does.Contain(multiplier.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+        double sourceLeft = SourceLeft(editor, 0);
+
+        // A refreshed note may become flat or exact without stale glyphs
+        // or an orphaned tooltip surviving the previous projection.
+        cell.Note = new StartPatternNote(Math.Pow(2, -3.125 / 1200));
+        editor.RefreshCell(0, 0);
+        ArrangeCell(editor, 0);
+        Assert.That(octave.Text, Is.EqualTo("4⁻"));
+        Assert.That(SourceLeft(editor, 0), Is.EqualTo(sourceLeft).Within(0.1));
+        cell.Note = new StartPatternNote();
+        editor.RefreshCell(0, 0);
+        ArrangeCell(editor, 0);
+        Assert.That(octave.Text, Is.EqualTo("4"));
+        Assert.That(suffix.IsVisible, Is.False);
+        Assert.That(ToolTip.GetTip(editor.NoteFieldsForTesting[(0, 0)]), Is.Null);
+    }
+
+    [AvaloniaTest]
     public void PitchedGlyphsMeetAtIndependentStopsAndLifecycleLabelsRetainWidth()
     {
         DocumentWorkspace workspace = new();

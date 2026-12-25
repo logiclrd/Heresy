@@ -24,8 +24,50 @@ lifecycle notifications; no such editor behavior is implemented in M2.
 
 - A valid MIDI Note On with nonzero velocity, while a Pattern Editor is active, is routed according to the Pattern Editor's **Stop / Pause / Record / Play+Record mode** defined below. Stop auditions only; Pause inserts at the **current tracker cursor row and channel regardless of which field or child control currently owns keyboard focus**, then advances according to **Skip** (including Skip=0 and flattened Sequence boundaries); Record and Play+Record overwrite at the record head's current row **without applying Skip**. In insertion modes, resolve focus/selection into the **Note** field, collapsing expanded field state as needed, and perform cursor/selection/scroll/label updates synchronously before awaiting realtime audition. Honor the ordinary Pattern edit mask and Source/Volume preservation rules rather than fabricating an Avalonia physical key or bypassing the pattern command pathway.
 - MIDI Note Off does **not** insert a pattern Note Off. Each Note On is a separate entry gesture (including possible repeated equal pitches); normal piano-key repeat suppression is irrelevant. Chord-tool interaction, selection clearing, and mask-dependent behavior should follow the existing pattern note-entry contract explicitly, rather than being guessed from keyboard event simulation.
-- MIDI note numbers are absolute pitches independent of the Pattern Editor's **Base Octave** selector: MIDI 60 = Heresy's reference **C4**, pitch multiplier 1. For note number `n`, bend `b`, bend sensitivity `R` semitones, entry pitch is `2^((n - 60 + R*(b - 8192)/8192)/12)`. Values 0..16383 are valid, center is 8192; maximum upward deflection is just short of +R using the conventional signed scaling. Preserve the exact positive finite floating point multiplier in `StartPatternNote`. The renderer already supports non-semitone pitches; current visual fallback is a numeric pitch multiplier (a cents display could be a separate UI improvement).
+- MIDI note numbers are absolute pitches independent of the Pattern Editor's **Base Octave** selector: MIDI 60 = Heresy's reference **C4**, pitch multiplier 1. For note number `n`, bend `b`, bend sensitivity `R` semitones, entry pitch is `2^((n - 60 + R*(b - 8192)/8192)/12)`. Values 0..16383 are valid, center is 8192; maximum upward deflection is just short of +R using the conventional signed scaling. Preserve the exact positive finite floating point multiplier in `StartPatternNote`. The renderer already supports non-semitone pitches. Display the nearest tracker name within 5 cents, marking deviations over 0.1 cent with a superscript `⁺` or `⁻`; outside 5 cents retain the numeric multiplier fallback. Detuned notes expose the exact stored ratio and cents in a tooltip. The same classification is used by Generation Trace, which retains its more precise numeric detail.
 - Pitch bend is tracked per MIDI input/channel. The current bend is **sampled at Note On** and persisted in that note's pitch multiplier. **Later bend messages do not retroactively edit already-entered pattern notes.** Continuous bend automation recording is explicitly out of scope; it would need its own song representation and design.
+
+### M4 implementation decision: live channel state and independent Hold
+
+Effective channel **note Volume** is the remembered value of the actual
+composite playback state for the editor, not a backward search of authored rows
+or the current nullable editing stamp. For example, a rendered Volume of
+48 remains authoritative when the cursor is after a notation-only 16
+that has not been played. The PCM owner publishes the same recalled value
+used by recursive sequencing, including the current voice/flattened source
+curve, at producer render boundaries when manual playback is authoritative. A synchronous editor gesture reads
+the last published value of the matching live request; it does not wait for
+pending row deliveries or read mutable channel/voice objects. A channel
+with no live state has the renderer's ordinary initial note Volume (64).
+Note Volume is distinct from overall channel volume, source gain, and
+master level. Neither the snapshot nor a reader reinterprets effects.
+
+A successfully rendered Pause MIDI entry establishes the logical destination
+channel's current note Volume from its actual individual Hold renderer
+onset. The other lane's manual voice is unaffected: for example manual 48
+and MIDI 60 sound independently, and a subsequent PC entry in Channel or
+MIDI-fallback mode captures 60. This logical memory remains after Hold
+release/cut; undelivered, rejected or preview-only (Stop/Shift) onsets do
+not establish it. A later real manual note or note-volume operation regains
+capture authority, using the live manual curve, not the cell text.
+The composite PCM owner compares actual event frames on a shared output
+timeline (manual then Hold if simultaneous), including the offset of a
+lazily created Hold renderer. It publishes the resulting scalar at the
+render boundary; the UI only reads that publication.
+
+Manual rows and independently held preview notes have separate recursive
+rendering states on the same output attachment. The Hold renderer is
+prepared on demand on the non-render control worker; it cannot be affected
+by the manual renderer's physical-channel replacement, virtual broadcasts
+or effects. A first Hold can establish a compatible parked manual root
+without playing the captured row. The first subsequent row uses that root;
+neither input class replaces the other during compatible row/Pattern edits.
+Both use the existing exact captured revision and input fencing. Explicit
+transport reset or incompatible preparation/context replacement retires
+the attachment, including both states. Per-articulation Hold release and
+pitch controls address only the Hold renderer and do not create an audio
+session. These are M4 transport foundations; Pattern UI routing and
+qualification are tracked separately in the step.
 
 ## Pattern Editor: input modes, transport, velocity and record head (refined 16 November 2026)
 
@@ -93,19 +135,21 @@ the physical computer-keyboard tracker piano alike. The editor has four
   may contain non-editable script/missing separators or repeated references;
   traversing these cases must be explicitly handled without silently
   writing an uneditable row. P/S remains selected in Stop and Pause.
-- The independent **Velocity** toggle governs how an incoming pitched note
-  obtains audition volume and what value is *offered* for the Pattern's
-  explicit Volume field:
-  - **Velocity off:** MIDI and computer-keyboard piano audition at the
-    **current channel volume**, and a newly inserted note provides a
-    **blank Volume value**, rather than baking in that loudness.
-  - **Velocity on, MIDI:** convert incoming MIDI velocity into a normalized
-    volume. Use it for audition and, when recording/entering, as the note's
-    proposed explicit Volume value. The exact 1..127-to-00..64 conversion
-    curve and rounding must be defined and tested before implementation.
-  - **Velocity on, computer-keyboard piano:** there is no hardware velocity,
-    so use the **current channel volume** for audition **and** provide that
-    value as the note's explicit Volume.
+- The always-visible **Velocity** selector has three policies, separate
+  from MIDI Control and the edit mask:
+  - **Off:** audition at the actual current channel note Volume; offer blank.
+  - **Channel:** audition at that same Volume and offer its explicit value.
+  - **MIDI:** for a positive input velocity v, use
+    `max(1, (64*v + 63)/127)` (integer division) divided by 64 for
+    audition and explicit Volume. PC piano falls back to Channel; velocity
+    zero remains Note Off. M3's other editors retain their linear velocity.
+  The live manual renderer publishes remembered root note Volume, including
+  actual voice/flattened volume curves, without accessing mutable renderer
+  state from the UI or reconstructing prior notation. Absent live context
+  uses the normal initial unity value. The offered field and audition
+  level are independent. An editor starts in MIDI with active input,
+  otherwise automatic Channel; connecting promotes only untouched
+  automatic Channel, with no disconnect demotion or explicit-choice reset.
   - **The Pattern edit mask always wins.** Both normal Skip entry and
     record-head entry modify **only fields enabled by the mask**, with the
     same semantics as existing tracker-piano entry. When Volume is masked
@@ -124,6 +168,25 @@ the physical computer-keyboard tracker piano alike. The editor has four
   channel. The scheduling policy for a note recorded exactly on the playing
   row boundary, and re-entry when changing modes, requires a deterministic
   implementation/test contract rather than an implied UI-timer race.
+
+### M4 implementation boundary
+
+Stop and Pause are the only exposed transport modes; the pure transition
+model additionally represents the two future recording states. MIDI and PC
+entry share exact-pitch/chord editing and synchronous projected cursor
+advancement. Manual row playback and Hold audition have independent
+recursive render states attached to the same output. With no editable row,
+Stop's MIDI audition can still use the selected Source via the existing
+ad-hoc preview contract. In Pause the resulting explicit Source wins;
+omitted Sources prefer the actual published root sequencing selection,
+with the established Source-column inheritance across displayed rows
+as fallback when no live Source has been selected. Volume is never
+inferred from that notation. MIDI Note Off and bend control address unique press-owned virtual articulations (including
+chord fan-out). Direct non-mixdown Sample and FM Synth notes without an
+event-local Filter can use the existing absolute pitch token. Other
+Sources and event-filtered/mixdown starts capture the bent onset but do
+not continuously retune through that token. No continuous pitch automation
+or Program Change controls are introduced by M4.
 
 ## Pattern Editor: Program Change controls current Source
 

@@ -1,0 +1,378 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
+using Heresy.Core.Sequencing;
+using Heresy.Playback;
+using Heresy.Render.Realtime;
+using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.PatternEditing;
+
+namespace Heresy.UserInterface.Views;
+
+public sealed partial class PatternEditorControl
+{
+	private readonly PatternInputModeState _inputMode = new();
+	private readonly PatternVelocityState _velocity;
+	private readonly PatternInputAuditionActions? _inputAudition;
+	private readonly ToggleButton _stopInput = new() { Content = "Stop" };
+	private readonly ToggleButton _pauseInput = new() { Content = "Pause" };
+	private readonly ComboBox _velocityInput = new();
+	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
+		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
+	private bool _refreshingInputControls;
+	internal PatternInputMode InputModeForTesting => _inputMode.Mode;
+	internal PatternVelocityMode VelocityForTesting => _velocity.Mode;
+	internal void SelectVelocityForTesting(PatternVelocityMode mode) => _velocity.Select(mode);
+
+
+	private void AddInputModeControls(StackPanel layout)
+	{
+		layout.Children.Add(_stopInput);
+		layout.Children.Add(_pauseInput);
+		layout.Children.Add(new TextBlock { Text = "Velocity", VerticalAlignment = VerticalAlignment.Center });
+		_velocityInput.ItemsSource = _velocityChoices;
+		layout.Children.Add(_velocityInput);
+		RefreshInputModeControls();
+		_stopInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Stop);
+		_pauseInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Pause);
+		// SelectionChanged cannot observe deliberate re-selection of the
+		// current Channel item (the initial automatic choice).
+		foreach (var item in _velocityChoices)
+			item.AddHandler(InputElement.PointerPressedEvent, (_, _) =>
+			{
+				if (item.Tag is PatternVelocityMode chosen) _velocity.Select(chosen);
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
+		_velocityInput.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (_velocityInput.IsDropDownOpen && e.Key == Key.Enter
+				&& _velocityInput.SelectedItem is ComboBoxItem { Tag: PatternVelocityMode chosen })
+				_velocity.Select(chosen);
+		}, RoutingStrategies.Tunnel);
+		_velocityInput.SelectionChanged += (_, _) =>
+		{
+			if (_refreshingInputControls || _velocityInput.SelectedItem is not ComboBoxItem { Tag: PatternVelocityMode mode })
+				return;
+			InterruptPatternHistory();
+			_velocity.Select(mode);
+		};
+	}
+
+	private void SelectRestingInputMode(PatternInputMode mode)
+	{
+		InterruptPatternHistory();
+		_inputMode.Select(mode);
+		RefreshInputModeControls();
+	}
+
+	private void RefreshInputModeControls()
+	{
+		_refreshingInputControls = true;
+		try
+		{
+			_stopInput.IsChecked = _inputMode.Mode == PatternInputMode.Stop;
+			_pauseInput.IsChecked = _inputMode.Mode == PatternInputMode.Pause;
+			_velocityInput.SelectedItem = _velocityChoices.First(item => Equals(item.Tag, _velocity.Mode));
+		}
+		finally { _refreshingInputControls = false; }
+	}
+
+	void IMidiPreviewTarget.InputConnectionChanged(bool connected)
+	{
+		_velocity.InputConnectionChanged(connected);
+		RefreshInputModeControls();
+	}
+
+	private StartNoteCommand? SelectedSourceStart(double pitch)
+	{
+		var source = _noteInputState.SourceId;
+		return !source.IsNone && _workspace.Document.TryGet(source, out var value)
+			&& value is not null && PatternSourceCatalog.IsSoundSource(value.Kind)
+			? new StartNoteCommand(source, pitch) : null;
+	}
+
+	// All cursor/mask/history work, including projection and capture of the
+	// complete audition group, occurs on the dispatcher before any audio await.
+	private Task EnterPitchedGestureAsync(PatternPitchedGesture gesture, bool lifecyclePitchEntry = false,
+		PianoPreviewNoteOn? midi = null, uint? pcHoldPress = null)
+	{
+		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document) || _historyReplaying)
+			return Task.CompletedTask;
+		if ((uint)_cursor.Row >= (uint)_context.Rows.Count)
+		{
+			// A zero-row Pattern has no manual row context to prepare.
+			// Stop remains a selected-Source audition, with ordinary
+			// ad-hoc Hold and the normal initial channel volume.
+			if (_inputMode.Mode == PatternInputMode.Stop && midi is not null
+				&& SelectedSourceStart(gesture.PitchMultiplier) is { } emptySource)
+				return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, null,
+					emptySource with { Volume = _velocity.Resolve(1, gesture.MidiVelocity).Audition },
+					midi.BendFactor, gesture.Timestamp);
+			return Task.CompletedTask;
+		}
+
+		int displayRow = _cursor.Row, channel = _cursor.Channel;
+		PatternEditorRow row = _context.GetRow(displayRow);
+		if ((uint)channel >= (uint)row.Pattern.ChannelCount)
+			return Task.CompletedTask;
+		var playbackCursor = _context.GetPlaybackCursor(displayRow);
+		double volume = _inputAudition?.ReadChannelVolume(playbackCursor, channel) ?? 1.0;
+		PatternGestureVolume level = _velocity.Resolve(volume, gesture.MidiVelocity);
+
+		if (_inputMode.Mode == PatternInputMode.Stop)
+		{
+			if (SelectedSourceStart(gesture.PitchMultiplier) is { } selected)
+			{
+				if (midi is not null)
+					return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, playbackCursor,
+						selected with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp);
+				if (pcHoldPress is uint press)
+					return StartPatternVoiceAsync(false, press, null, playbackCursor,
+						selected with { Volume = level.Audition }, 1, gesture.Timestamp);
+			}
+			return Task.CompletedTask;
+		}
+		if (_inputMode.Mode != PatternInputMode.Pause)
+			return Task.CompletedTask;
+		ObjectId[] rememberedSources = [];
+		if (midi is not null)
+		{
+			int count = _chordInputState.IsActive
+				? Math.Min(row.Pattern.ChannelCount - channel, _chordInputState.EnabledTones.Count(enabled => enabled))
+				: 1;
+			rememberedSources = new ObjectId[count];
+			if (_inputAudition?.ReadChannelSource is { } readSource)
+				for (int i = 0; i < count; i++)
+					rememberedSources[i] = readSource(playbackCursor, channel + i);
+			CommitPendingVolumeOnFocusLoss();
+			if (_editingTitlePattern is not null) CloseTitleEdit(commit: true);
+			_volumeInput.Reset();
+			if (_expandedCell is not null) CollapseVisualEffects(collapseCursor: false);
+			_cursor.SetPosition(displayRow, channel, PatternCellField.Note);
+		}
+
+		double? offered = level.Offered;
+		bool applied, changed;
+		IReadOnlyList<int> channels;
+		if (_chordInputState.IsActive)
+		{
+			var result = EditCurrentPattern(_context, _cursor, mapped =>
+				PatternChordEditor.ApplyRootPitch(_workspace, mapped.Pattern, _cursor,
+					_noteInputState, _chordInputState, gesture.RelativeSemitone,
+					gesture.PitchMultiplier, offered, advance: true));
+			(applied, changed, channels) = (result.NoteApplied, result.Changed, result.Channels);
+			UpdateChordStatus();
+		}
+		else
+		{
+			var result = EditCurrentPattern(_context, _cursor, mapped =>
+				PatternNoteKeyboardEditor.ApplyPitch(_workspace, mapped.Pattern, _cursor,
+					_noteInputState, gesture.PitchMultiplier, offered, advance: true));
+			(applied, changed, channels) = (result.NoteApplied, result.Changed, new[] { channel });
+		}
+		if (lifecyclePitchEntry && row.Pattern.Grid[row.PatternRow, channel]?.Note is not StartPatternNote)
+			_cursor.SetPosition(_cursor.Row, _cursor.Channel, PatternCellField.Octave);
+		if (changed)
+		{
+			foreach (int edited in channels) RefreshUnderlyingCell(row.Pattern, row.PatternRow, edited);
+			_changed($"Entered pitch in {row.Pattern.Name} row {row.PatternRow}, channel {channel + 1}");
+		}
+		UpdateCurrentPatternControls();
+		RefreshCursorVisuals();
+		FocusCursorCell();
+		if (!applied) return Task.CompletedTask;
+		if (midi is null)
+			return PlayEnteredNotesAsync(row, playbackCursor, channels, gesture.Timestamp,
+				level.Audition);
+
+		var starts = new List<Task>(channels.Count);
+		foreach (int edited in channels)
+		{
+			if (row.Pattern.Grid[row.PatternRow, edited]?.Note is not StartPatternNote note) continue;
+			// The new cell's explicit selection wins. Otherwise prefer the
+			// real live sequencing context; if no Source has yet been
+			// selected there, use the legacy held-preview inheritance,
+			// extended across the displayed Sequence occurrences.
+			ObjectId resolved = row.Pattern.Grid[row.PatternRow, edited]!.EffectiveSourceSelectionId;
+			if (resolved.IsNone && (uint)(edited - channel) < (uint)rememberedSources.Length)
+				resolved = rememberedSources[edited - channel];
+			if (resolved.IsNone)
+			{
+				for (int prior = displayRow - 1; prior >= 0; prior--)
+				{
+					var previous = _context.GetRow(prior);
+					if (edited >= previous.Pattern.ChannelCount) continue;
+					resolved = previous.Pattern.Grid[previous.PatternRow, edited]?.EffectiveSourceSelectionId
+						?? ObjectId.None;
+					if (!resolved.IsNone) break;
+				}
+			}
+			StartNoteCommand? start = resolved.IsNone ? null : new StartNoteCommand(resolved,
+				note.PitchMultiplier, note.PlaybackSpeedMultiplier, note.Mixdown)
+				{ EventFilterDefinitionId = note.EventFilterDefinitionId };
+			if (start is null) continue;
+			starts.Add(StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel,
+				playbackCursor, start with { Volume = level.Audition }, midi.BendFactor, gesture.Timestamp, edited));
+		}
+		return Task.WhenAll(starts);
+	}
+
+	// A press can own a chord. Retain released tails for bend and device
+	// retirement, limiting the total in each ownership domain. Voice IDs
+	// never repeat when a context, key or MIDI channel is reused.
+	private sealed record PatternHeldVoice(bool Midi, uint Press, int? MidiChannel, uint Voice,
+		PatternEditorPlaybackCursor? Cursor, PreviewPitchControl? Pitch)
+	{
+		public bool Released { get; set; }
+	}
+	private const int MaximumHeldVoices = 512;
+	private readonly List<PatternHeldVoice> _inputVoices = [];
+	private CancellationTokenSource _midiAdmissions = new(), _pcAdmissions = new();
+	private int _pendingMidiHold, _pendingPcHold;
+
+	public event Action? OwnershipInvalidated;
+
+	public async Task HandleAsync(PianoPreviewEvent evt)
+	{
+		try
+		{
+			switch (evt)
+			{
+				case PianoPreviewNoteOn { MidiChannel: not null } on:
+					await EnterPitchedGestureAsync(new(on.ChromaticNote,
+						on.ExactOnsetPitch ?? on.PitchMultiplier * on.BendFactor,
+						on.MidiVelocity, on.InputTimestamp ?? System.Diagnostics.Stopwatch.GetTimestamp()), midi: on);
+					break;
+				case PianoPreviewNoteOff { IsMidi: true } off:
+					await ReleasePatternPressAsync(true, off.PressId, off.InputTimestamp);
+					break;
+				case PianoPreviewStopAll:
+					OwnershipInvalidated?.Invoke();
+					await Task.WhenAll(CutPatternVoicesAsync(true), CutPatternVoicesAsync(false));
+					break;
+			}
+		}
+		catch (Exception ex) { _message.Text = $"Pattern MIDI input failed: {ex.Message}"; }
+	}
+
+	private Task StartPatternVoiceAsync(bool midi, uint press, int? midiChannel,
+		PatternEditorPlaybackCursor? cursor, StartNoteCommand start, double bend, long timestamp, int? logicalChannel = null)
+	{
+		if ((_inputAudition is null && _liveAudition is null) || _historyEnded) return Task.CompletedTask;
+		if ((midi ? _pendingMidiHold : _pendingPcHold) >= MaximumHeldVoices)
+		{
+			// Do not retain an unbounded backlog when preparation is stalled.
+			return CutPatternVoicesAsync(midi);
+		}
+		if (_inputVoices.Count(v => v.Midi == midi) >= MaximumHeldVoices)
+		{
+			var retire = _inputVoices.FirstOrDefault(v => v.Midi == midi && v.Released)
+				?? _inputVoices.First(v => v.Midi == midi);
+			_inputVoices.Remove(retire);
+			_ = SendHoldAsync(retire, new NoteCutCommand(), timestamp);
+		}
+		PreviewPitchControl? control = null;
+		NoteCommand command = start;
+		if (midi && !start.Mixdown && start.EventFilterDefinitionId is null
+			&& _workspace.Document.TryGet(start.SourceId, out var source)
+			&& source?.Kind is SongObjectKind.Sample or SongObjectKind.FmSynth)
+		{
+			control = new();
+			command = new StartDirectPreviewCommand(start.SourceId,
+				start.PitchMultiplier / bend, new(control, bend),
+				start.PlaybackSpeedMultiplier, start.Volume ?? 1.0);
+		}
+		var voice = new PatternHeldVoice(midi, press, midiChannel,
+			PianoPreviewPlaybackController.AllocateVoiceId(), cursor, control);
+		_inputVoices.Add(voice);
+		return SendHoldAsync(voice, command, timestamp, Admission(midi), logicalChannel);
+	}
+
+	private CancellationToken Admission(bool midi) => (midi ? _midiAdmissions : _pcAdmissions).Token;
+
+	private async Task SendHoldAsync(PatternHeldVoice voice, NoteCommand command, long? timestamp,
+		CancellationToken cancellation = default, int? logicalChannel = null)
+	{
+		if (_inputAudition is null && _liveAudition is null) return;
+		if (voice.Midi) _pendingMidiHold++; else _pendingPcHold++;
+		try
+		{
+			var evt = new LivePlaybackEvent(ChannelTarget.Virtual(voice.Voice), [command])
+				{ InputTimestamp = timestamp, AdmissionCancellation = cancellation, PatternEntryChannel = logicalChannel };
+			if (voice.Cursor is { } cursor && _inputAudition is not null)
+				await _inputAudition.SendHoldAsync(cursor, evt);
+			else if (_liveAudition is not null)
+				await _liveAudition.SendEventAsync(evt);
+		}
+		catch (Exception ex)
+		{
+			if (!cancellation.IsCancellationRequested && !_historyEnded)
+				_message.Text = $"Pattern Hold failed: {ex.Message}";
+		}
+		finally { if (voice.Midi) _pendingMidiHold--; else _pendingPcHold--; }
+	}
+
+	private Task ReleasePatternPressAsync(bool midi, uint press, long? timestamp)
+	{
+		var tasks = new List<Task>();
+		foreach (var voice in _inputVoices)
+		{
+			if (voice.Midi != midi || voice.Press != press || voice.Released) continue;
+			voice.Released = true;
+			tasks.Add(SendHoldAsync(voice, new NoteOffCommand(), timestamp, Admission(midi)));
+		}
+		return Task.WhenAll(tasks);
+	}
+
+	public Task SetMidiBendAsync(int channel, double factor, long? timestamp)
+	{
+		if (_pendingMidiHold >= MaximumHeldVoices) return CutPatternVoicesAsync(true);
+		var tasks = new List<Task>();
+		foreach (var voice in _inputVoices)
+		{
+			if (voice.MidiChannel != channel || voice.Pitch is not { } pitch) continue;
+			tasks.Add(SendHoldAsync(voice, new SetExternalPreviewPitchCommand(pitch, factor),
+				timestamp, Admission(true)));
+		}
+		return Task.WhenAll(tasks);
+	}
+
+	private void CancelAdmissions(bool midi)
+	{
+		var previous = midi ? _midiAdmissions : _pcAdmissions;
+		if (midi) _midiAdmissions = new(); else _pcAdmissions = new();
+		previous.Cancel();
+		previous.Dispose();
+	}
+
+	private Task CutPatternVoicesAsync(bool midi)
+	{
+		CancelAdmissions(midi);
+		var voices = _inputVoices.Where(v => v.Midi == midi).ToArray();
+		_inputVoices.RemoveAll(v => v.Midi == midi);
+		return Task.WhenAll(voices.Select(v => SendHoldAsync(v, new NoteCutCommand(), null)));
+	}
+
+	public Task StopMidiAsync() => CutPatternVoicesAsync(true);
+
+	public void Invalidate()
+	{
+		OwnershipInvalidated?.Invoke();
+		CancelAdmissions(true);
+		CancelAdmissions(false);
+		_inputVoices.Clear();
+		// Keep currently held physical keys disarmed until confirmed KeyUp.
+		// Clearing the repeat filter here would restart a held key after F8.
+		// Focus loss/editor teardown still clears the physical input state.
+	}
+}

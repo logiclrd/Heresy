@@ -104,6 +104,9 @@ public sealed record LivePlaybackEvent(
 	/// Programmatic events without a timestamp retain immediate semantics.</summary>
 	public long? InputTimestamp { get; init; }
 	public CancellationToken AdmissionCancellation { get; init; }
+	/// <summary>Logical destination of a Pause-only MIDI note entry, not
+	/// the virtual voice address. Preview-only gestures leave this unset.</summary>
+	public int? PatternEntryChannel { get; init; }
 }
 
 public interface ILiveAudioOutputSource : IAudioOutputSource
@@ -152,6 +155,15 @@ public interface IManualPatternAudioOutputSource : IAudioOutputSource
 public interface IRevisionManualPatternAudioOutputSource : IManualPatternAudioOutputSource
 {
 	void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null);
+}
+
+/// <summary>Independent Hold input to an interactive manual source.
+/// A new onset carries its exact prepared revision; release/retune
+/// carry no new revision and must never open a source.</summary>
+public interface IPatternHoldAudioOutputSource : IAudioOutputSource
+{
+	void EnqueuePatternHold(ChannelTarget target, IReadOnlyList<NoteCommand> commands,
+		ManualPatternRowCapture? onset, LiveEventTiming? timing = null, int? patternEntryChannel = null);
 }
 
 /// <summary>Optional lock-free counter exposed by a realtime output session.</summary>

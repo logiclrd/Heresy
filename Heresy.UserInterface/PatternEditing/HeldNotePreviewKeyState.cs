@@ -32,15 +32,14 @@ public sealed class HeldNotePreviewKeyState
         => _activeNotes.Contains(key);
 
     public HeldNotePreviewAction? KeyDown(
-        PhysicalKey key, int baseOctave, KeyModifiers modifiers)
+        PhysicalKey key, int baseOctave, KeyModifiers modifiers, bool forcePreview = false)
     {
         if (baseOctave is < 0 or > 8)
             throw new ArgumentOutOfRangeException(nameof(baseOctave));
 
-        if (!PatternPreviewKeyRouting.IsPreviewOnly(this, key, modifiers)
-            || !_activeNotes.Add(key)
-            || !PatternNoteKeyboard.TryGetSemitoneOffset(
-                key, out int semitone))
+        if ((!forcePreview && !PatternPreviewKeyRouting.IsPreviewOnly(this, key, modifiers))
+            || !PatternNoteKeyboard.TryGetSemitoneOffset(key, out int semitone)
+            || !_activeNotes.Add(key))
             return null;
 
         double pitchMultiplier = Math.Pow(2.0,

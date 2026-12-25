@@ -1296,13 +1296,18 @@ codes rather than produced text, so changing the operating-system keyboard
 layout does not move the musical keys: the physical QWERTY `Z` position still
 enters C even if that key currently produces some other character. Entered
 pitches are stored as semantic pitch multipliers relative to Heresy's existing
-C4 reference convention, so multiplier 1.0 is displayed as `C-4`; exact
-equal-tempered semitone multipliers are projected as tracker note names, while
-arbitrary multipliers remain visible numerically. `1` enters note cut and
+C4 reference convention, so multiplier 1.0 is displayed as `C-4`. Pitches
+within 0.1 cent of the nearest equal-tempered semitone use its unmarked tracker
+name; pitches farther from it but within 5 cents add a superscript `⁺` (sharp)
+or `⁻` (flat) immediately after the octave. Farther pitches use the numeric
+multiplier fallback. Hover over a detuned Note/Octave to see the round-trippable
+stored multiplier and signed cent difference; the display never quantizes
+playback or the stored note. `1` enters note cut and
 backtick enters note off. The tracker note-entry **skip value** starts at 1.
 The toolbar's integer Skip spinner accepts 0–128 rows to advance after a
-recognized note/cut/off entry; physical Alt+0 through Alt+9 remain convenient
-shortcuts for the corresponding presets and synchronize the spinner. Skip 0
+recognized note/cut/off entry; its width is measured using a hidden prototype
+with value 128 under the active theme and font. Physical Alt+0 through Alt+9
+remain convenient shortcuts for the corresponding presets and synchronize the spinner. Skip 0
 leaves the cursor on the same row; other values move as though Down were
 pressed that many times, clamping at the final row and crossing projected
 sequence-pattern boundaries (including channel clamps at narrower intermediate

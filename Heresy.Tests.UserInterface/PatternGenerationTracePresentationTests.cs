@@ -28,7 +28,7 @@ public sealed class PatternGenerationTracePresentationTests
     [TestCase(0.5, "C3")]
     [TestCase(2.0, "C5")]
     [TestCase(1.4983070768766815, "G4")]
-    [TestCase(0.396240625180289, "~G#2 (×0.39624)")]
+    [TestCase(0.396240625180289, "G#2⁻ (×0.39624)")]
     [TestCase(2.7479072949161782, "~F5 (×2.7479)")]
     [TestCase(0.25, "C2")]
     public void PitchUsesChromaticNamesAndCompactMicrotonalRatios(double multiplier, string expected)
@@ -40,16 +40,40 @@ public sealed class PatternGenerationTracePresentationTests
         double within = Math.Pow(2, 0.09 / 1200);
         double outside = Math.Pow(2, 0.11 / 1200);
         Assert.That(PatternGenerationTracePresentation.FormatPitch(within), Is.EqualTo("C4"));
-        Assert.That(PatternGenerationTracePresentation.FormatPitch(outside), Does.StartWith("~C4 (×"));
+        Assert.That(PatternGenerationTracePresentation.FormatPitch(outside), Does.StartWith("C4⁺ (×"));
         var model = Model("Note(0, 0, _O(17), 0.396240625180289);");
         foreach (var order in Enum.GetValues<PatternTraceOrder>())
         {
             model.SetOrder(order);
             Assert.That(model.Rows.Single(r => r.OccurrenceId.HasValue).Text,
-                Does.Contain("pitch ~G#2 (×0.39624)"));
+                Does.Contain("pitch G#2⁻ (×0.39624)"));
         }
         var command = (StartNoteCommand)model.Trace.Events.Single().Note.Commands.Single();
         Assert.That(command.PitchMultiplier, Is.EqualTo(0.396240625180289));
+    }
+
+    [TestCase(-5.01, "~C4 (×")]
+    [TestCase(-5, "C4⁻ (×")]
+    [TestCase(-0.101, "C4⁻ (×")]
+    [TestCase(-0.1, "C4")]
+    [TestCase(0.1, "C4")]
+    [TestCase(0.101, "C4⁺ (×")]
+    [TestCase(5, "C4⁺ (×")]
+    [TestCase(5.01, "~C4 (×")]
+    public void TraceUsesSharedPitchThresholdsAndRetainsDetunedRatio(double cents, string expected)
+    {
+        double multiplier = Math.Pow(2, cents / 1200);
+        string text = PatternGenerationTracePresentation.FormatPitch(multiplier);
+        if (Math.Abs(cents) <= 0.1)
+            Assert.That(text, Is.EqualTo(expected));
+        else
+        {
+            Assert.That(text, Does.StartWith(expected).And.EndWith(")"));
+            double displayed = double.Parse(text[(text.IndexOf('×') + 1)..^1],
+                System.Globalization.CultureInfo.InvariantCulture);
+            Assert.That(Math.Abs(Math.Log2(displayed) - Math.Log2(multiplier)) * 1200,
+                Is.LessThanOrEqualTo(0.1), "direction marks must not replace trace ratio precision");
+        }
     }
 
     [TestCase(0.0000396240625180289)]
@@ -60,7 +84,7 @@ public sealed class PatternGenerationTracePresentationTests
     public void MicrotonalRatioRoundingStaysWithinATenthOfACent(double multiplier)
     {
         string text = PatternGenerationTracePresentation.FormatPitch(multiplier);
-        Assert.That(text, Does.StartWith("~").And.EndWith(")"));
+        Assert.That(text, Does.Contain(" (×").And.EndWith(")"));
         int start = text.IndexOf('×') + 1;
         double displayed = double.Parse(text[start..^1], System.Globalization.CultureInfo.InvariantCulture);
         Assert.That(double.IsFinite(displayed) && displayed > 0, Is.True);

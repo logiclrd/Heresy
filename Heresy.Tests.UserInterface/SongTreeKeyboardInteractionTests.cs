@@ -17,6 +17,7 @@ using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.ViewModels;
 using Heresy.UserInterface.Views;
+using Heresy.UserInterface.PatternEditing;
 
 using NUnit.Framework;
 
@@ -377,7 +378,7 @@ public sealed class SongTreeKeyboardInteractionTests
     }
 
     [AvaloniaTest]
-    public async Task EscapeUsesBackButInlineRenameRetainsItsOwnCancellation()
+    public async Task PatternEscapeSwitchesRestingModeButInlineRenameRetainsItsOwnCancellation()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
         var workspace = window._workspace;
@@ -390,7 +391,6 @@ public sealed class SongTreeKeyboardInteractionTests
             window.UpdateLayout();
             var tree = Tree(window, SongTreeSection.Patterns);
             var main = window._mainContent;
-            var documentView = main.Content;
             Assert.That(Press((TreeViewItem)tree.SelectedItem!, Key.Enter).Handled, Is.True);
             var editor = (PatternEditorControl)main.Content!;
             window.UpdateLayout();
@@ -406,8 +406,10 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(main.Content, Is.SameAs(editor));
             Assert.That(Press(editor, Key.Escape).Handled, Is.True);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            Assert.That(main.Content, Is.SameAs(documentView));
-            Assert.That(((TreeViewItem)tree.SelectedItem!).IsKeyboardFocusWithin, Is.True);
+            Assert.That(main.Content, Is.SameAs(editor));
+            Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
+            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
         }
         finally { workspace.New(); window.Close(); }
     }

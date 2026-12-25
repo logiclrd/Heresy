@@ -522,6 +522,28 @@ public static class PatternChordEditor
 				[]);
 		}
 
+		int root = ((noteState.BaseOctave - 4) * 12) + keySemitone;
+		return ApplyRootPitch(workspace, pattern, cursor, noteState, chordState,
+			root, Math.Pow(2.0, root / 12.0), noteState.CurrentVolume, advance: true);
+	}
+
+	/// <summary>Enter a chord from an exact pitch; nominal semitone is display-only.</summary>
+	public static PatternChordInputResult ApplyRootPitch(
+		DocumentWorkspace workspace, DataPatternDefinition pattern,
+		PatternEffectCursor cursor, PatternNoteInputState noteState,
+		PatternChordInputState chordState, int rootRelativeSemitone,
+		double rootPitch, double? offeredVolume, bool advance = false)
+	{
+		ArgumentNullException.ThrowIfNull(workspace);
+		ArgumentNullException.ThrowIfNull(pattern);
+		ArgumentNullException.ThrowIfNull(cursor);
+		ArgumentNullException.ThrowIfNull(noteState);
+		ArgumentNullException.ThrowIfNull(chordState);
+		if (!chordState.IsActive || cursor.Field != PatternCellField.Note)
+			return new(false, false, false, []);
+		if (!double.IsFinite(rootPitch) || rootPitch <= 0)
+			throw new ArgumentOutOfRangeException(nameof(rootPitch));
+
 		if (!workspace.Document.TryGet(
 			pattern.Id,
 			out SongObject? stored)
@@ -541,9 +563,6 @@ public static class PatternChordEditor
 				"The chord cursor lies outside the pattern dimensions.");
 		}
 
-		int rootRelativeSemitone =
-			((noteState.BaseOctave - 4) * 12)
-				+ keySemitone;
 		chordState.SetRoot(
 			rootRelativeSemitone);
 
@@ -581,21 +600,15 @@ public static class PatternChordEditor
 			StartPatternNote? existingNote =
 				existingCell?.Note
 					as StartPatternNote;
-			int relativeSemitone =
-				rootRelativeSemitone
-					+ chordState.ToneOffsets[
-						toneIndex];
 			StartPatternNote note =
 				new(
 					existingNote?.SourceId
 						?? ObjectId.None,
-					Math.Pow(
-						2.0,
-						relativeSemitone / 12.0),
+					rootPitch * Math.Pow(2.0, chordState.ToneOffsets[toneIndex] / 12.0),
 					existingNote?.PlaybackSpeedMultiplier
 						?? 1.0,
 					existingNote?.Mixdown
-						?? false);
+						?? false, existingNote?.EventFilterDefinitionId);
 
 			changed |=
 				ApplyMaskedEntry(
@@ -605,7 +618,7 @@ public static class PatternChordEditor
 					noteState.EditMask,
 					note,
 					sourceId,
-					noteState.CurrentVolume);
+					offeredVolume);
 
 			destinationChannel++;
 		}
@@ -614,7 +627,8 @@ public static class PatternChordEditor
 			workspace.Document.MarkDataPatternChanged(
 				affectsAudio: true);
 
-		cursor.AdvanceDown(pattern.RowCount, noteState.SkipRows);
+		if (advance)
+			cursor.AdvanceDown(pattern.RowCount, noteState.SkipRows);
 
 		return new PatternChordInputResult(
 			true,

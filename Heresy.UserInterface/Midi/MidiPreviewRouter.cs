@@ -22,8 +22,8 @@ internal sealed class MidiPreviewRouter : IDisposable
     private readonly MidiDeviceService? _service;
     private readonly int[] _bend = Enumerable.Repeat(8192, 16).ToArray();
     private readonly Dictionary<(int Channel, int Note), uint> _held = [];
-    private readonly List<(object Id, PianoPreviewPlaybackController? Target)> _modals = [];
-    private PianoPreviewPlaybackController? _baseTarget, _target;
+    private readonly List<(object Id, IMidiPreviewTarget? Target)> _modals = [];
+    private IMidiPreviewTarget? _baseTarget, _target;
     private ulong? _generation;
     private uint _nextPress;
     private double _sensitivity = 2;
@@ -64,7 +64,12 @@ internal sealed class MidiPreviewRouter : IDisposable
     internal static double BendFactor(int raw, double sensitivity)
         => Math.Pow(2, sensitivity * (raw - 8192) / (8192.0 * 12));
 
-    private void NotifyPreferences() => PreferencesChanged?.Invoke();
+    private void NotifyPreferences()
+    {
+        _baseTarget?.InputConnectionChanged(InputConnected);
+        if (!ReferenceEquals(_target, _baseTarget)) _target?.InputConnectionChanged(InputConnected);
+        PreferencesChanged?.Invoke();
+    }
 
     internal void Connect(MidiDeviceSelection selection)
     {
@@ -103,19 +108,22 @@ internal sealed class MidiPreviewRouter : IDisposable
         _ = target.HandleAsync(new PianoPreviewNoteOn(press, evt.Value - 60, NotePitch(evt.Value), false)
         {
             MidiChannel = evt.Channel,
+            MidiVelocity = evt.Velocity,
+            ExactOnsetPitch = Math.Pow(2.0, (evt.Value - 60 + _sensitivity * (_bend[evt.Channel] - 8192) / 8192.0) / 12.0),
             Level = _velocity ? evt.Velocity / 127.0 : 1.0,
             BendFactor = BendFactor(_bend[evt.Channel], _sensitivity),
             InputTimestamp = evt.Timestamp
         });
     }
 
-    internal void SetBaseTarget(PianoPreviewPlaybackController? target)
+    internal void SetBaseTarget(IMidiPreviewTarget? target)
     {
         _baseTarget = target;
+        target?.InputConnectionChanged(InputConnected);
         RefreshTarget();
     }
 
-    internal IDisposable PushModal(PianoPreviewPlaybackController? target)
+    internal IDisposable PushModal(IMidiPreviewTarget? target)
     {
         object id = new();
         _modals.Add((id, target));

@@ -1060,6 +1060,272 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			=> Changes.Add(quiescent);
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ManualAndHoldRenderIndependentlyWithLiveRememberedVolume(bool holdFirst)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Manual/Hold");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Pattern")
+		{ RowCount = 4, ChannelCount = 2 };
+		var firstCell = pattern.Grid.GetOrCreateCell(0, 0);
+		firstCell.Note = new StartPatternNote(sample);
+		firstCell.Volume = 48 / 64.0;
+		// This authored predecessor is deliberately NOT played. The
+		// live state must not be reconstructed from its Volume.
+		pattern.Grid.GetOrCreateCell(1, 0).Volume = 16 / 64.0;
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var first = document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(first) with
+		{
+			IndependentHold = true,
+			DeliverInitialRow = !holdFirst,
+		};
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate * 2).ToArray())));
+		IAudioOutputSource source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var rows = (IRevisionManualPatternAudioOutputSource)source;
+		var held = (IPatternHoldAudioOutputSource)source;
+		var voice = ChannelTarget.Virtual(0x60000001);
+		float[] block = new float[64];
+		void CheckVolume(double expected)
+		{
+			factory.TryReadManualChannelVolume(request, 0, out double volume).Should().BeTrue();
+			volume.Should().Be(expected);
+			factory.TryReadManualChannelVolume(request, 1, out double unused).Should().BeTrue();
+			unused.Should().Be(1);
+		}
+		void RenderLevel(float expected)
+		{
+			source.Render(block.Length, block);
+			block[^1].Should().BeApproximately(expected, 1e-6f);
+		}
+		CheckVolume(1);
+		if (holdFirst)
+		{
+			held.EnqueuePatternHold(voice, [new StartNoteCommand(sample, Volume: .5)], first);
+			RenderLevel(.125f);
+			CheckVolume(1); // Hold's own note Volume is not the manual channel's.
+			rows.EnqueueRevisionRow(first);
+		}
+		else
+		{
+			RenderLevel(.1875f);
+			CheckVolume(.75);
+			held.EnqueuePatternHold(voice, [new StartNoteCommand(sample, Volume: .5)], first);
+		}
+		RenderLevel(.3125f);
+		CheckVolume(.75);
+		factory.TryReadManualChannelSource(request, 0, out var selected).Should().BeTrue();
+		selected.Should().Be(sample);
+		// Blank row 2 did not look back through the undelivered row 1.
+		var blank = document.CaptureManualPatternRow(pattern.Id, 2);
+		rows.EnqueueRevisionRow(blank);
+		RenderLevel(.3125f);
+		CheckVolume(.75);
+		var cut = document.CaptureManualPatternRow(pattern.Id, 3);
+		rows.EnqueueRevisionRow(cut);
+		RenderLevel(.125f);
+		CheckVolume(.75);
+		rows.EnqueueRevisionRow(first);
+		RenderLevel(.3125f);
+		held.EnqueuePatternHold(voice, [new NoteCutCommand()], null);
+		RenderLevel(.1875f);
+		CheckVolume(.75);
+
+		// A Pause MIDI entry, unlike audition-only Hold, establishes the
+		// logical destination's volume only when the real onset renders.
+		var entered = ChannelTarget.Virtual(0x60000003);
+		held.EnqueuePatternHold(entered, [new StartNoteCommand(sample, Volume: 60 / 64.0)],
+			first, patternEntryChannel: 0);
+		CheckVolume(.75);
+		RenderLevel(.421875f); // manual remains at 48, new voice sounds at 60
+		CheckVolume(60 / 64.0);
+		rows.EnqueueRevisionRow(blank);
+		RenderLevel(.421875f);
+		CheckVolume(60 / 64.0);
+		held.EnqueuePatternHold(entered, [new NoteCutCommand()], null);
+		RenderLevel(.1875f); // releasing the held articulation cannot change the manual voice
+		CheckVolume(60 / 64.0);
+		// The real later manual volume operation regains the logical channel.
+		rows.EnqueueRevisionRow(document.CaptureManualPatternRow(pattern.Id, 1));
+		RenderLevel(.0625f);
+		CheckVolume(.25);
+	}
+
+	[TestCase("Sample")]
+	[TestCase("Instrument")]
+	[TestCase("ScriptInstrument")]
+	[TestCase("Pattern")]
+	[TestCase("ScriptPattern")]
+	[TestCase("Sequence")]
+	public void PatternHoldRendersBentOnsetOnceAndCutsExactVirtualSource(string kind)
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Ramp");
+		ObjectId sourceId = sample;
+		switch (kind)
+		{
+			case "Instrument":
+				var instrument = new InstrumentDefinition(document.AllocateObjectId(), "Instrument");
+				instrument.ToneSpecifications.Add(new ToneSpecification { SourceId = sample });
+				instrument.ToneTable.AddRange(Enumerable.Repeat(0, 13));
+				document.Add(instrument);
+				sourceId = instrument.Id;
+				break;
+			case "ScriptInstrument":
+				var scripted = new ScriptInstrumentDefinition(document.AllocateObjectId(), "Script Instrument")
+				{ Source = "0" };
+				scripted.ToneSpecifications.Add(new ToneSpecification { SourceId = sample });
+				document.Add(scripted);
+				sourceId = scripted.Id;
+				break;
+			case "Pattern":
+				sourceId = AddPatternWithNote(document, sample);
+				break;
+			case "ScriptPattern":
+				var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Script")
+				{ RowCount = 2, ChannelCount = 1, Source = $"Note(0, 0, _O({sample.Value}));" };
+				document.Add(script);
+				sourceId = script.Id;
+				break;
+			case "Sequence":
+				sourceId = AddSequence(document, AddPatternWithNote(document, sample));
+				break;
+		}
+		var root = new DataPatternDefinition(document.AllocateObjectId(), "Editor")
+		{ RowCount = 1, ChannelCount = 1 };
+		document.Add(root);
+		var onset = document.CaptureManualPatternRow(root.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(onset) with
+		{ IndependentHold = true, DeliverInitialRow = false };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Range(0, 2000)
+				.Select(i => .125f + i / 4096f).ToArray())));
+		var source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var hold = (IPatternHoldAudioOutputSource)source;
+		var target = ChannelTarget.Virtual(0x60000001);
+		var other = ChannelTarget.Virtual(0x60000002);
+		var token = new PreviewPitchControl();
+		NoteCommand start = kind == "Sample"
+			? new StartDirectPreviewCommand(sourceId, 1, new(token, 2), initialVolume: .5)
+			: new StartNoteCommand(sourceId, 2, Volume: .5);
+		hold.EnqueuePatternHold(target, [start], onset, patternEntryChannel: 0);
+		float[] pcm = new float[8];
+		source.Render(pcm.Length, pcm);
+		factory.TryReadManualChannelVolume(request, 0, out double entryVolume).Should().BeTrue();
+		entryVolume.Should().Be(.5, "each supported Source must establish actual onset volume");
+		for (int frame = 0; frame < pcm.Length; frame++)
+			Assert.That(pcm[frame], Is.EqualTo((.125f + frame * 2 / 4096f) * .5f).Within(2e-5f),
+				$"{kind} must use the bent onset once at frame {frame}");
+		if (kind == "Sample")
+		{
+			hold.EnqueuePatternHold(target, [new SetExternalPreviewPitchCommand(token, 1)], null);
+			source.Render(pcm.Length, pcm);
+			for (int frame = 0; frame < pcm.Length; frame++)
+				Assert.That(pcm[frame], Is.EqualTo((.125f + (16 + frame) / 4096f) * .5f).Within(2e-5f));
+		}
+		hold.EnqueuePatternHold(other, [new StartNoteCommand(sample, Volume: .25)], onset);
+		hold.EnqueuePatternHold(target, [new NoteOffCommand()], null);
+		hold.EnqueuePatternHold(target, [new NoteCutCommand()], null);
+		float[] remaining = new float[64];
+		source.Render(remaining.Length, remaining);
+		Assert.That(remaining[^1], Is.EqualTo((.125f + 63 / 4096f) * .25f).Within(2e-5f),
+			"Cutting the first articulation must not cut the independent one.");
+	}
+
+	[Test]
+	public void PatternHoldNoteOffReleasesInstrumentEnvelopeWithoutReleasingManualVoice()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Sustain");
+		var envelope = new ScriptEnvelopeDefinition(document.AllocateObjectId(), "Release")
+		{
+			Source = "releaseSeconds < 0 ? 1.0 : Math.Max(0.0, 1.0 - releaseSeconds / 0.08)",
+			ReleaseDuration = TimeSpan.FromMilliseconds(80),
+		};
+		document.Add(envelope);
+		var instrument = new InstrumentDefinition(document.AllocateObjectId(), "Instrument");
+		instrument.ToneSpecifications.Add(new ToneSpecification { SourceId = sample, VolumeEnvelopeId = envelope.Id });
+		instrument.ToneTable.AddRange(Enumerable.Repeat(0, 13));
+		document.Add(instrument);
+		var root = new DataPatternDefinition(document.AllocateObjectId(), "Editor")
+		{ RowCount = 1, ChannelCount = 1 };
+		var cell = root.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = .5;
+		document.Add(root);
+		var onset = document.CaptureManualPatternRow(root.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(onset) with { IndependentHold = true };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, 2000).ToArray())));
+		var source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var hold = (IPatternHoldAudioOutputSource)source;
+		var target = ChannelTarget.Virtual(0x60000001);
+		hold.EnqueuePatternHold(target, [new StartNoteCommand(instrument.Id, 1.5, Volume: .5)], onset);
+		float[] pcm = new float[40];
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(.25f).Within(1e-6));
+		hold.EnqueuePatternHold(target, [new NoteOffCommand()], null);
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[0], Is.EqualTo(.25f).Within(1e-6));
+		Assert.That(pcm[^1], Is.GreaterThan(.125f).And.LessThan(.25f));
+		source.Render(pcm.Length, pcm);
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(.125f).Within(1e-6),
+			"The Instrument's release tail ends, but the separate manual voice stays active.");
+	}
+
+	[Test]
+	public void PatternHoldFmRetunePreservesPhaseAcrossManualRowDelivery()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		var synth = document.AllocateObjectId();
+		document.Add(new FmSynthDefinition(synth, "Test oscillator",
+			new FmSynthGraph([new FmOscillatorNode(0, FmOscillatorWaveform.Sine, 13)], 0)));
+		var root = new DataPatternDefinition(document.AllocateObjectId(), "Editor")
+		{ RowCount = 2, ChannelCount = 1 };
+		document.Add(root);
+		var onset = document.CaptureManualPatternRow(root.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(onset) with
+		{ IndependentHold = true, DeliverInitialRow = false };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate));
+		var source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var voice = ChannelTarget.Virtual(0x60000001);
+		var hold = (IPatternHoldAudioOutputSource)source;
+		var token = new PreviewPitchControl();
+		hold.EnqueuePatternHold(voice, [new StartDirectPreviewCommand(synth, 1, new(token, 1.5), initialVolume: .5)], onset);
+		float[] block = new float[32];
+		double phase = 0;
+		void Check(double factor)
+		{
+			source.Render(block.Length, block);
+			foreach (float value in block)
+			{
+				Assert.That(value, Is.EqualTo(.5 * Math.Sin(2 * Math.PI * phase)).Within(2e-6));
+				phase = (phase + 13 * factor / rate) % 1;
+			}
+		}
+		Check(1.5);
+		((IRevisionManualPatternAudioOutputSource)source).EnqueueRevisionRow(document.CaptureManualPatternRow(root.Id, 1));
+		hold.EnqueuePatternHold(voice, [new SetExternalPreviewPitchCommand(token, .75)], null);
+		Check(.75);
+		hold.EnqueuePatternHold(voice, [new NoteCutCommand()], null);
+		source.Render(block.Length, block);
+		Assert.That(block[^1], Is.Zero.Within(1e-6));
+	}
+
+
 	[Test]
 	public void ManualRequestQueuesInitialRowAndReusesFrozenSourceUntilStopped()
 	{

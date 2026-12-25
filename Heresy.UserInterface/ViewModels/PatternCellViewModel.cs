@@ -5,6 +5,7 @@ using System.Linq;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
+using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.ViewModels;
 
@@ -14,6 +15,7 @@ public sealed class PatternCellViewModel
 		int row,
 		int channel,
 		string noteText,
+		string? pitchDetail,
 		string sourceText,
 		string volumeText,
 		IReadOnlyList<PatternEffectViewModel> effects,
@@ -22,6 +24,7 @@ public sealed class PatternCellViewModel
 		Row = row;
 		Channel = channel;
 		NoteText = noteText;
+		PitchDetail = pitchDetail;
 		SourceText = sourceText;
 		VolumeText = volumeText;
 		Effects = effects;
@@ -31,6 +34,7 @@ public sealed class PatternCellViewModel
 	public int Row { get; }
 	public int Channel { get; }
 	public string NoteText { get; }
+	public string? PitchDetail { get; }
 	public string SourceText { get; }
 	public string VolumeText { get; }
 	public IReadOnlyList<PatternEffectViewModel> Effects { get; }
@@ -47,7 +51,7 @@ public sealed class PatternCellViewModel
 		ArgumentNullException.ThrowIfNull(pattern);
 
 		PatternCell? cell = pattern.Grid[row, channel];
-		string noteText = FormatNote(cell?.Note);
+		string noteText = FormatNote(cell?.Note, out string? pitchDetail);
 		string sourceText = FormatSource(document, cell?.EffectiveSourceColumnId ?? ObjectId.None);
 		string volumeText = FormatVolume(cell?.Volume);
 		IReadOnlyList<PatternEffectViewModel> effects =
@@ -63,6 +67,7 @@ public sealed class PatternCellViewModel
 			row,
 			channel,
 			noteText,
+			pitchDetail,
 			sourceText,
 			volumeText,
 			effects,
@@ -82,17 +87,20 @@ public sealed class PatternCellViewModel
 		return volume.Value.ToString("0.###", CultureInfo.InvariantCulture);
 	}
 
-	private static string FormatNote(PatternNoteEntry? note)
-		=> note switch
+	private static string FormatNote(PatternNoteEntry? note, out string? pitchDetail)
+	{
+		pitchDetail = null;
+		return note switch
 		{
 			null => "—",
 			PatternNoteOff => "OFF",
 			PatternNoteCut => "CUT",
-			StartPatternNote start => FormatStart(start),
+			StartPatternNote start => FormatStart(start, out pitchDetail),
 			_ => note.GetType().Name,
 		};
+	}
 
-	private static string FormatStart(StartPatternNote start)
+	private static string FormatStart(StartPatternNote start, out string? pitchDetail)
 	{
 		string speed =
 			start.PlaybackSpeedMultiplier == 1.0
@@ -100,55 +108,23 @@ public sealed class PatternCellViewModel
 				: $" s×{start.PlaybackSpeedMultiplier.ToString("G4", CultureInfo.InvariantCulture)}";
 		string mixdown = start.Mixdown ? " [mix]" : string.Empty;
 
-		if (TryFormatTrackerPitch(
-			start.PitchMultiplier,
-			out string? trackerPitch))
+		pitchDetail = null;
+		if (ChromaticPitchPresentation.TryClassify(start.PitchMultiplier, out var pitch))
 		{
-			return $"{trackerPitch}{speed}{mixdown}";
+			// The compact label is not an exact pitch representation. For
+			// detuned notes, including ratios too wide for the Note column,
+			// keep the round-trippable stored value available independently.
+			if (!pitch.IsUnmarked)
+			{
+				string nearest = pitch.NoteName(trackerStyle: true, annotated: false);
+				pitchDetail = FormattableString.Invariant(
+					$"Pitch ×{start.PitchMultiplier:R} ({nearest}, {pitch.DetuningCents:+0.###;-0.###;0} cents)");
+			}
+			if (pitch.IsNamed)
+				return $"{pitch.NoteName(trackerStyle: true)}{speed}{mixdown}";
 		}
 
-		string pitch =
-			$" p×{start.PitchMultiplier.ToString("G4", CultureInfo.InvariantCulture)}";
-		return $"{pitch.TrimStart()}{speed}{mixdown}";
-	}
-
-	private static bool TryFormatTrackerPitch(
-		double multiplier,
-		out string? text)
-	{
-		double semitones = 12.0 * Math.Log2(multiplier);
-		double rounded = Math.Round(semitones);
-		if (Math.Abs(semitones - rounded) > 1e-8
-			|| rounded < int.MinValue + 48.0
-			|| rounded > int.MaxValue - 48.0)
-		{
-			text = null;
-			return false;
-		}
-
-		int absoluteSemitone =
-			checked(48 + (int)rounded);
-		int pitchClass =
-			((absoluteSemitone % 12) + 12) % 12;
-		int octave =
-			(int)Math.Floor(absoluteSemitone / 12.0);
-		string[] names =
-		[
-			"C-",
-			"C#",
-			"D-",
-			"D#",
-			"E-",
-			"F-",
-			"F#",
-			"G-",
-			"G#",
-			"A-",
-			"A#",
-			"B-",
-		];
-		text = $"{names[pitchClass]}{octave}";
-		return true;
+		return $"p×{start.PitchMultiplier.ToString("G4", CultureInfo.InvariantCulture)}{speed}{mixdown}";
 	}
 
 	private static string FormatSource(

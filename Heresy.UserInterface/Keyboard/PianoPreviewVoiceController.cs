@@ -165,7 +165,17 @@ public sealed class PianoPreviewVoiceController
 /// into ordered live-note commands; the views provide only their Source ID,
 /// transport, and optional legacy F8 global-stop callback.
 /// </summary>
-public sealed class PianoPreviewPlaybackController
+public interface IMidiPreviewTarget
+{
+    event Action? OwnershipInvalidated;
+    Task HandleAsync(PianoPreviewEvent evt);
+    Task SetMidiBendAsync(int channel, double factor, long? timestamp);
+    Task StopMidiAsync();
+    void Invalidate();
+    void InputConnectionChanged(bool connected) { }
+}
+
+public sealed class PianoPreviewPlaybackController : IMidiPreviewTarget
 {
     public const uint SynthVoiceIdBase = 0x464D0000;
     public const uint SampleVoiceIdBase = 0x53410000;
@@ -173,7 +183,7 @@ public sealed class PianoPreviewPlaybackController
     // One process-wide identity space for editor-owned voices, rather than
     // restarting the old per-editor counter when a dialog or graph opens.
     private static long _nextEditorVoiceId = 0x60000000;
-    private static uint AllocateVoiceId() => checked((uint)Interlocked.Increment(ref _nextEditorVoiceId));
+    internal static uint AllocateVoiceId() => checked((uint)Interlocked.Increment(ref _nextEditorVoiceId));
 
     private readonly PianoPreviewVoiceController _voices;
     private readonly ObjectId _sourceId;
@@ -204,7 +214,7 @@ public sealed class PianoPreviewPlaybackController
         _prepareSamplePreview = prepareSamplePreview;
     }
 
-    internal event Action? OwnershipInvalidated;
+    public event Action? OwnershipInvalidated;
 
     public bool HasVoices => _voices.Voices.Count != 0 || _pendingMidi != 0;
     public IReadOnlyList<PianoPreviewVoice> SoundingNotes => _voices.SoundingNotes;

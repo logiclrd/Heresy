@@ -67,6 +67,31 @@ public interface IManualPatternPlaybackTransport
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 		long? inputTimestamp = null, int? selectedChannel = null,
 		DataPatternDefinition.CapturedRow? capture = null);
+
+	/// <summary>Send an independently held preview to the manual context.
+	/// Onset captures its revision synchronously; non-onset controls do not
+	/// inspect the row, prepare audio, or replace a session.</summary>
+	Task SendPatternHoldEventAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId, int? sequenceEntryIndex, LivePlaybackEvent evt)
+		=> throw new NotSupportedException("Independent Pattern Hold is not supported by this transport.");
+
+	/// <summary>Read the most recently rendered note Volume, if there is a
+	/// compatible live manual session for this editor's root. An absent
+	/// session/channel has the renderer's normal initial value (unity).
+	/// No request, wait, lookback or authoring-state inspection is required.</summary>
+	bool TryReadManualChannelVolume(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out double volume)
+	{
+		volume = 1.0;
+		return false;
+	}
+	bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out ObjectId source)
+	{
+		source = ObjectId.None;
+		return false;
+	}
+
 }
 
 /// <summary>Explicit opt-in for an editor-F6 Script Sequence trace.
@@ -213,7 +238,7 @@ public sealed class SongPlaybackTransport
 	{
 		if (_manualAudition is not { } owner)
 			return;
-		_manualAudition = null;
+		Volatile.Write(ref _manualAudition, null);
 		owner.Input.Cancel();
 		owner.Input.Dispose();
 	}
@@ -360,16 +385,89 @@ public sealed class SongPlaybackTransport
 		return PlayRequestAsync(request, document);
 	}
 
+	public bool TryReadManualChannelVolume(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out double volume)
+	{
+		var owner = Volatile.Read(ref _manualAudition);
+		if (owner is not null && ReferenceEquals(owner.Document, document)
+			&& owner.Request.SequenceId == sequenceId
+			&& (sequenceId.HasValue || owner.Request.PatternId == patternId)
+			&& !owner.Input.IsCancellationRequested
+			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory
+			&& factory.TryReadManualChannelVolume(owner.Request, channel, out volume)
+			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
+			&& !owner.Input.IsCancellationRequested)
+			return true;
+		volume = 1.0;
+		return false;
+	}
+
+	public bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, int channel, out ObjectId source)
+	{
+		var owner = Volatile.Read(ref _manualAudition);
+		if (owner is not null && ReferenceEquals(owner.Document, document)
+			&& owner.Request.SequenceId == sequenceId
+			&& (sequenceId.HasValue || owner.Request.PatternId == patternId)
+			&& !owner.Input.IsCancellationRequested
+			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory
+			&& factory.TryReadManualChannelSource(owner.Request, channel, out source)
+			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
+			&& !owner.Input.IsCancellationRequested)
+			return true;
+		source = ObjectId.None;
+		return false;
+	}
+
 	/// <summary>Keep one snapshot and musical source for arbitrary
 	/// authored row deliveries within one direct Pattern or Data Sequence.
 	/// Navigation, including occurrence changes and repeats, selects input.
 	/// Pattern edits change captured input, not preparation compatibility.
 	/// A different editor source or preparation revision establishes a fresh
 	/// context. No automatic playback-follow is started.</summary>
-	public async Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
+	public Task AuditionPatternRowAsync(SongDocument document, ObjectId patternId, int row,
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 		long? inputTimestamp = null, int? selectedChannel = null,
 		DataPatternDefinition.CapturedRow? capture = null)
+		=> AuditionPatternCoreAsync(document, patternId, row, sequenceId, sequenceEntryIndex,
+			inputTimestamp, selectedChannel, capture, null);
+
+	public Task SendPatternHoldEventAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId, int? sequenceEntryIndex, LivePlaybackEvent evt)
+	{
+		ArgumentNullException.ThrowIfNull(evt);
+		if (evt.Target.Kind != ChannelTargetKind.Virtual)
+			throw new ArgumentException("Pattern Hold requires an individually owned virtual note.", nameof(evt));
+		if (evt.AdmissionCancellation.IsCancellationRequested) return Task.CompletedTask;
+		foreach (var command in evt.Commands)
+			if (command is StartNoteCommand or StartDirectPreviewCommand or StartSamplePreviewCommand)
+				return AuditionPatternCoreAsync(document, patternId, row, sequenceId, sequenceEntryIndex,
+					evt.InputTimestamp, null, null, evt);
+		return SendPatternHoldControlAsync(document, patternId, sequenceId, evt);
+	}
+
+	private async Task SendPatternHoldControlAsync(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId, LivePlaybackEvent evt)
+	{
+		LiveEventTiming timing = new(evt.InputTimestamp ?? Stopwatch.GetTimestamp(),
+			Volatile.Read(ref _liveInputEpoch).Token, evt.InputTimestamp.HasValue, evt.AdmissionCancellation);
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!timing.IsCancelled && _manualAudition is { } owner
+				&& owner.Request.IndependentHold && !owner.Input.IsCancellationRequested
+				&& ReferenceEquals(owner.Document, document)
+				&& owner.Request.SequenceId == sequenceId
+				&& (sequenceId.HasValue || owner.Request.PatternId == patternId))
+				await _controller.SendPatternHoldAsync(owner.Request, evt.Target, evt.Commands, timing)
+					.ConfigureAwait(false);
+		}
+		finally { _commandGate.Release(); }
+	}
+
+	private async Task AuditionPatternCoreAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId, int? sequenceEntryIndex, long? inputTimestamp,
+		int? selectedChannel, DataPatternDefinition.CapturedRow? capture, LivePlaybackEvent? holdEvent)
 	{
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
 			sequenceId, sequenceEntryIndex, capture);
@@ -380,10 +478,13 @@ public sealed class SongPlaybackTransport
 		uint revision = gesture.Revision.Metadata.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
+		CancellationToken admission = holdEvent?.AdmissionCancellation ?? default;
+		bool retainManualOnHoldFailure = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
-			if (epoch.IsCancellationRequested || revision != document.ManualPreparationRevision)
+			if (epoch.IsCancellationRequested || admission.IsCancellationRequested
+				|| revision != document.ManualPreparationRevision)
 				return;
 			var health = _controller.GetAudioHealth();
 			if (_manualAudition is { } existing
@@ -393,8 +494,10 @@ public sealed class SongPlaybackTransport
 				&& existing.Request.Snapshot.ManualPreparationRevision == revision
 				&& ReferenceEquals(existing.Request.InitialGesture?.Revision.Metadata, gesture.Revision.Metadata)
 				&& !existing.Input.IsCancellationRequested
+				&& (holdEvent is null || existing.Request.IndependentHold)
 				&& health.IsActive && health.Fault is null)
 			{
+				retainManualOnHoldFailure = holdEvent is not null;
 				// The command gate preserves gesture order even if a new
 				// expression takes time to compile. No producer compilation.
 				var prepared = gesture.Revision.GetPreparedResource<PreparedManualSongRevision>();
@@ -411,12 +514,17 @@ public sealed class SongPlaybackTransport
 					}).ConfigureAwait(false);
 				}
 				if (epoch.IsCancellationRequested || existing.Input.IsCancellationRequested
-					|| revision != document.ManualPreparationRevision)
+					|| admission.IsCancellationRequested || revision != document.ManualPreparationRevision)
 					return;
 				existing.LastPrepared = prepared;
-				await _controller.SendManualRowAsync(existing.Request, gesture,
-					new LiveEventTiming(timestamp, existing.Input.Token, inputTimestamp.HasValue))
-					.ConfigureAwait(false);
+				var timing = new LiveEventTiming(timestamp, existing.Input.Token,
+					inputTimestamp.HasValue, admission);
+				if (holdEvent is null)
+					await _controller.SendManualRowAsync(existing.Request, gesture, timing)
+						.ConfigureAwait(false);
+				else
+					await _controller.SendPatternHoldAsync(existing.Request, holdEvent.Target,
+						holdEvent.Commands, timing, gesture, holdEvent.PatternEntryChannel).ConfigureAwait(false);
 				return;
 			}
 
@@ -430,8 +538,12 @@ public sealed class SongPlaybackTransport
 			try
 			{
 				var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue));
-				_manualAudition = new(document, request, input);
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue)) with
+				{
+					IndependentHold = true,
+					DeliverInitialRow = holdEvent is null,
+				};
+				Volatile.Write(ref _manualAudition, new ManualAuditionOwner(document, request, input));
 				await PrepareAsync(document, request.Snapshot,
 					() => _controller.PlayAsync(request)).ConfigureAwait(false);
 				if (epoch.IsCancellationRequested)
@@ -441,6 +553,11 @@ public sealed class SongPlaybackTransport
 				}
 				if (_manualAudition is { } installed)
 					installed.LastPrepared = gesture.Revision.GetPreparedResource<PreparedManualSongRevision>();
+				if (holdEvent is not null && !admission.IsCancellationRequested
+					&& revision == document.ManualPreparationRevision)
+					await _controller.SendPatternHoldAsync(request, holdEvent.Target, holdEvent.Commands,
+						new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue, admission), gesture, holdEvent.PatternEntryChannel)
+						.ConfigureAwait(false);
 				PublishPlaybackSnapshot(document, request.Snapshot.AudioRevision);
 				lock (_positionGate)
 					_diagnosticRequest = request;
@@ -459,6 +576,8 @@ public sealed class SongPlaybackTransport
 		}
 		catch
 		{
+			if (retainManualOnHoldFailure)
+				throw; // the independent lane must not retire a healthy manual context
 			// A rejected delivery is not necessarily a controller/device
 			// fault. Retiring just the request would leave its audio source
 			// attached and its queued siblings able to start another session.

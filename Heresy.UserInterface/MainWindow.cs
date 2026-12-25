@@ -1511,7 +1511,12 @@ public sealed class MainWindow : Window
 				departingEnvelopeScript.EndHistorySession();
 			if (_mainContent.Content is ScriptInstrumentEditorControl departingInstrumentScript)
 				departingInstrumentScript.EndHistorySession();
-			_midiPreview.SetBaseTarget((editor as FmSynthEditorControl)?.PreviewPlayback);
+			_midiPreview.SetBaseTarget(editor switch
+			{
+				PatternEditorControl pattern => pattern,
+				FmSynthEditorControl synth => synth.PreviewPlayback,
+				_ => null
+			});
 			if (editor is FmSynthEditorControl incomingSynth) incomingSynth.PianoTest.BindMidi(_midiPreview);
 			_mainContent.Content = editor;
 			if (editor is IEditorHistoryCommands incomingHistory)
@@ -3186,11 +3191,7 @@ public sealed class MainWindow : Window
 						liveEvent =>
 						{
 							_compilationWarmup.Cancel();
-							return liveEvent.InputTimestamp is long timestamp
-								? _playbackTransport.SendLiveEventAsync(
-									_workspace.Document, liveEvent.Target, liveEvent.Commands, timestamp)
-								: _playbackTransport.SendLiveEventAsync(
-									_workspace.Document, liveEvent.Target, liveEvent.Commands);
+							return _playbackTransport.SendLiveEventAsync(_workspace.Document, liveEvent);
 						}),
 				switchPattern,
 				initialState,
@@ -3202,7 +3203,29 @@ public sealed class MainWindow : Window
 							_workspace.Document, cursor.PatternId, cursor.PatternRow,
 							cursor.SequenceId, cursor.SequenceEntryIndex, timestamp, selectedChannel, capture);
 					}
-					: null);
+					: null,
+				inputAudition: _playbackTransport is IManualPatternPlaybackTransport input
+					? new PatternInputAuditionActions(
+						(cursor, evt) =>
+						{
+							_compilationWarmup.Cancel();
+							return input.SendPatternHoldEventAsync(_workspace.Document, cursor.PatternId,
+								cursor.PatternRow, cursor.SequenceId, cursor.SequenceEntryIndex, evt);
+						},
+						(cursor, channel) =>
+						{
+							input.TryReadManualChannelVolume(_workspace.Document, cursor.PatternId,
+								cursor.SequenceId, channel, out double volume);
+							return volume;
+						},
+						(cursor, channel) =>
+						{
+							input.TryReadManualChannelSource(_workspace.Document, cursor.PatternId,
+								cursor.SequenceId, channel, out ObjectId source);
+							return source;
+						})
+					: null,
+				midiConnected: _midiPreview.InputConnected);
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(

@@ -6,6 +6,7 @@ using System.Linq;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Scripting.Compilation;
+using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.Views;
 
@@ -368,27 +369,16 @@ public sealed class PatternGenerationTracePresentation
             EventSpans(entry).Select(s => (SequenceCallsite?)s).FirstOrDefault(), entry.InvocationId, note.Target);
     }
 
-    private static readonly string[] ChromaticNames =
-        ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-
-    // Presentation only: C4 is the unity ratio, just as in the Pattern
-    // editor. A tenth of a cent suppresses negligible tuning differences.
-    // The captured command retains its original binary64 multiplier.
-    private const double PitchDisplayToleranceCents = 0.1;
-
+    // Use the same named-pitch thresholds and direction annotation as
+    // the Pattern Editor. Unlike the compact grid, the Trace also keeps
+    // its high-precision multiplier whenever pitch deviation is marked.
     public static string FormatPitch(double multiplier)
     {
-        if (!(multiplier > 0) || !double.IsFinite(multiplier))
+        if (!ChromaticPitchPresentation.TryClassify(multiplier, out var pitch))
             return "×" + multiplier.ToString("G", CultureInfo.InvariantCulture);
 
-        double semitones = 12.0 * Math.Log2(multiplier);
-        // Chromatic midpoint ties favor the lower note, consistently with
-        // instrument tone notation. Allow only floating-point tie noise.
-        int nearest = (int)Math.Ceiling(semitones - 0.5 - 1e-10);
-        int pitchClass = ((nearest % 12) + 12) % 12;
-        int octave = 4 + (int)Math.Floor(nearest / 12.0);
-        string note = ChromaticNames[pitchClass] + octave.ToString(CultureInfo.InvariantCulture);
-        if (Math.Abs(semitones - nearest) * 100 <= PitchDisplayToleranceCents)
+        string note = pitch.NoteName(trackerStyle: false, annotated: pitch.IsNamed);
+        if (pitch.IsUnmarked)
             return note;
 
         // Four fractional digits normally suffice. For small multipliers,
@@ -400,15 +390,15 @@ public sealed class PatternGenerationTracePresentation
             : multiplier.ToString("G5", CultureInfo.InvariantCulture);
         if (!double.TryParse(ratio, NumberStyles.Float, CultureInfo.InvariantCulture, out double rounded)
             || !(rounded > 0) || !double.IsFinite(rounded)
-            || Math.Abs(Math.Log2(rounded) - Math.Log2(multiplier)) * 1200 > PitchDisplayToleranceCents)
+            || Math.Abs(Math.Log2(rounded) - Math.Log2(multiplier)) * 1200 > ChromaticPitchPresentation.UnmarkedToleranceCents)
             ratio = multiplier.ToString("G5", CultureInfo.InvariantCulture);
         // The largest finite double can round to a nonfinite G5 spelling;
         // preserve a valid finite representation even at that boundary.
         if (!double.TryParse(ratio, NumberStyles.Float, CultureInfo.InvariantCulture, out rounded)
             || !(rounded > 0) || !double.IsFinite(rounded)
-            || Math.Abs(Math.Log2(rounded) - Math.Log2(multiplier)) * 1200 > PitchDisplayToleranceCents)
+            || Math.Abs(Math.Log2(rounded) - Math.Log2(multiplier)) * 1200 > ChromaticPitchPresentation.UnmarkedToleranceCents)
             ratio = multiplier.ToString("G17", CultureInfo.InvariantCulture);
-        return $"~{note} (×{ratio})";
+        return pitch.IsNamed ? $"{note} (×{ratio})" : $"~{note} (×{ratio})";
     }
 
     private static string DescribeCommand(NoteCommand command) => command switch

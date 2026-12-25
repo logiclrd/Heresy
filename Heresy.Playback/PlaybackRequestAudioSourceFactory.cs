@@ -152,6 +152,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	public IAudioOutputSource Create(PlaybackRequest request)
 	{
 		ArgumentNullException.ThrowIfNull(request);
+		if (request is ManualPatternPlaybackRequest { IndependentHold: true, InitialGesture: null })
+			throw new ArgumentException("Independent Hold requires a revision-aware manual context.", nameof(request));
 		using var progress = BeginPreparation(request.Snapshot, includeSequencing: true,
 			request is SequencePlaybackRequest sequenceRequest && sequenceRequest.EditorCallsiteSession.HasValue
 				? sequenceRequest.SequenceId : null,
@@ -429,18 +431,49 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		// repeating Pattern is active even during authored silence.
 		bool canBecomeIdle = request is ManualPatternPlaybackRequest
 			|| (request is AdHocPlaybackRequest && !canCompleteNaturally);
+		// Reserve the root-channel publication before the source is attached.
+		// Geometry is part of manual preparation compatibility; a wider
+		// Pattern in the same Sequence must not require producer allocation.
+		double[]? manualVolumes = null;
+		uint[]? manualSources = null;
+		if (request is ManualPatternPlaybackRequest)
+		{
+			int channelCapacity = request.Snapshot.Document.Objects.Values
+				.OfType<DataPatternDefinition>().Select(p => p.ChannelCount).DefaultIfEmpty().Max();
+			manualVolumes = new double[channelCapacity];
+			manualSources = new uint[channelCapacity];
+			Array.Fill(manualVolumes, 1.0);
+		}
 		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, canBecomeIdle,
 			request as ManualPatternPlaybackRequest,
-			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null);
+			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null,
+			manualVolumes, manualSources);
+		IAudioOutputSource output = live;
 		try
 		{
-			if (request is ManualPatternPlaybackRequest initial)
+			if (request is ManualPatternPlaybackRequest { DeliverInitialRow: true } initial)
 			{
 				if (initial.InitialGesture is { } gesture)
 					live.EnqueueRevisionRow(gesture, initial.InitialTiming);
 				else
 					live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
 						initial.PatternId, initial.InitialSequenceEntryIndex, initial.InitialCapture);
+			}
+			if (request is ManualPatternPlaybackRequest { IndependentHold: true, InitialGesture: not null } interactive)
+			{
+				// Use a distinct recursive playback plan, not merely a virtual
+				// ID in the manual renderer: authored virtual broadcasts, NNA,
+				// global parameters and clock changes must not reach Hold.
+				// Cold preparation of the second plan is deferred until the
+				// first Hold onset on the control worker; ordinary manual row
+				// audition pays no duplicate Source/script preparation cost.
+				output = new IndependentPatternAuditionSource(live, interactive, () =>
+				{
+					var previewFactory = new PreparedIncrementalPlaybackFactory(configuration, _samples);
+					var previewPlan = previewFactory.CreateAdHoc(interactive.Snapshot,
+						new NoteScheduleBuilder().Freeze(), reserveSynthMultiHeadroom: true);
+					return new LiveRecursiveSource(previewPlan, null, false, true, null, null, null, null);
+				});
 			}
 		}
 		catch
@@ -457,7 +490,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_positions[request] = positions;
 		}
 		progress.Complete();
-		return live;
+		return output;
 	}
 
 	// Manual requests have no final position timeline or natural completion
@@ -493,6 +526,32 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return false;
 	}
 
+	/// <summary>Read the latest producer-published root note Volume of this
+	/// exact manual request. This never enters mutable renderer state, primes
+	/// authored rows, or waits for queued input to be applied.</summary>
+	public bool TryReadManualChannelVolume(ManualPatternPlaybackRequest request,
+		int channel, out double volume)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out LiveRecursiveSource? live))
+				return live.TryReadManualChannelVolume(channel, out volume);
+		volume = 1.0;
+		return false;
+	}
+
+	/// <summary>Published Source selection from the same root sequencing
+	/// context that delivers ordinary manual rows; no mutable map access
+	/// from the UI.</summary>
+	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
+		int channel, out ObjectId source)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out LiveRecursiveSource? live))
+				return live.TryReadManualChannelSource(channel, out source);
+		source = ObjectId.None;
+		return false;
+	}
+
 	public bool TryTakeRuntimeDiagnostics(PlaybackRequest request,
 		out SequencingDiagnostic[] diagnostics)
 	{
@@ -508,16 +567,185 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return false;
 	}
 
+	/// <summary>Two distinct musical authorities under one committed output
+	/// attachment. The control thread queues input into its selected lane;
+	/// the PCM owner alone renders/observes them. A successful Pause MIDI
+	/// onset contributes its actual renderer volume to logical channel
+	/// capture, without changing the manual lane's voice or effects.</summary>
+	private sealed class IndependentPatternAuditionSource(
+		LiveRecursiveSource manual, ManualPatternPlaybackRequest request,
+		Func<LiveRecursiveSource> createHold) :
+		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource,
+		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource,
+		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics, IDisposable
+	{
+		private const int ScratchFrames = 1024;
+		private readonly float[] _scratch = new float[checked(ScratchFrames * manual.Format.ChannelCount)];
+		// Installed by the serialized non-render control owner. The PCM
+		// owner observes the completely prepared lane at a block boundary.
+		private LiveRecursiveSource? _hold;
+		private LiveRecursiveSource? _observedHold;
+		private IRenderActivityObserver? _observer;
+		private bool _quiescent;
+		public AudioOutputFormat Format => manual.Format;
+		public bool IsRenderQuiescent => _quiescent;
+
+		public void EnqueueManualRow(int row, LiveEventTiming? timing = null,
+			int? selectedChannel = null, ObjectId? patternId = null,
+			int? sequenceEntryIndex = null, DataPatternDefinition.CapturedRow? capture = null)
+			=> manual.EnqueueManualRow(row, timing, selectedChannel, patternId, sequenceEntryIndex, capture);
+
+		public void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
+			=> manual.EnqueueRevisionRow(gesture, timing);
+
+		public void EnqueuePatternHold(ChannelTarget target, IReadOnlyList<NoteCommand> commands,
+			ManualPatternRowCapture? onset, LiveEventTiming? timing = null, int? patternEntryChannel = null)
+		{
+			if (target.Kind != ChannelTargetKind.Virtual)
+				throw new ArgumentException("Hold requires an individually owned virtual note.", nameof(target));
+			if (onset is not null)
+			{
+				if (!ReferenceEquals(request.InitialGesture!.Revision.Metadata, onset.Revision.Metadata))
+					throw new ArgumentException("Hold onset belongs to an incompatible revision.", nameof(onset));
+				_ = PreparedManualSongRevision.Require(onset.Revision);
+			}
+			if (timing?.IsCancelled == true) return;
+			var hold = Volatile.Read(ref _hold);
+			if (hold is null)
+			{
+				if (onset is null) return;
+				hold = createHold();
+				if (timing?.IsCancelled == true)
+				{
+					hold.Dispose();
+					return;
+				}
+				hold.CommitForBufferedPlayback();
+				// Queue the initial event before publishing so the first
+				// render cannot observe an apparently empty lane.
+				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
+				Volatile.Write(ref _hold, hold);
+			}
+			else
+				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
+		}
+
+		public void Render(int frameCount, Span<float> destination)
+		{
+			if (frameCount < 0 || destination.Length != checked(frameCount * Format.ChannelCount))
+				throw new ArgumentException("Destination must match the requested interleaved frames.");
+			var hold = Volatile.Read(ref _hold);
+			if (!ReferenceEquals(hold, _observedHold))
+			{
+				_observedHold = hold;
+				if (_observer is not null && hold is not null)
+				{
+					hold.SetRenderActivityObserver(this);
+					SetQuiescent(false);
+				}
+			}
+			if (hold is null)
+			{
+				manual.Render(frameCount, destination);
+				SetQuiescent(manual.IsRenderQuiescent);
+				return;
+			}
+			int channels = Format.ChannelCount;
+			for (int offset = 0; offset < frameCount;)
+			{
+				int frames = Math.Min(ScratchFrames, frameCount - offset);
+				Span<float> result = destination.Slice(offset * channels, frames * channels);
+				Span<float> scratch = _scratch.AsSpan(0, result.Length);
+				// The second lane may have been created later, so its
+				// local frame zero is not the manual lane's frame zero.
+				long holdFrameOffset = manual.NextFrame - hold.NextFrame;
+				manual.Render(frames, result, publishManualState: false);
+				scratch.Clear();
+				hold.Render(frames, scratch, volumeOwner: manual, frameOffset: holdFrameOffset);
+				manual.PublishManualState();
+				for (int i = 0; i < result.Length; i++)
+					result[i] += scratch[i];
+				offset += frames;
+			}
+			SetQuiescent(manual.IsRenderQuiescent && hold.IsRenderQuiescent);
+		}
+
+		public void AdoptPreparedFirControls()
+		{
+			manual.AdoptPreparedFirControls();
+			Volatile.Read(ref _hold)?.AdoptPreparedFirControls();
+		}
+		public void QueuePendingFirControls(FirPreparationScheduler scheduler)
+		{
+			manual.QueuePendingFirControls(scheduler);
+			Volatile.Read(ref _hold)?.QueuePendingFirControls(scheduler);
+		}
+		public void CommitForBufferedPlayback()
+		{
+			manual.CommitForBufferedPlayback();
+			Volatile.Read(ref _hold)?.CommitForBufferedPlayback();
+		}
+		public void BeginRetirement()
+		{
+			_observer = null;
+			manual.BeginRetirement();
+			Volatile.Read(ref _hold)?.BeginRetirement();
+		}
+		public void SetRenderActivityObserver(IRenderActivityObserver observer)
+		{
+			_observer = observer;
+			manual.SetRenderActivityObserver(this);
+			_observedHold = Volatile.Read(ref _hold);
+			_observedHold?.SetRenderActivityObserver(this);
+		}
+		public void RenderActivityChanged(IAudioOutputSource source, bool quiescent)
+		{
+			// Reactivate before rendering accepted input, but defer idle
+			// notification until both lanes have rendered this block.
+			if (!quiescent) SetQuiescent(false);
+		}
+		private void SetQuiescent(bool quiescent)
+		{
+			if (_quiescent == quiescent) return;
+			_quiescent = quiescent;
+			_observer?.RenderActivityChanged(this, quiescent);
+		}
+		public PlaybackCollectionCounts GetCollectionCounts()
+		{
+			var a = manual.GetCollectionCounts();
+			var b = Volatile.Read(ref _hold)?.GetCollectionCounts() ?? default;
+			return new(a.PhysicalChannels + b.PhysicalChannels,
+				a.TargetedVirtualChannels + b.TargetedVirtualChannels,
+				a.ScopedVirtualChannels + b.ScopedVirtualChannels,
+				a.PhysicalFilters + b.PhysicalFilters,
+				a.TargetedVirtualFilters + b.TargetedVirtualFilters,
+				a.ScopedVirtualFilters + b.ScopedVirtualFilters,
+				a.GlobalVolumeSlides + b.GlobalVolumeSlides);
+		}
+
+		public void RequestStop()
+		{
+			manual.RequestStop();
+			Volatile.Read(ref _hold)?.RequestStop();
+		}
+		public void Dispose()
+		{
+			try { manual.Dispose(); }
+			finally { Volatile.Read(ref _hold)?.Dispose(); }
+		}
+	}
+
 	private sealed class LiveRecursiveSource(
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
-		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired,
+		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
 		private abstract record LiveAction;
 		private sealed record NoteAction(LivePlaybackEvent Event,
-			LiveEventTiming? Timing) : LiveAction;
+			LiveEventTiming? Timing, ManualPatternRowCapture? Onset = null, int? PatternEntryChannel = null) : LiveAction;
 		private sealed record RowAction(int Row, LiveEventTiming? Timing, int? SelectedChannel,
 			ObjectId PatternId, int? SequenceEntryIndex, DataPatternDefinition.CapturedRow? Capture,
 			ManualPatternRowCapture? Gesture = null) : LiveAction;
@@ -532,6 +760,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
 		private readonly LiveEventFrameClock _liveClock = new();
+		// Actual admitted Hold note volume, retained even after Note Off.
+		// Allocated with the manual context, owned exclusively by the PCM
+		// producer. Not document history and not a UI-side velocity cache.
+		private readonly record struct HeldVolume(long Frame, double Value);
+		private readonly HeldVolume?[]? _heldVolumes = manualVolumes is null ? null : new HeldVolume?[manualVolumes.Length];
+
+		internal long NextFrame => plan.Source.NextFrame;
+
+		internal void RememberHeldVolume(int channel, long frame, double volume)
+		{
+			if (_heldVolumes is not null && (uint)channel < (uint)_heldVolumes.Length)
+				_heldVolumes[channel] = new(frame, volume);
+		}
 		// One producer-owned pending command. Keep it across render calls;
 		// never reorder a Synth publication around a future note.
 		private LiveAction? _pendingAction;
@@ -581,13 +822,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			IReadOnlyList<NoteCommand> commands, LiveEventTiming timing)
 			=> EnqueueNote(target, commands, timing);
 
-		private void EnqueueNote(ChannelTarget target,
-			IReadOnlyList<NoteCommand> commands, LiveEventTiming? timing)
+		internal void EnqueueNote(ChannelTarget target,
+			IReadOnlyList<NoteCommand> commands, LiveEventTiming? timing,
+			ManualPatternRowCapture? onset = null, int? patternEntryChannel = null)
 		{
 			ArgumentNullException.ThrowIfNull(commands);
 			_commands.Enqueue(new NoteAction(
 				new LivePlaybackEvent(target, commands.ToArray()),
-				timing));
+				timing, onset, patternEntryChannel));
 		}
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null, int? selectedChannel = null,
 			ObjectId? patternId = null, int? sequenceEntryIndex = null,
@@ -639,9 +881,60 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			ArgumentNullException.ThrowIfNull(preparedSound);
 			_commands.Enqueue(new SynthAction(sourceId, preparedSound, true));
 		}
-		public void Render(int frameCount, Span<float> destination)
+		public bool TryReadManualChannelVolume(int channel, out double volume)
 		{
-			RenderLiveCommands(frameCount, destination);
+			if (manualVolumes is not null && (uint)channel < (uint)manualVolumes.Length)
+			{
+				volume = Volatile.Read(ref manualVolumes[channel]);
+				return true;
+			}
+			volume = 1.0;
+			return false;
+		}
+
+		public bool TryReadManualChannelSource(int channel, out ObjectId source)
+		{
+			if (manualSources is not null && (uint)channel < (uint)manualSources.Length)
+			{
+				source = new(Volatile.Read(ref manualSources[channel]));
+				return true;
+			}
+			source = ObjectId.None;
+			return false;
+		}
+
+		internal void PublishManualState()
+		{
+			if (manualVolumes is not null)
+				for (int channel = 0; channel < manualVolumes.Length; channel++)
+				{
+					double volume = plan.Source.Session.ReadRootNoteVolume(channel, out long manualFrame);
+					if (_heldVolumes?[channel] is { } held)
+					{
+						// Later actual manual volume operations regain the
+						// logical channel. Simultaneous events resolve in
+						// the render order (manual then Hold).
+						if (manualFrame > held.Frame)
+							_heldVolumes![channel] = null;
+						else
+							volume = held.Value;
+					}
+					Volatile.Write(ref manualVolumes[channel], volume);
+					if (manualSources is not null)
+						Volatile.Write(ref manualSources[channel],
+							plan.SequencingContext.ChannelStates.TryGetPhysical(channel, out var state)
+								? state!.CurrentSourceId.Value : 0U);
+				}
+		}
+
+		public void Render(int frameCount, Span<float> destination)
+			=> Render(frameCount, destination, publishManualState: true);
+
+		internal void Render(int frameCount, Span<float> destination, bool publishManualState = true,
+			LiveRecursiveSource? volumeOwner = null, long frameOffset = 0)
+		{
+			RenderLiveCommands(frameCount, destination, volumeOwner, frameOffset);
+			if (publishManualState) PublishManualState();
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
 			Volatile.Write(ref _olderAudioVoiceCount,
@@ -665,7 +958,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				&& plan.Source.IsAwaitingExternalInput)
 				SetQuiescent(true);
 		}
-		private void RenderLiveCommands(int frameCount, Span<float> destination)
+		private void RenderLiveCommands(int frameCount, Span<float> destination,
+			LiveRecursiveSource? volumeOwner, long frameOffset)
 		{
 			if (frameCount < 0 || destination.Length != checked(frameCount * Format.ChannelCount))
 				throw new ArgumentException("Destination must match the requested interleaved frames.");
@@ -716,7 +1010,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case NoteAction note:
 						if (note.Timing is not LiveEventTiming { PreserveSpacing: true })
 							_liveClock.Reset();
-						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands);
+						plan.Source.ApplyLiveEvent(note.Event.Target, note.Event.Commands,
+							note.Onset?.Revision);
+						if (volumeOwner is not null && note.Onset is not null
+							&& note.PatternEntryChannel is int logicalChannel
+							&& plan.Source.Session.TryReadVirtualOnsetVolume(note.Event.Target, out double volume))
+							volumeOwner.RememberHeldVolume(logicalChannel, now + frameOffset, volume);
 						break;
 					case RowAction row:
 						if (row.Timing is not LiveEventTiming { PreserveSpacing: true })
