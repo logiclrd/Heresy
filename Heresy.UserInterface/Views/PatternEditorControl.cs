@@ -9,6 +9,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -113,7 +114,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Increment = 1,
 		FormatString = "0",
 		ParsingNumberStyle = NumberStyles.None,
-		Width = 136,
+		HorizontalAlignment = HorizontalAlignment.Stretch,
 		VerticalAlignment = VerticalAlignment.Center,
 	};
 	internal readonly PatternEditMaskStatusCell _editMaskDisplay = new();
@@ -808,6 +809,30 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		applyLayout.Click += async (_, _) => await ApplyLayoutAsync();
 		FocusScopedDefaultButton.Bind(applyLayout, _rowCount, _channelCount, _minorHighlight, _majorHighlight);
 
+		var skipEditorSizer =
+			new NumericUpDown()
+			{
+				Value = 128,
+				FormatString = "0",
+				Opacity = 0,
+				IsTabStop = false,
+				IsHitTestVisible = false,
+				HorizontalAlignment = HorizontalAlignment.Stretch,
+			};
+
+		_skipEditor.Bind(
+			NumericUpDown.WidthProperty,
+			new Binding()
+			{
+				Source = skipEditorSizer,
+				Path = "Bounds.Width",
+			});
+
+		var skipEditorSizerGroup = new Grid();
+
+		skipEditorSizerGroup.Children.Add(_skipEditor);
+		skipEditorSizerGroup.Children.Add(skipEditorSizer);
+
 		StackPanel layout =
 			new()
 			{
@@ -833,7 +858,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Text = "Skip",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_skipEditor);
+		layout.Children.Add(skipEditorSizerGroup);
 		layout.Children.Add(_followCheckbox);
 		layout.Children.Add(new TextBlock
 		{
