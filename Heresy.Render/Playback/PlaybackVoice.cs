@@ -523,6 +523,8 @@ public sealed class PlaybackVoice
 			UsesOlderAudio = true;
 	}
 
+	// Monitor ownership remains with the voice through displacement.
+	internal bool IsPerformed { get; set; }
 	// Exact root score-onset provenance follows this voice through NNA.
 	// Recursive descendants are not themselves root articulations.
 	internal RootRowEmission? ScheduledRootOrigin { get; set; }

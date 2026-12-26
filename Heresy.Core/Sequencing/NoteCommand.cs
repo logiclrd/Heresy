@@ -61,6 +61,12 @@ public sealed record StartNoteCommand(
 	double? Volume = null,
 	double GainMultiplier = 1.0) : NoteCommand
 {
+	/// <summary>Runtime-only monitor ownership. A performed root start
+	/// and its recursive descendants remain performed through NNA and
+	/// release; scheduled score starts remain backing.</summary>
+	[JsonIgnore]
+	public bool IsPerformed { get; init; }
+
 	/// <summary>Enclosing source-instigating logical channel volumes,
 	/// evaluated live in the renderer rather than captured from a host.</summary>
 	public IReadOnlyList<ParentVolumeChannel>? ParentOverallChannels { get; init; }

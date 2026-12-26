@@ -72,6 +72,9 @@ public sealed class SequencingContext
 	public DeterministicRandom Random { get; }
 	public SequencingChannelStateMap ChannelStates { get; }
 	public ScopedSequencingChannelMemory ScopedMemory { get; }
+	/// <summary>Runtime monitor ownership of this flattened invocation.</summary>
+	public bool IsPerformedSource { get; set; }
+
 	public long ScopeId { get; }
 	/// <summary>Scoped renderer voice-state namespace for flattened channels.</summary>
 	public long PhysicalPlaybackOwner { get; }

@@ -1503,6 +1503,60 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		}
 	}
 
+	[TestCase(0)]
+	[TestCase(1)]
+	[TestCase(2)]
+	public void RecordMonitoringPreservesPerformedAndAdvancesSilentBackingThroughNna(int sourceKind)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		ObjectId source = sourceKind == 0 ? sample : AddPatternWithNote(document, sample);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Recording")
+			{ RowCount = 4, ChannelCount = 2 };
+		var oldCell = pattern.Grid.GetOrCreateCell(0, 0);
+		oldCell.Note = new StartPatternNote(sample);
+		oldCell.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Continue));
+		pattern.Grid.GetOrCreateCell(0, 1).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		plan.Source.StartAutomaticRootFromManual(0, backingAudible: false);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		float[] backing = new float[30];
+		plan.Source.Render(backing.Length, backing);
+		backing.Should().OnlyContain(x => x == 0);
+		var oldVoice = plan.Session.GetChannelState(0).CurrentVoice!;
+		var siblingVoice = plan.Session.GetChannelState(1).CurrentVoice!;
+		var performed = plan.Source.ApplyRecordingRootStart(generation, 0,
+			new StartNoteCommand(source, Mixdown: sourceKind == 2, Volume: .5))!.Value;
+		plan.Session.VirtualVoices.Should().Contain(oldVoice);
+		float[] record = new float[10];
+		plan.Source.Render(record.Length, record);
+		record[^1].Should().BeApproximately(.125f, 1e-6f);
+		plan.Source.SetRecordingBackingAudible(generation, true).Should().BeTrue();
+		float[] together = new float[10];
+		plan.Source.Render(together.Length, together);
+		together[0].Should().BeApproximately(.125f, 1e-6f);
+		together[^1].Should().BeApproximately(.625f, 1e-6f);
+		plan.Session.CaptureRootArticulation(0).Should().Be(performed);
+		plan.Source.SetRecordingBackingAudible(generation, false).Should().BeTrue();
+		plan.Source.Render(record.Length, record);
+		record[^1].Should().BeApproximately(.125f, 1e-6f);
+		plan.Source.ApplyRecordingArticulationAction(performed, NoteDisplacementAction.Cut).Should().BeTrue();
+		float[] release = new float[30];
+		plan.Source.Render(release.Length, release);
+		release[0].Should().BeApproximately(.125f, 1e-6f, "the performed cut tail is not backing");
+		release[^1].Should().BeApproximately(0, 1e-6f);
+		plan.Source.SetRecordingBackingAudible(generation, true).Should().BeTrue();
+		plan.Source.Render(backing.Length, backing);
+		backing[^1].Should().BeApproximately(.5f, 1e-6f);
+		plan.Session.VirtualVoices.Should().Contain(oldVoice);
+		plan.Session.GetChannelState(1).CurrentVoice.Should().BeSameAs(siblingVoice);
+	}
+
 	[Test]
 	public void ClaimedRootStartDoesNotInstantiateChildAndLaterVisitRunsNormally()
 	{

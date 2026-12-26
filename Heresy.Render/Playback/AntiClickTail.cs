@@ -75,7 +75,7 @@ public sealed class AntiClickTail
 	/// Adds one tail frame to destination. The first frame after a cut continues
 	/// the waveform slope before decay is applied for the following frame.
 	/// </summary>
-	public void RenderFrame(Span<float> destination)
+	public void RenderFrame(Span<float> destination, float gain = 1f)
 	{
 		if (destination.Length != _residue.Length)
 			throw new ArgumentException("Destination width does not match output channel count.", nameof(destination));
@@ -83,7 +83,7 @@ public sealed class AntiClickTail
 		for (int channel = 0; channel < _residue.Length; channel++)
 		{
 			_residue[channel] += _inertia[channel];
-			destination[channel] += (float)_residue[channel];
+			destination[channel] += (float)_residue[channel] * gain;
 
 			_residue[channel] *= _decay;
 			_inertia[channel] *= _decay;

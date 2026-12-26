@@ -77,13 +77,6 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private bool _inputStopped;
 	private bool _disposed;
 
-	// Recording backing gain is a producer-delivery property, not a
-	// sequencer or voice parameter. Independent Hold is mixed afterwards
-	// by IndependentPatternAuditionSource.
-	private bool _backingAudible = true;
-	private float _backingGain = 1f;
-	private int _backingRampRemaining;
-	private float _backingRampIncrement;
 
 	public PreparedIncrementalAudioSource(
 		IncrementalRecursiveTimeline timeline, PlaybackSession session,
@@ -399,41 +392,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	}
 
 	private void SetBackingAudibility(bool audible, bool immediate = false)
-	{
-		if (_backingAudible == audible)
-			return;
-		_backingAudible = audible;
-		float target = audible ? 1f : 0f;
-		if (immediate || _session.NextFrame == 0 || _backingGain == target)
-		{
-			_backingGain = target;
-			_backingRampRemaining = 0;
-			return;
-		}
-		_backingRampRemaining = Math.Max(1, (int)Math.Ceiling(Format.SampleRate * .005));
-		_backingRampIncrement = (target - _backingGain) / _backingRampRemaining;
-	}
-
-	private void ApplyBackingGain(Span<float> rendered)
-	{
-		if (_backingRampRemaining == 0)
-		{
-			if (!_backingAudible) rendered.Clear();
-			return;
-		}
-		int channels = Format.ChannelCount;
-		int i = 0;
-		for (; i < rendered.Length && _backingRampRemaining > 0; i += channels)
-		{
-			for (int channel = 0; channel < channels; channel++)
-				rendered[i + channel] *= _backingGain;
-			_backingGain += _backingRampIncrement;
-			if (--_backingRampRemaining == 0)
-				_backingGain = _backingAudible ? 1f : 0f;
-		}
-		if (!_backingAudible && _backingRampRemaining == 0)
-			rendered[i..].Clear();
-	}
+		=> _session.SetRecordingBackingAudibility(audible, immediate);
 
 	/// <summary>Choose the actual producer-owned visit, before draining
 	/// the boundary into a successor. The returned identity is the
@@ -957,7 +916,6 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			// producer, and release/fade, not just explicit Note commands.
 			_editorTraceBoundary?.Invoke(_session.NextFrame);
 		}
-		ApplyBackingGain(destination[..(written * channels)]);
 		_afterRender?.Invoke();
 		return written;
 	}

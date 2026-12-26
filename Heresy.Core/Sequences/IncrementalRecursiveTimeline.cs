@@ -1378,7 +1378,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (selectSource)
 			frame.Context.GetPhysicalChannelState(channel).CurrentSourceId = start.SourceId;
 		NoteEvent raw = new(new Heresy.Core.Timing.MusicalTime(time, 0),
-			ChannelTarget.Physical(frame.Context.MapPhysicalChannel(channel)), [start]);
+			ChannelTarget.Physical(frame.Context.MapPhysicalChannel(channel)), [start with { IsPerformed = true }]);
 		return PrepareEmission(frame, new IncrementalPatternTimelineStep.Emit(raw, 0, time)
 		{
 			InvocationId = visit.PatternCursorId,
@@ -1529,6 +1529,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 					{
 						PitchMultiplier = composedPitch,
 						GainMultiplier = composedGain,
+						IsPerformed = regularStart.IsPerformed || frame.Context.IsPerformedSource,
 						ParentOverallChannels =
 							frame.Context.ParentOverallChannels.Count == 0
 								? null
@@ -1592,6 +1593,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				physicalChannelOffset: physicalOffset,
 				gainMultiplier: localGain);
 			child.TimelineOrigin = emit.Time;
+			child.IsPerformedSource = start.IsPerformed || frame.Context.IsPerformedSource;
 			frame.Context.GetPhysicalChannelState(localChannel)
 				.ActiveFlattenedSourceScopeId = child.ScopeId;
 			frame.Context.GetPhysicalChannelState(localChannel)

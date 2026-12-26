@@ -234,7 +234,7 @@ public sealed class PlaybackSession
 	// A finished or cut NNA voice may leave residual DSP state on its own
 	// forked dynamic output host. Keep processing that zero-input tail after
 	// the source voice is removed; never redirect it to its original host.
-	private readonly List<ChannelOutputFilterState> _displacedOutputTails = [];
+	private readonly List<(ChannelOutputFilterState Filter, bool IsPerformed)> _displacedOutputTails = [];
 	// Set only while applying one physical event from the coroutine.
 	// Live previews and prebuilt schedules have no cancelable cursor owner.
 	private long? _activePatternCursorId;
@@ -416,7 +416,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _channels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 				{
 					return false;
 				}
@@ -425,7 +425,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _targetedVirtualChannels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 				{
 					return false;
 				}
@@ -433,7 +433,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _scopedVirtualChannels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 					return false;
 			}
 			return true;
@@ -670,7 +670,7 @@ public sealed class PlaybackSession
 						? GetScopedChannel(virtualOwner, virtualId)
 						: GetVirtualChannelState(virtualId)
 					: GetChannelState(voice.OriginPhysicalChannel, voice.OriginPhysicalPlaybackOwner);
-				voice.AddCutTo(host.AntiClickTail);
+				voice.AddCutTo(host.CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 			else if (action == NoteDisplacementAction.Off)
@@ -777,8 +777,8 @@ public sealed class PlaybackSession
             if (filter.TryPreparePendingFirs()) prepared++;
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             if (filter.TryPreparePendingFirs()) prepared++;
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            if (filter.TryPreparePendingFirs()) prepared++;
+        foreach (var tail in _displacedOutputTails)
+            if (tail.Filter.TryPreparePendingFirs()) prepared++;
         foreach (PlaybackVoice voice in _virtualVoices)
             if (voice.DisplacedOutputFilterState?.TryPreparePendingFirs() == true)
                 prepared++;
@@ -809,8 +809,8 @@ public sealed class PlaybackSession
             filter.AdoptPreparedFirs();
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             filter.AdoptPreparedFirs();
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            filter.AdoptPreparedFirs();
+        foreach (var tail in _displacedOutputTails)
+            tail.Filter.AdoptPreparedFirs();
     }
 
     /// <summary>Bounded latest-wins capture at the end of a PCM quantum.
@@ -835,8 +835,8 @@ public sealed class PlaybackSession
             filter.QueuePendingFirs(scheduler);
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             filter.QueuePendingFirs(scheduler);
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            filter.QueuePendingFirs(scheduler);
+        foreach (var tail in _displacedOutputTails)
+            tail.Filter.QueuePendingFirs(scheduler);
     }
 
 	/// <summary>Diagnostic count of non-root logical channel entries,
@@ -892,7 +892,7 @@ public sealed class PlaybackSession
 				if (pair.Key.Owner != scopeId)
 					continue;
 				if (pair.Value.CurrentVoice is not null
-					|| pair.Value.AntiClickTail.IsActive)
+					|| pair.Value.HasAntiClickTail)
 				{
 					retained = true;
 					break;
@@ -1037,7 +1037,7 @@ public sealed class PlaybackSession
 			return false;
 		if (action == NoteDisplacementAction.Cut)
 		{
-			voice.AddCutTo(channel.AntiClickTail);
+			voice.AddCutTo(channel.CutTailFor(voice));
 			RetireDisplacedVoiceAt(index);
 		}
 		else
@@ -1291,7 +1291,7 @@ public sealed class PlaybackSession
 					voice.OriginPhysicalChannel,
 					voice.OriginPhysicalPlaybackOwner);
 			voice.AddCutTo(
-				origin.AntiClickTail);
+				origin.CutTailFor(voice));
 			RetireDisplacedVoiceAt(index);
 		}
 	}
@@ -1419,14 +1419,14 @@ public sealed class PlaybackSession
 			if (voice.OriginScopedVirtualOwner == invocationId)
 			{
 				voice.AddCutTo(GetScopedChannel(
-					invocationId, voice.OriginVirtualIdentity!.Value).AntiClickTail);
+					invocationId, voice.OriginVirtualIdentity!.Value).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 			else if (voice.OriginPatternCursorId == invocationId)
 			{
 				voice.AddCutTo(GetChannelState(
 					voice.OriginPhysicalChannel,
-					voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+					voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 		}
@@ -1583,7 +1583,7 @@ public sealed class PlaybackSession
 			{
 				voice.AddCutTo(GetChannelState(
 					voice.OriginPhysicalChannel,
-					voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+					voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 		}
@@ -1819,7 +1819,7 @@ public sealed class PlaybackSession
 				case FilterEnvelopeCompletionAction.Cut:
 					voice.AddCutTo(GetChannelState(
 						voice.OriginPhysicalChannel,
-						voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+						voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 					RetireDisplacedVoiceAt(i);
 					break;
 				case FilterEnvelopeCompletionAction.Off:
@@ -1971,7 +1971,7 @@ public sealed class PlaybackSession
 		if (action == FilterEnvelopeCompletionAction.Cut)
 		{
 			voice.AddCutTo(GetChannelState(voice.OriginPhysicalChannel,
-				voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+				voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 			RetireDisplacedVoiceAt(index);
 		}
 		else if (action == FilterEnvelopeCompletionAction.Off)
@@ -2275,7 +2275,7 @@ public sealed class PlaybackSession
 			switch (action)
 			{
 				case TrackerPastNoteAction.Cut:
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 					RetireDisplacedVoiceAt(i);
 					break;
 				case TrackerPastNoteAction.Off:
@@ -2375,6 +2375,7 @@ public sealed class PlaybackSession
 			OriginScopedVirtualOwner = scopedOwner,
 			OriginSourceId = start.Mixdown ? ObjectId.None : start.SourceId,
 			EditorOriginCallsite = start.EditorOriginCallsite,
+			IsPerformed = start.IsPerformed,
 		};
 
 		if (initialPitch is not null && !voice.InitializeExternalPreviewPitch(initialPitch))
@@ -2801,7 +2802,7 @@ public sealed class PlaybackSession
 				else
 				{
 					PlaybackVoice voice = channel.CurrentVoice;
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 
 					voice.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
 					channel.CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(eventFrame));
@@ -3632,6 +3633,7 @@ public sealed class PlaybackSession
 
 		voice.OriginSourceId = start.Mixdown ? ObjectId.None : start.SourceId;
 		voice.EditorOriginCallsite = start.EditorOriginCallsite;
+		voice.IsPerformed = start.IsPerformed;
 		voice.OriginPatternCursorId = _activePatternCursorId;
 		channel.AttachVoice(voice, eventFrame);
 		// A private recursive source owns a producer, not a reusable
@@ -3735,7 +3737,7 @@ public sealed class PlaybackSession
 			switch (action)
 			{
 				case TrackerPastNoteAction.Cut:
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 					RetireDisplacedVoiceAt(index);
 					break;
 
@@ -3762,7 +3764,7 @@ public sealed class PlaybackSession
 	{
 		PlaybackVoice voice = _virtualVoices[index];
 		if (voice.DisplacedOutputFilterState is { HasTail: true } tail)
-			_displacedOutputTails.Add(tail);
+			_displacedOutputTails.Add((tail, voice.IsPerformed));
 		voice.CancelPendingLivePreparation();
 		_virtualVoices.RemoveAt(index);
 	}
@@ -3799,7 +3801,7 @@ public sealed class PlaybackSession
 		switch (action)
 		{
 			case NewNoteAction.Cut:
-				oldVoice.AddCutTo(channel.AntiClickTail);
+				oldVoice.AddCutTo(channel.CutTailFor(oldVoice));
 				oldVoice.CancelPendingLivePreparation();
 				break;
 
@@ -3838,7 +3840,7 @@ public sealed class PlaybackSession
 				{
 					// A zero-length displacement Fade is a Cut, including
 					// the ordinary anti-click tail, without entering Release.
-					oldVoice.AddCutTo(channel.AntiClickTail);
+					oldVoice.AddCutTo(channel.CutTailFor(oldVoice));
 					oldVoice.CancelPendingLivePreparation();
 					break;
 				}
@@ -3853,6 +3855,58 @@ public sealed class PlaybackSession
 			default:
 				throw new InvalidOperationException(
 					$"Unsupported new-note action {action}.");
+		}
+	}
+
+	private float _recordingBackingStartGain = 1f, _recordingBackingTargetGain = 1f;
+	private long _recordingBackingRampStart, _recordingBackingRampEnd;
+
+	/// <summary>Monitor backing contributions without changing note
+	/// volumes, envelopes, voice clocks, source controllers, or NNA.
+	/// Shared host/master audio filters process the resulting audible mix,
+	/// while all individual voice processing continues normally.</summary>
+	public void SetRecordingBackingAudibility(bool audible, bool immediate = false)
+	{
+		float target = audible ? 1f : 0f;
+		if (target == _recordingBackingTargetGain) return;
+		float current = RecordingBackingGainAt(_nextFrame);
+		_recordingBackingTargetGain = target;
+		_recordingBackingRampStart = _nextFrame;
+		if (immediate || _nextFrame == 0 || current == target)
+		{
+			_recordingBackingStartGain = target;
+			_recordingBackingRampEnd = _nextFrame;
+		}
+		else
+		{
+			_recordingBackingStartGain = current;
+			_recordingBackingRampEnd = checked(_nextFrame + Math.Max(1,
+				(int)Math.Ceiling(SampleRate * .005)));
+		}
+	}
+
+	private float RecordingBackingGainAt(long frame)
+	{
+		if (frame >= _recordingBackingRampEnd) return _recordingBackingTargetGain;
+		float progress = (float)(frame - _recordingBackingRampStart)
+			/ (_recordingBackingRampEnd - _recordingBackingRampStart);
+		return _recordingBackingStartGain
+			+ (_recordingBackingTargetGain - _recordingBackingStartGain) * progress;
+	}
+
+	private void ApplyRecordingBackingGain(long startFrame, Span<float> buffer)
+	{
+		if (startFrame >= _recordingBackingRampEnd)
+		{
+			if (_recordingBackingTargetGain == 0f) buffer.Clear();
+			return;
+		}
+		int channels = OutputChannelCount;
+		for (int i = 0; i < buffer.Length; i += channels)
+		{
+			float gain = RecordingBackingGainAt(startFrame + i / channels);
+			for (int c = 0; c < channels; c++)
+				buffer[i + c] *= gain;
 		}
 	}
 
@@ -3932,6 +3986,8 @@ public sealed class PlaybackSession
 	{
 		int outputChannelCount = _context.Configuration.OutputChannelCount;
 		int sampleCount = checked(frameCount * outputChannelCount);
+		bool attenuateBacking = _recordingBackingTargetGain != 1f
+			|| absoluteStartFrame < _recordingBackingRampEnd;
 		float[] rented = ArrayPool<float>.Shared.Rent(sampleCount);
 		Dictionary<int, float[]>? physicalBuses =
 			_physicalOutputFilters.Count == 0 ? null : _physicalHostBuses;
@@ -3994,21 +4050,25 @@ public sealed class PlaybackSession
 							}
 						}
 
+						if (attenuateBacking && !voice.IsPerformed)
+							ApplyRecordingBackingGain(absoluteFrame, outputFrame);
 						if (finished)
 							channel.DetachCurrentVoice();
 					}
 				}
-				else if (channel.CurrentVoice is not null)
+				else if (channel.CurrentVoice is { } currentVoice)
 				{
 					channel.SynchronizeContinuousState(
 						absoluteStartFrame);
 
 					bool finished = RenderVoice(
-						channel.CurrentVoice,
+						currentVoice,
 						absoluteStartFrame,
 						frameCount,
 						channelBuffer, channel);
 
+					if (attenuateBacking && !currentVoice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
@@ -4018,7 +4078,8 @@ public sealed class PlaybackSession
 					Span<float> outputFrame = channelBuffer.Slice(
 						frame * outputChannelCount,
 						outputChannelCount);
-					channel.AntiClickTail.RenderFrame(outputFrame);
+					channel.RenderCutTails(outputFrame, attenuateBacking
+						? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				}
 
 				if (trackDisplacedSources)
@@ -4036,13 +4097,15 @@ public sealed class PlaybackSession
 					rented.AsSpan(0, sampleCount);
 				channelBuffer.Clear();
 
-				if (channel.CurrentVoice is not null)
+				if (channel.CurrentVoice is { } voice)
 				{
 					bool finished = RenderVoice(
-						channel.CurrentVoice,
+						voice,
 						absoluteStartFrame,
 						frameCount,
 						channelBuffer);
+					if (attenuateBacking && !voice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
@@ -4053,7 +4116,8 @@ public sealed class PlaybackSession
 						channelBuffer.Slice(
 							frame * outputChannelCount,
 							outputChannelCount);
-					channel.AntiClickTail.RenderFrame(outputFrame);
+					channel.RenderCutTails(outputFrame, attenuateBacking
+						? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				}
 
 				if (trackDisplacedSources)
@@ -4062,7 +4126,7 @@ public sealed class PlaybackSession
 					_targetedVirtualOutputFilters, virtualBuses, sampleCount);
 
 				if (channel.CurrentVoice is null
-					&& !channel.AntiClickTail.IsActive)
+					&& !channel.HasAntiClickTail)
 				{
 					emptyVirtualChannels ??= [];
 					emptyVirtualChannels.Add(pair.Key);
@@ -4084,23 +4148,26 @@ public sealed class PlaybackSession
 				PlaybackChannelState channel = pair.Value;
 				Span<float> channelBuffer = rented.AsSpan(0, sampleCount);
 				channelBuffer.Clear();
-				if (channel.CurrentVoice is not null)
+				if (channel.CurrentVoice is { } voice)
 				{
 					bool finished = RenderVoice(
 						channel.CurrentVoice, absoluteStartFrame,
 						frameCount, channelBuffer);
+					if (attenuateBacking && !voice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
 				for (int frame = 0; frame < frameCount; frame++)
-					channel.AntiClickTail.RenderFrame(channelBuffer.Slice(
-						frame * outputChannelCount, outputChannelCount));
+					channel.RenderCutTails(channelBuffer.Slice(
+						frame * outputChannelCount, outputChannelCount),
+						attenuateBacking ? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				if (trackDisplacedSources)
 					MarkLiveDisplacedSources(channel.CurrentVoice);
 				AccumulateHost(pair.Key, channelBuffer, destination,
 					_scopedVirtualOutputFilters, scopedBuses, sampleCount);
 				if (channel.CurrentVoice is null
-					&& !channel.AntiClickTail.IsActive)
+					&& !channel.HasAntiClickTail)
 				{
 					emptyScoped ??= [];
 					emptyScoped.Add(pair.Key);
@@ -4116,11 +4183,13 @@ public sealed class PlaybackSession
 			// segment, so none is processed twice for one PCM frame.
 			for (int index = 0; index < _displacedOutputTails.Count;)
 			{
-				ChannelOutputFilterState tail = _displacedOutputTails[index];
+				var (tail, performed) = _displacedOutputTails[index];
 				Span<float> tailBuffer = rented.AsSpan(0, sampleCount);
 				tailBuffer.Clear();
 				tail.ProcessInterleaved(tailBuffer, absoluteStartFrame,
                     ChannelFilterCommandRejected);
+				if (attenuateBacking && !performed)
+					ApplyRecordingBackingGain(absoluteStartFrame, tailBuffer);
 				AddBuffer(destination, tailBuffer);
 				if (!tail.HasTail)
 					_displacedOutputTails.RemoveAt(index);
@@ -4147,6 +4216,8 @@ public sealed class PlaybackSession
 				if (voice.DisplacedOutputFilterState is { } displaced)
 					displaced.ProcessInterleaved(voiceBuffer, absoluteStartFrame,
                         ChannelFilterCommandRejected);
+				if (attenuateBacking && !voice.IsPerformed)
+					ApplyRecordingBackingGain(absoluteStartFrame, voiceBuffer);
 				AddBuffer(destination, voiceBuffer);
 
 				if (finished)

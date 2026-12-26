@@ -164,6 +164,20 @@ public sealed class PlaybackChannelState
 
 	public AntiClickTail AntiClickTail { get; }
 
+	// Cut tails retain the source's monitor ownership rather than the
+	// ownership of whichever note subsequently occupies the channel.
+	private AntiClickTail? _performedAntiClickTail;
+	internal bool HasAntiClickTail => AntiClickTail.IsActive || _performedAntiClickTail?.IsActive == true;
+	internal AntiClickTail CutTailFor(PlaybackVoice voice)
+		=> voice.IsPerformed
+			? (_performedAntiClickTail ??= new AntiClickTail(AntiClickTail.OutputChannelCount, _sampleRate))
+			: AntiClickTail;
+	internal void RenderCutTails(Span<float> outputFrame, float backingGain = 1f)
+	{
+		AntiClickTail.RenderFrame(outputFrame, backingGain);
+		_performedAntiClickTail?.RenderFrame(outputFrame);
+	}
+
 	// Convenience accessors retained while callers migrate to CurrentVoice.
 	public ISound? CurrentSound => CurrentVoice?.Sound;
 	public SoundState? CurrentSoundState => CurrentVoice?.SoundState;
@@ -942,6 +956,9 @@ public sealed class PlaybackChannelState
 	{
 		SynchronizeContinuousState(absoluteFrame);
 
+		// Prepare performed cut-tail storage at onset, not at a later
+		// envelope completion in the sample loop.
+		if (voice.IsPerformed) _ = CutTailFor(voice);
 		CurrentVoice = voice;
 		MarkNoteVolumeEvent(absoluteFrame);
 		voice.NoteVolume = NoteVolume;
@@ -957,7 +974,7 @@ public sealed class PlaybackChannelState
 		if (absoluteFrame is long frame && CurrentVoice is { } current)
 			RememberEndedVoice(current, frame);
 		PlaybackVoice? voice = DetachCurrentVoice();
-		voice?.AddCutTo(AntiClickTail);
+		if (voice is not null) voice.AddCutTo(CutTailFor(voice));
 		voice?.CancelPendingLivePreparation();
 	}
 }
