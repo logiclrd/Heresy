@@ -575,7 +575,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class IndependentPatternAuditionSource(
 		LiveRecursiveSource manual, ManualPatternPlaybackRequest request,
 		Func<LiveRecursiveSource> createHold) :
-		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource,
+		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource, IAudioPresentationClockSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource,
 		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics, IDisposable
 	{
@@ -739,7 +739,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired,
-		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput,
+		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput, IAudioPresentationClockSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -766,6 +766,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private readonly record struct HeldVolume(long Frame, double Value);
 		private readonly HeldVolume?[]? _heldVolumes = manualVolumes is null ? null : new HeldVolume?[manualVolumes.Length];
 
+		public bool TracksPresentation => manualRequest is not null;
 		internal long NextFrame => plan.Source.NextFrame;
 
 		internal void RememberHeldVolume(int channel, long frame, double volume)

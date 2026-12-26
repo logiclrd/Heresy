@@ -85,6 +85,11 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	private readonly float[] _samples;
 	private readonly IQueuedPcmDestination? _destination;
 	private long _observedQueuedFrames;
+	private long _nativeSubmittedFrames;
+	private readonly OutputPresentationClock _presentation = new(Stopwatch.Frequency);
+	private readonly Func<long> _presentationTimestamp;
+	private long _consumptionChange;
+	private int _pullConsumptionRunning;
 	private Exception? _switchFault;
 	private readonly int _capacityFrames;
 	private readonly object _reserveGate = new();
@@ -121,7 +126,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		int blockFrames = 256,
 		bool profileProducerRender = false,
 		IQueuedPcmDestination? destination = null,
-		int transitionFadeFrames = 0, Action? retirementReady = null)
+		int transitionFadeFrames = 0, Action? retirementReady = null,
+		Func<long>? presentationTimestamp = null, bool initialPullConsumptionRunning = true)
 	{
 		_source = source ?? throw new ArgumentNullException(nameof(source));
 		if (capacityFrames <= 0)
@@ -137,6 +143,9 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		if (transitionFadeFrames != 0 && (destination is null || transitionFadeFrames < 2))
 			throw new ArgumentOutOfRangeException(nameof(transitionFadeFrames));
 		_destination = destination;
+		_presentationTimestamp = presentationTimestamp ?? Stopwatch.GetTimestamp;
+		_pullConsumptionRunning = initialPullConsumptionRunning ? 1 : 0;
+		_presentation.Attach(source, 0);
 		_transitionFadeFrames = transitionFadeFrames;
 		_retirementReady = retirementReady;
 		_logicalSource = source;
@@ -170,7 +179,25 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 	/// successful physical transition. Called by the owning session,
 	/// serialized with destination lifetime. AutoResetEvent retains the
 	/// signal if the producer is between checking state and waiting.</summary>
-	public void NotifyConsumptionChanged() => _wake.Set();
+	public void NotifyConsumptionChanged()
+	{
+		Interlocked.Add(ref _consumptionChange, 2);
+		_wake.Set();
+	}
+
+	// Bracket actual device pause/resume. A producer observation made
+	// during the native operation cannot establish a continuous interval.
+	public void BeginConsumptionChange() => Interlocked.Increment(ref _consumptionChange);
+	public void EndConsumptionChange(bool running)
+	{
+		Volatile.Write(ref _pullConsumptionRunning, running ? 1 : 0);
+		Interlocked.Increment(ref _consumptionChange);
+		_wake.Set();
+	}
+
+	public AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp)
+		=> Volatile.Read(ref _disposed) != 0 || RenderingFault is not null
+			? default : _presentation.Lookup(source, timestamp);
 
 	// Reservation requests for a fresh observation may arrive while the
 	// producer is already sleeping with a full, paused queue. Coordinate
@@ -664,6 +691,8 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 					Volatile.Write(ref _logicalSource, next.Source);
 					Volatile.Write(ref _logicalScheduler, next.Scheduler);
 				}
+				_presentation.Attach(switchFault is null ? next.Source : null,
+					_destination is null ? Volatile.Read(ref _writtenFrames) : _nativeSubmittedFrames);
 				_switchFault = switchFault;
 				Volatile.Write(ref _fault, switchFault);
 				Volatile.Write(ref _pendingSwitch, null);
@@ -692,6 +721,11 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 					continue;
 				}
 			}
+			bool trackPresentation = _presentation.HasAttachment;
+			long continuity = trackPresentation ? Volatile.Read(ref _consumptionChange) : 0;
+			long underruns = trackPresentation ? Interlocked.Read(ref _underruns) : 0;
+			bool running = trackPresentation && (_destination?.IsConsumptionRunning
+				?? Volatile.Read(ref _pullConsumptionRunning) != 0);
 			long read = Volatile.Read(ref _readFrames);
 			long written = Volatile.Read(ref _writtenFrames);
 			long queued = written - read;
@@ -710,6 +744,21 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 					Volatile.Write(ref _fault, error);
 					continue;
 				}
+			}
+			if (trackPresentation)
+			{
+				// Native submit counts advance only after successful submission.
+				// The pull path counts only callback-consumed actual PCM.
+				long timestamp = _presentationTimestamp();
+				bool stable = (continuity & 1) == 0
+					&& continuity == Volatile.Read(ref _consumptionChange)
+					&& underruns == Interlocked.Read(ref _underruns)
+					&& (_destination is not null || read >= Volatile.Read(ref _discardBefore))
+					&& running == (_destination?.IsConsumptionRunning
+						?? Volatile.Read(ref _pullConsumptionRunning) != 0);
+				_presentation.Observe(timestamp,
+					_destination is null ? written : _nativeSubmittedFrames, queued,
+					continuity + underruns * 2, running && stable);
 			}
 			long free = TargetFrames - queued;
 			if (free <= 0 || (_destination is not null && free < _blockFrames
@@ -780,6 +829,7 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 					// The producer is the only submitter. A control request
 					// cannot acknowledge until this submission has finished.
 					sink.Submit(output);
+					_nativeSubmittedFrames = checked(_nativeSubmittedFrames + count);
 				}
 			}
 			catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0

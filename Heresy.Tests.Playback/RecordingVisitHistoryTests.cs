@@ -5,6 +5,7 @@ using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
 using Heresy.Playback;
+using Heresy.Render.Realtime;
 
 using NUnit.Framework;
 
@@ -65,6 +66,27 @@ public sealed class RecordingVisitHistoryTests
 		Assert.That(history.LookupFrame(1, 1, 3).Forward, Is.False);
 		Assert.That(history.LookupFrame(1, 2, 3).Visit, Is.EqualTo(b));
 		Assert.That(history.LookupFrame(1, 2, 3).Forward, Is.True);
+	}
+
+	[Test]
+	public void RationalPresentationFramePreservesFractionalMidpointTie()
+	{
+		var history = new RecordingVisitHistory();
+		var a = Visit(1, 0, 0);
+		var b = Visit(2, 1, 3_000_000);
+		history.Commit(1, a);
+		history.End(1, a, b.StartTime);
+		history.Commit(1, b);
+		history.End(1, b, TimeSpan.FromTicks(6_000_000));
+		// 10 Hz: midpoint is exactly 1.5 frames, not frame 2.
+		var before = history.LookupPresentation(1,
+			new(AudioPresentationAvailability.Available, 1, 49, 100), 10);
+		var tie = history.LookupPresentation(1,
+			new(AudioPresentationAvailability.Available, 1, 50, 100), 10);
+		Assert.That(before.Visit, Is.EqualTo(a));
+		Assert.That(before.Forward, Is.False);
+		Assert.That(tie.Visit, Is.EqualTo(b));
+		Assert.That(tie.Forward, Is.True);
 	}
 
 	[Test]

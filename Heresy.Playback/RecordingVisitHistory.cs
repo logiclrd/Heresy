@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 
 using Heresy.Core.Sequences;
+using Heresy.Render.Realtime;
 
 namespace Heresy.Playback;
 
@@ -136,10 +137,26 @@ public sealed class RecordingVisitHistory
 		return Lookup(generation, (Int128)frame * TimeSpan.TicksPerSecond, sampleRate);
 	}
 
+	/// <summary>Resolve the rational source frame returned by the
+	/// committed output ledger, without quantizing its fractional frame.</summary>
+	public RecordingTarget LookupPresentation(long generation, AudioPresentationPosition position, int sampleRate)
+	{
+		if (position.Availability != AudioPresentationAvailability.Available)
+			return new(position.Availability == AudioPresentationAvailability.Pending
+				? RecordingTargetAvailability.Pending : RecordingTargetAvailability.Unavailable,
+				generation, null, false, false);
+		if (sampleRate <= 0 || position.SourceFrame < 0 || position.FractionDenominator <= 0
+			|| position.FractionNumerator < 0 || position.FractionNumerator >= position.FractionDenominator)
+			throw new ArgumentOutOfRangeException(nameof(position));
+		Int128 fraction = (Int128)position.SourceFrame * position.FractionDenominator + position.FractionNumerator;
+		return Lookup(generation, fraction * TimeSpan.TicksPerSecond,
+			(Int128)sampleRate * position.FractionDenominator);
+	}
+
 	public RecordingTarget LookupTime(long generation, TimeSpan time)
 		=> Lookup(generation, time.Ticks, 1);
 
-	private RecordingTarget Lookup(long generation, Int128 timeNumerator, int denominator)
+	private RecordingTarget Lookup(long generation, Int128 timeNumerator, Int128 denominator)
 	{
 		// A racing producer never waits for the reader. A finite retry
 		// budget makes an unstable publication explicitly pending.
@@ -156,7 +173,7 @@ public sealed class RecordingVisitHistory
 		return new(RecordingTargetAvailability.Pending, generation, null, false, false);
 	}
 
-	private RecordingTarget LookupSnapshot(long generation, Int128 time, int scale)
+	private RecordingTarget LookupSnapshot(long generation, Int128 time, Int128 scale)
 	{
 		RecordingTarget unavailable = new(RecordingTargetAvailability.Unavailable,
 			generation, null, false, false);
