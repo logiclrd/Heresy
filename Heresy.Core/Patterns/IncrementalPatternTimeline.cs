@@ -12,6 +12,10 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 
 namespace Heresy.Core.Patterns;
 
+internal readonly record struct PatternRowVisit(
+	long CursorId, long Ordinal, int Row, int RowCount, TimeSpan StartTime,
+	ManualCatalog? Revision, (ObjectId PatternId, int? Order)? ManualOccurrence);
+
 /// <summary>
 /// A single chronological observation from the experimental shared-tick
 /// Pattern cursor merger. Advances yield control without synthesizing notes.
@@ -191,6 +195,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public bool IsManual => _manualPattern is not null;
 		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
+		public PatternRowVisit ActiveVisit { get; set; }
 		public (ObjectId PatternId, int? Order)? ManualOccurrence { get; private set; }
 
 		// Leave the already-generated cleanup commands intact. They are
@@ -1236,6 +1241,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// <summary>Emitted when a cursor finishes preparing a new row.
 	/// This is observability, not an extra note event or audible action.</summary>
 	public event Action<long, int, TimeSpan>? RowBegan;
+	// Row visit boundaries are producer observations. Retire the exact
+	// committed visit even if FinishRow acquires a new manual row in place.
+	private long _nextRowVisitOrdinal;
+	internal event Action<PatternRowVisit>? RowVisitBegan;
+	internal event Action<PatternRowVisit, TimeSpan, PatternFlowControl>? RowVisitEnded;
 	/// <summary>Fires at the exact musical boundary where an invocation
 	/// finishes its final row, independently of unfinished child sources,
 	/// deferred wall-time notes, and sounding playback voices.</summary>
@@ -1760,6 +1770,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 						ready.Sequence, _tick, Elapsed);
 					return true;
 				}
+				ready.ActiveVisit = new PatternRowVisit(ready.Sequence,
+					checked(_nextRowVisitOrdinal++), ready.Row, ready.RowCount,
+					Elapsed, ready.RowRevision, ready.ManualOccurrence);
+				RowVisitBegan?.Invoke(ready.ActiveVisit);
 				RowBegan?.Invoke(ready.Sequence, ready.Row, Elapsed);
 			}
 			// Standalone global Tempo/Speed takes priority over tracker
@@ -2816,7 +2830,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, current)
 			&& n.RowEndTick is double limit
 			&& _tick >= limit - TickTolerance);
+		PatternRowVisit endedVisit = current.ActiveVisit;
 		PatternFlowControl completed = current.FinishRow(Elapsed);
+		current.ActiveVisit = default;
+		RowVisitEnded?.Invoke(endedVisit, Elapsed, completed);
 		if (current.Complete)
 			RowsEnded?.Invoke(current.Sequence, Elapsed);
 		result = completed.HasControl

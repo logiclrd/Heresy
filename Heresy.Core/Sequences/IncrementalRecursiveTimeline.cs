@@ -13,6 +13,20 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 namespace Heresy.Core.Sequences;
 
 /// <summary>
+/// Exact authored position committed by the existing recursive scheduler.
+/// Ordinal is unique within a timeline, even when position repeats. Root
+/// and cursor distinguish arrangement ownership from the individual
+/// Pattern invocation. StartRow is the normal Sequence entry offset, not
+/// a lower bound on an otherwise valid authored visit. This observation
+/// is producer time, not a device presentation estimate.
+/// </summary>
+public readonly record struct RootRowVisit(
+	long RootInvocationId, long PatternCursorId, long Ordinal,
+	ObjectId PatternId, ObjectId? SequenceId, int? SequenceEntryIndex,
+	int Row, int RowCount, int? StartRow, bool IsDataPattern,
+	TimeSpan StartTime, ManualCatalog? Revision);
+
+/// <summary>
 /// Streaming flattened Pattern/Sequence invocation coordinator. All
 /// invocations share exactly one incremental musical clock. A nested
 /// StartNote is consumed only if it resolves to a Pattern or Sequence;
@@ -32,6 +46,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public long? ParentId { get; } = parentId;
 		public ManualCatalog? Revision { get; init; }
 		public bool RevisionAwareManual { get; init; }
+		public bool IsDataPattern { get; init; }
+		public RootRowVisit? ActiveRootVisit { get; set; }
 		public HashSet<long> Children { get; } = [];
 
 		// Pattern frames own one timeline cursor; Sequence frames own an
@@ -78,7 +94,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			_resolver.TryResolve(sourceId, out SongObject? definition)
 			&& definition is PatternDefinition or SequenceDefinition;
 		_timeline = new IncrementalPatternTimeline(root);
-		_timeline.RowBegan += ReportRowBegan;
+		_timeline.RowVisitBegan += ReportRowVisitBegan;
+		_timeline.RowVisitEnded += ReportRowVisitEnded;
 		_timeline.RowsEnded += ReportRowsEnded;
 	}
 
@@ -113,14 +130,25 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			RootPatternRowsEnded?.Invoke(frameId, time);
 	}
 
-	private void ReportRowBegan(long cursorId, int row, TimeSpan time)
+	/// <summary>Producer-only row commitment and natural row completion.
+	/// Includes empty rows and revisits; excludes flattened descendants.
+	/// Completion reports the real shared-clock boundary and the effective
+	/// flow command. Cancellation is not a fabricated natural completion.
+	/// Subscribers must not block or modify the scheduler from these callbacks.
+	/// </summary>
+	public event Action<RootRowVisit>? RootRowVisitBegan;
+	public event Action<RootRowVisit, TimeSpan, PatternFlowControl>? RootRowVisitEnded;
+
+	private void ReportRowVisitBegan(PatternRowVisit visit)
 	{
-		if (!_patternOwners.TryGetValue(cursorId, out long owner)
+		if (!_patternOwners.TryGetValue(visit.CursorId, out long owner)
 			|| !_frames.TryGetValue(owner, out Invocation? frame))
 			return;
 		ObjectId? sequenceId = null;
 		int? order = null;
+		int? startRow = null;
 		SequenceCallsite? callsite = null;
+		long root = frame.Id;
 		if (frame.ParentId is long parent)
 		{
 			// Only a direct order of a root Sequence is part of the
@@ -130,21 +158,43 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (!_frames.TryGetValue(parent, out Invocation? ancestor)
 				|| !ancestor.IsSequence || ancestor.ParentId is not null)
 				return;
+			root = ancestor.Id;
 			sequenceId = ancestor.SourceId;
 			order = ancestor.Order;
+			startRow = ancestor.ActiveEntry?.StartRow;
 			callsite = ancestor.ActiveEntry?.EditorCallsite;
 		}
 		ObjectId patternSource = frame.SourceId;
 		if (frame.ManualSequence is { } manualSequence
-			&& _timeline.GetManualOccurrence(cursorId) is { } occurrence)
+			&& visit.ManualOccurrence is { } occurrence)
 		{
 			patternSource = occurrence.PatternId;
 			sequenceId = manualSequence.Id;
 			order = occurrence.Order;
+			if (order is int index)
+				startRow = manualSequence.Entries[index].StartRow;
 		}
-		RowBegan?.Invoke(patternSource, row, sequenceId, order, time);
-		EditorRowBegan?.Invoke(patternSource, row, sequenceId, order,
-			time, callsite);
+		RootRowVisit rootVisit = new(root, visit.CursorId, visit.Ordinal,
+			patternSource, sequenceId, order, visit.Row, visit.RowCount,
+			startRow, frame.IsDataPattern, visit.StartTime,
+			visit.Revision ?? frame.Revision);
+		frame.ActiveRootVisit = rootVisit;
+		RootRowVisitBegan?.Invoke(rootVisit);
+		RowBegan?.Invoke(patternSource, visit.Row, sequenceId, order, visit.StartTime);
+		EditorRowBegan?.Invoke(patternSource, visit.Row, sequenceId, order,
+			visit.StartTime, callsite);
+	}
+
+	private void ReportRowVisitEnded(PatternRowVisit visit, TimeSpan time,
+		PatternFlowControl flow)
+	{
+		if (!_patternOwners.TryGetValue(visit.CursorId, out long owner)
+			|| !_frames.TryGetValue(owner, out Invocation? frame)
+			|| frame.ActiveRootVisit is not RootRowVisit rootVisit
+			|| rootVisit.Ordinal != visit.Ordinal)
+			return;
+		frame.ActiveRootVisit = null;
+		RootRowVisitEnded?.Invoke(rootVisit, time, flow);
 	}
 
 	/// <summary>Optional live playback source of remembered note volume.
@@ -438,6 +488,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			ManualSequence = manualSequence,
 			Revision = manualRoot ? null : revision,
 			RevisionAwareManual = manualRoot && revision is not null,
+			IsDataPattern = source is DataPatternDefinition,
 		};
 		switch (source)
 		{

@@ -16,6 +16,35 @@ namespace Heresy.Tests.Core;
 public sealed class IncrementalRecursiveScriptTests
 {
 	[Test]
+	public void RootScriptOrderVisitsExposePinnedLengthIncludingEmptyRows()
+	{
+		ScriptPatternDefinition scripted = new((ObjectId)1U, "Script") { RowCount = 3 };
+		DataPatternDefinition editable = Pattern(2, 1);
+		DataSequenceDefinition sequence = new((ObjectId)3U, "Orders");
+		sequence.Entries.Add(new SequenceEntry(scripted.Id, 1));
+		sequence.Entries.Add(new SequenceEntry(editable.Id));
+		TrackingCompiler compiler = new();
+		compiler.Patterns[scripted.Id] = new RawPattern(
+			new NoteEvent(MusicalTime.Zero, ChannelTarget.Physical(0), [new NoteCutCommand()]));
+		using IncrementalRecursiveTimeline timeline = new(
+			new SequencingContext(), new Resolver(sequence, scripted, editable), compiler);
+		List<RootRowVisit> began = [];
+		timeline.RootRowVisitBegan += began.Add;
+		timeline.AddRoot(sequence.Id);
+		Drain(timeline);
+
+		Assert.That(began.Select(v => v.PatternId), Is.EqualTo(new[] { scripted.Id, scripted.Id, editable.Id }));
+		Assert.That(began.Select(v => v.Row), Is.EqualTo(new[] { 1, 2, 0 }));
+		Assert.That(began.Select(v => v.RowCount), Is.EqualTo(new[] { 3, 3, 1 }));
+		Assert.That(began.Select(v => v.IsDataPattern), Is.EqualTo(new[] { false, false, true }));
+		Assert.That(began.Select(v => v.SequenceEntryIndex), Is.EqualTo(new[] { 0, 0, 1 }));
+		Assert.That(began.Select(v => v.StartTime), Is.EqualTo(new[] {
+			TimeSpan.Zero, TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(240),
+		}));
+		Assert.That(compiler.PatternCalls, Is.EqualTo(1));
+	}
+
+	[Test]
 	public void ScriptedPatternChildChangesSharedTempoBeforeParentNextRow()
 	{
 		DataPatternDefinition parent = Pattern(1, 2);

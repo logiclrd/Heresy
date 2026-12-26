@@ -16,6 +16,106 @@ namespace Heresy.Tests.Core;
 public sealed class IncrementalRecursiveTimelineTests
 {
 	[Test]
+	public void RootVisitsRetainActualRowsBeforeSequenceStartRowAndDistinctRevisits()
+	{
+		DataPatternDefinition pattern = Pattern(1, 5);
+		pattern.Grid.GetOrCreateCell(4, 0).Effects.Add(new TrackerOrderJumpPatternEffect(0));
+		pattern.Grid.GetOrCreateCell(4, 1).Effects.Add(new TrackerPatternBreakPatternEffect(1));
+		DataSequenceDefinition sequence = new((ObjectId)2U, "Sequence");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 4));
+		using IncrementalRecursiveTimeline timeline = new(
+			new SequencingContext(), new Resolver(sequence, pattern));
+		List<RootRowVisit> began = [];
+		List<(RootRowVisit Visit, TimeSpan End, PatternFlowControl Flow)> ended = [];
+		timeline.RootRowVisitBegan += began.Add;
+		timeline.RootRowVisitEnded += (visit, end, flow) => ended.Add((visit, end, flow));
+		int jumps = 0;
+		long root = timeline.AddRoot(sequence.Id, shouldFollowOrderJump: _ => ++jumps == 1);
+		Drain(timeline);
+
+		Assert.That(began.Select(v => v.Row), Is.EqualTo(new[] { 4, 1, 2, 3, 4 }));
+		Assert.That(began.Select(v => v.StartRow), Is.All.EqualTo(4));
+		Assert.That(began.Select(v => v.SequenceId), Is.All.EqualTo(sequence.Id));
+		Assert.That(began.Select(v => v.SequenceEntryIndex), Is.All.EqualTo(0));
+		Assert.That(began.Select(v => v.PatternId), Is.All.EqualTo(pattern.Id));
+		Assert.That(began.Select(v => v.RootInvocationId), Is.All.EqualTo(root));
+		Assert.That(began.Select(v => v.RowCount), Is.All.EqualTo(5));
+		Assert.That(began.Select(v => v.IsDataPattern), Is.All.True);
+		Assert.That(began.Select(v => v.Ordinal).Distinct().Count(), Is.EqualTo(5));
+		Assert.That(began[0].PatternCursorId, Is.Not.EqualTo(began[4].PatternCursorId));
+		Assert.That(ended.Select(v => v.Visit), Is.EqualTo(began));
+		Assert.That(began.Select(v => v.StartTime), Is.EqualTo(
+			Enumerable.Range(0, 5).Select(i => TimeSpan.FromMilliseconds(120 * i))));
+		Assert.That(ended.Select(v => v.End), Is.EqualTo(
+			Enumerable.Range(1, 5).Select(i => TimeSpan.FromMilliseconds(120 * i))));
+		PatternFlowControl jump = new(0, 1) { SourceRow = 4 };
+		Assert.That(ended[0].Flow, Is.EqualTo(jump));
+		Assert.That(ended[4].Flow, Is.EqualTo(jump));
+		Assert.That(ended.Skip(1).Take(3).Select(v => v.Flow), Is.All.EqualTo(PatternFlowControl.None));
+	}
+
+	[Test]
+	public void RootVisitEndsUseActualTempoAndExcludeFlattenedChild()
+	{
+		DataPatternDefinition parent = Pattern(1, 2);
+		parent.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote((ObjectId)2U);
+		DataPatternDefinition child = Pattern(2, 1);
+		child.Grid.GetOrCreateCell(0, 0).Effects.Add(new SetTempoPatternEffect(250));
+		using IncrementalRecursiveTimeline timeline = new(
+			new SequencingContext(), new Resolver(parent, child));
+		List<RootRowVisit> visits = [];
+		List<TimeSpan> ends = [];
+		timeline.RootRowVisitBegan += visits.Add;
+		timeline.RootRowVisitEnded += (visit, end, flow) => ends.Add(end);
+		long root = timeline.AddRoot(parent.Id);
+		Drain(timeline);
+
+		Assert.That(visits.Select(v => v.PatternId), Is.EqualTo(new[] { parent.Id, parent.Id }));
+		Assert.That(visits.Select(v => v.RootInvocationId), Is.All.EqualTo(root));
+		Assert.That(visits.Select(v => v.Row), Is.EqualTo(new[] { 0, 1 }));
+		Assert.That(visits.Select(v => v.StartTime), Is.EqualTo(new[] {
+			TimeSpan.Zero, TimeSpan.FromMilliseconds(60),
+		}));
+		Assert.That(ends, Is.EqualTo(new[] {
+			TimeSpan.FromMilliseconds(60), TimeSpan.FromMilliseconds(120),
+		}));
+	}
+
+	[Test]
+	public void ManualRootVisitEndRetainsOutgoingRevisionAtExactReplacementBoundary()
+	{
+		SongDocument song = new();
+		DataPatternDefinition pattern = Pattern(1, 2);
+		song.Add(pattern);
+		var first = song.CaptureManualPatternRow(pattern.Id, 0);
+		var resolver = new Resolver(first.Revision.Metadata.CreateDetachedBaseSnapshot()
+			.Document.Objects.Values.ToArray());
+		using IncrementalRecursiveTimeline timeline = new(new SequencingContext(), resolver);
+		long root = timeline.AddManualRoot(pattern.Id, first.Revision);
+		List<RootRowVisit> began = [];
+		List<(RootRowVisit Visit, TimeSpan End)> ended = [];
+		timeline.RootRowVisitBegan += began.Add;
+		timeline.RootRowVisitEnded += (visit, end, flow) => ended.Add((visit, end));
+		timeline.DeliverManualRow(root, 0, capture: first.Row, revision: first.Revision);
+		while (timeline.TryStepThrough(TimeSpan.FromMilliseconds(60), out _)) { }
+
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new PatternNoteCut();
+		song.MarkPatternNoteFieldsChanged(pattern, 1, 0);
+		var second = song.CaptureManualPatternRow(pattern.Id, 1);
+		Assert.That(timeline.OfferManualRowAtBoundary(root, 1, TimeSpan.FromMilliseconds(119),
+			TimeSpan.FromMilliseconds(120), capture: second.Row, revision: second.Revision), Is.True);
+		while (timeline.TryStepThrough(TimeSpan.FromMilliseconds(240), out _)) { }
+
+		Assert.That(began.Select(v => v.Row), Is.EqualTo(new[] { 0, 1 }));
+		Assert.That(began[0].Revision, Is.SameAs(first.Revision));
+		Assert.That(began[1].Revision, Is.SameAs(second.Revision));
+		Assert.That(ended.Select(v => v.Visit), Is.EqualTo(began));
+		Assert.That(ended.Select(v => v.End), Is.EqualTo(new[] {
+			TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(240),
+		}));
+	}
+
+	[Test]
 	public void FlattenedChildTempoWithinParentRowRetimesLaterParentEvent()
 	{
 		DataPatternDefinition parent = Pattern(1, 2);
