@@ -585,6 +585,76 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		manual.Session.InputEnded.Should().BeFalse();
 	}
 
+	[TestCase(11025, false, 37)]
+	[TestCase(44100, false, 113)]
+	[TestCase(11025, true, 113)]
+	[TestCase(44100, true, 37)]
+	public void ColdSequenceOneShotRecordingMatchesActualOrdinaryPcmAndVisitBoundaries(int rate, bool sequence, int block)
+	{
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Changing sample");
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Private child")
+		{
+			RowCount = 2, ChannelCount = 1,
+			Source = $"Note(0, 0, _O({sample.Value}), volume: .25); Cut(1, 0);",
+		};
+		document.Add(script);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Backing")
+			{ RowCount = 5, ChannelCount = 3 };
+		var first = pattern.Grid.GetOrCreateCell(1, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Effects.Add(new SetTempoPatternEffect(137));
+		first.Effects.Add(new SetSpeedPatternEffect(5));
+		first.Effects.Add(new RetriggerPatternEffect(0x02));
+		pattern.Grid.GetOrCreateCell(1, 1).Note = new StartPatternNote(script.Id, mixdown: true);
+		var delayed = pattern.Grid.GetOrCreateCell(2, 2);
+		delayed.Note = new StartPatternNote(sample);
+		delayed.Effects.Add(new TrackerNoteDelayPatternEffect(1));
+		delayed.Effects.Add(new TrackerFinePatternDelayPatternEffect(2));
+		delayed.Effects.Add(new TrackerPatternDelayPatternEffect(1));
+		pattern.Grid.GetOrCreateCell(3, 0).Effects.Add(new TrackerTempoPatternEffect(0x11));
+		for (int channel = 0; channel < 3; channel++)
+			pattern.Grid.GetOrCreateCell(4, channel).Note = new PatternNoteCut();
+		document.Add(pattern);
+		ObjectId root = pattern.Id;
+		if (sequence)
+		{
+			var arrangement = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+			arrangement.Entries.Add(new SequenceEntry(pattern.Id, 2));
+			arrangement.Entries.Add(new SequenceEntry(script.Id, 0));
+			document.Add(arrangement);
+			root = arrangement.Id;
+		}
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Range(0, rate * 4).Select(i => (i % 97) / 400f).ToArray())));
+		using var reference = factory.Create(SongDocumentSnapshot.Create(document), root, startRow: 1);
+		using var recording = factory.Create(SongDocumentSnapshot.Create(document), root,
+			manualPattern: true, manualSequenceEntryIndex: sequence ? 0 : null);
+		List<(ObjectId Pattern, int? Order, int Row, TimeSpan Start, TimeSpan End)> expectedVisits = [], actualVisits = [];
+		void Capture(List<(ObjectId, int?, int, TimeSpan, TimeSpan)> list, RootRowVisit v, TimeSpan end, PatternFlowControl flow)
+			=> list.Add((v.PatternId, v.SequenceEntryIndex, v.Row, v.StartTime, end));
+		reference.Timeline.RootRowVisitEnded += (v, end, flow) => Capture(expectedVisits, v, end, flow);
+		recording.Timeline.RootRowVisitEnded += (v, end, flow) => Capture(actualVisits, v, end, flow);
+		recording.Source.StartAutomaticRootFromManual(1, sequence ? pattern.Id : null, sequence ? 0 : null);
+		float[] expected = new float[rate * 3], actual = new float[rate * 3];
+		reference.Source.Render(expected.Length, expected);
+		for (int offset = 0; offset < actual.Length;)
+		{
+			int count = Math.Min(block, actual.Length - offset);
+			recording.Source.Render(count, actual.AsSpan(offset, count));
+			offset += count;
+		}
+		var terminal = recording.Timeline.LastRecordingTermination!.Value;
+		terminal.Reason.Should().Be(RecordingHeadEndReason.NaturalEnd);
+		actualVisits.Should().Equal(expectedVisits);
+		actualVisits.Last().End.Should().Be(terminal.Time);
+		int endFrame = (int)FrameTime.Ceiling(terminal.Time, rate);
+		Assert.That(endFrame, Is.LessThan(actual.Length));
+		actual.Take(endFrame).Should().Equal(expected.Take(endFrame));
+	}
+
+
 	[Test]
 	public void EarlyManualToAutomaticTransitionCancelsOnlyOutgoingRowScopedWork()
 	{

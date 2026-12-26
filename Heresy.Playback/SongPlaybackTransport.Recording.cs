@@ -27,6 +27,7 @@ public sealed partial class SongPlaybackTransport
 	{
 		public RecordingHeadHandle Handle { get; } = handle;
 		private long _cutoff = long.MaxValue;
+		public bool IsInvalidated => Volatile.Read(ref _cutoff) == long.MinValue;
 		public bool Includes(long timestamp) => timestamp >= start && timestamp < Volatile.Read(ref _cutoff);
 		public void Close(long timestamp)
 		{
@@ -45,7 +46,7 @@ public sealed partial class SongPlaybackTransport
 		owner = Volatile.Read(ref _manualAudition)!;
 		admission = owner is null ? null! : Volatile.Read(ref owner.Recording)!;
 		return owner is not null && !owner.Input.IsCancellationRequested
-			&& admission is not null && admission.Handle == handle
+			&& admission is not null && !admission.IsInvalidated && admission.Handle == handle
 			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition));
 	}
 
@@ -193,12 +194,12 @@ public sealed partial class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
-			if (!StillOwnsRecording(owner, admission)) return null;
+			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated) return null;
 			var result = await _controller.SendRecordingCommandAsync(owner.Request,
 				new RecordingHeadCommand(RecordingHeadCommandKind.Pause, owner.Input.Token)
 					{ Generation = handle.Generation }).ConfigureAwait(false);
 			if (result.Error is { } error) throw error;
-			return StillOwnsRecording(owner, admission) ? result.Pause : null;
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result.Pause : null;
 		}
 		finally { _commandGate.Release(); }
 	}
@@ -229,7 +230,8 @@ public sealed partial class SongPlaybackTransport
 				new RecordingHeadCommand(RecordingHeadCommandKind.Audibility, owner.Input.Token)
 					{ Generation = handle.Generation, Audible = audible }).ConfigureAwait(false);
 			if (result.Error is { } error) throw error;
-			return StillOwnsRecording(owner, admission) && result.Status == RecordingHeadCommandStatus.Accepted;
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated
+				&& result.Status == RecordingHeadCommandStatus.Accepted;
 		}
 		finally { _commandGate.Release(); }
 	}
@@ -244,7 +246,7 @@ public sealed partial class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
-			if (!StillOwnsRecording(owner, admission)) return RecordingRevisionPublication.Stale;
+			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated) return RecordingRevisionPublication.Stale;
 			if (!ReferenceEquals(owner.Request.InitialGesture?.Revision.Metadata, revision.Metadata))
 			{
 				admission.Close(long.MinValue);
@@ -256,7 +258,7 @@ public sealed partial class SongPlaybackTransport
 			}
 			if (_sourceFactory is not PlaybackRequestAudioSourceFactory factory) return RecordingRevisionPublication.NotPrepared;
 			await PrepareRecordingRevisionAsync(owner, revision, factory).ConfigureAwait(false);
-			if (!StillOwnsRecording(owner, admission)) return RecordingRevisionPublication.Stale;
+			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated) return RecordingRevisionPublication.Stale;
 			var result = await _controller.SendRecordingCommandAsync(owner.Request,
 				new RecordingHeadCommand(RecordingHeadCommandKind.PublishRevision, owner.Input.Token)
 				{
@@ -265,6 +267,7 @@ public sealed partial class SongPlaybackTransport
 			if (result.Error is { } error) throw error;
 			if (result.Revision == RecordingRevisionPublication.Incompatible) admission.Close(long.MinValue);
 			return StillOwnsRecording(owner, admission)
+				&& (!admission.IsInvalidated || result.Revision == RecordingRevisionPublication.Incompatible)
 				? result.Revision ?? RecordingRevisionPublication.Stale : RecordingRevisionPublication.Stale;
 		}
 		finally { _commandGate.Release(); }
@@ -289,7 +292,7 @@ public sealed partial class SongPlaybackTransport
 		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out _))
 			return default;
 		var result = history.GetSnapshot(handle.Generation);
-		return StillOwnsRecording(owner, admission) ? result : default;
+		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : default;
 	}
 
 	public RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp)
@@ -297,7 +300,7 @@ public sealed partial class SongPlaybackTransport
 		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate))
 			return default;
 		var result = history.LookupPosition(handle.Generation, _controller.LookupPresentation(owner.Request, timestamp), rate);
-		return StillOwnsRecording(owner, admission) ? result : default;
+		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : default;
 	}
 
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)

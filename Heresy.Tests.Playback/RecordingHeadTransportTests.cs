@@ -228,6 +228,32 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task EditorInvalidationFencesQueriesBeforeProducerClearsPausedLatch()
+	{
+		var backend = new Backend();
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Editor") { RowCount = 4 };
+		document.Add(pattern);
+		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0)))!.Value;
+		var pause = (await backend.Pump(transport.PauseRecordingAsync(handle)))!.Value;
+		var invalidate = transport.InvalidateRecordingAsync(handle);
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		Assert.That(transport.LookupRecordingPosition(handle, Stopwatch.GetTimestamp()).Availability,
+			Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		// Wait on the real producer acknowledgement without using a real device clock.
+		async Task<bool> CompleteInvalidation() { await invalidate; return true; }
+		await backend.Pump(CompleteInvalidation());
+		var resumed = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Visit.Row)))!.Value;
+		Assert.That(resumed.Generation, Is.Not.EqualTo(handle.Generation));
+		Assert.That(resumed.ContextId, Is.EqualTo(handle.ContextId));
+		var visit = transport.GetRecordingHeadSnapshot(resumed).LatestVisit!.Value;
+		Assert.That(visit.IsCatchUp, Is.False);
+		Assert.That(visit.Ordinal, Is.Not.EqualTo(pause.Visit.Ordinal));
+	}
+
+
+	[Test]
 	public async Task PanicDuringColdStartCannotLeaveAnAdmittedHead()
 	{
 		var backend = new Backend();
