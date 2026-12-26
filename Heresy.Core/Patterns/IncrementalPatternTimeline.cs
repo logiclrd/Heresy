@@ -33,6 +33,16 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// Null for legacy frozen playback. Retain with pending events, not
 		/// by looking up an invocation that may already have retired.</summary>
 		public ManualCatalog? Revision { get; init; }
+
+		/// <summary>Actual scheduler visit that produced the event. A
+		/// delayed operation keeps the original visit, not the row later
+		/// occupying the cursor when its wall deadline is reached.</summary>
+		public long? RowVisitOrdinal { get; init; }
+
+		/// <summary>Only direct root Pattern / root Sequence-order
+		/// emissions have this identity. Recursive sound producers never
+		/// impersonate the editor's backing row onset.</summary>
+		public RootRowEmission? RootEmission { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)
@@ -1237,7 +1247,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
-		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null);
+		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
+		long? RowVisitOrdinal = null);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1852,6 +1863,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				{
 					InvocationId = nextWall.Owner.Sequence,
 					Revision = nextWall.Revision,
+					RowVisitOrdinal = nextWall.RowVisitOrdinal,
 				};
 				return true;
 			}
@@ -2650,6 +2662,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2722,7 +2735,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				_delayed.Add(new DeferredNote(current,
 					raw with { Offset = MusicalTime.Zero },
-					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision));
+					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
 				current.ConsumeEvent();
 				return false;
 			}
@@ -2787,6 +2800,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2881,7 +2895,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick, Revision: current.RowRevision));
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2893,6 +2907,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2908,6 +2923,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}

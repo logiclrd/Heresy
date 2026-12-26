@@ -1,0 +1,228 @@
+using System;
+using System.Diagnostics;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Heresy.Core.Objects;
+using Heresy.Core.Patterns;
+using Heresy.Core.Sequences;
+using Heresy.Playback;
+using Heresy.Render.Configuration;
+using Heresy.Render.Realtime;
+using Heresy.Render.Timing;
+
+using NUnit.Framework;
+
+namespace Heresy.Tests.Playback;
+
+[TestFixture]
+public sealed class RecordingHeadTransportTests
+{
+	private const int Rate = 1000, Capacity = 96;
+	private static RenderConfiguration Configuration()
+		=> new(Rate, [new OutputChannelConfiguration(Vector3.Zero, positionalImportance: 0.0)]);
+
+	// Actual BufferedAudioOutputSource (the same producer used by SDL)
+	// drives the production source. Only the native queue/clock is faked.
+	// Each test advance observes exact consumption; queue depth stays
+	// nonzero, so no inferred source-frame progression through underflow.
+	private sealed class Queue : IQueuedPcmDestination
+	{
+		private readonly object _gate = new();
+		private long _timestamp = Stopwatch.GetTimestamp();
+		private long _observed;
+		private int _queued;
+		public long Observed => Interlocked.Read(ref _observed);
+		public long Timestamp { get { lock (_gate) return _timestamp; } }
+		public long Advance(int count)
+		{
+			lock (_gate)
+			{
+				if (count >= _queued) throw new InvalidOperationException("Test queue cannot be depleted.");
+				_queued -= count;
+				// Deliberately decouple fake presentation counter progression
+				// from dispatcher time. Exact samples use the same monotonic
+				// domain and remain below real pause ingress timestamps.
+				_timestamp += 1;
+				return _timestamp;
+			}
+		}
+		public int ObserveQueuedFrames()
+		{
+			lock (_gate)
+			{
+				Interlocked.Exchange(ref _observed, _timestamp);
+				return _queued;
+			}
+		}
+		public void Submit(ReadOnlySpan<float> pcm)
+		{
+			lock (_gate) _queued += pcm.Length;
+		}
+		public void ChangeSource(bool attached, bool preserveBufferedAudio) { }
+	}
+
+	private sealed class Session : IAudioOutputSession, IAudioPresentationClockSession
+	{
+		private readonly IAudioOutputSource _source;
+		private readonly Queue _queue = new();
+		private readonly BufferedAudioOutputSource _producer;
+		public long Consumed { get; private set; }
+		public Session(IAudioOutputSource source)
+		{
+			_source = source;
+			_producer = new(source, Capacity, 4, destination: _queue,
+				presentationTimestamp: () => _queue.Observed);
+		}
+		public AudioOutputFormat Format => _source.Format;
+		public bool IsRunning { get; private set; }
+		public Exception? Fault => _producer.RenderingFault;
+		public void Start() => IsRunning = true;
+		public void Stop() => IsRunning = false;
+		public void Dispose() => _producer.Dispose();
+		public AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp)
+			=> _producer.LookupPresentation(source, timestamp);
+
+		public long AdvanceTo(long frame)
+		{
+			Assert.That(frame, Is.GreaterThanOrEqualTo(Consumed));
+			long stamp = _queue.Timestamp;
+			while (Consumed < frame)
+			{
+				Wait(() => _producer.BufferedFrames >= Capacity - 3);
+				int count = (int)Math.Min(16, frame - Consumed);
+				stamp = _queue.Advance(count);
+				Consumed += count;
+				long expected = Consumed;
+				Wait(() => LookupPresentation(_source, stamp) is { Availability: AudioPresentationAvailability.Available } p
+					&& p.SourceFrame == expected);
+			}
+			Wait(() => _producer.BufferedFrames >= Capacity - 3);
+			return stamp;
+		}
+
+		private void Wait(Func<bool> predicate)
+		{
+			Assert.That(SpinWait.SpinUntil(() => Fault is not null || predicate(), TimeSpan.FromSeconds(5)), Is.True);
+			Assert.That(Fault, Is.Null);
+		}
+	}
+
+	private sealed class Backend : IAudioOutputBackend
+	{
+		private Session? _session;
+		public Session? Current => Volatile.Read(ref _session);
+		public int OpenCount { get; private set; }
+		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
+		{
+			var session = new Session(source);
+			OpenCount++;
+			Volatile.Write(ref _session, session);
+			return session;
+		}
+		public void Dispose() { }
+
+		public async Task<T> Pump<T>(Task<T> task)
+		{
+			var timeout = Stopwatch.StartNew();
+			while (!task.IsCompleted)
+			{
+				Assert.That(timeout.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+				if (Current is { } session) session.AdvanceTo(session.Consumed + 4);
+				// The PCM acknowledgement is observed by a control task.
+				// Do not run the simulated consumer hundreds of rows ahead.
+				await Task.WhenAny(task, Task.Delay(10));
+			}
+			return await task;
+		}
+	}
+
+	[Test]
+	public async Task QueuePresentationQuantizationAndProducerAcknowledgedPauseResumeUseSameContext()
+	{
+		var backend = new Backend();
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Editor")
+			{ RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Editor sequence");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 5));
+		document.Add(sequence);
+
+		// Cold start below StartRow is intentional and is never a manual
+		// audition row delivery. Also exercises production revision pinning.
+		var result = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 1,
+			sequence.Id, 0, backingAudible: false));
+		Assert.That(result.HasValue, Is.True);
+		var handle = result!.Value;
+		var session = backend.Current!;
+		var initial = transport.GetRecordingHeadSnapshot(handle);
+		Assert.That(initial.Availability, Is.EqualTo(RecordingHeadAvailability.Active));
+		var first = initial.LatestVisit!.Value;
+		Assert.That(first.Row, Is.EqualTo(1));
+		Assert.That(first.StartRow, Is.EqualTo(5));
+		Assert.That(first.SequenceEntryIndex, Is.Zero);
+		long start = FrameTime.Ceiling(first.StartTime, Rate);
+		long before = session.AdvanceTo(start + 59);
+		long midpoint = session.AdvanceTo(start + 60);
+
+		RecordingPresentationVisit position = transport.LookupRecordingPosition(handle, midpoint);
+		Assert.That(position.Visit, Is.EqualTo(first));
+		RecordingTarget backward = transport.LookupRecordingTarget(handle, before);
+		RecordingTarget forward = transport.LookupRecordingTarget(handle, midpoint);
+		Assert.That(backward.Visit, Is.EqualTo(first));
+		Assert.That(backward.Forward, Is.False);
+		Assert.That(forward.Availability, Is.EqualTo(RecordingTargetAvailability.Editable));
+		Assert.That(forward.Forward, Is.True);
+		Assert.That(forward.Visit!.Value.Row, Is.EqualTo(2));
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit, Is.EqualTo(forward.Visit),
+			"producer lead must not select row 2 as the containing presentation row");
+		Assert.That(await backend.Pump(transport.SetRecordingBackingAudibleAsync(handle, true)), Is.True);
+		Assert.That(transport.LookupRecordingTarget(handle, midpoint), Is.EqualTo(forward),
+			"dispatcher delay and a backing mode change cannot affect old ingress");
+
+		var pause = await backend.Pump(transport.PauseRecordingAsync(handle));
+		Assert.That(pause.HasValue, Is.True);
+		Assert.That(pause!.Value.Visit, Is.EqualTo(forward.Visit),
+			"park at the actual most recently acquired row, not the lagging display");
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).Termination!.Value.Reason,
+			Is.EqualTo(RecordingHeadEndReason.ResumablePause));
+		Assert.That(transport.LookupRecordingTarget(handle, Stopwatch.GetTimestamp()).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Unavailable));
+
+		var resumed = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Value.Visit.Row,
+			sequence.Id, pause.Value.Visit.SequenceEntryIndex, backingAudible: false));
+		Assert.That(resumed.HasValue, Is.True);
+		Assert.That(resumed!.Value.ContextId, Is.EqualTo(handle.ContextId));
+		Assert.That(resumed.Value.Generation, Is.Not.EqualTo(handle.Generation));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		var caught = transport.GetRecordingHeadSnapshot(resumed.Value).LatestVisit!.Value;
+		Assert.That(caught.IsCatchUp, Is.True);
+		Assert.That(caught.Ordinal, Is.EqualTo(pause.Value.Visit.Ordinal));
+		Assert.That(await transport.SetRecordingBackingAudibleAsync(handle, true), Is.False);
+		Assert.That(transport.LookupRecordingTarget(handle, midpoint).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Unavailable));
+
+		// F8 cancels ownership before waiting for any producer command.
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(transport.GetRecordingHeadSnapshot(resumed.Value).Availability,
+			Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		Assert.That(await transport.PauseRecordingAsync(resumed.Value), Is.Null);
+	}
+
+	[Test]
+	public async Task LazyQueriesAndStaleCommandsDoNotInitializeAudio()
+	{
+		using var lazy = new LazySongPlaybackTransport(() => throw new InvalidOperationException("Unexpected lazy activation"));
+		RecordingHeadHandle stale = new(10, 20, 30);
+		Assert.That(lazy.GetRecordingHeadSnapshot(stale).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		Assert.That(lazy.LookupRecordingPosition(stale, 1).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		Assert.That(lazy.LookupRecordingTarget(stale, 1).Availability, Is.EqualTo(RecordingTargetAvailability.Unavailable));
+		Assert.That(await lazy.PauseRecordingAsync(stale), Is.Null);
+		Assert.That(await lazy.SetRecordingBackingAudibleAsync(stale, true), Is.False);
+		Assert.That(await lazy.PublishRecordingRevisionAsync(stale, new SongDocument()), Is.EqualTo(RecordingRevisionPublication.Stale));
+		await lazy.InvalidateRecordingAsync(stale);
+	}
+}

@@ -26,7 +26,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 {
 	private const int MaximumStepsPerRender = 1_000_000;
 	internal sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
-		ManualCatalog? Revision);
+		ManualCatalog? Revision, RootRowEmission? RootEmission);
 
 	private readonly IncrementalRecursiveTimeline _timeline;
 	private readonly SequencingCancellation? _cancellation;
@@ -39,6 +39,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Action? _afterRender;
 	private readonly long? _manualRoot;
 	public RecordingVisitHistory? RecordingVisits { get; }
+	/// <summary>Exact root event identity at renderer delivery, including
+	/// flattened-source begin and delayed onset. A producer-only observer;
+	/// consumers must not dispatch to the UI or allocate at this boundary.</summary>
+	public event Action<RootRowEmission, long, NoteEvent>? RootRowEventApplied;
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -608,7 +612,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 						"The recursive event fell behind the PCM render head.");
 				_lastEventFrame = frame;
 				_pendingEvent = new PendingEvent(
-					frame, emit.InvocationId, emit.Note, emit.Revision);
+					frame, emit.InvocationId, emit.Note, emit.Revision, emit.RootEmission);
 				return;
 			}
 			// An Emit can contain both Begin and Cut, and the timeline
@@ -648,6 +652,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			_session.ApplyScopedEvent(
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
+			if (next.RootEmission is RootRowEmission emission)
+				RootRowEventApplied?.Invoke(emission, now, note);
 		}
 		finally
 		{

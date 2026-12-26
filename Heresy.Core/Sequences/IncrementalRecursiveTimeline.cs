@@ -33,6 +33,14 @@ public readonly record struct RootRowVisit(
 }
 
 
+/// <summary>One actual root row emission, with a unique timeline ordinal
+/// independent of authored coordinate, and stable event emission order.
+/// A catch-up interval intentionally uses the original visit ordinal.
+/// A delayed wall onset retains the ordinal of its acquisition.</summary>
+public readonly record struct RootRowEmission(long RootInvocationId,
+	long PatternCursorId, long VisitOrdinal, long EmissionOrder);
+
+
 /// <summary>Root musical acquisition scope, independent of audibility.</summary>
 public enum RecordingTraversal { PatternRepeat, SequenceOneShot }
 
@@ -200,6 +208,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public long? ActiveRecordingRootInvocation => _automaticRun?.Root;
 	public RecordingHeadTermination? LastRecordingTermination => _lastRecordingTermination;
 	public event Action<RecordingHeadTermination>? RecordingHeadEnded;
+
+	/// <summary>Producer-only root event provenance, before recursive
+	/// source instantiation/transformation. No descendant emission is
+	/// reported here. M5b may use this boundary to reconcile a precisely
+	/// identified authored start with a pre-admitted live articulation.</summary>
+	public event Action<RootRowEmission, NoteEvent>? RootRowEventEmitting;
 
 	private bool _disposed;
 
@@ -1274,6 +1288,19 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							EditorPatternActionBegan?.Invoke(frame.SourceId,
 								authoredRow,
 								emit.Time, callsite);
+						RootRowEmission? rootEmission = null;
+						if (emit.RowVisitOrdinal is long ordinal)
+						{
+							long? rootOwner = frame.ParentId is null ? frame.Id
+								: _frames.TryGetValue(frame.ParentId.Value, out Invocation? parentFrame)
+									&& parentFrame.IsSequence && parentFrame.ParentId is null
+									? parentFrame.Id : null;
+							if (rootOwner is long rootId)
+							{
+								rootEmission = new(rootId, emit.InvocationId, ordinal, emit.Note.EmissionOrder);
+								RootRowEventEmitting?.Invoke(rootEmission.Value, emit.Note);
+							}
+						}
 						ManualCatalog? eventRevision = emit.Revision ?? frame.Revision;
 						List<NoteCommand> retained = [];
 						foreach (NoteCommand authored in emit.Note.Commands)
@@ -1484,6 +1511,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 						result = emit with
 						{
 							Revision = eventRevision,
+							RootEmission = rootEmission,
 							Note = emit.Note with
 							{
 								Commands = retained.ToArray(),

@@ -85,7 +85,7 @@ public sealed partial class SongPlaybackTransport
 			if (_sourceFactory is not PlaybackRequestAudioSourceFactory factory)
 				throw new NotSupportedException("The playback source factory does not expose recording visits.");
 			var health = _controller.GetAudioHealth();
-			ManualAuditionOwner owner;
+			ManualAuditionOwner? compatible = null;
 			if (_manualAudition is { } existing && ReferenceEquals(existing.Document, document)
 				&& existing.Request.SequenceId == sequenceId
 				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
@@ -93,12 +93,17 @@ public sealed partial class SongPlaybackTransport
 				&& existing.Request.IndependentHold && !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
-				owner = existing;
-				await PrepareRecordingRevisionAsync(owner, revision, factory).ConfigureAwait(false);
+				await PrepareRecordingRevisionAsync(existing, revision, factory).ConfigureAwait(false);
+				if (PreparedManualSongRevision.Require(existing.Request.InitialGesture!.Revision)
+					.HasSameRecordingGeometry(PreparedManualSongRevision.Require(revision)))
+					compatible = existing;
 			}
+			ManualAuditionOwner owner;
+			if (compatible is not null)
+				owner = compatible;
 			else
 			{
-				if (gesture is null) return null;
+				if (gesture is null || epoch.IsCancellationRequested) return null;
 				ResetManualAudition();
 				_liveAuditionActive = false;
 				_liveAuditionDocument = null;
@@ -240,6 +245,15 @@ public sealed partial class SongPlaybackTransport
 		try
 		{
 			if (!StillOwnsRecording(owner, admission)) return RecordingRevisionPublication.Stale;
+			if (!ReferenceEquals(owner.Request.InitialGesture?.Revision.Metadata, revision.Metadata))
+			{
+				admission.Close(long.MinValue);
+				var retired = await _controller.SendRecordingCommandAsync(owner.Request,
+					new RecordingHeadCommand(RecordingHeadCommandKind.Invalidate, owner.Input.Token)
+						{ Generation = handle.Generation }).ConfigureAwait(false);
+				return StillOwnsRecording(owner, admission) && retired.Status == RecordingHeadCommandStatus.Accepted
+					? RecordingRevisionPublication.Incompatible : RecordingRevisionPublication.Stale;
+			}
 			if (_sourceFactory is not PlaybackRequestAudioSourceFactory factory) return RecordingRevisionPublication.NotPrepared;
 			await PrepareRecordingRevisionAsync(owner, revision, factory).ConfigureAwait(false);
 			if (!StillOwnsRecording(owner, admission)) return RecordingRevisionPublication.Stale;

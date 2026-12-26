@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -1046,6 +1047,122 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		end.Destination.Should().BeNull();
 		end.Time.Should().Be(TimeSpan.FromMilliseconds(120));
 	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RecordingProductionSourceKeepsIndependentHoldAndBoundsVisitHistory(bool audible)
+	{
+		const int rate = 1000, block = 120;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant backing and Hold");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeat")
+			{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var capture = document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(capture) with
+			{ IndependentHold = true, DeliverInitialRow = false };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, 3000).ToArray())));
+		var output = factory.Create(request);
+		using var cleanup = (IDisposable)output;
+		float[] pcm = new float[block];
+		var commands = (IRecordingHeadAudioOutputSource)output;
+		var start = new RecordingHeadCommand(RecordingHeadCommandKind.Start, default)
+		{
+			PatternId = pattern.Id, Row = 0, Revision = capture.Revision,
+			Traversal = RecordingTraversal.PatternRepeat, Audible = audible,
+		};
+		commands.EnqueueRecordingCommand(start);
+		output.Render(block, pcm);
+		Assert.That(start.TryRead(out var result), Is.True);
+		Assert.That(result.Status, Is.EqualTo(RecordingHeadCommandStatus.Accepted));
+		Assert.That(pcm, Is.All.EqualTo(audible ? .25f : 0f));
+		Assert.That(factory.TryGetRecordingHistory(request, out var history, out _), Is.True);
+		long generation = result.Generation;
+		// Independent Hold must mix after backing gain, even if Record
+		// has rendered the entire authored backing silently.
+		var hold = (IPatternHoldAudioOutputSource)output;
+		var held = ChannelTarget.Virtual(0x60000001);
+		hold.EnqueuePatternHold(held, [new StartNoteCommand(sample, 1.0, Volume: .5)], capture);
+		output.Render(block, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(audible ? .375f : .125f).Within(1e-6));
+		hold.EnqueuePatternHold(held, [new NoteCutCommand()], null);
+		output.Render(block, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(audible ? .25f : 0f).Within(1e-6));
+
+		// Enough real repeat acquisitions to evict the preallocated visit
+		// history; measure the complete committed production source path,
+		// including ordinary existing row/cursor allocations.
+		for (int i = 0; i < 32; i++) output.Render(block, pcm);
+		long bytes = GC.GetAllocatedBytesForCurrentThread();
+		long started = Stopwatch.GetTimestamp();
+		const int measured = 1100;
+		for (int i = 0; i < measured; i++) output.Render(block, pcm);
+		long elapsed = Stopwatch.GetTimestamp() - started;
+		long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+		TestContext.Progress.WriteLine($"Recording production repeat: audible={audible}, rows={measured}, " +
+			$"bytes={allocated}, bytes/row={(double)allocated / measured:F1}, elapsed ms={elapsed * 1000.0 / Stopwatch.Frequency:F2}");
+		var snapshot = history!.GetSnapshot(generation);
+		Assert.That(snapshot.Availability, Is.EqualTo(RecordingHeadAvailability.Active));
+		Assert.That(snapshot.LatestVisit!.Value.Ordinal, Is.GreaterThanOrEqualTo(measured));
+		Assert.That(history.LookupFrame(generation, 0, rate).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Unavailable));
+		if (!audible) Assert.That(pcm, Is.All.Zero);
+		var pause = new RecordingHeadCommand(RecordingHeadCommandKind.Pause, default) { Generation = generation };
+		commands.EnqueueRecordingCommand(pause);
+		output.Render(block, pcm);
+		Assert.That(pause.TryRead(out var paused), Is.True);
+		Assert.That(paused.Pause.HasValue, Is.True);
+		Assert.That(history.GetSnapshot(generation).Termination!.Value.Reason,
+			Is.EqualTo(RecordingHeadEndReason.ResumablePause));
+	}
+
+
+	[Test]
+	public void RecordingRootEmissionIdentitySurvivesWallDelayAndExcludesNestedStarts()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sample");
+		ObjectId child = AddPatternWithNote(document, sample);
+		var entry = new DataPatternDefinition(document.AllocateObjectId(), "Entry")
+			{ RowCount = 1, ChannelCount = 1 };
+		entry.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(child);
+		document.Add(entry);
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Delayed")
+		{
+			RowCount = 3, ChannelCount = 1,
+			Source = $"Note(0, 0, _O({sample.Value}), timeOffsetSeconds: 0.16); Note(1, 0, _O({sample.Value}));",
+		};
+		document.Add(script);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(entry.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(script.Id, 0));
+		document.Add(sequence);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, new float[rate])));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			manualPattern: true, manualSequenceEntryIndex: 0);
+		List<RootRowVisit> visits = [];
+		List<(RootRowEmission Origin, long Frame, NoteEvent Note)> applied = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.RootRowEventApplied += (origin, frame, note) => applied.Add((origin, frame, note));
+		plan.Source.StartAutomaticRootFromManual(0, entry.Id, 0);
+		plan.Source.Render(480, new float[480]);
+		var starts = applied.Where(e => e.Note.Commands.Any(c => c is StartNoteCommand
+			or BeginFlattenedSourceVolumeCommand)).ToArray();
+		starts.Select(e => e.Frame).Should().Equal(0, 240, 280);
+		starts.Select(e => e.Origin.VisitOrdinal).Should().Equal(visits[0].Ordinal,
+			visits[2].Ordinal, visits[1].Ordinal);
+		starts.Select(e => e.Origin.EmissionOrder).Distinct().Count().Should().Be(3);
+		starts.Select(e => e.Origin.RootInvocationId).Should().OnlyContain(id => id == visits[0].RootInvocationId);
+		starts[2].Origin.PatternCursorId.Should().Be(visits[1].PatternCursorId);
+		visits.Select(v => (v.PatternId, v.Row)).Should().Equal(
+			(entry.Id, 0), (script.Id, 0), (script.Id, 1), (script.Id, 2));
+	}
+
 
 	[Test]
 	public void ParkedManualSequenceAutomaticStartUsesRealRowBelowEntryStartRow()
