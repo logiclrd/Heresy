@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 
 using Heresy.Core.Objects;
@@ -52,7 +53,7 @@ public sealed class PatternEditMaskStatusCell : Border
 		cell.Children.Add(VolumeSegment);
 		cell.Children.Add(EffectSegment);
 		Child = cell;
-		PointerPressed += OnMaskPointerPressed;
+		AddHandler(InputElement.PointerPressedEvent, OnMaskPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
 		SetMask(PatternEditMask.Default);
 	}
 

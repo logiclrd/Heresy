@@ -37,6 +37,7 @@ public sealed class PatternMovingRecordingTests
 			null, null, row, 8, null, true, TimeSpan.FromTicks(row * 100), null);
 		internal int Presented, Acquired, Target;
 		internal bool Forward, Active;
+		internal RootRowVisit? PresentedOverride;
 
 		public Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
 			ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
@@ -95,7 +96,7 @@ public sealed class PatternMovingRecordingTests
 		public RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp)
 			=> GetLatestRecordingPosition(handle);
 		public RecordingPresentationVisit GetLatestRecordingPosition(RecordingHeadHandle handle)
-			=> new(RecordingHeadAvailability.Active, Visit(Presented));
+			=> new(RecordingHeadAvailability.Active, PresentedOverride ?? Visit(Presented));
 		public RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination)
 			=> destination.Row > 0 ? Visit(destination.Row - 1) : null;
 		public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
@@ -106,14 +107,15 @@ public sealed class PatternMovingRecordingTests
 			return new(handle, ingressTimestamp, () => captured, () => true);
 		}
 		public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
-			int channel, StartNoteCommand start, bool selectSource = true)
+			int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
 		{
 			Commands.Add($"start-note:{Performed.Count}");
 			Starts.Add(start);
 			var press = new RecordingPerformedNote(decision, channel, start, selectSource,
 				(p, action) => Commands.Add($"release:{Performed.IndexOf(p)}:{action}"),
-				p => Commands.Add($"supplant:{Performed.IndexOf(p)}"),
-				(p, visit) => Commands.Add($"move:{Performed.IndexOf(p)}:{visit.Row}"));
+				(p, _) => Commands.Add($"supplant:{Performed.IndexOf(p)}"),
+				(p, visit) => Commands.Add($"move:{Performed.IndexOf(p)}:{visit.Row}"), enableBend,
+				p => Commands.Add($"bend:{Performed.IndexOf(p)}:{p.ConsumePitchRatio()}"));
 			press.SetStatus(RecordingPerformedNoteStatus.Started);
 			Performed.Add(press);
 			return press;
@@ -162,6 +164,9 @@ public sealed class PatternMovingRecordingTests
 			Assert.That(transport.Commands.IndexOf("move:0:0"), Is.LessThan(transport.Commands.IndexOf("start-note:1")));
 			await editor.HandleAsync(new PianoPreviewNoteOff(10) { IsMidi = true });
 			Assert.That(transport.Commands, Does.Contain("release:0:Off"));
+			await editor.SetMidiBendAsync(0, 1.25, null);
+			Assert.That(transport.Commands, Does.Contain("bend:0:1.25"));
+			Assert.That(transport.Commands, Does.Contain("bend:1:1.25"));
 			editor.ReplayHistory(redo: false);
 			Assert.That(pattern.Grid[0, 0], Is.Null);
 			Assert.That(pattern.Grid[1, 0]!.Note, Is.EqualTo(new StartPatternNote(pitchMultiplier: 1)));
@@ -173,6 +178,45 @@ public sealed class PatternMovingRecordingTests
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1), "authoritative acquired pause, not presented row");
 			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
 			Assert.That(transport.Commands, Does.Contain("pause"));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task ScriptStatusFollowsOnlyTheExactPresentedOccurrence()
+	{
+		var workspace = new DocumentWorkspace();
+		var data = PatternDocumentEditor.CreateDataPattern(workspace, "Data", 8, 1);
+		var script = new ScriptPatternDefinition(workspace.Document.AllocateObjectId(), "Script");
+		workspace.Document.Add(script);
+		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Orders");
+		sequence.Entries.Add(new SequenceEntry(data.Id));
+		sequence.Entries.Add(new SequenceEntry(script.Id));
+		sequence.Entries.Add(new SequenceEntry(script.Id));
+		workspace.Document.Add(sequence);
+		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+		var transport = new Transport(data.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.PresentedOverride = new RootRowVisit(8, 42, 100, script.Id,
+				sequence.Id, 1, 4, 17, 0, false, TimeSpan.Zero, null);
+			editor.ObserveRecordingForTesting();
+			Assert.That(editor.ScriptProgressForTesting(1), Is.EqualTo("Row: 5 / 17"));
+			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
+			transport.PresentedOverride = transport.PresentedOverride.Value with
+				{ SequenceEntryIndex = 2, PatternCursorId = 43, Ordinal = 101, Row = 0 };
+			editor.ObserveRecordingForTesting();
+			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
+			Assert.That(editor.ScriptProgressForTesting(2), Is.EqualTo("Row: 1 / 17"));
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Pause);
+			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
 		}
 		finally { window.Close(); }
 	}

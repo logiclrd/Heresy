@@ -267,7 +267,7 @@ public sealed partial class PatternEditorControl
 					await ReleasePatternPressAsync(true, off.PressId, off.InputTimestamp);
 					break;
 				case PianoPreviewStopAll:
-					foreach (var press in _recordingMidiPresses) press.Note.Release(cut: true);
+					foreach (var press in _recordingMidiPresses) press.Note.CutOwnedArticulation();
 					RetireRecordingEditor();
 					OwnershipInvalidated?.Invoke();
 					await Task.WhenAll(CutPatternVoicesAsync(true), CutPatternVoicesAsync(false));
@@ -348,6 +348,8 @@ public sealed partial class PatternEditorControl
 
 	public Task SetMidiBendAsync(int channel, double factor, long? timestamp)
 	{
+		foreach (var press in _recordingMidiPresses)
+			if (press.MidiChannel == channel) press.Note.SetPitchRatio(factor / press.OnsetBend);
 		if (_pendingMidiHold >= MaximumHeldVoices) return CutPatternVoicesAsync(true);
 		var tasks = new List<Task>();
 		foreach (var voice in _inputVoices)
@@ -377,10 +379,12 @@ public sealed partial class PatternEditorControl
 
 	public Task StopMidiAsync()
 	{
-		foreach (var press in _recordingMidiPresses) press.Note.Release(cut: true);
+		foreach (var press in _recordingMidiPresses) press.Note.CutOwnedArticulation();
 		_recordingMidiPresses.Clear();
 		foreach (var gesture in _movingGestures)
 			if (gesture.Midi is not null) gesture.Released = true;
+		foreach (var fallback in _recordingFallbacks)
+			if (fallback.Gesture.Midi is not null) fallback.Gesture.Released = true;
 		return CutPatternVoicesAsync(true);
 	}
 

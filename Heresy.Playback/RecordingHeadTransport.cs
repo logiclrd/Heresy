@@ -55,5 +55,5 @@ public interface IRecordingHeadTransport
 	/// manual root. No preparation or audio-device open is performed.
 	/// The supplied decision must belong to the admitted physical ingress.</summary>
 	RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
-		int channel, StartNoteCommand start, bool selectSource = true);
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false);
 }

@@ -34,7 +34,11 @@ public sealed partial class PatternEditorControl
 	private bool _recordingTransition, _publishingRecordingRevision, _recordingRevisionDirty;
 	private bool _projectingRecording, _applyingRecordingGesture;
 	private readonly Queue<MovingGesture> _movingGestures = [];
-	private readonly List<(uint Press, RecordingPerformedNote Note)> _recordingMidiPresses = [];
+	private sealed record MovingMidiPress(uint Press, int? MidiChannel, double OnsetBend, RecordingPerformedNote Note)
+	{
+		public bool Released { get; set; }
+	}
+	private readonly List<MovingMidiPress> _recordingMidiPresses = [];
 	private readonly List<(MovingGesture Gesture, MovingTone Tone)> _recordingFallbacks = [];
 	private const int MaximumPendingMovingGestures = 512;
 
@@ -73,6 +77,7 @@ public sealed partial class PatternEditorControl
 		_playInput.IsEnabled = _recordingTransport is not null && !_recordingTransition;
 		_recordInput.IsEnabled = _recordingTransport is not null && !_recordingTransition;
 		_stopInput.IsEnabled = _pauseInput.IsEnabled = !_recordingTransition;
+		RefreshScriptRecordingDisplays();
 	}
 
 	private async Task SelectInputModeAsync(PatternInputMode mode)
@@ -222,6 +227,7 @@ public sealed partial class PatternEditorControl
 				&& _presentedRecordingVisit?.RootInvocationId == visit.RootInvocationId)
 				return;
 			_presentedRecordingVisit = visit;
+			RefreshScriptRecordingDisplays();
 			_projectingRecording = true;
 			try
 			{
@@ -297,6 +303,7 @@ public sealed partial class PatternEditorControl
 		_recordingTransition = false;
 		var handle = _recordingHandle ?? _parkedRecordingHandle;
 		_parkedRecordingHandle = null;
+		foreach (var press in _recordingMidiPresses) press.Note.CutOwnedArticulation();
 		_recordingMidiPresses.Clear();
 		EndMovingSession(_inputMode.RestingMode);
 		if (handle is { } owned && _recordingTransport is not null)
@@ -380,18 +387,23 @@ public sealed partial class PatternEditorControl
 				&& value is DataPatternDefinition pattern && (uint)visit.Row < (uint)pattern.RowCount
 				&& (uint)tone.Channel < (uint)pattern.ChannelCount)
 				existing = pattern.Grid[visit.Row, tone.Channel]?.Note as StartPatternNote;
+			bool directBend = gesture.Midi is not null && existing?.Mixdown != true
+				&& existing?.EventFilterDefinitionId is null
+				&& _workspace.Document.TryGet(tone.AudibleSource, out var source)
+				&& source?.Kind is SongObjectKind.Sample or SongObjectKind.FmSynth;
 			tone.Press = _recordingTransport.StartPerformedRecordingNote(gesture.Decision, tone.Channel,
 				new StartNoteCommand(tone.AudibleSource, tone.Pitch, existing?.PlaybackSpeedMultiplier ?? 1,
 					existing?.Mixdown ?? false, tone.AuditionVolume)
-					{ EventFilterDefinitionId = existing?.EventFilterDefinitionId }, !tone.SelectedSource.IsNone);
+					{ EventFilterDefinitionId = existing?.EventFilterDefinitionId }, !tone.SelectedSource.IsNone, directBend);
 			if (tone.Press is { } press && gesture.Midi is { } midi)
 			{
 				if (_recordingMidiPresses.Count >= MaximumHeldVoices)
 				{
-					_recordingMidiPresses[0].Note.Release(cut: true);
-					_recordingMidiPresses.RemoveAt(0);
+					var retire = _recordingMidiPresses.FirstOrDefault(p => p.Released) ?? _recordingMidiPresses[0];
+					retire.Note.CutOwnedArticulation();
+					_recordingMidiPresses.Remove(retire);
 				}
-				_recordingMidiPresses.Add((midi.PressId, press));
+				_recordingMidiPresses.Add(new(midi.PressId, midi.MidiChannel, midi.BendFactor, press));
 			}
 		}
 	}
@@ -521,9 +533,10 @@ public sealed partial class PatternEditorControl
 			if (fallback.Gesture.Midi?.PressId == press) fallback.Gesture.Released = true;
 		for (int i = _recordingMidiPresses.Count - 1; i >= 0; i--)
 		{
-			if (_recordingMidiPresses[i].Press != press) continue;
-			_recordingMidiPresses[i].Note.Release(cut);
-			_recordingMidiPresses.RemoveAt(i);
+			var owner = _recordingMidiPresses[i];
+			if (owner.Press != press || owner.Released) continue;
+			owner.Released = true;
+			owner.Note.Release(cut);
 		}
 	}
 }

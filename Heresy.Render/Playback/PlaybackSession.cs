@@ -1003,6 +1003,32 @@ public sealed class PlaybackSession
 	public bool OwnsRootArticulation(RootArticulation articulation)
 		=> ReferenceEquals(articulation.Session, this);
 
+	/// <summary>Only direct Sample/FM performed onsets can opt into the
+	/// existing forward-only preview pitch trajectory. Enable at onset,
+	/// before rendering its first sample; do not retrofit a trajectory
+	/// onto a note already partway through an ordinary playback integral.</summary>
+	public bool EnableRootArticulationPitch(RootArticulation articulation)
+		=> OwnsRootArticulation(articulation) && articulation.Voice is { } voice
+			&& voice.IsPerformed && voice.StartFrame == _nextFrame
+			&& voice.Sound is SampleSound or FmSynthSound
+			&& voice.TrySetExternalPitchFactor(1, _nextFrame);
+
+	/// <summary>Prospective ratio relative to the captured exact onset
+	/// pitch, even after NNA displacement or physical note release.
+	/// No generalized retune of nested/mixdown/Instrument sources.</summary>
+	public bool SetRootArticulationPitch(RootArticulation articulation, double ratio)
+	{
+		if (!OwnsRootArticulation(articulation) || articulation.Voice is not { } voice
+			|| !voice.SoundState.HasExternalPreviewPitch
+			|| !(ratio >= SetExternalPreviewPitchCommand.MinimumFactor
+				&& ratio <= SetExternalPreviewPitchCommand.MaximumFactor))
+			return false;
+		if ((!TryGetChannelState(articulation.Channel, out var state)
+				|| !ReferenceEquals(state?.CurrentVoice, voice)) && !_virtualVoices.Contains(voice))
+			return false;
+		return voice.TrySetExternalPitchFactor(ratio, _nextFrame);
+	}
+
 	/// <summary>Release or cut a particular root articulation even after
 	/// ordinary NNA displacement. A stale direct voice is a no-op, never
 	/// an instruction to act on a newer current voice at the same host.

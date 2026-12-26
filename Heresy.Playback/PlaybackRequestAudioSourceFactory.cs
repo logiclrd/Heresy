@@ -576,11 +576,11 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 	internal RecordingPerformedNote? TryStartPerformedRecordingNote(
 		ManualPatternPlaybackRequest request, RecordingTargetDecision decision,
-		int channel, StartNoteCommand start, bool selectSource)
+		int channel, StartNoteCommand start, bool selectSource, bool enableBend)
 	{
 		lock (_gate)
 			return _active.TryGetValue(request, out LiveRecursiveSource? live)
-				? live.TryStartPerformedRecordingNote(decision, channel, start, selectSource) : null;
+				? live.TryStartPerformedRecordingNote(decision, channel, start, selectSource, enableBend) : null;
 	}
 
 	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
@@ -803,8 +803,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record RecordingAction(RecordingHeadCommand Command) : LiveAction;
 		private sealed record RecordingTargetAction(RecordingTargetDecision Decision) : LiveAction;
 		private sealed record PerformedStartAction(RecordingPerformedNote Note) : LiveAction;
-		private sealed record PerformedSupplantAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedSupplantAction(RecordingPerformedNote Note, bool RequiresGeneration) : LiveAction;
 		private sealed record PerformedMoveAction(RecordingPerformedNote Note, RootRowVisit Destination) : LiveAction;
+		private sealed record PerformedPitchAction(RecordingPerformedNote Note) : LiveAction;
 		private sealed record PerformedReleaseAction(RecordingPerformedNote Note,
 			NoteDisplacementAction Action) : LiveAction;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
@@ -838,7 +839,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private int _performedCount, _performedInFlight;
 
 		internal RecordingPerformedNote? TryStartPerformedRecordingNote(RecordingTargetDecision decision,
-			int channel, StartNoteCommand start, bool selectSource)
+			int channel, StartNoteCommand start, bool selectSource, bool enableBend)
 		{
 			if (_performedPresses is null || Volatile.Read(ref _recordingTargetsRetired) != 0
 				|| decision.Result.Availability == RecordingTargetAvailability.Unavailable)
@@ -848,7 +849,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				Interlocked.Decrement(ref _performedInFlight);
 				return null;
 			}
-			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant, EnqueuePerformedMove);
+			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant, EnqueuePerformedMove, enableBend, EnqueuePerformedPitch);
 			_commands.Enqueue(new PerformedStartAction(note));
 			if (Volatile.Read(ref _recordingTargetsRetired) != 0)
 			{
@@ -864,10 +865,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_commands.Enqueue(new PerformedReleaseAction(note, action));
 		}
 
-		private void EnqueuePerformedSupplant(RecordingPerformedNote note)
+		private void EnqueuePerformedSupplant(RecordingPerformedNote note, bool requiresGeneration)
 		{
 			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
-				_commands.Enqueue(new PerformedSupplantAction(note));
+				_commands.Enqueue(new PerformedSupplantAction(note, requiresGeneration));
 		}
 
 		private void EnqueuePerformedMove(RecordingPerformedNote note, RootRowVisit destination)
@@ -876,15 +877,37 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_commands.Enqueue(new PerformedMoveAction(note, destination));
 		}
 
-		private void ApplyPerformedSupplant(RecordingPerformedNote note)
+		private void EnqueuePerformedPitch(RecordingPerformedNote note)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedPitchAction(note));
+		}
+
+		private void ApplyPerformedPitch(RecordingPerformedNote note)
+		{
+			double ratio = note.ConsumePitchRatio();
+			if (note.Articulation is { } articulation)
+				plan.Source.Session.SetRootArticulationPitch(articulation, ratio);
+		}
+
+		private void ApplyPerformedSupplant(RecordingPerformedNote note, bool requiresGeneration)
 		{
 			// Unlike physical release, score replacement is valid only
 			// within the original moving recording generation.
-			if (plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation)
+			if (requiresGeneration && plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation)
 				return;
 			if (note.Articulation is { } articulation)
 				plan.Source.ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
 			note.Articulation = null;
+			for (int i = 0; i < _performedCount; i++)
+				if (ReferenceEquals(_performedPresses![i], note))
+				{
+					_performedPresses[i] = _performedPresses[--_performedCount];
+					_performedPresses[_performedCount] = null;
+					note.SetStatus(RecordingPerformedNoteStatus.Released);
+					Interlocked.Decrement(ref _performedInFlight);
+					break;
+				}
 		}
 
 		private void ApplyPerformedStart(RecordingPerformedNote note)
@@ -899,6 +922,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					return;
 				}
 				note.Articulation = articulation;
+				if (note.EnableBend && articulation is { } bendable)
+					plan.Source.Session.EnableRootArticulationPitch(bendable);
 				_performedPresses![_performedCount++] = note;
 				note.SetStatus(RecordingPerformedNoteStatus.Started);
 			}
@@ -1450,10 +1475,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						ApplyPerformedRelease(release.Note, release.Action);
 						break;
 					case PerformedSupplantAction supplant:
-						ApplyPerformedSupplant(supplant.Note);
+						ApplyPerformedSupplant(supplant.Note, supplant.RequiresGeneration);
 						break;
 					case PerformedMoveAction move:
 						plan.Source.MoveRecordingReservation(move.Note.Decision, move.Note.Channel, move.Destination);
+						break;
+					case PerformedPitchAction pitch:
+						ApplyPerformedPitch(pitch.Note);
 						break;
 					case RecordingTargetAction target:
 						TrackRecordingTarget(target.Decision);

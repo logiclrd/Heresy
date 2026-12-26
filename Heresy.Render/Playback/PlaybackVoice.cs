@@ -376,7 +376,7 @@ public sealed class PlaybackVoice
 			TrySetExternalPitchFactor(update.Factor, absoluteFrame);
 	}
 
-	private bool TrySetExternalPitchFactor(double factor, long absoluteFrame)
+	internal bool TrySetExternalPitchFactor(double factor, long absoluteFrame)
 	{
 		long relativeFrame = checked(absoluteFrame - StartFrame);
 		double trajectory = SoundState.PitchTrajectory.GetMultiplier(relativeFrame);

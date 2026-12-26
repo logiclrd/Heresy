@@ -151,12 +151,19 @@ public sealed class PatternEditorToolbarTests
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 			var display = editor._editMaskDisplay;
+			// The actual toolbar is horizontally scrollable and can clip
+			// controls even on a nominally wide headless desktop window.
+			display.BringIntoView();
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 			int row = editor.CursorForTesting.Row, channel = editor.CursorForTesting.Channel;
 			uint revision = workspace.Document.DocumentRevision;
 			async Task Click(TextBlock part)
 			{
 				Point point = part.TranslatePoint(new Point(part.Bounds.Width / 2, part.Bounds.Height / 2),
 					window)!.Value;
+				TestContext.WriteLine($"Mask hit {part.Text}: bounds {part.Bounds}, window point {point}, client {window.ClientSize}");
+				Assert.That(new Rect(window.ClientSize).Contains(point), Is.True, "the toolbar must reveal the mask before clicking");
 				window.MouseMove(point);
 				window.MouseDown(point, MouseButton.Left);
 				window.MouseUp(point, MouseButton.Left);

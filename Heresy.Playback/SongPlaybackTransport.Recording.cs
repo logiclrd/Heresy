@@ -392,7 +392,7 @@ public sealed partial class SongPlaybackTransport
 		return decision;
 	}
 	public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
-		int channel, StartNoteCommand start, bool selectSource = true)
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
 	{
 		ArgumentNullException.ThrowIfNull(decision);
 		ArgumentNullException.ThrowIfNull(start);
@@ -401,7 +401,7 @@ public sealed partial class SongPlaybackTransport
 			|| !admission.Includes(decision.IngressTimestamp)
 			|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
 			return null;
-		return factory.TryStartPerformedRecordingNote(owner.Request, decision, channel, start, selectSource);
+		return factory.TryStartPerformedRecordingNote(owner.Request, decision, channel, start, selectSource, enableBend);
 	}
 
 }

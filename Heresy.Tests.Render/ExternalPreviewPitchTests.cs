@@ -92,6 +92,35 @@ public sealed class ExternalPreviewPitchTests
             Assert.That(actual[i], Is.EqualTo(reference[i] * 0.25).Within(2e-6));
     }
 
+	[Test]
+	public void PerformedRootDirectBendPreservesPhaseAndExactDisplacedOwnership()
+	{
+		var sample = Ramp(64, 8);
+		var resolver = new Resolver((SampleId, sample));
+		var performed = Session(64, resolver);
+		var reference = Session(64, resolver);
+		var control = new PreviewPitchControl();
+		performed.ApplyLiveEvent(ChannelTarget.Physical(0),
+			[new StartNoteCommand(SampleId, 1.25) { IsPerformed = true }]);
+		var original = performed.CaptureRootArticulation(0)!.Value;
+		Assert.That(performed.EnableRootArticulationPitch(original), Is.True);
+		reference.ApplyLiveEvent(First, [new StartDirectPreviewCommand(SampleId, 1.25, new(control, 1))]);
+		Assert.That(Render(performed, 3), Is.EqualTo(Render(reference, 3)).Within(2e-6));
+		Assert.That(performed.SetRootArticulationPitch(original, .75), Is.True);
+		reference.ApplyLiveEvent(First, [new SetExternalPreviewPitchCommand(control, .75)]);
+		Assert.That(Render(performed, 5), Is.EqualTo(Render(reference, 5)).Within(2e-6));
+		var oldVoice = performed.GetChannelState(0).CurrentVoice!;
+		performed.ApplyLiveEvent(ChannelTarget.Physical(0),
+			[new SetCurrentVoiceDisplacementActionCommand(NoteDisplacementAction.Continue),
+				new StartNoteCommand(SampleId)]);
+		Assert.That(performed.GetChannelState(0).CurrentVoice, Is.Not.SameAs(oldVoice));
+		Assert.That(performed.SetRootArticulationPitch(original, 1.5), Is.True);
+		Assert.That(oldVoice.SoundState.ExternalPreviewPitchFactor, Is.EqualTo(1.5));
+		Assert.That(performed.GetChannelState(0).CurrentVoice!.SoundState.HasExternalPreviewPitch, Is.False);
+		performed.ApplyRootArticulationAction(original, NoteDisplacementAction.Cut);
+		Assert.That(performed.SetRootArticulationPitch(original, 1), Is.False);
+	}
+
 	[TestCase(1)]
 	[TestCase(4)]
 	[TestCase(64)]

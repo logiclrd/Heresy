@@ -803,12 +803,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, _close, keyboardBack: () =>
-		{
-			InterruptPatternHistory();
-			_inputMode.Escape();
-			RefreshInputModeControls();
-		});
+		EditorBackNavigation.Bind(this, back, _close);
 
 		UpdateCurrentPatternControls();
 
@@ -1289,6 +1284,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_volumeFields.Clear();
 		_volumeTexts.Clear();
 		_effectStrips.Clear();
+		_scriptRecordingDisplays.Clear();
 
 		// Analyze displayed Sequence occurrences once per grid rebuild.
 		// Repeated Patterns can carry different inherited Sources.
@@ -1337,11 +1333,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (_context.IsSequence)
 			{
 				grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-				AddSegmentHeader(
-					grid,
-					segment,
-					gridRow,
-					channelCount + 1);
+				if (!AddScriptRecordingHeader(grid, segment, gridRow, channelCount + 1))
+					AddSegmentHeader(grid, segment, gridRow, channelCount + 1);
 				gridRow++;
 			}
 
@@ -1383,6 +1376,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 
 		_scroll.Content = grid;
+		RefreshScriptRecordingDisplays();
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();
 		FocusCursorCell();
@@ -5515,11 +5509,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Opacity = 0.25,
 		};
 
-	private static void AddSegmentHeader(
-		Grid grid,
-		PatternEditorSegment segment,
-		int row,
-		int columnSpan)
+	private static string SegmentHeaderText(PatternEditorSegment segment)
 	{
 		string order =
 			segment.SequenceEntryIndex.HasValue
@@ -5529,6 +5519,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			$"Order {order} — {segment.DisplayName} <{segment.PatternId.Value}> — start row {segment.StartRow}";
 		if (!string.IsNullOrWhiteSpace(segment.Status))
 			text += $" — {segment.Status}";
+
+		return text;
+	}
+
+	private static void AddSegmentHeader(
+		Grid grid,
+		PatternEditorSegment segment,
+		int row,
+		int columnSpan)
+	{
+		string text = SegmentHeaderText(segment);
 
 		Border border =
 			new()

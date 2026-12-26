@@ -379,8 +379,8 @@ public sealed class LazySongPlaybackTransport
 		=> RecordingInner?.AdmitRecordingTarget(handle, ingressTimestamp) ?? new(handle, ingressTimestamp);
 
 	public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
-		int channel, StartNoteCommand start, bool selectSource = true)
-		=> RecordingInner?.StartPerformedRecordingNote(decision, channel, start, selectSource);
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
+		=> RecordingInner?.StartPerformedRecordingNote(decision, channel, start, selectSource, enableBend);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

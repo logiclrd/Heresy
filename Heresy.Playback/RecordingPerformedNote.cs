@@ -15,13 +15,16 @@ public enum RecordingPerformedNoteStatus { Pending, Started, Released, Rejected,
 public sealed class RecordingPerformedNote
 {
 	private Action<RecordingPerformedNote, NoteDisplacementAction>? _release;
-	private Action<RecordingPerformedNote>? _supplant;
+	private Action<RecordingPerformedNote, bool>? _supplant;
 	private Action<RecordingPerformedNote, RootRowVisit>? _move;
-	private int _status;
+	private Action<RecordingPerformedNote>? _pitch;
+	private double _latestRatio = 1;
+	private int _pitchQueued, _status;
 	internal RecordingPerformedNote(RecordingTargetDecision decision, int channel,
 		StartNoteCommand start, bool selectSource,
 		Action<RecordingPerformedNote, NoteDisplacementAction> release,
-		Action<RecordingPerformedNote> supplant, Action<RecordingPerformedNote, RootRowVisit> move)
+		Action<RecordingPerformedNote, bool> supplant, Action<RecordingPerformedNote, RootRowVisit> move,
+		bool enableBend = false, Action<RecordingPerformedNote>? pitch = null)
 	{
 		Decision = decision;
 		Channel = channel;
@@ -30,6 +33,8 @@ public sealed class RecordingPerformedNote
 		_release = release;
 		_supplant = supplant;
 		_move = move;
+		EnableBend = enableBend;
+		_pitch = enableBend ? pitch : null;
 	}
 
 	public RecordingTargetDecision Decision { get; }
@@ -37,6 +42,7 @@ public sealed class RecordingPerformedNote
 	public RecordingPerformedNoteStatus Status => (RecordingPerformedNoteStatus)Volatile.Read(ref _status);
 	internal StartNoteCommand Start { get; }
 	internal bool SelectSource { get; }
+	internal bool EnableBend { get; }
 	internal PlaybackSession.RootArticulation? Articulation { get; set; }
 
 	/// <summary>One physical press has one release. Duplicate releases
@@ -53,12 +59,37 @@ public sealed class RecordingPerformedNote
 	/// supplantation. Off may already have been processed; the producer
 	/// still addresses that exact articulation, never the current channel.
 	/// This does not change the ordinary physical-release policy.</summary>
-	public void CutSupplanted() => Interlocked.Exchange(ref _supplant, null)?.Invoke(this);
+	public void CutSupplanted() => Interlocked.Exchange(ref _supplant, null)?.Invoke(this, true);
+
+	/// <summary>Explicit device/editor ownership retirement may cut its
+	/// released tail even after a compatible head has been parked.</summary>
+	public void CutOwnedArticulation()
+	{
+		Interlocked.Exchange(ref _release, null);
+		Interlocked.Exchange(ref _pitch, null);
+		Interlocked.Exchange(ref _supplant, null)?.Invoke(this, false);
+	}
 
 	/// <summary>Correction changes authored ownership, never onset time.
 	/// A shifted gesture is ineligible for any subsequent shift.</summary>
 	public void MoveAuthoredVisit(RootRowVisit predecessor)
 		=> Interlocked.Exchange(ref _move, null)?.Invoke(this, predecessor);
+
+	/// <summary>Keep at most one pending bend action per owned direct
+	/// articulation. The factor is relative to its already bent onset.</summary>
+	public void SetPitchRatio(double ratio)
+	{
+		var pitch = Volatile.Read(ref _pitch);
+		if (pitch is null || !(ratio >= 1.0 / 256 && ratio <= 256)) return;
+		Volatile.Write(ref _latestRatio, ratio);
+		if (Interlocked.Exchange(ref _pitchQueued, 1) == 0) pitch(this);
+	}
+
+	internal double ConsumePitchRatio()
+	{
+		Volatile.Write(ref _pitchQueued, 0);
+		return Volatile.Read(ref _latestRatio);
+	}
 
 	internal void SetStatus(RecordingPerformedNoteStatus status)
 	{
@@ -67,6 +98,7 @@ public sealed class RecordingPerformedNote
 			Interlocked.Exchange(ref _release, null);
 			Interlocked.Exchange(ref _supplant, null);
 			Interlocked.Exchange(ref _move, null);
+			Interlocked.Exchange(ref _pitch, null);
 		}
 		Volatile.Write(ref _status, (int)status);
 	}
