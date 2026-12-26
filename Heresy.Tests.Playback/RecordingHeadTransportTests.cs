@@ -170,6 +170,7 @@ public sealed class RecordingHeadTransportTests
 		long start = FrameTime.Ceiling(first.StartTime, Rate);
 		long before = session.AdvanceTo(start + 59);
 		var immediate = transport.AdmitRecordingTarget(handle, before);
+		Assert.That(immediate.HasPresentationEvidence, Is.True);
 		Assert.That(immediate.Result.Visit, Is.EqualTo(first));
 		Assert.That(immediate.Result.Forward, Is.False);
 		// Model input after the newest consumption observation. No editor
@@ -266,6 +267,8 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit, Is.EqualTo(first));
 		var decision = transport.AdmitRecordingTarget(handle, midpoint);
 		Assert.That(decision.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
+		Assert.That(decision.HasPresentationEvidence, Is.True,
+			"presentation is already pinned; only the real visit decision is pending");
 		long beforeSuccessorPresentation = session.AdvanceTo(start + 100);
 		Assert.That(SpinWait.SpinUntil(() => decision.Result.Availability != RecordingTargetAvailability.Pending,
 			TimeSpan.FromSeconds(5)), Is.True);

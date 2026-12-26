@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
 using Heresy.Playback;
+using Heresy.Render.Realtime;
 
 using NUnit.Framework;
 
@@ -13,6 +14,42 @@ namespace Heresy.Tests.Playback;
 [TestFixture]
 public sealed class RecordingTargetDecisionTests
 {
+	[Test]
+	public void PinnedIngressPositionSurvivesLaterObservationEvictionWithoutRecalculation()
+	{
+		var handle = new RecordingHeadHandle(1, 2, 3);
+		var visit = new RootRowVisit(3, 4, 5, (ObjectId)6U, null, null,
+			2, 8, null, true, TimeSpan.FromMilliseconds(120), null);
+		var position = new AudioPresentationPosition(AudioPresentationAvailability.Available, 60, 1, 3);
+		var target = new RecordingTarget(RecordingTargetAvailability.Editable, handle.Generation, visit, true, false);
+		int clockCalls = 0, visitCalls = 0;
+		bool visitKnown = false, admitted = true;
+		var decision = new RecordingTargetDecision(handle, 123,
+			() => ++clockCalls == 1 ? new(AudioPresentationAvailability.Pending)
+				: clockCalls == 2 ? position : new(AudioPresentationAvailability.Unavailable),
+			p =>
+			{
+				Assert.That(p, Is.EqualTo(position));
+				visitCalls++;
+				return visitKnown ? target : new(RecordingTargetAvailability.Pending,
+					handle.Generation, null, false, false);
+			}, () => admitted);
+		Assert.That(decision.ResolveFromEditor().Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
+		Assert.That(decision.HasPresentationEvidence, Is.False);
+		Assert.That(visitCalls, Is.Zero);
+		Assert.That(decision.ResolveFromProducer().Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
+		Assert.That(decision.HasPresentationEvidence, Is.True);
+		Assert.That(decision.ResolveFromEditor().Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
+		visitKnown = true;
+		Assert.That(decision.ResolveFromProducer(), Is.EqualTo(target));
+		Assert.That(decision.ResolveFromEditor(), Is.EqualTo(target));
+		Assert.That(clockCalls, Is.EqualTo(2));
+		Assert.That(visitCalls, Is.EqualTo(3));
+		admitted = false;
+		Assert.That(decision.HasPresentationEvidence, Is.False);
+		Assert.That(decision.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Unavailable));
+	}
+
 	[Test]
 	public async Task ConcurrentResolutionPublishesOneImmutableVisitAndFencesRetiredAdmission()
 	{

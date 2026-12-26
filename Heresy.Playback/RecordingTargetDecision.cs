@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 
+using Heresy.Render.Realtime;
+
 namespace Heresy.Playback;
 
 /// <summary>
@@ -16,12 +18,15 @@ public sealed class RecordingTargetDecision
 	private sealed class Slot
 	{
 		public RecordingTarget Target;
+		public AudioPresentationPosition Presentation;
 	}
 
 	private readonly Func<RecordingTarget>? _lookup;
+	private readonly Func<AudioPresentationPosition>? _lookupPresentation;
+	private readonly Func<AudioPresentationPosition, RecordingTarget>? _lookupVisit;
 	private readonly Func<bool>? _admitted;
 	private readonly Slot _editor = new(), _producer = new();
-	private Slot? _published;
+	private Slot? _published, _presentationPublished;
 	private int _abandoned;
 
 	internal RecordingTargetDecision(RecordingHeadHandle handle, long timestamp,
@@ -32,6 +37,25 @@ public sealed class RecordingTargetDecision
 		_lookup = lookup;
 		_admitted = admitted;
 	}
+
+	internal RecordingTargetDecision(RecordingHeadHandle handle, long timestamp,
+		Func<AudioPresentationPosition> lookupPresentation,
+		Func<AudioPresentationPosition, RecordingTarget> lookupVisit, Func<bool> admitted)
+	{
+		Handle = handle;
+		IngressTimestamp = timestamp;
+		_lookupPresentation = lookupPresentation;
+		_lookupVisit = lookupVisit;
+		_admitted = admitted;
+	}
+
+	/// <summary>The ingress timestamp has a conclusive attached-source
+	/// frame, even if the row midpoint or actual successor remains pending.
+	/// This lets a performed onset enter the root before the row decision
+	/// without racing a missing right-hand queue observation.</summary>
+	public bool HasPresentationEvidence => IsAdmitted
+		&& Volatile.Read(ref _presentationPublished)?.Presentation.Availability
+			== AudioPresentationAvailability.Available;
 
 	public RecordingHeadHandle Handle { get; }
 	public long IngressTimestamp { get; }
@@ -69,7 +93,29 @@ public sealed class RecordingTargetDecision
 		if (Volatile.Read(ref _published) is { } existing)
 			return IsAdmitted ? existing.Target : Unavailable;
 
-		RecordingTarget candidate = _lookup!.Invoke();
+		RecordingTarget candidate;
+		if (_lookupPresentation is not null)
+		{
+			// Pin the authoritative interpolation separately from row
+			// quantization. Later retries inspect only actual visit
+			// history, not a potentially evicted output observation.
+			Slot? presentation = Volatile.Read(ref _presentationPublished);
+			if (presentation is null)
+			{
+				AudioPresentationPosition observed = _lookupPresentation();
+				if (!IsAdmitted) return Unavailable;
+				if (observed.Availability != AudioPresentationAvailability.Pending)
+				{
+					ownSlot.Presentation = observed;
+					presentation = Interlocked.CompareExchange(ref _presentationPublished, ownSlot, null)
+						?? ownSlot;
+				}
+				else presentation = Volatile.Read(ref _presentationPublished);
+			}
+			if (presentation is null) return Result;
+			candidate = _lookupVisit!(presentation.Presentation);
+		}
+		else candidate = _lookup!.Invoke();
 		if (!IsAdmitted) return Unavailable;
 		if (candidate.Availability != RecordingTargetAvailability.Pending)
 		{

@@ -1354,6 +1354,11 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		return TryStepCore(deadline, out result, advanceClockToDeadline);
 	}
 
+	/// <summary>Does the exact acquired visit still own scheduler work?
+	/// Delayed wall emissions may outlive their original active root.</summary>
+	public bool HasOutstandingRecordingVisit(RootRowVisit visit)
+		=> _timeline.HasOutstandingVisit(visit.PatternCursorId, visit.Ordinal);
+
 	/// <summary>Admit one performed start into the currently acquired root
 	/// Data Pattern's actual context, at the PCM frontier. The revision is
 	/// the latest compatible producer pin; this is not a score emission and
@@ -1407,7 +1412,6 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				&& rootEmission is RootRowEmission origin
 				&& frame.IsDataPattern
 				&& emit.Note.Target.Kind == ChannelTargetKind.Physical
-				&& _automaticRun is { } recording && recording.Root == origin.RootInvocationId
 				&& ClaimRecordingRootStart?.Invoke(origin, emit.Note.Target, claimedStart) == true)
 				continue;
 			NoteCommand command = authored;

@@ -1376,6 +1376,20 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		return _active.Any(c => c.Sequence == invocationId && (!c.Complete || c.Parked));
 	}
 
+	/// <summary>Exact visit lifetime for performed-onset reservations.
+	/// Active row processing and deferred wall emissions both count; no
+	/// reservation need retain a completed visit once all its work departs.</summary>
+	internal bool HasOutstandingVisit(long cursorId, long ordinal)
+	{
+		foreach (Cursor cursor in _active)
+			if (cursor.Sequence == cursorId && cursor.InRow && cursor.ActiveVisit.Ordinal == ordinal)
+				return true;
+		foreach (DeferredNote note in _delayed)
+			if (note.Owner.Sequence == cursorId && note.RowVisitOrdinal == ordinal)
+				return true;
+		return false;
+	}
+
 	/// <summary>
 	/// True while the invocation has source rows or delayed emissions
 	/// outstanding. A completed Pattern can retain a wall-clock note after

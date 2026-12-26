@@ -363,7 +363,8 @@ public sealed partial class SongPlaybackTransport
 			|| !admission.Includes(ingressTimestamp))
 			return new(handle, ingressTimestamp);
 		var decision = new RecordingTargetDecision(handle, ingressTimestamp,
-			() => LookupRecordingTarget(owner, admission, history, rate, ingressTimestamp),
+			() => _controller.LookupPresentation(owner.Request, ingressTimestamp),
+			position => history.LookupPresentation(handle.Generation, position, rate),
 			() => StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp)
 				&& _controller.GetAudioHealth() is { IsActive: true, Fault: null });
 		if (decision.ResolveFromEditor().Availability == RecordingTargetAvailability.Pending

@@ -43,6 +43,19 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// flattened-source begin and delayed onset. A producer-only observer;
 	/// consumers must not dispatch to the UI or allocate at this boundary.</summary>
 	public event Action<RootRowEmission, long, NoteEvent>? RootRowEventApplied;
+	// Performed starts reserve only exact scheduler visits, never row
+	// coordinates. This bounded producer array retains reservations only
+	// while a decision or its actual scheduled visit is outstanding.
+	private const int MaximumRecordingReservations = 512;
+	private struct RecordingReservation
+	{
+		public RecordingTargetDecision? Decision;
+		public int Channel;
+		public bool Reconciled;
+	}
+	private readonly RecordingReservation[]? _recordingReservations;
+	private int _recordingReservationCount;
+
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -99,6 +112,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			RecordingVisitHistory history = new();
 			RecordingVisits = history;
+			_recordingReservations = new RecordingReservation[MaximumRecordingReservations];
+			_timeline.ClaimRecordingRootStart = ClaimReservedRootStart;
 			_timeline.RecordingVisitBegan += history.Commit;
 			_timeline.RecordingVisitEnded += history.End;
 			_timeline.RecordingHeadEnded += history.Finish;
@@ -180,6 +195,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			return;
 		_inputStopped = true;
 		RecordingVisits?.Invalidate();
+		ClearRecordingReservations();
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.StopAllProducing();
@@ -208,6 +224,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			CheckCancellation();
 			FindNextEventCore(now == long.MaxValue ? now : now + 1, advanceManualClock);
+			RefreshRecordingReservations();
 			if (_pendingEvent is not { } next || next.Frame != now)
 				return;
 			ApplyPendingEvent(next, now);
@@ -333,6 +350,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	{
 		_timeline.InvalidateRecording(FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 		RecordingVisits?.Invalidate();
+		ClearRecordingReservations();
+	}
+
+	private void ClearRecordingReservations()
+	{
+		if (_recordingReservationCount == 0) return;
+		Array.Clear(_recordingReservations!, 0, _recordingReservationCount);
+		_recordingReservationCount = 0;
 	}
 
 	/// <summary>Apply an already prepared immutable catalog only to future
@@ -354,6 +379,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			_timeline.RetireIncompatibleRecording(
 				FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 			RecordingVisits?.Invalidate();
+			ClearRecordingReservations();
 		}
 		return result;
 	}
@@ -447,6 +473,96 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_session.ApplyLiveEvent(prepared.Target, prepared.Commands);
 	}
 
+	/// <summary>Admit a performed score-note onset with the shared timing
+	/// decision. A pending row decision is safe once presentation evidence
+	/// is pinned; missing queue evidence must be retried at a later PCM
+	/// observation. The caller retains the exact returned articulation for
+	/// release. False means no onset was admitted by this route.</summary>
+	public bool TryApplyRecordingRootStart(RecordingTargetDecision decision, int channel,
+		StartNoteCommand start, out PlaybackSession.RootArticulation? articulation,
+		bool selectSource = true)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		articulation = null;
+		if (_inputStopped || _recordingReservations is null
+			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation)
+			return false;
+		RecordingTarget target = decision.ResolveFromProducer();
+		if (target.Availability is not (RecordingTargetAvailability.Editable or RecordingTargetAvailability.Pending)
+			|| !decision.HasPresentationEvidence || start.SourceId.IsNone || channel < 0)
+			return false;
+		RefreshRecordingReservations();
+		if (_recordingReservationCount == _recordingReservations.Length)
+			return false;
+		_recordingReservations[_recordingReservationCount++] = new()
+		{
+			Decision = decision,
+			Channel = channel,
+		};
+		// Install before due work is drained. A conflicting start at
+		// this frontier can consume the reservation, including when the
+		// editor has not yet observed the visit decision.
+		RefreshRecordingReservations();
+		articulation = ApplyRecordingRootStart(decision.Handle.Generation, channel, start, selectSource);
+		return true;
+	}
+
+	private static bool MatchesReservedVisit(RootRowEmission emission, RootRowVisit visit)
+		=> emission.RootInvocationId == visit.RootInvocationId
+			&& emission.PatternCursorId == visit.PatternCursorId && emission.VisitOrdinal == visit.Ordinal;
+
+	private bool ClaimReservedRootStart(RootRowEmission emission, ChannelTarget target, StartNoteCommand start)
+	{
+		// This callback executes inside the recursive transform, before
+		// its displacement/instantiation. Resolve only; do not mutate
+		// the renderer or retire another cursor reentrantly here.
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reservation = ref _recordingReservations![i];
+			if (reservation.Channel != target.PhysicalChannel) continue;
+			RecordingTarget decision = reservation.Decision!.ResolveFromProducer();
+			if (decision.Availability == RecordingTargetAvailability.Editable
+				&& decision.Visit is { } visit)
+			{
+				if (MatchesReservedVisit(emission, visit)) return true;
+			}
+		}
+		return false;
+	}
+
+	private void RefreshRecordingReservations()
+	{
+		if (_recordingReservationCount == 0) return;
+		int retained = 0;
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			RecordingReservation reservation = _recordingReservations![i];
+			RecordingTarget target = reservation.Decision!.ResolveFromProducer();
+			if (target.Availability == RecordingTargetAvailability.Pending)
+			{
+				_recordingReservations[retained++] = reservation;
+				continue;
+			}
+			if (target.Availability != RecordingTargetAvailability.Editable || target.Visit is not { } visit)
+				continue;
+			if (!reservation.Reconciled)
+			{
+				// The score onset may already have been delivered before
+				// the input or its decision arrived. Cut the exact old
+				// articulation, never the just-performed current voice.
+				CutScheduledRecordingArticulation(visit, reservation.Channel);
+				reservation.Reconciled = true;
+			}
+			if (_timeline.HasOutstandingRecordingVisit(visit)
+				|| (_pendingEvent?.RootEmission is { } pending && MatchesReservedVisit(pending, visit))
+				|| (_deferredStep is IncrementalPatternTimelineStep.Emit { RootEmission: { } deferred }
+					&& MatchesReservedVisit(deferred, visit)))
+				_recordingReservations[retained++] = reservation;
+		}
+		Array.Clear(_recordingReservations!, retained, _recordingReservationCount - retained);
+		_recordingReservationCount = retained;
+	}
+
 	/// <summary>Producer-only performed onset in the ordinary recursive
 	/// root. Resolve any applicable scheduled-start claims before calling:
 	/// due work is applied through this PCM frontier so that a flattened
@@ -497,7 +613,11 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				_timeline.ForgetCutRecordingRootScope(articulation.Channel, articulation.FlattenedScopeId);
 		}
 		bool applied = _session.ApplyRootArticulationAction(articulation, action);
-		FlushRetiredScopes();
+		// A precomputed event can contain Begin followed by Cut/Off;
+		// retire its controllers only after the complete event arrives.
+		if (!_applyingEvent && _pendingEvent is null
+			&& _deferredStep is not IncrementalPatternTimelineStep.Emit)
+			FlushRetiredScopes();
 		return applied;
 	}
 
@@ -592,7 +712,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (!_timeline.Cancel(invocationId, null, canceledCursors))
 			return false;
 		if (recordingOwner)
+		{
 			RecordingVisits?.Invalidate();
+			ClearRecordingReservations();
+		}
 		foreach (long cursor in canceledCursors)
 			_session.CancelScopedVoices(cursor);
 		// PendingEvent.Owner and scoped virtual channels both refer to
@@ -776,6 +899,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 					&& FrameTime.Ceiling(due, Format.SampleRate) <= now))
 					FindNextEvent(now == long.MaxValue ? now : now + 1);
 			}
+			RefreshRecordingReservations();
 			if (stopAtLogicalEnd && _complete)
 			{
 				long logicalEnd = FrameTime.Ceiling(
@@ -844,6 +968,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_disposed)
 			return;
 		_disposed = true;
+		ClearRecordingReservations();
 		if (RecordingVisits is { } history)
 		{
 			history.Invalidate();
