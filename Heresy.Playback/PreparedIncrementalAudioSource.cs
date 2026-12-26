@@ -236,7 +236,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// revision publication and transport identity over this transition.
 	/// </summary>
 	internal long StartAutomaticRootFromManual(int row, ObjectId? patternId = null,
-		int? sequenceEntryIndex = null, ManualCatalog? revision = null)
+		int? sequenceEntryIndex = null, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_manualRoot is not long root || _inputStopped || _complete
@@ -249,7 +250,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		bool offered = frame > 0 && _timeline.OfferManualAutomaticStart(root,
 			row, patternId, sequenceEntryIndex,
 			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
-			FrameTime.FrameStartTime(frame, Format.SampleRate), revision);
+			FrameTime.FrameStartTime(frame, Format.SampleRate), revision, traversal);
 		if (offered)
 		{
 			bool unused;
@@ -259,7 +260,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				return _timeline.TakeStartedAutomaticRoot();
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
-		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision, traversal);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 		return _timeline.TakeStartedAutomaticRoot();
 	}

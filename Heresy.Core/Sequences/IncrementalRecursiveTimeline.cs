@@ -26,6 +26,24 @@ public readonly record struct RootRowVisit(
 	int Row, int RowCount, int? StartRow, bool IsDataPattern,
 	TimeSpan StartTime, ManualCatalog? Revision);
 
+
+/// <summary>Root musical acquisition scope, independent of audibility.</summary>
+public enum RecordingTraversal { PatternRepeat, SequenceOneShot }
+
+public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow }
+
+public readonly record struct RecordingFlowDestination(
+	ObjectId SequenceId, int SequenceEntryIndex, ObjectId PatternId, int Row,
+	int RowCount, bool IsDataPattern);
+
+/// <summary>Exact root end, not the lifetime of its already-started
+/// voices or recursive descendants. A foreign destination is supplied
+/// only if the ordinary flow resolves to a real authored row.</summary>
+public readonly record struct RecordingHeadTermination(
+	long Generation, long RootInvocationId, RecordingHeadEndReason Reason,
+	TimeSpan Time, RootRowVisit? Origin, PatternFlowControl Flow,
+	RecordingFlowDestination? Destination);
+
 /// <summary>
 /// Streaming flattened Pattern/Sequence invocation coordinator. All
 /// invocations share exactly one incremental musical clock. A nested
@@ -86,11 +104,32 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	// and continues to own any already-started flattened descendants.
 	private readonly record struct AutomaticTransition(
 		long ManualRoot, ObjectId Source, int Order, int Row, ManualCatalog? Revision,
-		TimeSpan? After, TimeSpan? Through);
+		TimeSpan? After, TimeSpan? Through, RecordingTraversal Traversal);
 
 	private AutomaticTransition? _automaticTransition;
 	private bool _automaticTransitionReady;
 	private long? _completedAutomaticRoot;
+	private sealed class AutomaticRun(long generation, long root, AutomaticTransition start)
+	{
+		public long Generation { get; } = generation;
+		public long Root { get; set; } = root;
+		public AutomaticTransition Start { get; } = start;
+		public RootRowVisit? LastVisit { get; set; }
+		public PatternFlowControl LastFlow { get; set; }
+		public bool RepeatPending { get; set; }
+	}
+
+	private long _nextRecordingGeneration;
+	private AutomaticRun? _automaticRun;
+	private RecordingHeadTermination? _lastRecordingTermination;
+
+	/// <summary>Producer-owned recording acquisition generation, separate
+	/// from individual ordinary invocations across natural repeat.</summary>
+	public long? ActiveRecordingGeneration => _automaticRun?.Generation;
+	public long? ActiveRecordingRootInvocation => _automaticRun?.Root;
+	public RecordingHeadTermination? LastRecordingTermination => _lastRecordingTermination;
+	public event Action<RecordingHeadTermination>? RecordingHeadEnded;
+
 	private bool _disposed;
 
 	public IncrementalRecursiveTimeline(
@@ -138,7 +177,18 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (_patternOwners.TryGetValue(cursorId, out long frameId)
 			&& _frames.TryGetValue(frameId, out Invocation? frame)
 			&& frame.ParentId is null)
+		{
+			if (_automaticRun is { } run && run.Root == frameId)
+			{
+				if (run.LastFlow.HasControl)
+					EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, time, run.LastFlow);
+				else if (run.Start.Traversal == RecordingTraversal.PatternRepeat)
+					run.RepeatPending = true;
+				else
+					EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, time, PatternFlowControl.None);
+			}
 			RootPatternRowsEnded?.Invoke(frameId, time);
+		}
 	}
 
 	/// <summary>Producer-only row commitment and natural row completion.
@@ -190,6 +240,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			startRow, frame.IsDataPattern, visit.StartTime,
 			visit.Revision ?? frame.Revision);
 		frame.ActiveRootVisit = rootVisit;
+		if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
+			run.LastVisit = rootVisit;
 		RootRowVisitBegan?.Invoke(rootVisit);
 		RowBegan?.Invoke(patternSource, visit.Row, sequenceId, order, visit.StartTime);
 		EditorRowBegan?.Invoke(patternSource, visit.Row, sequenceId, order,
@@ -205,6 +257,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			|| rootVisit.Ordinal != visit.Ordinal)
 			return;
 		frame.ActiveRootVisit = null;
+		if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
+			run.LastFlow = flow;
 		if (_automaticTransition is { } transition
 			&& transition.ManualRoot == rootVisit.RootInvocationId
 			&& _timeline.IsAwaitingManualRow(visit.CursorId)
@@ -434,12 +488,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		}
 		if ((uint)row >= (uint)count)
 			throw new ArgumentOutOfRangeException(nameof(row));
-		return new(manualRoot, manual.SourceId, order, row, revision, null, null);
+		return new(manualRoot, manual.SourceId, order, row, revision, null, null, RecordingTraversal.SequenceOneShot);
 	}
 
 	private void EnsureNoAutomaticTransition()
 	{
-		if (_automaticTransition.HasValue || _completedAutomaticRoot.HasValue)
+		if (_automaticTransition.HasValue || _completedAutomaticRoot.HasValue || _automaticRun is not null)
 			throw new InvalidOperationException("An automatic acquisition transition is already outstanding.");
 	}
 
@@ -448,7 +502,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// the real outgoing row has retired, before another clock operation.
 	/// Withdraw an unused offer before requesting an early transition.</summary>
 	public bool OfferManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
-		int? sequenceEntryIndex, TimeSpan after, TimeSpan through, ManualCatalog? revision = null)
+		int? sequenceEntryIndex, TimeSpan after, TimeSpan through, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot)
 	{
 		EnsureNoAutomaticTransition();
 		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
@@ -457,7 +512,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			throw new ArgumentOutOfRangeException(nameof(through));
 		if (_timeline.IsAwaitingManualRow(RequireRootPatternCursor(manualRoot)))
 			return false;
-		_automaticTransition = transition with { After = after, Through = through };
+		_automaticTransition = transition with { After = after, Through = through, Traversal = traversal };
 		return true;
 	}
 
@@ -475,14 +530,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// The same timeline and SequencingContext are retained. The ordinary
 	/// root scheduler owns all successor rows, effects and child producers.</summary>
 	public void BeginManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
-		int? sequenceEntryIndex, ManualCatalog? revision = null)
+		int? sequenceEntryIndex, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot)
 	{
 		EnsureNoAutomaticTransition();
 		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
 			patternId, sequenceEntryIndex, revision);
 		long cursor = RequireRootPatternCursor(manualRoot);
 		_timeline.ParkManualRowAtCurrentTime(cursor);
-		_automaticTransition = transition;
+		_automaticTransition = transition with { Traversal = traversal };
 		_automaticTransitionReady = _timeline.IsAwaitingManualRow(cursor);
 	}
 
@@ -492,8 +548,54 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			return;
 		_automaticTransition = null;
 		_automaticTransitionReady = false;
-		_completedAutomaticRoot = AddRoot(transition.Source, transition.Order,
+		long root = AddRoot(transition.Source, transition.Order,
 			transition.Row, revision: transition.Revision);
+		_completedAutomaticRoot = root;
+		_lastRecordingTermination = null;
+		_automaticRun = new(checked(++_nextRecordingGeneration), root, transition);
+	}
+
+	private void ActivateRecordingRepeat()
+	{
+		if (_automaticRun is not { RepeatPending: true } run)
+			return;
+		run.RepeatPending = false;
+		// Standalone P wraps to its natural beginning, not the row
+		// selected when the recording head was first activated.
+		run.Root = AddRoot(run.Start.Source, startRow: 0, revision: run.Start.Revision);
+	}
+
+	private void EndAutomaticRun(AutomaticRun run, RecordingHeadEndReason reason,
+		TimeSpan time, PatternFlowControl flow, RecordingFlowDestination? destination = null)
+	{
+		RecordingHeadTermination end = new(run.Generation, run.Root, reason,
+			time, run.LastVisit, flow, destination);
+		_automaticRun = null;
+		_lastRecordingTermination = end;
+		RecordingHeadEnded?.Invoke(end);
+	}
+
+	private RecordingFlowDestination? ResolveRecordingFlowDestination(Invocation sequence,
+		int targetOrder, PatternFlowControl flow, AutomaticRun run)
+	{
+		if (sequence.EntrySource is not DataSequenceDefinition orders
+			|| (uint)targetOrder >= (uint)orders.Entries.Count)
+			return null;
+		SequenceEntry entry = orders.Entries[targetOrder];
+		if (!_resolver.TryResolve(entry.PatternId, out SongObject? source)
+			|| source is not PatternDefinition pattern)
+			return null;
+		int row = flow.BreakRow ?? entry.StartRow;
+		int rowCount = pattern.RowCount;
+		if (pattern is DataPatternDefinition && run.Start.Revision is { } revision)
+		{
+			if (!revision.TryGet(pattern.Id, out DataPatternDefinition.FrozenContent? frozen))
+				return null;
+			rowCount = frozen.RowCount;
+		}
+		return (uint)row < (uint)rowCount
+			? new(sequence.SourceId, targetOrder, pattern.Id, row, rowCount, pattern is DataPatternDefinition)
+			: null;
 	}
 
 	/// <summary>Collect the exact ordinary invocation produced after the
@@ -537,6 +639,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_frames.ContainsKey(invocationId))
 			return false;
+		if (_automaticRun is { } run && run.Root == invocationId)
+			_automaticRun = null;
 		if (_automaticTransition?.ManualRoot == invocationId)
 		{
 			_automaticTransition = null;
@@ -557,6 +661,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		_automaticTransition = null;
 		_automaticTransitionReady = false;
 		_completedAutomaticRoot = null;
+		_automaticRun = null;
+		_lastRecordingTermination = null;
 		foreach (long id in _frames.Values.Where(f => f.ParentId is null)
 			.Select(f => f.Id).ToArray())
 			RemoveSubtree(id);
@@ -698,6 +804,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (entry is null)
 		{
 			sequence.OrdersEnded = true;
+			if (_automaticRun is { } run && run.Root == sequence.Id)
+				EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, Elapsed,
+					PatternFlowControl.None);
 			return null;
 		}
 		sequence.ActiveEntry = entry;
@@ -722,6 +831,25 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		sequence.PendingFlow = PatternFlowControl.None;
 		SequenceEntry current = sequence.ActiveEntry
 			?? throw new InvalidOperationException("Missing active Sequence entry.");
+		if (_automaticRun is { } run && run.Root == sequence.Id
+			&& run.Start.Traversal == RecordingTraversal.PatternRepeat)
+		{
+			if (!flow.HasControl)
+			{
+				// Natural wrap acquires the normal entry StartRow, not
+				// the selected or flow-overridden first visit row.
+				sequence.StartRowOverride = null;
+				return;
+			}
+			int targetOrder = flow.OrderJump ?? checked(sequence.Order + 1);
+			if (targetOrder != sequence.Order)
+			{
+				sequence.OrdersEnded = true;
+				EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, Elapsed, flow,
+					ResolveRecordingFlowDestination(sequence, targetOrder, flow, run));
+				return;
+			}
+		}
 		if (flow.OrderJump.HasValue && flow.SourceRow.HasValue
 			&& sequence.FollowJump is not null
 			&& !sequence.FollowJump(new SequenceOrderJumpEncounter(
@@ -829,7 +957,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Inspect only scheduling metadata. A ready sequence order
 	/// requires work at the current time, not speculative enumeration.</summary>
-	public TimeSpan? NextDeadline => _automaticTransitionReady || HasReadySequence()
+	public TimeSpan? NextDeadline => _automaticTransitionReady || _automaticRun?.RepeatPending == true || HasReadySequence()
 		? Elapsed : _timeline.NextDeadline;
 
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
@@ -851,6 +979,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		for (int budget = 0; budget < MaximumCooperationPerStep; budget++)
 		{
 			ActivateAutomaticTransition();
+			ActivateRecordingRepeat();
 			PrepareSequences();
 			PruneCompleted();
 			// A missing/skipped order must not cause bounded stepping to
