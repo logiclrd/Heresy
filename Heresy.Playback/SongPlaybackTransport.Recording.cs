@@ -339,6 +339,14 @@ public sealed partial class SongPlaybackTransport
 		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : default;
 	}
 
+	public RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination)
+	{
+		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out _))
+			return null;
+		var result = history.GetNaturalPredecessor(handle.Generation, destination);
+		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : null;
+	}
+
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 	{
 		RecordingTarget unavailable = new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);

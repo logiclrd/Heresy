@@ -226,6 +226,57 @@ public sealed class RecordingVisitHistory
 		return unavailable;
 	}
 
+	/// <summary>Correction may only cross an actual contiguous natural
+	/// acquisition. A missing, evicted, racing or noneditable predecessor
+	/// is a barrier, as are catch-up, flow and deliberate navigation.
+	/// The lookup never infers a visit from authored row coordinates.</summary>
+	public RootRowVisit? GetNaturalPredecessor(long generation, RootRowVisit destination)
+	{
+		if (destination.IsCatchUp || destination.IsNavigationDestination
+			|| destination.IsAuthoredFlowDestination || !destination.IsDataPattern)
+			return null;
+		for (int attempt = 0; attempt < 8; attempt++)
+		{
+			long before = Volatile.Read(ref _version);
+			if ((before & 1) != 0) continue;
+			RootRowVisit? result = null;
+			int first = _first, count = _count;
+			if (_valid && _generation == generation)
+			{
+				for (int i = count - 1; i > 0; i--)
+				{
+					var current = _entries[(first + i) % _entries.Length];
+					if (current.Visit.Ordinal != destination.Ordinal
+						|| current.Visit.PatternCursorId != destination.PatternCursorId
+						|| current.Visit.RootInvocationId != destination.RootInvocationId)
+						continue;
+					var prior = _entries[(first + i - 1) % _entries.Length];
+					if (prior.End == current.Visit.StartTime
+						&& IsNaturalCorrectionEdge(prior.Visit, current.Visit))
+						result = prior.Visit;
+					break;
+				}
+			}
+			Thread.MemoryBarrier();
+			if (Volatile.Read(ref _version) == before) return result;
+		}
+		return null;
+	}
+
+	private static bool IsNaturalCorrectionEdge(RootRowVisit prior, RootRowVisit current)
+	{
+		if (!prior.IsDataPattern || prior.RootInvocationId != current.RootInvocationId
+			|| current.IsCatchUp || current.IsNavigationDestination || current.IsAuthoredFlowDestination
+			|| prior.SequenceId != current.SequenceId)
+			return false;
+		if (prior.SequenceEntryIndex == current.SequenceEntryIndex)
+			return prior.PatternId == current.PatternId && prior.PatternCursorId == current.PatternCursorId
+				&& prior.Row + 1 == current.Row;
+		return prior.SequenceId.HasValue && prior.SequenceEntryIndex is int order
+			&& current.SequenceEntryIndex == order + 1 && prior.Row + 1 == prior.RowCount
+			&& current.Row == (current.StartRow ?? 0);
+	}
+
 	/// <summary>Coherent latest producer visit and terminal reason. This is
 	/// a status observation, not an audio presentation-time lookup.</summary>
 	public RecordingHeadSnapshot GetSnapshot(long generation)

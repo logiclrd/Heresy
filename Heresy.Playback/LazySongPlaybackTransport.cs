@@ -365,6 +365,9 @@ public sealed class LazySongPlaybackTransport
 	public RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp)
 		=> RecordingInner?.LookupRecordingPosition(handle, timestamp) ?? default;
 
+	public RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination)
+		=> RecordingInner?.GetNaturalRecordingPredecessor(handle, destination);
+
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 		=> RecordingInner?.LookupRecordingTarget(handle, ingressTimestamp)
 			?? new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);

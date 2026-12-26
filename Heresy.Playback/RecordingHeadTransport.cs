@@ -47,6 +47,7 @@ public interface IRecordingHeadTransport
 	Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document);
 	RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle);
 	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);
+	RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination);
 	RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
 	RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
 	/// <summary>Queue a performed authored note on the exact existing

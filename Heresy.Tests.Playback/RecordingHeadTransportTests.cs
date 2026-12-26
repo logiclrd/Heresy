@@ -319,8 +319,15 @@ public sealed class RecordingHeadTransportTests
 		document.Add(pattern);
 		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0, backingAudible: false)))!.Value;
 		var session = backend.Current!;
+		// Acquisition acknowledgement can precede presentation of the
+		// first row by the entire queued lead. Admit only after the
+		// actual attached source has entered that row.
+		var initial = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		long startFrame = FrameTime.Ceiling(initial.StartTime, Rate);
+		session.AdvanceTo(Math.Max(session.Consumed, startFrame + 10));
 		long firstTime = session.NextObservationTimestamp;
 		var firstDecision = transport.AdmitRecordingTarget(handle, firstTime);
+		Assert.That(firstDecision.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
 		var first = transport.StartPerformedRecordingNote(firstDecision, 0,
 			new StartNoteCommand(sample, Volume: .5))!;
 		Assert.That(first, Is.Not.Null);

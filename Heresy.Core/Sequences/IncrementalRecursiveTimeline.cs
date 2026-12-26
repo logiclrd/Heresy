@@ -33,6 +33,9 @@ public readonly record struct RootRowVisit(
 	// A deliberate navigation boundary is never traversable by automatic
 	// backward correction, even if the authored coordinates are adjacent.
 	public bool IsNavigationDestination { get; init; }
+	// Authored flow control is also a correction barrier, even when it
+	// happens to resolve to the immediately adjacent authored row.
+	public bool IsAuthoredFlowDestination { get; init; }
 }
 
 
@@ -375,6 +378,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			visit.Revision ?? frame.Revision);
 		if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
 		{
+			if (run.LastFlow.HasControl)
+				rootVisit = rootVisit with { IsAuthoredFlowDestination = true };
 			if (run.MarkNavigationDestination)
 			{
 				rootVisit = rootVisit with { IsNavigationDestination = true };

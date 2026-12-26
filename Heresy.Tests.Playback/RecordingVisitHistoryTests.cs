@@ -135,4 +135,37 @@ public sealed class RecordingVisitHistoryTests
 		Assert.That(history.LookupTime(8, newer.StartTime).Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
 	}
+
+	[Test]
+	public void CorrectionUsesOnlyActualNaturalEditablePredecessor()
+	{
+		var history = new RecordingVisitHistory(capacity: 8);
+		var a = Visit(1, 14, 0);
+		var b = Visit(8, 15, 100); // descendant visits can consume ordinals
+		var c = Visit(9, 5, 200, occurrence: 1) with { PatternCursorId = 11, PatternId = (ObjectId)5U };
+		var jump = Visit(10, 6, 300, occurrence: 1) with
+		{
+			PatternCursorId = 11, PatternId = (ObjectId)5U, IsNavigationDestination = true,
+		};
+		var flow = jump with { Ordinal = 11, Row = 7, StartTime = TimeSpan.FromTicks(400),
+			IsNavigationDestination = false, IsAuthoredFlowDestination = true };
+		var script = Visit(12, 0, 500, editable: false, occurrence: 2);
+		var afterScript = Visit(13, 5, 600, occurrence: 3);
+		var wrap = afterScript with { Ordinal = 14, RootInvocationId = 99,
+			StartTime = TimeSpan.FromTicks(700) };
+		foreach (var visit in new[] { a, b, c, jump, flow, script, afterScript, wrap })
+		{
+			history.Commit(1, visit);
+			history.End(1, visit, visit.StartTime + TimeSpan.FromTicks(100));
+		}
+		Assert.That(history.GetNaturalPredecessor(1, a), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, b), Is.EqualTo(a));
+		Assert.That(history.GetNaturalPredecessor(1, c), Is.EqualTo(b));
+		Assert.That(history.GetNaturalPredecessor(1, jump), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, flow), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, script), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, afterScript), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, wrap), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(2, c), Is.Null);
+	}
 }
