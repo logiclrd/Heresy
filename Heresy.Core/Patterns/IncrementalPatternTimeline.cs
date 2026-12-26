@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Sequences;
 using Heresy.Core.Objects;
 using Heresy.Core.Timing;
 
