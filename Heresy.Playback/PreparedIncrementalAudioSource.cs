@@ -463,7 +463,20 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// editor has not yet observed the visit decision.
 		RefreshRecordingReservations();
 		articulation = ApplyRecordingRootStart(decision.Handle.Generation, channel, start, selectSource);
-		return true;
+		if (articulation.HasValue) return true;
+		// A root can become noneditable/terminal as due work is drained.
+		// A failed onset never leaves a claim for a later scheduled note.
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reservation = ref _recordingReservations[i];
+			if (!ReferenceEquals(reservation.Decision, decision) || reservation.Channel != channel)
+				continue;
+			Array.Copy(_recordingReservations, i + 1, _recordingReservations,
+				i, --_recordingReservationCount - i);
+			_recordingReservations[_recordingReservationCount] = default;
+			break;
+		}
+		return false;
 	}
 
 	private static bool MatchesReservedVisit(RootRowEmission emission, RootRowVisit visit)
@@ -534,6 +547,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			return null;
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
 		long now = _session.NextFrame;
+		var previous = _session.CaptureRootArticulation(channel);
 		_applyingEvent = true;
 		try
 		{
@@ -545,7 +559,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			NoteEvent prepared = TransformEvent(emit.Note, now, emit.InvocationId, emit.Revision);
 			_session.ApplyScopedEvent(emit.InvocationId, prepared.Target,
 				prepared.Commands, prepared.PhysicalPlaybackOwner);
-			return _session.CaptureRootArticulation(channel);
+			var current = _session.CaptureRootArticulation(channel);
+			return current.HasValue && !current.Equals(previous) ? current : null;
 		}
 		finally
 		{

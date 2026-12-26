@@ -866,6 +866,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			VerticalAlignment = VerticalAlignment.Center,
 		});
 		layout.Children.Add(_editMaskDisplay);
+		_editMaskDisplay.FieldClicked += ToggleInputMask;
 		layout.Children.Add(new TextBlock
 		{
 			Text = "Edit Vol",
@@ -1905,11 +1906,15 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			else if (_expandedCell is not null)
 				CollapseVisualEffects(collapseCursor: true);
 			else
-			{
-				InterruptPatternHistory();
-				_inputMode.Escape();
-				RefreshInputModeControls();
-			}
+				return; // MainWindow's ordinary editor-back routing owns plain Escape.
+			e.Handled = true;
+			return;
+		}
+		if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.Shift)
+		{
+			InterruptPatternHistory();
+			_inputMode.Escape();
+			RefreshInputModeControls();
 			e.Handled = true;
 			return;
 		}
@@ -2012,13 +2017,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			switch (punctuation)
 			{
 				case PatternPunctuationCommand.ToggleEditMask:
-					InterruptPatternHistory();
-					_noteInputState.EditMask =
-						PatternEditMaskEditor.Toggle(
-							_noteInputState.EditMask, _cursor.Field);
-					UpdateEditStateDisplay();
-					_message.Text =
-						$"Edit mask: {PatternEditMaskEditor.Describe(_noteInputState.EditMask)}.";
+					ToggleInputMask(_cursor.Field);
 					break;
 
 				case PatternPunctuationCommand.ClearField:
@@ -3446,6 +3445,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				throw new ArgumentOutOfRangeException(
 					nameof(type)),
 		};
+
+	private void ToggleInputMask(PatternCellField field)
+	{
+		InterruptPatternHistory();
+		_noteInputState.EditMask = PatternEditMaskEditor.Toggle(_noteInputState.EditMask, field);
+		UpdateEditStateDisplay();
+		_message.Text = $"Edit mask: {PatternEditMaskEditor.Describe(_noteInputState.EditMask)}.";
+	}
 
 	private void UpdateEditStateDisplay()
 	{

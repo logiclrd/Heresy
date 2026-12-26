@@ -635,8 +635,10 @@ public sealed class PlaybackSession
 	{
 		if (scopeId <= 0)
 			throw new ArgumentOutOfRangeException(nameof(scopeId));
-		if (!_sourceVolumes.TryGetValue(scopeId, out FlattenedSourceVolume? owner))
-			_pendingFlattenedCompletionOwners.TryGetValue(scopeId, out owner);
+		if (!_sourceVolumes.TryGetValue(scopeId, out FlattenedSourceVolume? owner)
+			&& !_pendingFlattenedCompletionOwners.TryGetValue(scopeId, out owner)
+			&& _displacedFlattenedSources.TryGetValue(scopeId, out var displaced))
+			owner = displaced.Source;
 		ApplyFlattenedScopeActionAtFrame(scopeId, owner, action, _nextFrame);
 	}
 

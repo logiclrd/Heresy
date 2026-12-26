@@ -1558,6 +1558,36 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void ClaimedInitialDelayedStartDoesNotClaimIntentionalPatternDelayRepeat()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated delayed")
+			{ RowCount = 1, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Effects.Add(new TrackerNoteDelayPatternEffect(2));
+		cell.Effects.Add(new TrackerPatternDelayPatternEffect(1));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		int claims = 0;
+		plan.Timeline.ClaimRecordingRootStart = (_, _, _) => { claims++; return true; };
+		plan.Source.StartAutomaticRootFromManual(0, traversal: RecordingTraversal.PatternRepeat);
+		float[] first = new float[159], repeat = new float[41];
+		plan.Source.Render(first.Length, first);
+		claims.Should().Be(1);
+		first[^1].Should().BeApproximately(0, 1e-6f);
+		plan.Source.Render(repeat.Length, repeat);
+		claims.Should().Be(1);
+		repeat[^1].Should().BeApproximately(.25f, 1e-6f);
+		plan.Session.GetChannelState(0).CurrentVoice!.StartFrame.Should().Be(160);
+	}
+
+	[Test]
 	public void ClaimedRootStartDoesNotInstantiateChildAndLaterVisitRunsNormally()
 	{
 		const int rate = 1000;

@@ -803,6 +803,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record RecordingAction(RecordingHeadCommand Command) : LiveAction;
 		private sealed record RecordingTargetAction(RecordingTargetDecision Decision) : LiveAction;
 		private sealed record PerformedStartAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedSupplantAction(RecordingPerformedNote Note) : LiveAction;
 		private sealed record PerformedReleaseAction(RecordingPerformedNote Note,
 			NoteDisplacementAction Action) : LiveAction;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
@@ -846,7 +847,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				Interlocked.Decrement(ref _performedInFlight);
 				return null;
 			}
-			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease);
+			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant);
 			_commands.Enqueue(new PerformedStartAction(note));
 			if (Volatile.Read(ref _recordingTargetsRetired) != 0)
 			{
@@ -860,6 +861,23 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
 				_commands.Enqueue(new PerformedReleaseAction(note, action));
+		}
+
+		private void EnqueuePerformedSupplant(RecordingPerformedNote note)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedSupplantAction(note));
+		}
+
+		private void ApplyPerformedSupplant(RecordingPerformedNote note)
+		{
+			// Unlike physical release, score replacement is valid only
+			// within the original moving recording generation.
+			if (plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation)
+				return;
+			if (note.Articulation is { } articulation)
+				plan.Source.ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
+			note.Articulation = null;
 		}
 
 		private void ApplyPerformedStart(RecordingPerformedNote note)
@@ -891,7 +909,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				if (!ReferenceEquals(_performedPresses![i], note)) continue;
 				if (note.Articulation is { } articulation)
 					plan.Source.ApplyRecordingArticulationAction(articulation, action);
-				note.Articulation = null;
+				// Retain the exact address on the bounded editor-owned
+				// token after Off: a later conclusive same-visit Cut may
+				// still have to address the displaced release tail.
+				if (action == NoteDisplacementAction.Cut) note.Articulation = null;
 				_performedPresses[i] = _performedPresses[--_performedCount];
 				_performedPresses[_performedCount] = null;
 				note.SetStatus(RecordingPerformedNoteStatus.Released);
@@ -1420,6 +1441,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 					case PerformedReleaseAction release:
 						ApplyPerformedRelease(release.Note, release.Action);
+						break;
+					case PerformedSupplantAction supplant:
+						ApplyPerformedSupplant(supplant.Note);
 						break;
 					case RecordingTargetAction target:
 						TrackRecordingTarget(target.Decision);

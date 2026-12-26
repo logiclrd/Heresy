@@ -32,7 +32,7 @@ internal sealed class RecordingCorrectionSession
 	internal sealed record Move(RecordingPerformedNote? Performed, RootRowVisit From,
 		RootRowVisit To, int Channel);
 	internal sealed record Plan(long Version, IReadOnlyList<Change> Changes,
-		IReadOnlyList<Move> Moves);
+		IReadOnlyList<Move> Moves, IReadOnlyList<RecordingPerformedNote> Supplanted);
 
 	// Ownership only aids a bounded backwards search. Losing old eligibility
 	// is conservative; it never permits crossing a barrier or replaying audio.
@@ -85,6 +85,7 @@ internal sealed class RecordingCorrectionSession
 			return null;
 		List<Change> changes = [];
 		List<Move> moves = [];
+		List<RecordingPerformedNote> supplanted = [];
 		HashSet<int> channels = [];
 		foreach (var entry in entries)
 		{
@@ -101,6 +102,10 @@ internal sealed class RecordingCorrectionSession
 			// No completely valid route to an unused Note slot: nothing
 			// moves, including when this same authored row was previously
 			// visited under a different occurrence or loop iteration.
+			if (writesNote && _owners.TryGetValue(key, out var replaced)
+				&& SameVisit(replaced.Visit, visit) && Equals(current.Note, replaced.After.Note)
+				&& replaced.Performed is { } performed)
+				supplanted.Add(performed);
 			var after = current.With(entry.Mask, entry.Values);
 			Owner? next = writesNote && after.Note is StartPatternNote
 				? new(visit, entry.Mask, current, after, target.Forward && !target.TerminalFallback,
@@ -108,7 +113,7 @@ internal sealed class RecordingCorrectionSession
 				: null;
 			changes.Add(new(key, current, after, entry.Mask, next));
 		}
-		return new(_version, changes, moves);
+		return new(_version, changes, moves, supplanted);
 	}
 
 	private bool TryPlanChain(RootRowVisit destination, Entry incoming, Owner first,

@@ -44,6 +44,25 @@ public sealed class OutputPresentationClockTests
 	}
 
 	[Test]
+	public void LatestPresentationDoesNotExtrapolateOrUseDetachedFrontiers()
+	{
+		var source = new Source();
+		var clock = new OutputPresentationClock(1000);
+		clock.Attach(source, 100);
+		Assert.That(clock.LookupLatest(source).Availability, Is.EqualTo(AudioPresentationAvailability.Pending));
+		clock.Observe(100, 160, 70, 0, true);
+		Assert.That(clock.LookupLatest(source).Availability, Is.EqualTo(AudioPresentationAvailability.Unavailable));
+		clock.Observe(110, 165, 60, 0, true);
+		Assert.That(clock.LookupLatest(source), Is.EqualTo(new AudioPresentationPosition(
+			AudioPresentationAvailability.Available, 5)));
+		Assert.That(clock.Lookup(source, 111).Availability, Is.EqualTo(AudioPresentationAvailability.Pending));
+		clock.Observe(120, 165, 60, 2, false);
+		Assert.That(clock.LookupLatest(source).Availability, Is.EqualTo(AudioPresentationAvailability.Unavailable));
+		clock.Attach(new Source(), 165);
+		Assert.That(clock.LookupLatest(source).Availability, Is.EqualTo(AudioPresentationAvailability.Unavailable));
+	}
+
+	[Test]
 	public void PausesEmptyQueuesLongStallsAndEvictionDoNotInventContinuity()
 	{
 		var source = new Source();

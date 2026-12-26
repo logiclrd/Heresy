@@ -1,6 +1,9 @@
+using System;
+
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
 using Avalonia.Media;
 
 using Heresy.Core.Objects;
@@ -20,6 +23,8 @@ public sealed class PatternEditMaskStatusCell : Border
 	public const double DisabledOpacity = 0.6;
 	public const double EnabledOpacity = 1.0;
 
+	public event Action<PatternCellField>? FieldClicked;
+
 	public TextBlock NoteSegment { get; } = Segment("C-5");
 	public TextBlock SourceSegment { get; } = Segment("src");
 	public TextBlock VolumeSegment { get; } = Segment("48");
@@ -34,7 +39,6 @@ public sealed class PatternEditMaskStatusCell : Border
 		Padding = new Thickness(5, 2);
 		Margin = new Thickness(0, 0, RightGutter, 0);
 		VerticalAlignment = VerticalAlignment.Center;
-		IsHitTestVisible = false;
 
 		StackPanel cell = new()
 		{
@@ -47,7 +51,21 @@ public sealed class PatternEditMaskStatusCell : Border
 		cell.Children.Add(VolumeSegment);
 		cell.Children.Add(EffectSegment);
 		Child = cell;
+		Connect(NoteSegment, PatternCellField.Note);
+		Connect(SourceSegment, PatternCellField.Source);
+		Connect(VolumeSegment, PatternCellField.Volume);
 		SetMask(PatternEditMask.Default);
+	}
+
+	private void Connect(TextBlock segment, PatternCellField field)
+	{
+		segment.PointerPressed += (_, e) =>
+		{
+			if (!e.GetCurrentPoint(segment).Properties.IsLeftButtonPressed)
+				return;
+			FieldClicked?.Invoke(field);
+			e.Handled = true;
+		};
 	}
 
 	public void SetMask(PatternEditMask mask)

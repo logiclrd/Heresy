@@ -251,6 +251,10 @@ internal sealed class SdlAudioOutputSession
 	public AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp)
 		=> _disposed || _switchingSource || Fault is not null
 			? default : _source.LookupPresentation(source, timestamp);
+	public AudioPresentationPosition LookupLatestPresentation(IAudioOutputSource source)
+		=> _disposed || _switchingSource || Fault is not null
+			? default : _source.LookupLatestPresentation(source);
+
 
 	private void PauseDevice()
 	{

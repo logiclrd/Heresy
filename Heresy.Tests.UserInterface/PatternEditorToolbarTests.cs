@@ -8,6 +8,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia;
 using Avalonia.Headless.NUnit;
+using Avalonia.Headless;
+using Avalonia.Input;
 
 using AwesomeAssertions;
 
@@ -133,6 +135,45 @@ public sealed class PatternEditorToolbarTests
 			string.Join(" ", segments.Select(x => x.Text))
 				.Should().Be("C-5 src 48 ...");
 		}
+	}
+
+	[AvaloniaTest]
+	public async Task MaskClicksToggleOnlyChosenFieldWithoutAuthoringOrNavigating()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Mask", 4, 2);
+		Window window = new() { Width = 1600, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { });
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var display = editor._editMaskDisplay;
+			int row = editor.CursorForTesting.Row, channel = editor.CursorForTesting.Channel;
+			uint revision = workspace.Document.DocumentRevision;
+			async Task Click(TextBlock part)
+			{
+				Point point = part.TranslatePoint(new Point(part.Bounds.Width / 2, part.Bounds.Height / 2),
+					window)!.Value;
+				window.MouseMove(point);
+				window.MouseDown(point, MouseButton.Left);
+				window.MouseUp(point, MouseButton.Left);
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			await Click(display.SourceSegment);
+			Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Note | PatternEditMask.Volume));
+			await Click(display.EffectSegment);
+			Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.Note | PatternEditMask.Volume));
+			await Click(display.VolumeSegment);
+			await Click(display.NoteSegment);
+			Assert.That(editor.EditMaskForTesting, Is.EqualTo(PatternEditMask.None));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(row));
+			Assert.That(editor.CursorForTesting.Channel, Is.EqualTo(channel));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
+		}
+		finally { window.Close(); }
 	}
 
 	[AvaloniaTest]

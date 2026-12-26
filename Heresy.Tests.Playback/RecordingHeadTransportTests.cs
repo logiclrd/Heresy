@@ -96,6 +96,8 @@ public sealed class RecordingHeadTransportTests
 		public void Dispose() => _producer.Dispose();
 		public AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp)
 			=> _producer.LookupPresentation(source, timestamp);
+		public AudioPresentationPosition LookupLatestPresentation(IAudioOutputSource source)
+			=> _producer.LookupLatestPresentation(source);
 
 		public long AdvanceTo(long frame)
 		{
@@ -193,6 +195,7 @@ public sealed class RecordingHeadTransportTests
 
 		RecordingPresentationVisit position = transport.LookupRecordingPosition(handle, midpoint);
 		Assert.That(position.Visit, Is.EqualTo(first));
+		Assert.That(transport.GetLatestRecordingPosition(handle).Visit, Is.EqualTo(first));
 		RecordingTarget backward = transport.LookupRecordingTarget(handle, before);
 		RecordingTarget forward = transport.LookupRecordingTarget(handle, midpoint);
 		Assert.That(backward.Visit, Is.EqualTo(first));
@@ -354,7 +357,13 @@ public sealed class RecordingHeadTransportTests
 		first.Release(cut: true); // old press cannot cut the newer one
 		session.AdvanceTo(session.Consumed + 8);
 		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
-		second.Release(cut: true);
+		second.Release();
+		session.AdvanceTo(session.Consumed + 8);
+		Assert.That(second.Status, Is.EqualTo(RecordingPerformedNoteStatus.Released));
+		// The producer has already processed Off and removed the physical
+		// press from its active array. Supplantation may still cut its
+		// exact release, without consulting the current channel.
+		second.CutSupplanted();
 		session.AdvanceTo(session.Consumed + 32);
 		Assert.That(second.Status, Is.EqualTo(RecordingPerformedNoteStatus.Released));
 		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));

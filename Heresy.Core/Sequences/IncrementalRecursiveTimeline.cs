@@ -1413,7 +1413,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			// A performed start owns the authored onset, not
 			// the enclosing event/row. Intercept it before any
 			// logical source displacement or child acquisition.
-			if (authored is StartNoteCommand claimedStart
+			if (authored is StartNoteCommand claimedStart && !emit.IsRepeatedOnset
 				&& rootEmission is RootRowEmission origin
 				&& frame.IsDataPattern
 				&& emit.Note.Target.Kind == ChannelTargetKind.Physical

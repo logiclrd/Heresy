@@ -14,16 +14,19 @@ public enum RecordingPerformedNoteStatus { Pending, Started, Released, Rejected,
 public sealed class RecordingPerformedNote
 {
 	private Action<RecordingPerformedNote, NoteDisplacementAction>? _release;
+	private Action<RecordingPerformedNote>? _supplant;
 	private int _status;
 	internal RecordingPerformedNote(RecordingTargetDecision decision, int channel,
 		StartNoteCommand start, bool selectSource,
-		Action<RecordingPerformedNote, NoteDisplacementAction> release)
+		Action<RecordingPerformedNote, NoteDisplacementAction> release,
+		Action<RecordingPerformedNote> supplant)
 	{
 		Decision = decision;
 		Channel = channel;
 		Start = start;
 		SelectSource = selectSource;
 		_release = release;
+		_supplant = supplant;
 	}
 
 	public RecordingTargetDecision Decision { get; }
@@ -36,13 +39,26 @@ public sealed class RecordingPerformedNote
 	/// <summary>One physical press has one release. Duplicate releases
 	/// cannot affect the next press, even at the same channel/pitch.</summary>
 	public void Release(bool cut = false)
-		=> Interlocked.Exchange(ref _release, null)?.Invoke(this,
-			cut ? NoteDisplacementAction.Cut : NoteDisplacementAction.Off);
+	{
+		var release = Interlocked.Exchange(ref _release, null);
+		if (release is null) return;
+		if (cut) Interlocked.Exchange(ref _supplant, null);
+		release(this, cut ? NoteDisplacementAction.Cut : NoteDisplacementAction.Off);
+	}
+
+	/// <summary>One separate escalation for confirmed same-visit
+	/// supplantation. Off may already have been processed; the producer
+	/// still addresses that exact articulation, never the current channel.
+	/// This does not change the ordinary physical-release policy.</summary>
+	public void CutSupplanted() => Interlocked.Exchange(ref _supplant, null)?.Invoke(this);
 
 	internal void SetStatus(RecordingPerformedNoteStatus status)
 	{
 		if (status is RecordingPerformedNoteStatus.Rejected or RecordingPerformedNoteStatus.Retired)
+		{
 			Interlocked.Exchange(ref _release, null);
+			Interlocked.Exchange(ref _supplant, null);
+		}
 		Volatile.Write(ref _status, (int)status);
 	}
 }

@@ -145,7 +145,11 @@ public sealed class PatternInputPolicyTests
 			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
 
-			await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape });
+			var plainEscape = new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape };
+			await editor.OnCellKeyDownAsync(3, 0, plainEscape);
+			Assert.That(plainEscape.Handled, Is.False);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape, KeyModifiers = KeyModifiers.Shift });
 			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
 			Receive(MidiEventKind.NoteOn, 3, 64, 127);
 			Assert.That(pattern.Grid[3, 0], Is.Null);

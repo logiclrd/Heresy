@@ -44,6 +44,9 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// emissions have this identity. Recursive sound producers never
 		/// impersonate the editor's backing row onset.</summary>
 		public RootRowEmission? RootEmission { get; init; }
+
+		/// <summary>Intentional SEy repeat, not the authored initial onset.</summary>
+		public bool IsRepeatedOnset { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)
@@ -1256,7 +1259,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
 		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
-		long? RowVisitOrdinal = null);
+		long? RowVisitOrdinal = null, bool IsRepeatedOnset = false);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1889,6 +1892,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					InvocationId = nextWall.Owner.Sequence,
 					Revision = nextWall.Revision,
 					RowVisitOrdinal = nextWall.RowVisitOrdinal,
+					IsRepeatedOnset = nextWall.IsRepeatedOnset,
 				};
 				return true;
 			}
@@ -2920,7 +2924,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal,
+					IsRepeatedOnset: scheduled.Kind == TickOperationKind.RepeatedDelayed));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2933,6 +2938,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				IsRepeatedOnset = scheduled.Kind == TickOperationKind.RepeatedDelayed,
 			};
 			return true;
 		}
@@ -2949,6 +2955,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				IsRepeatedOnset = true,
 			};
 			return true;
 		}

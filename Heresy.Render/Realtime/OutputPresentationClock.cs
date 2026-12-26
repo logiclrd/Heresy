@@ -26,6 +26,7 @@ public interface IAudioPresentationClockSource : IAudioOutputSource
 public interface IAudioPresentationClockSession
 {
 	AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp);
+	AudioPresentationPosition LookupLatestPresentation(IAudioOutputSource source);
 }
 
 /// <summary>
@@ -114,6 +115,15 @@ internal sealed class OutputPresentationClock
 	}
 
 	internal AudioPresentationPosition Lookup(IAudioOutputSource source, long timestamp)
+		=> LookupOrLatest(source, timestamp);
+
+	/// <summary>Latest actual, valid consumption observation. A display
+	/// can follow this frontier without asking about a future timestamp or
+	/// extrapolating presentation time beyond the native queue evidence.</summary>
+	internal AudioPresentationPosition LookupLatest(IAudioOutputSource source)
+		=> LookupOrLatest(source, null);
+
+	private AudioPresentationPosition LookupOrLatest(IAudioOutputSource source, long? timestamp)
 	{
 		for (int attempt = 0; attempt < 8; attempt++)
 		{
@@ -127,7 +137,7 @@ internal sealed class OutputPresentationClock
 		return new(AudioPresentationAvailability.Pending);
 	}
 
-	private AudioPresentationPosition LookupSnapshot(IAudioOutputSource source, long timestamp)
+	private AudioPresentationPosition LookupSnapshot(IAudioOutputSource source, long? ingress)
 	{
 		if (!ReferenceEquals(source, _source))
 			return default;
@@ -135,6 +145,7 @@ internal sealed class OutputPresentationClock
 		long origin = _origin;
 		if (count == 0) return new(AudioPresentationAvailability.Pending);
 		Sample At(int i) => _samples[(first + i) % _samples.Length];
+		long timestamp = ingress ?? At(count - 1).Timestamp;
 		if (timestamp < At(0).Timestamp) return default;
 		if (timestamp > At(count - 1).Timestamp)
 			return new(AudioPresentationAvailability.Pending);
