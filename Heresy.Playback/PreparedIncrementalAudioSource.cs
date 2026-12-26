@@ -87,8 +87,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			RecordingVisitHistory history = new();
 			RecordingVisits = history;
-			_timeline.RootRowVisitBegan += RecordVisitBegan;
-			_timeline.RootRowVisitEnded += RecordVisitEnded;
+			_timeline.RecordingVisitBegan += history.Commit;
+			_timeline.RecordingVisitEnded += history.End;
 			_timeline.RecordingHeadEnded += history.Finish;
 		}
 		_timeline.ScopeRetired += OnScopeRetired;
@@ -105,20 +105,6 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	}
 
 	public void RequestStop() => _cancellation?.RequestStop();
-
-	private void RecordVisitBegan(RootRowVisit visit)
-	{
-		if (_timeline.ActiveRecordingGeneration is long generation
-			&& _timeline.ActiveRecordingRootInvocation == visit.RootInvocationId)
-			RecordingVisits!.Commit(generation, visit);
-	}
-
-	private void RecordVisitEnded(RootRowVisit visit, TimeSpan time, PatternFlowControl flow)
-	{
-		if (_timeline.ActiveRecordingGeneration is long generation
-			&& _timeline.ActiveRecordingRootInvocation == visit.RootInvocationId)
-			RecordingVisits!.End(generation, visit, time);
-	}
 
 	internal void CheckCancellation() => _cancellation?.ThrowIfCancellationRequested();
 
@@ -232,6 +218,9 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
 		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
+		// An actual manual row delivery, unlike cursor navigation alone,
+		// interrupts the resumable session.
+		_timeline.DiscardRecordingPause();
 		long frame = _session.NextFrame;
 		// If the natural boundary falls in this frame's ceiling interval,
 		// accept the delivery at that exact musical timestamp. Rounding
@@ -270,6 +259,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (revision is not null)
 			_ = PreparedManualSongRevision.Require(revision);
 		_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+		if (_timeline.PausedRecording.HasValue)
+		{
+			ApplyEventsAtCurrentFrame(advanceManualClock: true);
+			if (_timeline.TryResumeRecordingPause(root, row, patternId, sequenceEntryIndex,
+				revision, traversal, out long resumed))
+				return resumed;
+			_timeline.DiscardRecordingPause();
+		}
 		long frame = _session.NextFrame;
 		bool offered = frame > 0 && _timeline.OfferManualAutomaticStart(root,
 			row, patternId, sequenceEntryIndex,
@@ -287,6 +284,19 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision, traversal);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 		return _timeline.TakeStartedAutomaticRoot();
+	}
+
+	/// <summary>Choose the actual producer-owned visit, before draining
+	/// the boundary into a successor. The returned identity is the
+	/// authoritative cursor resting position; row completion may follow.
+	/// Owner thread only.</summary>
+	internal RecordingPause RequestRecordingPause()
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (!_manualRoot.HasValue || _inputStopped || _complete)
+			throw new InvalidOperationException("No active manual playback session.");
+		return _timeline.RequestRecordingPause(
+			FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 	}
 
 	/// <summary>
@@ -387,9 +397,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_timeline.IsInvocationActive(invocationId))
 			return false;
+		bool recordingOwner = invocationId == _manualRoot
+			|| invocationId == _timeline.ActiveRecordingRootInvocation
+			|| invocationId == _timeline.PausedRecording?.Visit.RootInvocationId;
 		List<long> canceledCursors = [];
 		if (!_timeline.Cancel(invocationId, null, canceledCursors))
 			return false;
+		if (recordingOwner)
+			RecordingVisits?.Invalidate();
 		foreach (long cursor in canceledCursors)
 			_session.CancelScopedVoices(cursor);
 		// PendingEvent.Owner and scoped virtual channels both refer to
@@ -629,8 +644,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (RecordingVisits is { } history)
 		{
 			history.Invalidate();
-			_timeline.RootRowVisitBegan -= RecordVisitBegan;
-			_timeline.RootRowVisitEnded -= RecordVisitEnded;
+			_timeline.RecordingVisitBegan -= history.Commit;
+			_timeline.RecordingVisitEnded -= history.End;
 			_timeline.RecordingHeadEnded -= history.Finish;
 		}
 		_pendingEvent = null;

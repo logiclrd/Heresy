@@ -192,6 +192,31 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public long Sequence { get; }
 		public bool Complete => _manualPattern is null && Row >= RowCount;
 		public bool Parked { get; private set; }
+		public bool PauseAfterCurrentRow { get; private set; }
+
+		public void RequestAutomaticPause()
+		{
+			if (IsManual || !_inRow || Parked || PauseAfterCurrentRow)
+				throw new InvalidOperationException("An acquired automatic row is required.");
+			PauseAfterCurrentRow = true;
+		}
+
+		public void ResumeAutomatic(double tick)
+		{
+			if (IsManual || !Parked)
+				throw new InvalidOperationException("The automatic cursor is not parked.");
+			Parked = false;
+			DueTick = tick;
+		}
+
+		public void DiscardAutomaticSuffix(double tick)
+		{
+			ResumeAutomatic(tick);
+			Row = RowCount;
+			_pendingTiming.Clear();
+			_deferredLoopCleanup.Clear();
+			_wrapCleanup.Clear();
+		}
 		public bool IsManual => _manualPattern is not null;
 		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
@@ -521,7 +546,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		{
 			// Manual acquisition is independent of authored flow. Its
 			// cleanup belongs to this row, never a future backward visit.
-			if (_manualPattern is not null || _rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
+			if (_manualPattern is not null || PauseAfterCurrentRow || _rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
 				return;
 			bool backward = false;
 			foreach (var instruction in _rowLoopCommands
@@ -926,6 +951,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			}
 			else
 				Row = nextRow;
+			if (PauseAfterCurrentRow)
+			{
+				PauseAfterCurrentRow = false;
+				Parked = true;
+			}
 			return flow;
 		}
 
@@ -1282,7 +1312,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	{
 		if (_disposed)
 			throw new ObjectDisposedException(nameof(IncrementalPatternTimeline));
-		return _active.Any(c => c.Sequence == invocationId && !c.Complete);
+		return _active.Any(c => c.Sequence == invocationId && (!c.Complete || c.Parked));
 	}
 
 	/// <summary>
@@ -1388,7 +1418,29 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		=> _active.FirstOrDefault(c => c.Sequence == invocationId)?.ManualOccurrence;
 
 	public bool IsAwaitingManualRow(long invocationId)
-		=> _active.Any(c => c.Sequence == invocationId && c.Parked);
+		=> _active.Any(c => c.Sequence == invocationId && c.IsManual && c.Parked);
+
+	/// <summary>Stop successor acquisition, not the current row. Even a
+	/// terminal cursor is retained at its natural boundary until released,
+	/// so ordinary Flow/RowsEnded handling cannot run ahead of the latch.</summary>
+	internal void RequestAutomaticPause(long invocationId)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RequestAutomaticPause();
+
+	internal void ResumeAutomatic(long invocationId)
+	{
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		cursor.ResumeAutomatic(_tick);
+		if (cursor.Complete)
+			RowsEnded?.Invoke(cursor.Sequence, Elapsed);
+	}
+
+	// Retire only the unacquired suffix. Existing delayed emissions and
+	// independently active descendants keep their normal lifetime.
+	internal void DiscardParkedAutomatic(long invocationId)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).DiscardAutomaticSuffix(_tick);
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through)
@@ -2857,7 +2909,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		PatternFlowControl completed = current.FinishRow(Elapsed);
 		current.ActiveVisit = default;
 		RowVisitEnded?.Invoke(endedVisit, Elapsed, completed);
-		if (current.Complete)
+		if (current.Complete && !current.Parked)
 			RowsEnded?.Invoke(current.Sequence, Elapsed);
 		result = completed.HasControl
 			? new IncrementalPatternTimelineStep.Flow(

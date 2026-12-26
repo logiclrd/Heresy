@@ -680,6 +680,135 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		plan.Timeline.LastRecordingTermination.Should().BeNull();
 	}
 
+	[TestCase(45, 300, 0)]
+	[TestCase(145, 300, 1)]
+	[TestCase(45, 55, 0)]
+	public void RecordingPauseAcknowledgesProducerVisitAndCatchUpDoesNotReexecuteRow(
+		int pauseFrame, int resumeFrame, int pausedRow)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Changing sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Backing")
+		{ RowCount = 4, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Range(0, rate * 2).Select(i => (i % 97) / 200f).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		var visits = new System.Collections.Generic.List<RootRowVisit>();
+		var ends = new System.Collections.Generic.List<(RootRowVisit Visit, TimeSpan End)>();
+		var recording = new System.Collections.Generic.List<RootRowVisit>();
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Timeline.RootRowVisitEnded += (visit, end, flow) => ends.Add((visit, end));
+		plan.Timeline.RecordingVisitBegan += (generation, visit) => recording.Add(visit);
+		long root = plan.Source.StartAutomaticRootFromManual(0);
+		long originalGeneration = plan.Timeline.ActiveRecordingGeneration!.Value;
+		int successorFrame = resumeFrame + 120;
+		float[] actual = new float[successorFrame + 50], expected = new float[actual.Length];
+
+		plan.Source.Render(pauseFrame, actual.AsSpan(0, pauseFrame));
+		RecordingPause pause = plan.Source.RequestRecordingPause();
+		pause.Generation.Should().Be(originalGeneration);
+		pause.Visit.Should().Be(visits.Last());
+		pause.Visit.Row.Should().Be(pausedRow);
+		pause.RequestedAt.Should().Be(TimeSpan.FromMilliseconds(pauseFrame));
+		pause.EndTime.Should().BeNull();
+		plan.Timeline.ActiveRecordingGeneration.Should().BeNull();
+		plan.Source.Render(resumeFrame - pauseFrame, actual.AsSpan(pauseFrame, resumeFrame - pauseFrame));
+		visits.Select(visit => visit.Row).Should().Equal(Enumerable.Range(0, pausedRow + 1));
+		if (resumeFrame > 120 * (pausedRow + 1))
+			plan.Timeline.PausedRecording!.Value.EndTime.Should()
+				.Be(TimeSpan.FromMilliseconds(120 * (pausedRow + 1)));
+
+		plan.Source.StartAutomaticRootFromManual(pausedRow).Should().Be(root);
+		long resumedGeneration = plan.Timeline.ActiveRecordingGeneration!.Value;
+		resumedGeneration.Should().NotBe(originalGeneration);
+		RootRowVisit catchUp = recording.Last();
+		catchUp.IsCatchUp.Should().BeTrue();
+		catchUp.Ordinal.Should().Be(pause.Visit.Ordinal);
+		catchUp.StartTime.Should().Be(TimeSpan.FromMilliseconds(resumeFrame));
+		plan.Source.Render(actual.Length - resumeFrame, actual.AsSpan(resumeFrame));
+
+		visits.Select(visit => visit.Row).Should().Equal(Enumerable.Range(0, pausedRow + 2));
+		visits.Last().StartTime.Should().Be(TimeSpan.FromMilliseconds(successorFrame));
+		ends.Single(e => e.Visit.Ordinal == pause.Visit.Ordinal).End.Should()
+			.Be(TimeSpan.FromMilliseconds(120 * (pausedRow + 1)));
+		plan.Timeline.PausedRecording.Should().BeNull();
+		plan.Source.RecordingVisits!.LookupFrame(resumedGeneration, resumeFrame + 59, rate)
+			.Visit.Should().Be(catchUp);
+		plan.Source.RecordingVisits.LookupFrame(resumedGeneration, resumeFrame + 60, rate)
+			.Visit.Should().Be(visits.Last());
+
+		// Full PCM oracle: ordinary manual delivery once at each true
+		// authored acquisition, with the extra time consumed between.
+		using var reference = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		reference.Source.DeliverManualRow(0);
+		int offset = 0;
+		if (pausedRow == 1)
+		{
+			reference.Source.Render(120, expected.AsSpan(0, 120));
+			reference.Source.DeliverManualRow(1);
+			offset = 120;
+		}
+		reference.Source.Render(successorFrame - offset, expected.AsSpan(offset, successorFrame - offset));
+		reference.Source.DeliverManualRow(pausedRow + 1);
+		reference.Source.Render(expected.Length - successorFrame, expected.AsSpan(successorFrame));
+		actual.Should().Equal(expected);
+	}
+
+	[Test]
+	public void RecordingPauseOfCatchUpRetainsOriginalRowAndDefersActualFlow()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Backing")
+		{ RowCount = 5, ChannelCount = 2 };
+		pattern.Grid.GetOrCreateCell(4, 0).Effects.Add(new TrackerOrderJumpPatternEffect(0));
+		pattern.Grid.GetOrCreateCell(4, 1).Effects.Add(new TrackerPatternBreakPatternEffect(1));
+		pattern.Grid.GetOrCreateCell(1, 0).Effects.Add(new TrackerPatternBreakPatternEffect(0));
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 4));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 4));
+		document.Add(sequence);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, new float[rate])));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			manualPattern: true, manualSequenceEntryIndex: 0);
+		var visits = new System.Collections.Generic.List<RootRowVisit>();
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		long root = plan.Source.StartAutomaticRootFromManual(4, pattern.Id, 0,
+			traversal: RecordingTraversal.PatternRepeat);
+
+		void Advance(int count) => plan.Source.Render(count, new float[count]);
+		Advance(45);
+		RecordingPause original = plan.Source.RequestRecordingPause();
+		Advance(10);
+		plan.Source.StartAutomaticRootFromManual(4, pattern.Id, 0,
+			traversal: RecordingTraversal.PatternRepeat).Should().Be(root);
+		Advance(15);
+		RecordingPause again = plan.Source.RequestRecordingPause();
+		again.Visit.Should().Be(original.Visit);
+		again.Generation.Should().NotBe(original.Generation);
+		Advance(20);
+		plan.Source.StartAutomaticRootFromManual(4, pattern.Id, 0,
+			traversal: RecordingTraversal.PatternRepeat).Should().Be(root);
+		Advance(121);
+
+		visits.Select(v => (v.SequenceEntryIndex, v.Row)).Should().Equal(
+			((int?)0, 4), ((int?)0, 1));
+		visits[1].StartTime.Should().Be(TimeSpan.FromMilliseconds(210));
+		Advance(120);
+		plan.Timeline.LastRecordingTermination!.Value.Reason.Should().Be(RecordingHeadEndReason.ForeignFlow);
+		plan.Timeline.LastRecordingTermination!.Value.Destination!.Value.SequenceEntryIndex.Should().Be(1);
+	}
+
 	[TestCase(RecordingTraversal.PatternRepeat)]
 	[TestCase(RecordingTraversal.SequenceOneShot)]
 	public void RecordingFlowUsesExactSequenceIndexAndActualHiddenRowDestinations(RecordingTraversal traversal)

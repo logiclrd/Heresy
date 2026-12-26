@@ -200,7 +200,8 @@ public sealed class RecordingVisitHistory
 					return pending;
 				return Target(generation, next.Visit, forward: true);
 			}
-			if (terminal is { } last && last.Time == end
+			if (terminal is { } last
+				&& (last.Time == end || last.Reason == RecordingHeadEndReason.ResumablePause)
 				&& last.Origin?.Ordinal == current.Visit.Ordinal)
 				return Target(generation, current.Visit, forward: false) with { TerminalFallback = true };
 			return pending;
