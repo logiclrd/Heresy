@@ -348,6 +348,9 @@ public sealed class LazySongPlaybackTransport
 	public Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible)
 		=> RecordingInner?.SetRecordingBackingAudibleAsync(handle, audible) ?? Task.FromResult(false);
 
+	public Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
+		=> RecordingInner?.SetRecordingTraversalAsync(handle, traversal) ?? Task.FromResult(false);
+
 	public Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document)
 		=> RecordingInner?.PublishRecordingRevisionAsync(handle, document) ?? Task.FromResult(RecordingRevisionPublication.Stale);
 
@@ -360,6 +363,9 @@ public sealed class LazySongPlaybackTransport
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 		=> RecordingInner?.LookupRecordingTarget(handle, ingressTimestamp)
 			?? new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);
+
+	public RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
+		=> RecordingInner?.AdmitRecordingTarget(handle, ingressTimestamp) ?? new(handle, ingressTimestamp);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

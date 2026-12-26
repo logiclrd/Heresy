@@ -236,6 +236,21 @@ public sealed partial class SongPlaybackTransport
 		finally { _commandGate.Release(); }
 	}
 
+	public async Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
+	{
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+			var result = await _controller.SendRecordingCommandAsync(owner.Request,
+				new RecordingHeadCommand(RecordingHeadCommandKind.Traversal, owner.Input.Token)
+					{ Generation = handle.Generation, Traversal = traversal }).ConfigureAwait(false);
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated
+				&& result.Status == RecordingHeadCommandStatus.Accepted;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public async Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle,
 		SongDocument document)
 	{
@@ -308,8 +323,33 @@ public sealed partial class SongPlaybackTransport
 		RecordingTarget unavailable = new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);
 		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate)
 			|| !admission.Includes(ingressTimestamp)) return unavailable;
-		var result = history.LookupPresentation(handle.Generation,
+		return LookupRecordingTarget(owner, admission, history, rate, ingressTimestamp);
+	}
+
+	// The pinned history and output ledger are the same authorities for
+	// both callers. No source-factory lock or transport command gate here.
+	private RecordingTarget LookupRecordingTarget(ManualAuditionOwner owner, RecordingAdmission admission,
+		RecordingVisitHistory history, int rate, long ingressTimestamp)
+	{
+		var result = history.LookupPresentation(admission.Handle.Generation,
 			_controller.LookupPresentation(owner.Request, ingressTimestamp), rate);
-		return StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp) ? result : unavailable;
+		return StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp) ? result
+			: new(RecordingTargetAvailability.Unavailable, admission.Handle.Generation, null, false, false);
+	}
+
+	public RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
+	{
+		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate)
+			|| !admission.Includes(ingressTimestamp))
+			return new(handle, ingressTimestamp);
+		var decision = new RecordingTargetDecision(handle, ingressTimestamp,
+			() => LookupRecordingTarget(owner, admission, history, rate, ingressTimestamp),
+			() => StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp)
+				&& _controller.GetAudioHealth() is { IsActive: true, Fault: null });
+		if (decision.ResolveFromEditor().Availability == RecordingTargetAvailability.Pending
+			&& (_sourceFactory is not PlaybackRequestAudioSourceFactory factory
+				|| !factory.TryTrackRecordingTarget(owner.Request, decision)))
+			decision.Abandon();
+		return decision;
 	}
 }

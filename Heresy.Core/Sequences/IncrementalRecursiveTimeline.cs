@@ -135,6 +135,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public long Generation { get; } = generation;
 		public long Root { get; set; } = root;
 		public AutomaticTransition Start { get; } = start;
+		public RecordingTraversal Traversal { get; set; } = start.Traversal;
 		public ManualCatalog? CurrentRevision { get; set; } = start.Revision;
 		public long RevisionPublication { get; set; }
 		public RootRowVisit? LastVisit { get; set; }
@@ -148,6 +149,18 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private Func<ManualCatalog?>? _recordingRevisionProvider;
 
 	public ManualCatalog? CurrentRecordingRevision => _automaticRun?.CurrentRevision;
+
+	/// <summary>Change only the next undecided traversal boundary of the
+	/// active exact generation. The current occurrence is already the P
+	/// repeat scope; a previously committed repeat remains irrevocable.</summary>
+	public bool SetRecordingTraversal(long generation, RecordingTraversal traversal)
+	{
+		if (_automaticRun is not { } run || run.Generation != generation
+			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot))
+			return false;
+		run.Traversal = traversal;
+		return true;
+	}
 
 	// Compatibility of immutable row geometry is established from
 	// off-producer preparation before this generation-fenced exchange.
@@ -267,7 +280,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			{
 				if (run.LastFlow.HasControl)
 					EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, time, run.LastFlow);
-				else if (run.Start.Traversal == RecordingTraversal.PatternRepeat)
+				else if (run.Traversal == RecordingTraversal.PatternRepeat)
 					run.RepeatPending = true;
 				else
 					EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, time, PatternFlowControl.None);
@@ -1092,7 +1105,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		SequenceEntry current = sequence.ActiveEntry
 			?? throw new InvalidOperationException("Missing active Sequence entry.");
 		if (_automaticRun is { } run && run.Root == sequence.Id
-			&& run.Start.Traversal == RecordingTraversal.PatternRepeat)
+			&& run.Traversal == RecordingTraversal.PatternRepeat)
 		{
 			if (!flow.HasControl)
 			{

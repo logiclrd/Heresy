@@ -38,8 +38,10 @@ public interface IRecordingHeadTransport
 	/// Panic and ordinary transport replacement additionally retire all audio.</summary>
 	Task InvalidateRecordingAsync(RecordingHeadHandle handle);
 	Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible);
+	Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal);
 	Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document);
 	RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle);
 	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);
 	RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
+	RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
 }

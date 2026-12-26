@@ -194,3 +194,32 @@ correction atomically shifts only a contiguous eligible same-session
 forward-snapped block back into a reachable empty cell; shifted notes
 cease being eligible. M5b decides remaining editing/interaction details
 and performs manual hardware/UI qualification.
+
+### M5b shared gesture target and live traversal foundation
+
+The recording target is an immutable decision for one ingress timestamp and
+exact recording generation. Create it through `AdmitRecordingTarget`.
+The editor attempts the shared lookup immediately, without awaiting preparation
+or a PCM acknowledgement. Pending decisions enter the source's bounded producer
+FIFO and are retried on the producer at render entry and actual root visit
+begin/end/terminal boundaries, after history publication. The two single-writer
+flows publish the first conclusive result atomically into preallocated slots.
+No source-factory lock is acquired by a retry; the history, output ledger and
+admission fence were captured against the exact installed source on admission.
+A published result does not bypass generation/transport retirement.
+
+`SetRecordingTraversalAsync` changes the active generation's traversal policy
+at its next undecided boundary, preserving the existing root and channel state.
+The sequence's current exact occurrence is the repeat scope when P is
+selected. An already committed standalone repeat is not retroactively revoked.
+Neither operation mutates a pinned revision or already committed PCM.
+
+This is the timing/traversal foundation, not yet the authored articulation
+reservation, correction or Record/Play+Record mixing implementation. The
+agreed pending-onset policy is ordinary provisional Note Off, escalating to
+Cut where the resolved exact visit and correction transaction prove
+supplantation. Before any potentially conflicting scheduled onset is consumed,
+the performed gesture must resolve through the same shared target decision
+and claim the authored onset, independently of prepared revision publication.
+If presentation evidence remains pending at that frontier, do not guess a
+visit, reconstruct prior PCM, or claim the performed note can be resurrected.

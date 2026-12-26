@@ -69,6 +69,7 @@ public sealed class RecordingHeadTransportTests
 		private readonly Queue _queue = new();
 		private readonly BufferedAudioOutputSource _producer;
 		public long Consumed { get; private set; }
+		public long NextObservationTimestamp => _queue.Timestamp + 1;
 		public Session(IAudioOutputSource source)
 		{
 			_source = source;
@@ -166,7 +167,16 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(first.SequenceEntryIndex, Is.Zero);
 		long start = FrameTime.Ceiling(first.StartTime, Rate);
 		long before = session.AdvanceTo(start + 59);
+		var immediate = transport.AdmitRecordingTarget(handle, before);
+		Assert.That(immediate.Result.Visit, Is.EqualTo(first));
+		Assert.That(immediate.Result.Forward, Is.False);
+		// Model input after the newest consumption observation. No editor
+		// retry: the same decision object must become resolved on the PCM
+		// owner, not when a UI task or prepared revision completes.
+		var pending = transport.AdmitRecordingTarget(handle, session.NextObservationTimestamp);
+		Assert.That(pending.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
 		long midpoint = session.AdvanceTo(start + 60);
+		session.AdvanceTo(start + 64);
 
 		RecordingPresentationVisit position = transport.LookupRecordingPosition(handle, midpoint);
 		Assert.That(position.Visit, Is.EqualTo(first));
@@ -177,6 +187,10 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(forward.Availability, Is.EqualTo(RecordingTargetAvailability.Editable));
 		Assert.That(forward.Forward, Is.True);
 		Assert.That(forward.Visit!.Value.Row, Is.EqualTo(2));
+		Assert.That(SpinWait.SpinUntil(() => pending.Result.Availability != RecordingTargetAvailability.Pending,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(pending.Result, Is.EqualTo(forward));
+		Assert.That(pending.ResolveFromEditor(), Is.EqualTo(forward));
 		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit, Is.EqualTo(forward.Visit),
 			"producer lead must not select row 2 as the containing presentation row");
 		Assert.That(await backend.Pump(transport.SetRecordingBackingAudibleAsync(handle, true)), Is.True);
@@ -219,12 +233,50 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(await transport.SetRecordingBackingAudibleAsync(handle, true), Is.False);
 		Assert.That(transport.LookupRecordingTarget(handle, midpoint).Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
+		Assert.That(pending.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Unavailable));
+		Assert.That(immediate.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Unavailable));
+		Assert.That(await transport.SetRecordingTraversalAsync(handle, RecordingTraversal.SequenceOneShot), Is.False);
 
 		// F8 cancels ownership before waiting for any producer command.
 		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
 		Assert.That(transport.GetRecordingHeadSnapshot(resumed.Value).Availability,
 			Is.EqualTo(RecordingHeadAvailability.Unavailable));
 		Assert.That(await transport.PauseRecordingAsync(resumed.Value), Is.Null);
+	}
+
+	[Test]
+	public async Task TraversalSwitchUsesCurrentExactOccurrenceWithoutRestartingHead()
+	{
+		var backend = new Backend();
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated") { RowCount = 3 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Arrangement");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 0));
+		document.Add(sequence);
+		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0,
+			sequence.Id, 0, RecordingTraversal.SequenceOneShot)))!.Value;
+		var session = backend.Current!;
+		var first = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		long start = FrameTime.Ceiling(first.StartTime, Rate);
+		session.AdvanceTo(start + 360);
+		var secondOccurrence = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		Assert.That(secondOccurrence.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(await backend.Pump(transport.SetRecordingTraversalAsync(handle,
+			RecordingTraversal.PatternRepeat)), Is.True);
+		session.AdvanceTo(start + 720);
+		var wrapped = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		Assert.That(wrapped.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(wrapped.Ordinal, Is.GreaterThan(secondOccurrence.Ordinal));
+		Assert.That(wrapped.RootInvocationId, Is.EqualTo(first.RootInvocationId));
+		Assert.That(await backend.Pump(transport.SetRecordingTraversalAsync(handle,
+			RecordingTraversal.SequenceOneShot)), Is.True);
+		session.AdvanceTo(start + 1200);
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).Termination?.Reason,
+			Is.EqualTo(RecordingHeadEndReason.NaturalEnd));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
 	}
 
 	[Test]
@@ -280,6 +332,9 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(lazy.LookupRecordingTarget(stale, 1).Availability, Is.EqualTo(RecordingTargetAvailability.Unavailable));
 		Assert.That(await lazy.PauseRecordingAsync(stale), Is.Null);
 		Assert.That(await lazy.SetRecordingBackingAudibleAsync(stale, true), Is.False);
+		Assert.That(await lazy.SetRecordingTraversalAsync(stale, RecordingTraversal.PatternRepeat), Is.False);
+		Assert.That(lazy.AdmitRecordingTarget(stale, 1).Result.Availability,
+			Is.EqualTo(RecordingTargetAvailability.Unavailable));
 		Assert.That(await lazy.PublishRecordingRevisionAsync(stale, new SongDocument()), Is.EqualTo(RecordingRevisionPublication.Stale));
 		await lazy.InvalidateRecordingAsync(stale);
 	}
