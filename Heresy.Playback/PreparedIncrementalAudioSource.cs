@@ -523,7 +523,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	internal bool MoveRecordingReservation(RecordingTargetDecision decision, int channel, RootRowVisit destination)
 	{
 		if (_recordingReservations is null || RecordingVisits is null
-			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation
+			|| (_timeline.ActiveRecordingGeneration != decision.Handle.Generation
+				&& (_timeline.ActiveRecordingGeneration.HasValue
+					|| (_timeline.PausedRecording?.Generation != decision.Handle.Generation
+						&& _timeline.LastRecordingTermination?.Generation != decision.Handle.Generation)))
 			|| decision.ResolveFromProducer().Visit is not { } original
 			|| RecordingVisits.GetNaturalPredecessor(decision.Handle.Generation, original) is not { } prior
 			|| prior.Ordinal != destination.Ordinal || prior.RootInvocationId != destination.RootInvocationId

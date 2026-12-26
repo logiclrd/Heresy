@@ -584,6 +584,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_historyDocument = workspace.Document;
 		_cursor.ChannelChanging += OnHistoryChannelChanging;
 		AddHandler(InputElement.KeyDownEvent, OnPatternHistoryKeyDown, RoutingStrategies.Tunnel);
+		// Handle recording commands at the editor boundary, including
+		// when the editor itself (rather than a child of its grid) owns
+		// focus. The title editor retains its own Escape semantics.
+		AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (!e.Handled && _editingTitlePattern is null)
+				HandleRecordingShortcut(e);
+		}, RoutingStrategies.Tunnel);
 		RefreshGrid();
 	}
 
@@ -762,7 +770,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void OnFollowKeyDown(object? sender, KeyEventArgs e)
 	{
-		if (!e.Handled && HandleRecordingShortcut(e)) return;
 		if (!PatternPlaybackFollowKeyboard.IsToggle(
 			e.PhysicalKey, e.KeyModifiers))
 		{

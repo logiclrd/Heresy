@@ -187,6 +187,7 @@ public sealed partial class PatternEditorControl
             {
                 if (!_applyingRecordingGesture)
                 {
+                    RetirePendingDrainForIndependentEdit();
                     _correction?.Invalidate();
                     if (_recordingHandle.HasValue)
                     {
@@ -252,6 +253,7 @@ public sealed partial class PatternEditorControl
                 string?[] previousLayoutText = [_rowCount.Text, _channelCount.Text,
                     _minorHighlight.Text, _majorHighlight.Text];
                 if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+                RetirePendingDrainForIndependentEdit();
                 _correction?.Invalidate();
                 if (_recordingHandle.HasValue)
                 {

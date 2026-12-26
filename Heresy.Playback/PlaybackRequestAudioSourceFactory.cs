@@ -901,7 +901,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			// Unlike physical release, score replacement is valid only
 			// within the original moving recording generation.
-			if (requiresGeneration && plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation)
+			if (requiresGeneration && plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation
+				&& (plan.Timeline.ActiveRecordingGeneration.HasValue
+					|| (plan.Timeline.PausedRecording?.Generation != note.Decision.Handle.Generation
+						&& plan.Timeline.LastRecordingTermination?.Generation != note.Decision.Handle.Generation)))
 				return;
 			if (note.Articulation is { } articulation)
 				plan.Source.ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);

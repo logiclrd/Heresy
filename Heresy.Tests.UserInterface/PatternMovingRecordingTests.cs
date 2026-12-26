@@ -36,7 +36,7 @@ public sealed class PatternMovingRecordingTests
 		internal RootRowVisit Visit(int row) => new(8, 9, row + 1, pattern,
 			null, null, row, 8, null, true, TimeSpan.FromTicks(row * 100), null);
 		internal int Presented, Acquired, Target;
-		internal bool Forward, Active;
+		internal bool Forward, Active, PendingTarget;
 		internal RootRowVisit? PresentedOverride;
 
 		public Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
@@ -104,7 +104,9 @@ public sealed class PatternMovingRecordingTests
 		public RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 		{
 			var captured = LookupRecordingTarget(handle, ingressTimestamp);
-			return new(handle, ingressTimestamp, () => captured, () => true);
+			return new(handle, ingressTimestamp,
+				() => PendingTarget ? captured with { Availability = RecordingTargetAvailability.Pending, Visit = null } : captured,
+				() => true);
 		}
 		public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
 			int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
@@ -178,6 +180,60 @@ public sealed class PatternMovingRecordingTests
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1), "authoritative acquired pause, not presented row");
 			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
 			Assert.That(transport.Commands, Does.Contain("pause"));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task AdmittedPendingInputDrainsAfterPauseWithoutRestartingItsArticulation()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Pending", 8, 1);
+		var sample = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(sample, "Source",
+			new ExternalAssetReference(Path.GetFullPath("not-loaded.wav"))));
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { },
+			inputAudition: new((_, _) => Task.CompletedTask, (_, _) => .75),
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			editor.SetInputSourceForTesting(sample);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.Acquired = transport.Target = 1;
+			transport.PendingTarget = true;
+			await editor.HandleAsync(new PianoPreviewNoteOn(10, 0, 1, false)
+				{ MidiChannel = 0, MidiVelocity = 100, ExactOnsetPitch = 1 });
+			Assert.That(transport.Performed.Count, Is.EqualTo(1), "audition before decision");
+			Assert.That(pattern.Grid[1, 0], Is.Null);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Pause);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
+			Assert.That(pattern.Grid[1, 0], Is.Null);
+			// A new moving session cannot overtake the pre-pause gesture.
+			var restart = editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			Assert.That(restart.IsCompleted, Is.False);
+			transport.PendingTarget = false;
+			editor.ObserveRecordingForTesting();
+			await restart;
+			Assert.That(pattern.Grid[1, 0]!.Note, Is.EqualTo(new StartPatternNote(pitchMultiplier: 1)));
+			Assert.That(transport.Performed.Count, Is.EqualTo(1), "no second audition");
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Record));
+
+			// F8 retires the parked handle and prevents any later score write.
+			transport.Acquired = transport.Target = 2;
+			transport.PendingTarget = true;
+			await editor.HandleAsync(new PianoPreviewNoteOn(11, 4, 1.25, false)
+				{ MidiChannel = 0, MidiVelocity = 100, ExactOnsetPitch = 1.25 });
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Pause);
+			await editor.HandleAsync(new PianoPreviewStopAll());
+			transport.PendingTarget = false;
+			editor.ObserveRecordingForTesting();
+			Assert.That(pattern.Grid[2, 0], Is.Null);
+			Assert.That(transport.Commands, Does.Contain("invalidate"));
 		}
 		finally { window.Close(); }
 	}

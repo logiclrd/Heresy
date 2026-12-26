@@ -27,7 +27,8 @@ public sealed partial class PatternEditorControl
 	private readonly ToggleButton _sequenceTraversal = new() { Content = "S" };
 	private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
 	private RecordingTraversal _traversal = RecordingTraversal.PatternRepeat;
-	private RecordingHeadHandle? _recordingHandle, _parkedRecordingHandle;
+	private RecordingHeadHandle? _recordingHandle, _parkedRecordingHandle, _drainingRecordingHandle;
+	private TaskCompletionSource? _pendingRecordingDrain;
 	private RootRowVisit? _presentedRecordingVisit;
 	private RecordingCorrectionSession? _correction;
 	private long _recordingEpoch;
@@ -114,7 +115,8 @@ public sealed partial class PatternEditorControl
 					_parkedRecordingHandle = active;
 					FocusRecordingVisit(parked.Visit);
 				}
-				EndMovingSession(mode);
+				EndMovingSession(mode, preserveAdmitted: pause.HasValue
+					|| _recordingTransport.GetRecordingHeadSnapshot(active).Availability == RecordingHeadAvailability.Terminal);
 			}
 			else if (_recordingHandle is { } handle)
 			{
@@ -125,6 +127,11 @@ public sealed partial class PatternEditorControl
 			}
 			else if (_context.Rows.Count != 0)
 			{
+				// Preserve the admitted pre-pause input if its actual row
+				// midpoint/successor/queue evidence is still pending. Only an
+				// exceptional unresolved gesture delays a new generation.
+				if (_pendingRecordingDrain is { } draining) await draining.Task;
+				if (epoch != _recordingEpoch || _historyEnded) return;
 				var cursor = GetPlaybackCursor();
 				var result = await _recordingTransport.StartRecordingAsync(_workspace.Document,
 					cursor.PatternId, cursor.PatternRow, cursor.SequenceId, cursor.SequenceEntryIndex,
@@ -200,9 +207,20 @@ public sealed partial class PatternEditorControl
 
 	private void ObserveRecording()
 	{
-		if (_recordingHandle is not { } handle || _recordingTransport is null || _historyEnded) return;
+		if (_recordingTransport is null || _historyEnded) return;
 		try
 		{
+			if (_recordingHandle is not { } handle)
+			{
+				if (_drainingRecordingHandle is not { } draining) return;
+				DrainMovingGestures();
+				DrainRecordingFallbacks();
+				if (_movingGestures.Count == 0 && _recordingFallbacks.Count == 0)
+					CompletePendingRecordingDrain();
+				else if (_recordingTransport.GetRecordingHeadSnapshot(draining).Availability == RecordingHeadAvailability.Unavailable)
+					CompletePendingRecordingDrain(discard: true);
+				return;
+			}
 			DrainMovingGestures();
 			DrainRecordingFallbacks();
 			var head = _recordingTransport.GetRecordingHeadSnapshot(handle);
@@ -217,7 +235,9 @@ public sealed partial class PatternEditorControl
 					FocusRecordingPosition(destination.PatternId, destination.Row,
 						destination.SequenceId, destination.SequenceEntryIndex);
 				else if (head.Termination?.Origin is { } origin) FocusRecordingVisit(origin);
-				EndMovingSession(_inputMode.RestingMode);
+				_parkedRecordingHandle = handle;
+				EndMovingSession(_inputMode.RestingMode, preserveAdmitted:
+					head.Termination?.Reason is not (RecordingHeadEndReason.IncompatibleRevision or RecordingHeadEndReason.Invalidated));
 				return;
 			}
 			var presented = _recordingTransport.GetLatestRecordingPosition(handle);
@@ -284,25 +304,49 @@ public sealed partial class PatternEditorControl
 		catch (Exception error) { _message.Text = error.Message; }
 	}
 
-	private void EndMovingSession(PatternInputMode rest)
+	private void EndMovingSession(PatternInputMode rest, bool preserveAdmitted = false)
 	{
-		_recordingTimer.Stop();
+		var previous = _recordingHandle;
 		_recordingHandle = null;
 		_presentedRecordingVisit = null;
-		_movingGestures.Clear();
-		_recordingFallbacks.Clear();
-		_correction = null;
 		_recordingRevisionDirty = false;
 		_inputMode.Select(rest);
 		SetPlaybackPosition(null);
 		RefreshInputModeControls();
+		if (preserveAdmitted && previous.HasValue
+			&& (_movingGestures.Count != 0 || _recordingFallbacks.Count != 0))
+		{
+			_drainingRecordingHandle = previous;
+			_pendingRecordingDrain = new(TaskCreationOptions.RunContinuationsAsynchronously);
+			_recordingTimer.Start();
+		}
+		else CompletePendingRecordingDrain();
+	}
+
+	private void CompletePendingRecordingDrain(bool discard = false)
+	{
+		if (discard && _drainingRecordingHandle.HasValue && _movingGestures.Count != 0)
+			_message.Text = "Unresolved pre-pause recording input was retired by a newer edit or unavailable context.";
+		_movingGestures.Clear();
+		_recordingFallbacks.Clear();
+		_correction = null;
+		_drainingRecordingHandle = null;
+		if (!_recordingHandle.HasValue) _recordingTimer.Stop();
+		var completion = _pendingRecordingDrain;
+		_pendingRecordingDrain = null;
+		completion?.TrySetResult();
+	}
+
+	private void RetirePendingDrainForIndependentEdit()
+	{
+		if (_drainingRecordingHandle.HasValue) CompletePendingRecordingDrain(discard: true);
 	}
 
 	private void RetireRecordingEditor()
 	{
 		_recordingEpoch++;
 		_recordingTransition = false;
-		var handle = _recordingHandle ?? _parkedRecordingHandle;
+		var handle = _recordingHandle ?? _drainingRecordingHandle ?? _parkedRecordingHandle;
 		_parkedRecordingHandle = null;
 		foreach (var press in _recordingMidiPresses) press.Note.CutOwnedArticulation();
 		_recordingMidiPresses.Clear();
@@ -443,7 +487,8 @@ public sealed partial class PatternEditorControl
 
 	private void DrainMovingGestures()
 	{
-		if (_recordingTransport is null || _correction is not { } correction || _recordingHandle is not { } handle)
+		if (_recordingTransport is null || _correction is not { } correction
+			|| (_recordingHandle ?? _drainingRecordingHandle) is not { } handle)
 			return;
 		while (_movingGestures.TryPeek(out var gesture))
 		{
@@ -488,7 +533,7 @@ public sealed partial class PatternEditorControl
 				foreach (var tone in gesture.Tones)
 				{
 					if ((uint)tone.Channel >= (uint)pattern.ChannelCount) break;
-					StartMovingTone(gesture, tone, target);
+					if (_recordingHandle.HasValue) StartMovingTone(gesture, tone, target);
 					if (tone.Press is { } press) correction.BindPerformed(visit, tone.Channel, press);
 					ConsiderRecordingFallback(gesture, tone);
 				}
@@ -498,8 +543,11 @@ public sealed partial class PatternEditorControl
 					&& affected is DataPatternDefinition edited)
 					RefreshUnderlyingCell(edited, edit.Cell.Row, edit.Cell.Channel);
 			_changed($"Recorded note in {pattern.Name} row {visit.Row}.");
-			_recordingRevisionDirty = true;
-			_ = PublishMovingRevisionAsync();
+			if (_recordingHandle.HasValue)
+			{
+				_recordingRevisionDirty = true;
+				_ = PublishMovingRevisionAsync();
+			}
 		}
 	}
 
