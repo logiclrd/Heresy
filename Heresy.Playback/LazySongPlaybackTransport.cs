@@ -351,6 +351,11 @@ public sealed class LazySongPlaybackTransport
 	public Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
 		=> RecordingInner?.SetRecordingTraversalAsync(handle, traversal) ?? Task.FromResult(false);
 
+	public Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId, int row,
+		int? sequenceEntryIndex = null)
+		=> RecordingInner?.RequestRecordingJumpAsync(handle, patternId, row, sequenceEntryIndex)
+			?? Task.FromResult(false);
+
 	public Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document)
 		=> RecordingInner?.PublishRecordingRevisionAsync(handle, document) ?? Task.FromResult(RecordingRevisionPublication.Stale);
 

@@ -233,3 +233,20 @@ run and receives the actual emission's visit and channel. It cannot claim an
 unrelated Script/descendant start, or suppress a retrigger command. The
 recording articulation owner must still supply exact, visit-scoped claims;
 this primitive alone does not implement forward-snap ownership.
+
+`RequestRecordingJumpAsync` accepts a validated editable destination in the
+same recording generation, with exact Sequence occurrence and authored row
+(including before StartRow). The producer uses the automatic cursor's natural
+row park operation, without entering the editor's resting mode: row cleanup
+and the real row duration complete normally, then only the unacquired suffix
+is retired. The same shared timeline keeps existing voices and descendants.
+For a Sequence the existing root takes the chosen occurrence as its next
+order, which becomes P repeat scope; for standalone playback a new Pattern
+invocation starts at the boundary on the same context. The newest uncommitted
+request wins, and explicit pause supersedes it. If a preceding boundary has
+already been acquired, the request parks at the next committed row's end.
+Catch-up navigation uses the catch-up deadline without replaying the retained
+row. A destination visit is marked `IsNavigationDestination` to fence
+backward correction even if authored coordinates happen to be adjacent.
+The command result acknowledges acceptance; presentation is still observed
+from the real output clock and must not be advanced optimistically.

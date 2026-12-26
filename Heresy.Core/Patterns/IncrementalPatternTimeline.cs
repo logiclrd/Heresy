@@ -206,11 +206,18 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public bool Parked { get; private set; }
 		public bool PauseAfterCurrentRow { get; private set; }
 
-		public void RequestAutomaticPause()
+		public bool TryRequestAutomaticPause()
 		{
 			if (IsManual || !_inRow || Parked || PauseAfterCurrentRow)
-				throw new InvalidOperationException("An acquired automatic row is required.");
+				return false;
 			PauseAfterCurrentRow = true;
+			return true;
+		}
+
+		public void RequestAutomaticPause()
+		{
+			if (!TryRequestAutomaticPause())
+				throw new InvalidOperationException("An acquired automatic row is required.");
 		}
 
 		public void ResumeAutomatic(double tick)
@@ -1484,6 +1491,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	internal void RequestAutomaticPause(long invocationId)
 		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RequestAutomaticPause();
+
+	internal bool TryRequestAutomaticPause(long invocationId)
+		=> _active.FirstOrDefault(c => c.Sequence == invocationId)?.TryRequestAutomaticPause() == true;
 
 	internal void ResumeAutomatic(long invocationId)
 	{

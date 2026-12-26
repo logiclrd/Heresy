@@ -251,6 +251,26 @@ public sealed partial class SongPlaybackTransport
 		finally { _commandGate.Release(); }
 	}
 
+	public async Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId,
+		int row, int? sequenceEntryIndex = null)
+	{
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+			var result = await _controller.SendRecordingCommandAsync(owner.Request,
+				new RecordingHeadCommand(RecordingHeadCommandKind.Jump, owner.Input.Token)
+				{
+					Generation = handle.Generation, PatternId = patternId,
+					Row = row, SequenceEntryIndex = sequenceEntryIndex,
+				}).ConfigureAwait(false);
+			if (result.Error is { } error) throw error;
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated
+				&& result.Status == RecordingHeadCommandStatus.Accepted;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public async Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle,
 		SongDocument document)
 	{

@@ -277,6 +277,47 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task DeliberateJumpChangesExactOccurrenceAtNextNaturalBoundary()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated") { RowCount = 6 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Arrangement");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 3));
+		document.Add(sequence);
+		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0,
+			sequence.Id, 0, RecordingTraversal.PatternRepeat)))!.Value;
+		var session = backend.Current!;
+		var first = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		long start = FrameTime.Ceiling(first.StartTime, Rate);
+		long early = session.AdvanceTo(start + 30);
+		Assert.That(await backend.Pump(transport.RequestRecordingJumpAsync(handle, pattern.Id, 1, 1)), Is.True);
+		Assert.That(await backend.Pump(transport.RequestRecordingJumpAsync(handle, pattern.Id, 2, 1)), Is.True);
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit, Is.EqualTo(first),
+			"request acknowledgement is not a new acquisition");
+		Assert.That(transport.LookupRecordingPosition(handle, early).Visit, Is.EqualTo(first));
+		long mid = session.AdvanceTo(start + 60);
+		var target = transport.AdmitRecordingTarget(handle, mid);
+		session.AdvanceTo(start + 100);
+		var destination = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		Assert.That(destination.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(destination.Row, Is.EqualTo(2));
+		Assert.That(destination.StartRow, Is.EqualTo(3));
+		Assert.That(destination.IsNavigationDestination, Is.True);
+		Assert.That(destination.StartTime - first.StartTime, Is.EqualTo(TimeSpan.FromMilliseconds(120)));
+		Assert.That(destination.RootInvocationId, Is.EqualTo(first.RootInvocationId));
+		Assert.That(target.ResolveFromEditor().Visit, Is.EqualTo(destination));
+		session.AdvanceTo(start + 600);
+		var repeat = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		Assert.That(repeat.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(repeat.Row, Is.EqualTo(3));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+	}
+
+	[Test]
 	public async Task TraversalSwitchUsesCurrentExactOccurrenceWithoutRestartingHead()
 	{
 		var backend = new Backend();
@@ -365,6 +406,7 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(await lazy.PauseRecordingAsync(stale), Is.Null);
 		Assert.That(await lazy.SetRecordingBackingAudibleAsync(stale, true), Is.False);
 		Assert.That(await lazy.SetRecordingTraversalAsync(stale, RecordingTraversal.PatternRepeat), Is.False);
+		Assert.That(await lazy.RequestRecordingJumpAsync(stale, ObjectId.None, 0), Is.False);
 		Assert.That(lazy.AdmitRecordingTarget(stale, 1).Result.Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
 		Assert.That(await lazy.PublishRecordingRevisionAsync(stale, new SongDocument()), Is.EqualTo(RecordingRevisionPublication.Stale));

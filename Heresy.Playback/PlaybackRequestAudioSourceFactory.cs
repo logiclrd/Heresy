@@ -946,6 +946,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
 							command.Generation));
 						break;
+					case RecordingHeadCommandKind.Jump:
+						command.Complete(new(plan.Timeline.RequestRecordingJump(command.Generation,
+							command.PatternId, command.Row, command.SequenceEntryIndex)
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
+							command.Generation));
+						break;
 					case RecordingHeadCommandKind.PublishRevision:
 						var published = plan.Source.PublishRecordingRevision(command.Generation,
 							command.Publication, command.Revision!);

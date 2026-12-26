@@ -30,6 +30,9 @@ public readonly record struct RootRowVisit(
 	// not another acquisition of its authored commands. The original
 	// ordinal deliberately remains the backing-onset identity.
 	public bool IsCatchUp { get; init; }
+	// A deliberate navigation boundary is never traversable by automatic
+	// backward correction, even if the authored coordinates are adjacent.
+	public bool IsNavigationDestination { get; init; }
 }
 
 
@@ -141,6 +144,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public RootRowVisit? LastVisit { get; set; }
 		public PatternFlowControl LastFlow { get; set; }
 		public bool RepeatPending { get; set; }
+		public AutomaticTransition? PendingJump { get; set; }
+		public bool JumpArmed { get; set; }
+		public bool JumpReady { get; set; }
+		public bool MarkNavigationDestination { get; set; }
 	}
 
 	private long _nextRecordingGeneration;
@@ -159,6 +166,26 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot))
 			return false;
 		run.Traversal = traversal;
+		return true;
+	}
+
+	/// <summary>Accept a deliberate destination for the next uncommitted
+	/// natural row boundary. Only the newest uncommitted request survives.
+	/// The current row continues normally, including its cleanup and actual
+	/// duration; neither a UI cursor move nor early manual row delivery.</summary>
+	public bool RequestRecordingJump(long generation, ObjectId patternId, int row,
+		int? sequenceEntryIndex)
+	{
+		if (_automaticRun is not { } run || run.Generation != generation
+			|| run.LastVisit is not { } visit)
+			return false;
+		// Validate the exact editable occurrence against the active prepared
+		// geometry, including a deliberate destination before StartRow.
+		AutomaticTransition target = ResolveManualAutomaticStart(run.Start.ManualRoot,
+			row, patternId, sequenceEntryIndex, run.CurrentRevision);
+		run.PendingJump = target;
+		if (_pause is null && !run.JumpArmed && !run.JumpReady)
+			run.JumpArmed = _timeline.TryRequestAutomaticPause(visit.PatternCursorId);
 		return true;
 	}
 
@@ -346,12 +373,22 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			patternSource, sequenceId, order, visit.Row, visit.RowCount,
 			startRow, frame.IsDataPattern, visit.StartTime,
 			visit.Revision ?? frame.Revision);
-		frame.ActiveRootVisit = rootVisit;
 		if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
 		{
+			if (run.MarkNavigationDestination)
+			{
+				rootVisit = rootVisit with { IsNavigationDestination = true };
+				run.MarkNavigationDestination = false;
+			}
 			run.LastVisit = rootVisit;
+			// A request at an already committed transition belongs to
+			// the next acquired row's natural boundary.
+			if (run.PendingJump.HasValue && !run.JumpArmed && !run.JumpReady)
+				run.JumpArmed = _timeline.TryRequestAutomaticPause(visit.CursorId);
+			frame.ActiveRootVisit = rootVisit;
 			RecordingVisitBegan?.Invoke(run.Generation, rootVisit);
 		}
+		else frame.ActiveRootVisit = rootVisit;
 		RootRowVisitBegan?.Invoke(rootVisit);
 		RowBegan?.Invoke(patternSource, visit.Row, sequenceId, order, visit.StartTime);
 		EditorRowBegan?.Invoke(patternSource, visit.Row, sequenceId, order,
@@ -390,6 +427,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		{
 			run.LastFlow = flow;
 			RecordingVisitEnded?.Invoke(run.Generation, rootVisit, time);
+			if (run.PendingJump.HasValue && run.JumpArmed)
+				run.JumpReady = true;
 		}
 		if (_automaticTransition is { } transition
 			&& transition.ManualRoot == rootVisit.RootInvocationId
@@ -667,12 +706,23 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			}
 			existing.PausedGeneration = run.Generation;
 			existing.RequestedAt = producerTime;
+			run.PendingJump = null;
 			EndAutomaticRun(run, reason, producerTime,
 				existing.Flow);
 			return PausedRecording!.Value;
 		}
-		_timeline.RequestAutomaticPause(visit.PatternCursorId);
+		// A requested jump parks the same automatic cursor at its
+		// natural boundary. Explicit pause supersedes an uncommitted
+		// jump without requesting a second park operation.
+		if (!run.JumpArmed)
+			_timeline.RequestAutomaticPause(visit.PatternCursorId);
 		_pause = new(run, visit, producerTime);
+		if (run.JumpReady)
+		{
+			_pause.EndTime = Elapsed;
+			_pause.Flow = run.LastFlow;
+		}
+		run.PendingJump = null;
 		EndAutomaticRun(run, reason, producerTime,
 			PatternFlowControl.None);
 		return PausedRecording!.Value;
@@ -744,6 +794,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		RootRowVisit visit = pause.CatchUp!.Value;
 		RecordingVisitEnded?.Invoke(run.Generation, visit, Elapsed);
 		_pause = null;
+		if (run.PendingJump.HasValue)
+		{
+			// Catch-up reaches its own natural boundary; the ordinary
+			// cursor is already parked, so do not replay or unpark it.
+			run.JumpReady = true;
+			run.JumpArmed = true;
+			return;
+		}
 		// Ordinary FinishRow already advanced the cursor's internal flow
 		// and loop state. Unpark it at the current shared clock, without
 		// reinterpreting any of the interrupted visit.
@@ -814,6 +872,39 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		_lastRecordingTermination = null;
 		_automaticRun = new(checked(++_nextRecordingGeneration), root, transition);
 		ConfigureRecordingCursor(root, transition.Revision);
+	}
+
+	private void ActivateRecordingJump()
+	{
+		if (_automaticRun is not { JumpReady: true, PendingJump: { } target } run
+			|| run.LastVisit is not { } previous)
+			return;
+		run.PendingJump = null;
+		run.JumpArmed = false;
+		run.JumpReady = false;
+		run.MarkNavigationDestination = true;
+		run.LastFlow = PatternFlowControl.None;
+		run.RepeatPending = false;
+		// Retire only the unacquired source suffix. Independently
+		// sounding voices, previously scheduled wall events, and
+		// flattened descendant producers remain on this timeline.
+		_timeline.DiscardParkedAutomatic(previous.PatternCursorId);
+		if (_frames[run.Root] is { IsSequence: true } sequence)
+		{
+			// The requested editable occurrence becomes P's exact
+			// current scope, or S's actual next order.
+			sequence.OrderFrameId = null;
+			sequence.Order = target.Order;
+			sequence.StartRowOverride = target.Row;
+			sequence.PendingFlow = PatternFlowControl.None;
+			sequence.OrdersEnded = false;
+		}
+		else
+		{
+			run.Root = AddRoot(target.Source, startRow: target.Row,
+				revision: run.CurrentRevision);
+			ConfigureRecordingCursor(run.Root, run.CurrentRevision);
+		}
 	}
 
 	private void ActivateRecordingRepeat()
@@ -1243,7 +1334,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	{
 		get
 		{
-			if (_automaticTransitionReady || _automaticRun?.RepeatPending == true || HasReadySequence())
+			if (_automaticTransitionReady || _automaticRun?.RepeatPending == true
+				|| _automaticRun?.JumpReady == true || HasReadySequence())
 				return Elapsed;
 			TimeSpan? musical = _timeline.NextDeadline;
 			return CatchUpDeadline is TimeSpan wake && (!musical.HasValue || wake < musical.Value)
@@ -1270,6 +1362,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		for (int budget = 0; budget < MaximumCooperationPerStep; budget++)
 		{
 			ActivateAutomaticTransition();
+			ActivateRecordingJump();
 			ActivateRecordingRepeat();
 			PrepareSequences();
 			PruneCompleted();

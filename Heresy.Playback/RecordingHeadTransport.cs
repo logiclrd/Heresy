@@ -39,6 +39,10 @@ public interface IRecordingHeadTransport
 	Task InvalidateRecordingAsync(RecordingHeadHandle handle);
 	Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible);
 	Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal);
+	/// <summary>Acknowledges acceptance by the producer, not presentation
+	/// of the destination. Observe its actual visit for commitment.</summary>
+	Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId, int row,
+		int? sequenceEntryIndex = null);
 	Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document);
 	RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle);
 	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);

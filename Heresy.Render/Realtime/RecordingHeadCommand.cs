@@ -11,7 +11,7 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 
 namespace Heresy.Render.Realtime;
 
-public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal }
+public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal, Jump }
 public enum RecordingHeadCommandStatus { Unavailable, Accepted, Stale, Rejected }
 
 public readonly record struct RecordingHeadCommandResult(
