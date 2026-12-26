@@ -127,6 +127,11 @@ public sealed partial class DataPatternDefinition
 			=> EnumerateRawRange(context, 0, RowCount, null, null, null,
 				_rows, ChannelCount);
 
+		// Revision replacement discards the previous raw lookahead.
+		// Begin directly at the next actual row, not at row zero.
+		internal IEnumerable<RawPatternStep> EnumerateRawFrom(SequencingContext context, int row)
+			=> EnumerateRawRange(context, row, RowCount, null, null, null, _rows, ChannelCount);
+
 		/// <summary>Capture a row of this exact revision. Share only
 		/// privately owned frozen cells; never consult the live grid.</summary>
 		public CapturedRow CaptureRow(int row, int? selectedChannel = null)

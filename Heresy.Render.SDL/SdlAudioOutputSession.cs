@@ -10,7 +10,7 @@ using SdlApi = SDL3.SDL;
 namespace Heresy.Render.SDL;
 
 internal sealed class SdlAudioOutputSession
-	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession, IObservableAudioOutputSession, IAttachedIdleAudioOutputSession
+	: IIdleAudioOutputSession, IAudioOutputUnderrunCounter, IElasticAudioOutputSession, IPlaybackSourceRetirementSession, IObservableAudioOutputSession, IAttachedIdleAudioOutputSession, IAudioPresentationClockSession
 {
 	private readonly object _gate = new();
 	private readonly BufferedAudioOutputSource _source;
@@ -106,7 +106,8 @@ internal sealed class SdlAudioOutputSession
 					blockFrames: Math.Min(256, targetFrames),
 					profileProducerRender: qualify, destination: _push,
 					transitionFadeFrames: fadeFrames,
-					retirementReady: push ? () => Volatile.Read(ref _idleThresholdReached)?.Invoke() : null);
+					retirementReady: push ? () => Volatile.Read(ref _idleThresholdReached)?.Invoke() : null,
+					initialPullConsumptionRunning: false);
 		}
 		catch
 		{
@@ -247,36 +248,46 @@ internal sealed class SdlAudioOutputSession
 		}
 	}
 
+	public AudioPresentationPosition LookupPresentation(IAudioOutputSource source, long timestamp)
+		=> _disposed || _switchingSource || Fault is not null
+			? default : _source.LookupPresentation(source, timestamp);
+
 	private void PauseDevice()
 	{
-		if (!SdlApi.PauseAudioStreamDevice(_stream))
+		_source.BeginConsumptionChange();
+		bool succeeded = false;
+		try
 		{
-			var error = new InvalidOperationException(
-				$"SDL could not pause audio playback: {SdlApi.GetError()}");
-			SetFault(error);
-			throw error;
+			if (!SdlApi.PauseAudioStreamDevice(_stream))
+			{
+				var error = new InvalidOperationException(
+					$"SDL could not pause audio playback: {SdlApi.GetError()}");
+				SetFault(error);
+				throw error;
+			}
+			_push?.SetRunning(false);
+			succeeded = true;
 		}
-		if (_push is not null)
-		{
-			_push.SetRunning(false);
-			_source.NotifyConsumptionChanged();
-		}
+		finally { _source.EndConsumptionChange(running: !succeeded); }
 	}
 
 	private void ResumeDevice()
 	{
-		if (!SdlApi.ResumeAudioStreamDevice(_stream))
+		_source.BeginConsumptionChange();
+		bool succeeded = false;
+		try
 		{
-			var error = new InvalidOperationException(
-				$"SDL could not resume audio playback: {SdlApi.GetError()}");
-			SetFault(error);
-			throw error;
+			if (!SdlApi.ResumeAudioStreamDevice(_stream))
+			{
+				var error = new InvalidOperationException(
+					$"SDL could not resume audio playback: {SdlApi.GetError()}");
+				SetFault(error);
+				throw error;
+			}
+			_push?.SetRunning(true);
+			succeeded = true;
 		}
-		if (_push is not null)
-		{
-			_push.SetRunning(true);
-			_source.NotifyConsumptionChanged();
-		}
+		finally { _source.EndConsumptionChange(running: succeeded); }
 	}
 
 	public void Dispose()

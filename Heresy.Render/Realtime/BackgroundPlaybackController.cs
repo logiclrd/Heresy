@@ -43,6 +43,9 @@ public sealed class BackgroundPlaybackController
 		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
 		ManualPatternRowCapture? Onset, int? PatternEntryChannel, TaskCompletionSource Completion) : Command(Completion);
 
+	private sealed record RecordingCommand(ManualPatternPlaybackRequest Request,
+		RecordingHeadCommand Input, TaskCompletionSource Completion) : Command(Completion);
+
 	private sealed record PublishSynthCommand(
 		SongDocumentSnapshot Snapshot, ObjectId SourceId,
 		bool ApplyToExistingVoices, TaskCompletionSource Completion)
@@ -212,6 +215,44 @@ public sealed class BackgroundPlaybackController
 		return completion.Task;
 	}
 
+	/// <summary>Queue on the exact committed request, then observe the
+	/// producer's acknowledgement off the PCM worker. A full/paused queue
+	/// may defer acquisition; cancellation or replacement ends the wait.
+	/// No completion continuation is scheduled by the PCM producer.</summary>
+	public async Task<RecordingHeadCommandResult> SendRecordingCommandAsync(
+		ManualPatternPlaybackRequest request, RecordingHeadCommand input)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		ArgumentNullException.ThrowIfNull(input);
+		TaskCompletionSource queued = NewCompletion();
+		Enqueue(new RecordingCommand(request, input, queued));
+		await queued.Task.ConfigureAwait(false);
+		RecordingHeadCommandResult result;
+		while (!input.TryRead(out result))
+		{
+			if (input.Cancellation.IsCancellationRequested
+				|| !ReferenceEquals(Volatile.Read(ref _activeRequest), request)
+				|| GetAudioHealth() is { IsActive: false } or { Fault: not null })
+				return default;
+			await Task.Delay(1).ConfigureAwait(false);
+		}
+		return result;
+	}
+
+	public AudioPresentationPosition LookupPresentation(ManualPatternPlaybackRequest request, long timestamp)
+	{
+		AudioSession session = Volatile.Read(ref _audioSession);
+		IAudioOutputSource? source = Volatile.Read(ref _source);
+		if (!ReferenceEquals(Volatile.Read(ref _activeRequest), request)
+			|| source is null || session.Session is not IAudioPresentationClockSession clock
+			|| session.Session.Fault is not null)
+			return default;
+		var position = clock.LookupPresentation(source, timestamp);
+		return ReferenceEquals(session, Volatile.Read(ref _audioSession))
+			&& ReferenceEquals(source, Volatile.Read(ref _source))
+			&& ReferenceEquals(request, Volatile.Read(ref _activeRequest)) ? position : default;
+	}
+
 	/// <summary>True only when source preparation is supported. The live
 	/// output still validates publication when the worker executes it.</summary>
 	public bool SupportsLiveSynthPublication =>
@@ -303,7 +344,7 @@ public sealed class BackgroundPlaybackController
 					case PlayCommand play:
 						Volatile.Write(ref _lastCompletedRequest, null);
 						ReplacePlayback(play.Request);
-						_activeRequest = play.Request;
+						Volatile.Write(ref _activeRequest, play.Request);
 						command.Completion.SetResult();
 						break;
 
@@ -340,6 +381,18 @@ public sealed class BackgroundPlaybackController
 							independent.EnqueuePatternHold(hold.Target, hold.Commands, hold.Onset, hold.Timing, hold.PatternEntryChannel);
 							NotifyAcceptedInput();
 						}
+						command.Completion.SetResult();
+						break;
+
+					case RecordingCommand recording:
+						if (ReferenceEquals(_activeRequest, recording.Request)
+							&& !recording.Input.Cancellation.IsCancellationRequested
+							&& _source is IRecordingHeadAudioOutputSource head)
+						{
+							head.EnqueueRecordingCommand(recording.Input);
+							NotifyAcceptedInput();
+						}
+						else recording.Input.Complete(default);
 						command.Completion.SetResult();
 						break;
 
@@ -445,7 +498,7 @@ public sealed class BackgroundPlaybackController
 			try
 			{
 				replaceable.ReplaceSource(source);
-				_source = source;
+				Volatile.Write(ref _source, source);
 				_idlePauseAttempted = false;
 				if (!replaceable.IsRunning)
 				{
@@ -486,7 +539,7 @@ public sealed class BackgroundPlaybackController
 			if (session is IIdleAudioOutputSession idle)
 				idle.IdleThresholdReached = WakeForIdleThreshold;
 			session.Start();
-			_source = source;
+			Volatile.Write(ref _source, source);
 			_session = session;
 			if (session is IAudioOutputActivity activity)
 				activity.IsActiveChanged += OnSessionActivityChanged;
@@ -555,7 +608,7 @@ public sealed class BackgroundPlaybackController
 
 	private void StopCurrent(bool preserveBufferedAudio = false)
 	{
-		_activeRequest = null;
+		Volatile.Write(ref _activeRequest, null);
 		if (_session is IReplaceableAudioOutputSession replaceable)
 		{
 			if (_source is not { } old) return;
@@ -565,7 +618,7 @@ public sealed class BackgroundPlaybackController
 				CloseDevice();
 				throw;
 			}
-			_source = null;
+			Volatile.Write(ref _source, null);
 			_idlePauseAttempted = false;
 			if (replaceable is not IPlaybackSourceRetirementSession { OwnsPlaybackSources: true })
 				(old as IDisposable)?.Dispose();
@@ -584,9 +637,9 @@ public sealed class BackgroundPlaybackController
 		IAudioOutputSession? session = _session;
 		IAudioOutputSource? source = _source;
 		_session = null;
-		_source = null;
+		Volatile.Write(ref _source, null);
 		_idlePauseAttempted = false;
-		_activeRequest = null;
+		Volatile.Write(ref _activeRequest, null);
 		try
 		{
 			if (session is not null)

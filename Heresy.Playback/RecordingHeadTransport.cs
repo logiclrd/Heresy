@@ -1,0 +1,45 @@
+using System;
+using System.Threading.Tasks;
+
+using Heresy.Core.Objects;
+using Heresy.Core.Sequences;
+using Heresy.Render.Realtime;
+
+namespace Heresy.Playback;
+
+/// <summary>Opaque ownership: a producer generation is unique only within
+/// its installed manual context. Root invocation may change during P wrap.</summary>
+public readonly record struct RecordingHeadHandle(long ContextId, long Generation, long InitialRootInvocationId);
+
+public enum RecordingHeadAvailability { Unavailable, Pending, Active, Terminal }
+
+/// <summary>Latest committed producer state, NOT displayed/presented row.</summary>
+public readonly record struct RecordingHeadSnapshot(RecordingHeadAvailability Availability,
+	RootRowVisit? LatestVisit = null, TimeSpan? EndTime = null,
+	RecordingHeadTermination? Termination = null);
+
+/// <summary>Containing root visit for presentation, rather than nearest
+/// editable target. EndTime may still be unknown for the acquired visit.</summary>
+public readonly record struct RecordingPresentationVisit(RecordingHeadAvailability Availability,
+	RootRowVisit? Visit = null, TimeSpan? EndTime = null,
+	AudioPresentationPosition Position = default, int SampleRate = 0);
+
+/// <summary>Authoring-thread commands; asynchronous results acknowledge
+/// real producer acquisition. Observation does not create a session.
+/// Timestamps are Stopwatch counter ticks captured at physical ingress.
+/// Pending lookups may be retried with the original timestamp and handle.</summary>
+public interface IRecordingHeadTransport
+{
+	Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		RecordingTraversal traversal = RecordingTraversal.PatternRepeat, bool backingAudible = true);
+	Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle);
+	/// <summary>Retire this exact active or paused generation (editor exit).
+	/// Panic and ordinary transport replacement additionally retire all audio.</summary>
+	Task InvalidateRecordingAsync(RecordingHeadHandle handle);
+	Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible);
+	Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document);
+	RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle);
+	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);
+	RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
+}

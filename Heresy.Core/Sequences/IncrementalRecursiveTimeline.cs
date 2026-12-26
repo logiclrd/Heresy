@@ -13,6 +13,59 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 namespace Heresy.Core.Sequences;
 
 /// <summary>
+/// Exact authored position committed by the existing recursive scheduler.
+/// Ordinal is unique within a timeline, even when position repeats. Root
+/// and cursor distinguish arrangement ownership from the individual
+/// Pattern invocation. StartRow is the normal Sequence entry offset, not
+/// a lower bound on an otherwise valid authored visit. This observation
+/// is producer time, not a device presentation estimate.
+/// </summary>
+public readonly record struct RootRowVisit(
+	long RootInvocationId, long PatternCursorId, long Ordinal,
+	ObjectId PatternId, ObjectId? SequenceId, int? SequenceEntryIndex,
+	int Row, int RowCount, int? StartRow, bool IsDataPattern,
+	TimeSpan StartTime, ManualCatalog? Revision)
+{
+	// Catch-up is a recording interval for the already acquired visit,
+	// not another acquisition of its authored commands. The original
+	// ordinal deliberately remains the backing-onset identity.
+	public bool IsCatchUp { get; init; }
+}
+
+
+/// <summary>One actual root row emission, with a unique timeline ordinal
+/// independent of authored coordinate, and stable event emission order.
+/// A catch-up interval intentionally uses the original visit ordinal.
+/// A delayed wall onset retains the ordinal of its acquisition.</summary>
+public readonly record struct RootRowEmission(long RootInvocationId,
+	long PatternCursorId, long VisitOrdinal, long EmissionOrder);
+
+
+/// <summary>Root musical acquisition scope, independent of audibility.</summary>
+public enum RecordingTraversal { PatternRepeat, SequenceOneShot }
+
+public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow, ResumablePause, IncompatibleRevision, Invalidated }
+
+public enum RecordingRevisionPublication { Accepted, Stale, Incompatible, NotPrepared }
+
+/// <summary>The exact producer-acknowledged resting row. EndTime becomes
+/// available when the ordinary acquired row completes naturally.</summary>
+public readonly record struct RecordingPause(
+	long Generation, RootRowVisit Visit, TimeSpan RequestedAt, TimeSpan? EndTime);
+
+public readonly record struct RecordingFlowDestination(
+	ObjectId SequenceId, int SequenceEntryIndex, ObjectId PatternId, int Row,
+	int RowCount, bool IsDataPattern);
+
+/// <summary>Exact root end, not the lifetime of its already-started
+/// voices or recursive descendants. A foreign destination is supplied
+/// only if the ordinary flow resolves to a real authored row.</summary>
+public readonly record struct RecordingHeadTermination(
+	long Generation, long RootInvocationId, RecordingHeadEndReason Reason,
+	TimeSpan Time, RootRowVisit? Origin, PatternFlowControl Flow,
+	RecordingFlowDestination? Destination);
+
+/// <summary>
 /// Streaming flattened Pattern/Sequence invocation coordinator. All
 /// invocations share exactly one incremental musical clock. A nested
 /// StartNote is consumed only if it resolves to a Pattern or Sequence;
@@ -32,6 +85,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public long? ParentId { get; } = parentId;
 		public ManualCatalog? Revision { get; init; }
 		public bool RevisionAwareManual { get; init; }
+		public bool IsManualRoot { get; init; }
+		public bool IsDataPattern { get; init; }
+		public RootRowVisit? ActiveRootVisit { get; set; }
 		public HashSet<long> Children { get; } = [];
 
 		// Pattern frames own one timeline cursor; Sequence frames own an
@@ -64,6 +120,101 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public int RetainedDisplacedSourceProducerCount => _displacedSourceProducers.Count;
 	private long _nextFrameId;
 	private ManualSongRevisionBase? _revisionBase;
+	// One producer-owned manual-to-ordinary acquisition transition, not
+	// a second sequencer. The previous manual invocation remains parked
+	// and continues to own any already-started flattened descendants.
+	private readonly record struct AutomaticTransition(
+		long ManualRoot, ObjectId Source, int Order, int Row, ManualCatalog? Revision,
+		TimeSpan? After, TimeSpan? Through, RecordingTraversal Traversal);
+
+	private AutomaticTransition? _automaticTransition;
+	private bool _automaticTransitionReady;
+	private long? _completedAutomaticRoot;
+	private sealed class AutomaticRun(long generation, long root, AutomaticTransition start)
+	{
+		public long Generation { get; } = generation;
+		public long Root { get; set; } = root;
+		public AutomaticTransition Start { get; } = start;
+		public ManualCatalog? CurrentRevision { get; set; } = start.Revision;
+		public long RevisionPublication { get; set; }
+		public RootRowVisit? LastVisit { get; set; }
+		public PatternFlowControl LastFlow { get; set; }
+		public bool RepeatPending { get; set; }
+	}
+
+	private long _nextRecordingGeneration;
+	private AutomaticRun? _automaticRun;
+	private RecordingHeadTermination? _lastRecordingTermination;
+	private Func<ManualCatalog?>? _recordingRevisionProvider;
+
+	public ManualCatalog? CurrentRecordingRevision => _automaticRun?.CurrentRevision;
+
+	// Compatibility of immutable row geometry is established from
+	// off-producer preparation before this generation-fenced exchange.
+	public RecordingRevisionPublication PublishRecordingRevision(long generation,
+		long publication, ManualCatalog revision, bool sameGeometry)
+	{
+		if (_automaticRun is not { } run || run.Generation != generation
+			|| publication <= run.RevisionPublication)
+			return RecordingRevisionPublication.Stale;
+		if (run.CurrentRevision is not { } current || !sameGeometry
+			|| !ReferenceEquals(current.Metadata, revision.Metadata))
+			return RecordingRevisionPublication.Incompatible;
+		run.CurrentRevision = revision;
+		run.RevisionPublication = publication;
+		return RecordingRevisionPublication.Accepted;
+	}
+
+	private ManualCatalog? GetRecordingRevision() => _automaticRun?.CurrentRevision;
+
+	private void ConfigureRecordingCursor(long invocation, ManualCatalog? revision)
+	{
+		if (revision is not null && _frames[invocation].PatternId is long cursor)
+			_timeline.SetRecordingRevisionProvider(cursor,
+				_recordingRevisionProvider ??= GetRecordingRevision);
+	}
+
+	private sealed class PauseLatch(AutomaticRun originalRun, RootRowVisit original,
+		TimeSpan requestedAt)
+	{
+		public AutomaticRun OriginalRun { get; } = originalRun;
+		public RootRowVisit Original { get; } = original;
+		public long PausedGeneration { get; set; } = originalRun.Generation;
+		public TimeSpan RequestedAt { get; set; } = requestedAt;
+		public TimeSpan? EndTime { get; set; }
+		public PatternFlowControl Flow { get; set; }
+		public bool DiscardOnEnd { get; set; }
+		public RootRowVisit? CatchUp { get; set; }
+		public long CatchUpGeneration { get; set; }
+		public TimeSpan? CatchUpEnd => CatchUp is RootRowVisit visit && EndTime is TimeSpan end
+			? visit.StartTime + (end - Original.StartTime) : null;
+	}
+
+	private PauseLatch? _pause;
+	public bool RecordingPauseBoundaryPending => _pause is { EndTime: null };
+
+	public RecordingPause? PausedRecording => _pause is { DiscardOnEnd: false } pause
+		? new(pause.PausedGeneration, pause.Original, pause.RequestedAt, pause.EndTime)
+		: null;
+
+	// Recording intervals include catch-up; actual RootRowVisit callbacks
+	// remain exclusively ordinary scheduler acquisition/completion.
+	public event Action<long, RootRowVisit>? RecordingVisitBegan;
+	public event Action<long, RootRowVisit, TimeSpan>? RecordingVisitEnded;
+
+	/// <summary>Producer-owned recording acquisition generation, separate
+	/// from individual ordinary invocations across natural repeat.</summary>
+	public long? ActiveRecordingGeneration => _automaticRun?.Generation;
+	public long? ActiveRecordingRootInvocation => _automaticRun?.Root;
+	public RecordingHeadTermination? LastRecordingTermination => _lastRecordingTermination;
+	public event Action<RecordingHeadTermination>? RecordingHeadEnded;
+
+	/// <summary>Producer-only root event provenance, before recursive
+	/// source instantiation/transformation. No descendant emission is
+	/// reported here. M5b may use this boundary to reconcile a precisely
+	/// identified authored start with a pre-admitted live articulation.</summary>
+	public event Action<RootRowEmission, NoteEvent>? RootRowEventEmitting;
+
 	private bool _disposed;
 
 	public IncrementalRecursiveTimeline(
@@ -78,7 +229,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			_resolver.TryResolve(sourceId, out SongObject? definition)
 			&& definition is PatternDefinition or SequenceDefinition;
 		_timeline = new IncrementalPatternTimeline(root);
-		_timeline.RowBegan += ReportRowBegan;
+		_timeline.RowVisitBegan += ReportRowVisitBegan;
+		_timeline.RowVisitEnded += ReportRowVisitEnded;
 		_timeline.RowsEnded += ReportRowsEnded;
 	}
 
@@ -110,17 +262,39 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (_patternOwners.TryGetValue(cursorId, out long frameId)
 			&& _frames.TryGetValue(frameId, out Invocation? frame)
 			&& frame.ParentId is null)
+		{
+			if (_automaticRun is { } run && run.Root == frameId)
+			{
+				if (run.LastFlow.HasControl)
+					EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, time, run.LastFlow);
+				else if (run.Start.Traversal == RecordingTraversal.PatternRepeat)
+					run.RepeatPending = true;
+				else
+					EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, time, PatternFlowControl.None);
+			}
 			RootPatternRowsEnded?.Invoke(frameId, time);
+		}
 	}
 
-	private void ReportRowBegan(long cursorId, int row, TimeSpan time)
+	/// <summary>Producer-only row commitment and natural row completion.
+	/// Includes empty rows and revisits; excludes flattened descendants.
+	/// Completion reports the real shared-clock boundary and the effective
+	/// flow command. Cancellation is not a fabricated natural completion.
+	/// Subscribers must not block or modify the scheduler from these callbacks.
+	/// </summary>
+	public event Action<RootRowVisit>? RootRowVisitBegan;
+	public event Action<RootRowVisit, TimeSpan, PatternFlowControl>? RootRowVisitEnded;
+
+	private void ReportRowVisitBegan(PatternRowVisit visit)
 	{
-		if (!_patternOwners.TryGetValue(cursorId, out long owner)
+		if (!_patternOwners.TryGetValue(visit.CursorId, out long owner)
 			|| !_frames.TryGetValue(owner, out Invocation? frame))
 			return;
 		ObjectId? sequenceId = null;
 		int? order = null;
+		int? startRow = null;
 		SequenceCallsite? callsite = null;
+		long root = frame.Id;
 		if (frame.ParentId is long parent)
 		{
 			// Only a direct order of a root Sequence is part of the
@@ -130,21 +304,78 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (!_frames.TryGetValue(parent, out Invocation? ancestor)
 				|| !ancestor.IsSequence || ancestor.ParentId is not null)
 				return;
+			root = ancestor.Id;
 			sequenceId = ancestor.SourceId;
 			order = ancestor.Order;
+			startRow = ancestor.ActiveEntry?.StartRow;
 			callsite = ancestor.ActiveEntry?.EditorCallsite;
 		}
 		ObjectId patternSource = frame.SourceId;
 		if (frame.ManualSequence is { } manualSequence
-			&& _timeline.GetManualOccurrence(cursorId) is { } occurrence)
+			&& visit.ManualOccurrence is { } occurrence)
 		{
 			patternSource = occurrence.PatternId;
 			sequenceId = manualSequence.Id;
 			order = occurrence.Order;
+			if (order is int index)
+				startRow = manualSequence.Entries[index].StartRow;
 		}
-		RowBegan?.Invoke(patternSource, row, sequenceId, order, time);
-		EditorRowBegan?.Invoke(patternSource, row, sequenceId, order,
-			time, callsite);
+		RootRowVisit rootVisit = new(root, visit.CursorId, visit.Ordinal,
+			patternSource, sequenceId, order, visit.Row, visit.RowCount,
+			startRow, frame.IsDataPattern, visit.StartTime,
+			visit.Revision ?? frame.Revision);
+		frame.ActiveRootVisit = rootVisit;
+		if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
+		{
+			run.LastVisit = rootVisit;
+			RecordingVisitBegan?.Invoke(run.Generation, rootVisit);
+		}
+		RootRowVisitBegan?.Invoke(rootVisit);
+		RowBegan?.Invoke(patternSource, visit.Row, sequenceId, order, visit.StartTime);
+		EditorRowBegan?.Invoke(patternSource, visit.Row, sequenceId, order,
+			visit.StartTime, callsite);
+	}
+
+	private void ReportRowVisitEnded(PatternRowVisit visit, TimeSpan time,
+		PatternFlowControl flow)
+	{
+		if (!_patternOwners.TryGetValue(visit.CursorId, out long owner)
+			|| !_frames.TryGetValue(owner, out Invocation? frame)
+			|| frame.ActiveRootVisit is not RootRowVisit rootVisit
+			|| rootVisit.Ordinal != visit.Ordinal)
+			return;
+		frame.ActiveRootVisit = null;
+		if (_pause is { } pause && pause.Original.Ordinal == rootVisit.Ordinal)
+		{
+			pause.EndTime = time;
+			pause.Flow = flow;
+			RecordingVisitEnded?.Invoke(pause.OriginalRun.Generation, rootVisit, time);
+			if (_automaticRun is { } resumed && resumed.Root == rootVisit.RootInvocationId)
+				resumed.LastFlow = flow;
+			// A catch-up stopped before the original duration became known
+			// can now resolve previously admitted timestamps. Newer history
+			// generations ignore this completion.
+			if (_automaticRun is null && pause.CatchUp is RootRowVisit stopped
+				&& pause.CatchUpEnd is TimeSpan stoppedEnd)
+			{
+				RecordingVisitEnded?.Invoke(pause.CatchUpGeneration, stopped, stoppedEnd);
+				pause.CatchUp = null;
+			}
+			if (pause.DiscardOnEnd)
+				DiscardRecordingPause();
+		}
+		else if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
+		{
+			run.LastFlow = flow;
+			RecordingVisitEnded?.Invoke(run.Generation, rootVisit, time);
+		}
+		if (_automaticTransition is { } transition
+			&& transition.ManualRoot == rootVisit.RootInvocationId
+			&& _timeline.IsAwaitingManualRow(visit.CursorId)
+			&& (!transition.After.HasValue
+				|| time > transition.After.Value && time <= transition.Through!.Value))
+			_automaticTransitionReady = true;
+		RootRowVisitEnded?.Invoke(rootVisit, time, flow);
 	}
 
 	/// <summary>Optional live playback source of remembered note volume.
@@ -323,6 +554,300 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision),
 			sequenceEntryIndex, capture, revision);
 
+	/// <summary>Validate a deliberate automatic start in the same root
+	/// scope as a parked/manual editor. The normal Sequence entry offset
+	/// is not a restriction on a real authored start position.</summary>
+	public void ValidateManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, ManualCatalog? revision = null)
+		=> ResolveManualAutomaticStart(manualRoot, row, patternId, sequenceEntryIndex, revision);
+
+	private AutomaticTransition ResolveManualAutomaticStart(long manualRoot, int row,
+		ObjectId? patternId, int? sequenceEntryIndex, ManualCatalog? revision)
+	{
+		RequireRootPatternCursor(manualRoot);
+		Invocation manual = _frames[manualRoot];
+		if (!manual.IsManualRoot)
+			throw new ArgumentException("A manual root is required.", nameof(manualRoot));
+		if (manual.RevisionAwareManual != (revision is not null))
+			throw new ArgumentException("Automatic start revision must match the manual root's revision mode.", nameof(revision));
+		ValidateRevisionBase(revision);
+
+		DataPatternDefinition definition;
+		int order = 0;
+		if (manual.ManualSequence is { } sequence)
+		{
+			if (sequenceEntryIndex is not int index || !patternId.HasValue)
+				throw new ArgumentException("A Sequence start requires Pattern and occurrence identity.");
+			order = index;
+			definition = ResolveManualOccurrence(sequence, order, patternId);
+		}
+		else
+		{
+			if (sequenceEntryIndex.HasValue || (patternId.HasValue && patternId.Value != manual.SourceId)
+				|| !_resolver.TryResolve(manual.SourceId, out SongObject? source)
+				|| source is not DataPatternDefinition direct)
+				throw new ArgumentException("Start must belong to the original Data Pattern.", nameof(patternId));
+			definition = direct;
+		}
+		int count = definition.RowCount;
+		if (revision is not null)
+		{
+			if (!revision.TryGet(definition.Id, out DataPatternDefinition.FrozenContent? frozen))
+				throw new ArgumentException("Start Pattern is missing from the revision.", nameof(revision));
+			count = frozen.RowCount;
+		}
+		if ((uint)row >= (uint)count)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		return new(manualRoot, manual.SourceId, order, row, revision, null, null, RecordingTraversal.SequenceOneShot);
+	}
+
+	/// <summary>Disarm at the caller's current PCM producer boundary,
+	/// selecting the actually acquired cursor visit without draining into
+	/// a successor first. Let that row execute to its ordinary endpoint.</summary>
+	public RecordingPause RequestRecordingPause(TimeSpan producerTime)
+		=> RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.ResumablePause);
+
+	public void RetireIncompatibleRecording(TimeSpan producerTime)
+		=> RetireRecording(producerTime, RecordingHeadEndReason.IncompatibleRevision);
+
+	public void InvalidateRecording(TimeSpan producerTime)
+		=> RetireRecording(producerTime, RecordingHeadEndReason.Invalidated);
+
+	private void RetireRecording(TimeSpan producerTime, RecordingHeadEndReason reason)
+	{
+		if (_automaticRun is not null)
+			_ = RequestRecordingPauseCore(producerTime, reason);
+		if (_pause is not { } pause)
+			return;
+		if (pause.EndTime.HasValue)
+			DiscardRecordingPause();
+		else
+			pause.DiscardOnEnd = true;
+	}
+
+	private RecordingPause RequestRecordingPauseCore(TimeSpan producerTime,
+		RecordingHeadEndReason reason)
+	{
+		AutomaticRun run = _automaticRun
+			?? throw new InvalidOperationException("No active recording head.");
+		RootRowVisit visit = run.LastVisit
+			?? throw new InvalidOperationException("No committed recording visit.");
+		if (producerTime < Elapsed || producerTime < visit.StartTime)
+			throw new ArgumentOutOfRangeException(nameof(producerTime));
+		if (_pause is { } existing)
+		{
+			// Repeatedly stopping catch-up never rewinds or re-executes
+			// the interrupted ordinary row.
+			if (existing.CatchUpEnd is TimeSpan end)
+			{
+				RecordingVisitEnded?.Invoke(run.Generation, visit, end);
+				existing.CatchUp = null;
+			}
+			existing.PausedGeneration = run.Generation;
+			existing.RequestedAt = producerTime;
+			EndAutomaticRun(run, reason, producerTime,
+				existing.Flow);
+			return PausedRecording!.Value;
+		}
+		_timeline.RequestAutomaticPause(visit.PatternCursorId);
+		_pause = new(run, visit, producerTime);
+		EndAutomaticRun(run, reason, producerTime,
+			PatternFlowControl.None);
+		return PausedRecording!.Value;
+	}
+
+	/// <summary>Resume only the exact selected authored occurrence in the
+	/// same retained session. Start a new recording generation immediately;
+	/// even if the old row is still finishing, no backing is replayed. Its
+	/// real duration determines the catch-up deadline when it becomes known.</summary>
+	public bool TryResumeRecordingPause(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, ManualCatalog? revision, RecordingTraversal traversal,
+		out long root)
+	{
+		root = 0;
+		if (_pause is not { DiscardOnEnd: false } pause || _automaticRun is not null)
+			return false;
+		RootRowVisit original = pause.Original;
+		if (manualRoot != pause.OriginalRun.Start.ManualRoot || row != original.Row
+			|| sequenceEntryIndex != original.SequenceEntryIndex
+			|| (patternId ?? pause.OriginalRun.Start.Source) != original.PatternId
+			|| !ReferenceEquals(revision?.Metadata, original.Revision?.Metadata))
+			return false;
+		// A paused scripted order can be resumed, but never started as
+		// a fresh editable Data row. Its already-acquired script cursor
+		// and exact occurrence are retained, as for a Data row.
+		AutomaticTransition start = original.IsDataPattern
+			? ResolveManualAutomaticStart(manualRoot, row, patternId, sequenceEntryIndex, revision)
+			: pause.OriginalRun.Start with { Order = sequenceEntryIndex!.Value, Row = row, Revision = revision };
+		AutomaticRun run = new(checked(++_nextRecordingGeneration), pause.OriginalRun.Root,
+			start with { Traversal = traversal });
+		RootRowVisit visit = original with { StartTime = Elapsed, IsCatchUp = true };
+		pause.CatchUp = visit;
+		pause.CatchUpGeneration = run.Generation;
+		run.LastVisit = visit;
+		run.LastFlow = pause.Flow;
+		_automaticRun = run;
+		_lastRecordingTermination = null;
+		RecordingVisitBegan?.Invoke(run.Generation, visit);
+		root = run.Root;
+		return true;
+	}
+
+	/// <summary>Discard a completed latch, retaining all existing voices,
+	/// wall deadlines and descendant producers; a different manual/record
+	/// row may then acquire ordinary backing in the same source.</summary>
+	public void DiscardRecordingPause()
+	{
+		if (_pause is not { } pause)
+			return;
+		if (_automaticRun is not null || !pause.EndTime.HasValue)
+			throw new InvalidOperationException("Finish or explicitly invalidate the pending recording pause first.");
+		if (_frames.TryGetValue(pause.Original.RootInvocationId, out Invocation? frame)
+			&& frame.IsSequence)
+		{
+			frame.OrdersEnded = true;
+			frame.OrderFrameId = null;
+		}
+		_timeline.DiscardParkedAutomatic(pause.Original.PatternCursorId);
+		_pause = null;
+	}
+
+	private TimeSpan? CatchUpDeadline => _automaticRun is not null
+		? _pause?.CatchUpEnd : null;
+
+	private void CompleteCatchUp()
+	{
+		PauseLatch pause = _pause ?? throw new InvalidOperationException("Missing catch-up latch.");
+		AutomaticRun run = _automaticRun ?? throw new InvalidOperationException("No resumed recording.");
+		RootRowVisit visit = pause.CatchUp!.Value;
+		RecordingVisitEnded?.Invoke(run.Generation, visit, Elapsed);
+		_pause = null;
+		// Ordinary FinishRow already advanced the cursor's internal flow
+		// and loop state. Unpark it at the current shared clock, without
+		// reinterpreting any of the interrupted visit.
+		_timeline.ResumeAutomatic(pause.Original.PatternCursorId);
+	}
+
+	private void EnsureNoAutomaticTransition()
+	{
+		if (_automaticTransition.HasValue || _completedAutomaticRoot.HasValue
+			|| _automaticRun is not null || _pause is not null)
+			throw new InvalidOperationException("An automatic acquisition transition is already outstanding.");
+	}
+
+	/// <summary>Offer a natural manual row boundary in the producer's
+	/// ceiling-frame interval. Starting the successor is deferred until
+	/// the real outgoing row has retired, before another clock operation.
+	/// Withdraw an unused offer before requesting an early transition.</summary>
+	public bool OfferManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, TimeSpan after, TimeSpan through, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot)
+	{
+		EnsureNoAutomaticTransition();
+		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
+			patternId, sequenceEntryIndex, revision);
+		if (through <= after)
+			throw new ArgumentOutOfRangeException(nameof(through));
+		if (_timeline.IsAwaitingManualRow(RequireRootPatternCursor(manualRoot)))
+			return false;
+		_automaticTransition = transition with { After = after, Through = through, Traversal = traversal };
+		return true;
+	}
+
+	public bool WithdrawManualAutomaticStart()
+	{
+		if (_automaticTransitionReady)
+			throw new InvalidOperationException("The automatic successor is already committed.");
+		bool unused = _automaticTransition.HasValue;
+		_automaticTransition = null;
+		return unused;
+	}
+
+	/// <summary>Start from the current producer time, retiring any active
+	/// manual row by the existing early-delivery cleanup and Tempo policy.
+	/// The same timeline and SequencingContext are retained. The ordinary
+	/// root scheduler owns all successor rows, effects and child producers.</summary>
+	public void BeginManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot)
+	{
+		EnsureNoAutomaticTransition();
+		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
+			patternId, sequenceEntryIndex, revision);
+		long cursor = RequireRootPatternCursor(manualRoot);
+		_timeline.ParkManualRowAtCurrentTime(cursor);
+		_automaticTransition = transition with { Traversal = traversal };
+		_automaticTransitionReady = _timeline.IsAwaitingManualRow(cursor);
+	}
+
+	private void ActivateAutomaticTransition()
+	{
+		if (!_automaticTransitionReady || _automaticTransition is not AutomaticTransition transition)
+			return;
+		_automaticTransition = null;
+		_automaticTransitionReady = false;
+		long root = AddRoot(transition.Source, transition.Order,
+			transition.Row, revision: transition.Revision);
+		_completedAutomaticRoot = root;
+		_lastRecordingTermination = null;
+		_automaticRun = new(checked(++_nextRecordingGeneration), root, transition);
+		ConfigureRecordingCursor(root, transition.Revision);
+	}
+
+	private void ActivateRecordingRepeat()
+	{
+		if (_automaticRun is not { RepeatPending: true } run)
+			return;
+		run.RepeatPending = false;
+		// Standalone P wraps to its natural beginning, not the row
+		// selected when the recording head was first activated.
+		run.Root = AddRoot(run.Start.Source, startRow: 0, revision: run.CurrentRevision);
+		ConfigureRecordingCursor(run.Root, run.CurrentRevision);
+	}
+
+	private void EndAutomaticRun(AutomaticRun run, RecordingHeadEndReason reason,
+		TimeSpan time, PatternFlowControl flow, RecordingFlowDestination? destination = null)
+	{
+		RecordingHeadTermination end = new(run.Generation, run.Root, reason,
+			time, run.LastVisit, flow, destination);
+		_automaticRun = null;
+		_lastRecordingTermination = end;
+		RecordingHeadEnded?.Invoke(end);
+	}
+
+	private RecordingFlowDestination? ResolveRecordingFlowDestination(Invocation sequence,
+		int targetOrder, PatternFlowControl flow, AutomaticRun run)
+	{
+		if (sequence.EntrySource is not DataSequenceDefinition orders
+			|| (uint)targetOrder >= (uint)orders.Entries.Count)
+			return null;
+		SequenceEntry entry = orders.Entries[targetOrder];
+		if (!_resolver.TryResolve(entry.PatternId, out SongObject? source)
+			|| source is not PatternDefinition pattern)
+			return null;
+		int row = flow.BreakRow ?? entry.StartRow;
+		int rowCount = pattern.RowCount;
+		if (pattern is DataPatternDefinition && run.CurrentRevision is { } revision)
+		{
+			if (!revision.TryGet(pattern.Id, out DataPatternDefinition.FrozenContent? frozen))
+				return null;
+			rowCount = frozen.RowCount;
+		}
+		return (uint)row < (uint)rowCount
+			? new(sequence.SourceId, targetOrder, pattern.Id, row, rowCount, pattern is DataPatternDefinition)
+			: null;
+	}
+
+	/// <summary>Collect the exact ordinary invocation produced after the
+	/// caller has driven the producer through the transition boundary.</summary>
+	public long TakeStartedAutomaticRoot()
+	{
+		long started = _completedAutomaticRoot
+			?? throw new InvalidOperationException("No automatic root has been acquired.");
+		_completedAutomaticRoot = null;
+		return started;
+	}
+
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);
 
@@ -354,6 +879,25 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_frames.ContainsKey(invocationId))
 			return false;
+		if (_pause is { } pause && pause.OriginalRun.Start.ManualRoot == invocationId
+			&& pause.OriginalRun.Root != invocationId)
+		{
+			long automatic = pause.OriginalRun.Root;
+			_pause = null;
+			Cancel(automatic, canceledInvocations, canceledPatternCursors);
+		}
+		if (_automaticRun is { } run && run.Start.ManualRoot == invocationId
+			&& run.Root != invocationId)
+			Cancel(run.Root, canceledInvocations, canceledPatternCursors);
+		if (_automaticRun is { } active && active.Root == invocationId)
+			_automaticRun = null;
+		if (_pause is { } parked && parked.OriginalRun.Root == invocationId)
+			_pause = null;
+		if (_automaticTransition?.ManualRoot == invocationId)
+		{
+			_automaticTransition = null;
+			_automaticTransitionReady = false;
+		}
 		RemoveSubtree(invocationId, canceledInvocations,
 			cancelAudible: true,
 			canceledPatternCursors: canceledPatternCursors);
@@ -366,6 +910,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public void StopAllProducing()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
+		_automaticTransition = null;
+		_automaticTransitionReady = false;
+		_completedAutomaticRoot = null;
+		_automaticRun = null;
+		_pause = null;
+		_lastRecordingTermination = null;
 		foreach (long id in _frames.Values.Where(f => f.ParentId is null)
 			.Select(f => f.Id).ToArray())
 			RemoveSubtree(id);
@@ -438,6 +988,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			ManualSequence = manualSequence,
 			Revision = manualRoot ? null : revision,
 			RevisionAwareManual = manualRoot && revision is not null,
+			IsManualRoot = manualRoot,
+			IsDataPattern = source is DataPatternDefinition,
 		};
 		switch (source)
 		{
@@ -505,6 +1057,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (entry is null)
 		{
 			sequence.OrdersEnded = true;
+			if (_automaticRun is { } run && run.Root == sequence.Id)
+				EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, Elapsed,
+					PatternFlowControl.None);
 			return null;
 		}
 		sequence.ActiveEntry = entry;
@@ -519,6 +1074,13 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (source is not PatternDefinition)
 			throw new NotSupportedException(
 				$"Sequence order {sequence.Order} requires an incremental Pattern.");
+		if (_automaticRun is { } recording && recording.Root == sequence.Id)
+		{
+			long acquired = AddInvocation(source, sequence.Context, sequence.Id,
+				startRow: startRow, revision: recording.CurrentRevision);
+			ConfigureRecordingCursor(acquired, recording.CurrentRevision);
+			return acquired;
+		}
 		return AddInvocation(source, sequence.Context, sequence.Id,
 			startRow: startRow);
 	}
@@ -529,6 +1091,25 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		sequence.PendingFlow = PatternFlowControl.None;
 		SequenceEntry current = sequence.ActiveEntry
 			?? throw new InvalidOperationException("Missing active Sequence entry.");
+		if (_automaticRun is { } run && run.Root == sequence.Id
+			&& run.Start.Traversal == RecordingTraversal.PatternRepeat)
+		{
+			if (!flow.HasControl)
+			{
+				// Natural wrap acquires the normal entry StartRow, not
+				// the selected or flow-overridden first visit row.
+				sequence.StartRowOverride = null;
+				return;
+			}
+			int targetOrder = flow.OrderJump ?? checked(sequence.Order + 1);
+			if (targetOrder != sequence.Order)
+			{
+				sequence.OrdersEnded = true;
+				EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, Elapsed, flow,
+					ResolveRecordingFlowDestination(sequence, targetOrder, flow, run));
+				return;
+			}
+		}
 		if (flow.OrderJump.HasValue && flow.SourceRow.HasValue
 			&& sequence.FollowJump is not null
 			&& !sequence.FollowJump(new SequenceOrderJumpEncounter(
@@ -636,7 +1217,17 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Inspect only scheduling metadata. A ready sequence order
 	/// requires work at the current time, not speculative enumeration.</summary>
-	public TimeSpan? NextDeadline => HasReadySequence() ? Elapsed : _timeline.NextDeadline;
+	public TimeSpan? NextDeadline
+	{
+		get
+		{
+			if (_automaticTransitionReady || _automaticRun?.RepeatPending == true || HasReadySequence())
+				return Elapsed;
+			TimeSpan? musical = _timeline.NextDeadline;
+			return CatchUpDeadline is TimeSpan wake && (!musical.HasValue || wake < musical.Value)
+				? wake : musical;
+		}
+	}
 
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
 		=> TryStepCore(null, out result, advanceClockToDeadline: false);
@@ -656,6 +1247,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		result = null;
 		for (int budget = 0; budget < MaximumCooperationPerStep; budget++)
 		{
+			ActivateAutomaticTransition();
+			ActivateRecordingRepeat();
 			PrepareSequences();
 			PruneCompleted();
 			// A missing/skipped order must not cause bounded stepping to
@@ -663,8 +1256,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (limit.HasValue && HasReadySequence())
 				continue;
 			IncrementalPatternTimelineStep? step;
-			if (limit is TimeSpan deadline
-				? _timeline.TryStepThrough(deadline, out step, advanceClockToDeadline)
+			// Catch-up is a deadline on the same shared musical clock.
+			// No second scheduler predicts a wall time, and ordinary
+			// descendant/voice events continue throughout the interval.
+			TimeSpan? wake = CatchUpDeadline;
+			bool waking = wake.HasValue && (!limit.HasValue || wake.Value <= limit.Value);
+			TimeSpan? effectiveLimit = waking ? wake : limit;
+			if (effectiveLimit is TimeSpan deadline
+				? _timeline.TryStepThrough(deadline, out step, waking || advanceClockToDeadline)
 				: _timeline.TryStep(out step))
 			{
 				switch (step)
@@ -689,6 +1288,19 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 							EditorPatternActionBegan?.Invoke(frame.SourceId,
 								authoredRow,
 								emit.Time, callsite);
+						RootRowEmission? rootEmission = null;
+						if (emit.RowVisitOrdinal is long ordinal)
+						{
+							long? rootOwner = frame.ParentId is null ? frame.Id
+								: _frames.TryGetValue(frame.ParentId.Value, out Invocation? parentFrame)
+									&& parentFrame.IsSequence && parentFrame.ParentId is null
+									? parentFrame.Id : null;
+							if (rootOwner is long rootId)
+							{
+								rootEmission = new(rootId, emit.InvocationId, ordinal, emit.Note.EmissionOrder);
+								RootRowEventEmitting?.Invoke(rootEmission.Value, emit.Note);
+							}
+						}
 						ManualCatalog? eventRevision = emit.Revision ?? frame.Revision;
 						List<NoteCommand> retained = [];
 						foreach (NoteCommand authored in emit.Note.Commands)
@@ -899,6 +1511,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 						result = emit with
 						{
 							Revision = eventRevision,
+							RootEmission = rootEmission,
 							Note = emit.Note with
 							{
 								Commands = retained.ToArray(),
@@ -910,6 +1523,11 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 						result = step;
 						return true;
 				}
+			}
+			if (waking && wake == Elapsed)
+			{
+				CompleteCatchUp();
+				continue;
 			}
 			PrepareSequences();
 			PruneCompleted();

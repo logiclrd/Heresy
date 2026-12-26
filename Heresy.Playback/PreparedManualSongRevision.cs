@@ -19,6 +19,8 @@ public sealed class PreparedManualSongRevision
 {
 	private readonly Dictionary<ObjectId, (DataPatternDefinition.FrozenContent Content, string[] Expressions)> _expressions;
 	private readonly Dictionary<string, Func<double, double, double>> _evaluators;
+	private readonly record struct PatternShape(ObjectId Id, int Rows, int Channels);
+	private readonly PatternShape[] _geometry;
 
 	private PreparedManualSongRevision(ManualCatalog revision,
 		Dictionary<ObjectId, (DataPatternDefinition.FrozenContent, string[])> expressions,
@@ -27,7 +29,16 @@ public sealed class PreparedManualSongRevision
 		Revision = revision;
 		_expressions = expressions;
 		_evaluators = evaluators;
+		// Sorted value metadata, built off the PCM owner. Shape changes
+		// require a new compatible recording context; no producer scans
+		// mutable objects or allocates an enumerator to compare geometry.
+		_geometry = revision.Objects.Select(pair => new PatternShape(pair.Key,
+			pair.Value.Value.RowCount, pair.Value.Value.ChannelCount))
+			.OrderBy(shape => shape.Id.Value).ToArray();
 	}
+
+	internal bool HasSameRecordingGeometry(PreparedManualSongRevision other)
+		=> _geometry.AsSpan().SequenceEqual(other._geometry);
 
 	public ManualCatalog Revision { get; }
 

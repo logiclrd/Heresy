@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Sequences;
 using Heresy.Core.Objects;
 using Heresy.Core.Timing;
 
@@ -11,6 +12,10 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 	Heresy.Core.Objects.ManualSongRevisionBase>;
 
 namespace Heresy.Core.Patterns;
+
+internal readonly record struct PatternRowVisit(
+	long CursorId, long Ordinal, int Row, int RowCount, TimeSpan StartTime,
+	ManualCatalog? Revision, (ObjectId PatternId, int? Order)? ManualOccurrence);
 
 /// <summary>
 /// A single chronological observation from the experimental shared-tick
@@ -29,6 +34,16 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// Null for legacy frozen playback. Retain with pending events, not
 		/// by looking up an invocation that may already have retired.</summary>
 		public ManualCatalog? Revision { get; init; }
+
+		/// <summary>Actual scheduler visit that produced the event. A
+		/// delayed operation keeps the original visit, not the row later
+		/// occupying the cursor when its wall deadline is reached.</summary>
+		public long? RowVisitOrdinal { get; init; }
+
+		/// <summary>Only direct root Pattern / root Sequence-order
+		/// emissions have this identity. Recursive sound producers never
+		/// impersonate the editor's backing row onset.</summary>
+		public RootRowEmission? RootEmission { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)
@@ -115,7 +130,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			public byte RemainingRepeats { get; set; }
 		}
 
-		private readonly IIncrementalRawPatternNoteGenerator _generator;
+		private IIncrementalRawPatternNoteGenerator _generator;
+		private Func<ManualCatalog?>? _recordingRevisionProvider;
 		private readonly DataPatternDefinition? _manualPattern;
 		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, ManualCatalog? Revision)? _nextManualRow;
 		private double? _earlyEndTick;
@@ -188,9 +204,75 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public long Sequence { get; }
 		public bool Complete => _manualPattern is null && Row >= RowCount;
 		public bool Parked { get; private set; }
+		public bool PauseAfterCurrentRow { get; private set; }
+
+		public void RequestAutomaticPause()
+		{
+			if (IsManual || !_inRow || Parked || PauseAfterCurrentRow)
+				throw new InvalidOperationException("An acquired automatic row is required.");
+			PauseAfterCurrentRow = true;
+		}
+
+		public void ResumeAutomatic(double tick)
+		{
+			if (IsManual || !Parked)
+				throw new InvalidOperationException("The automatic cursor is not parked.");
+			Parked = false;
+			DueTick = tick;
+		}
+
+		public void DiscardAutomaticSuffix(double tick)
+		{
+			ResumeAutomatic(tick);
+			Row = RowCount;
+			_pendingTiming.Clear();
+			_deferredLoopCleanup.Clear();
+			_wrapCleanup.Clear();
+		}
 		public bool IsManual => _manualPattern is not null;
 		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
+
+		public void SetRecordingRevisionProvider(Func<ManualCatalog?> provider)
+		{
+			if (IsManual || _inRow || _preparation is not null || _recordingRevisionProvider is not null)
+				throw new InvalidOperationException("Install before automatic row acquisition.");
+			_recordingRevisionProvider = provider;
+		}
+
+		private void AcquireRecordingRevision()
+		{
+			if (_recordingRevisionProvider is null)
+				return;
+			ManualCatalog revision = _recordingRevisionProvider()
+				?? throw new InvalidOperationException("Missing prepared recording revision.");
+			if (ReferenceEquals(RowRevision, revision))
+				return;
+			if (_generator is DataPatternDefinition.FrozenContent old)
+			{
+				if (!revision.TryGet(old.Id, out DataPatternDefinition.FrozenContent? next)
+					|| next.RowCount != old.RowCount || next.ChannelCount != old.ChannelCount)
+					throw new InvalidOperationException("Incompatible recording row geometry.");
+				if (!ReferenceEquals(old, next))
+				{
+					// Ordinary raw iteration may already contain lookahead
+					// from a future authored row. It cannot survive a
+					// changed frozen payload. The common unchanged path
+					// retains its enumerator without new allocations.
+					_source.Dispose();
+					_generator = next;
+					_source = next.EnumerateRawFrom(Context, Row).GetEnumerator();
+					_lookahead = null;
+					_ended = false;
+					_lastRow = Row;
+				}
+			}
+			// Scripts retain their base-compiled iterator, while each
+			// acquired root row gets the current recursive catalog pin.
+			RowRevision = revision;
+		}
+
+		public PatternRowVisit ActiveVisit { get; set; }
 		public (ObjectId PatternId, int? Order)? ManualOccurrence { get; private set; }
 
 		// Leave the already-generated cleanup commands intact. They are
@@ -201,14 +283,19 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture,
 			ManualCatalog? revision)
 		{
+			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
+			EndEarlyForParking(tick);
+			_nextManualRow = (pattern, row, selectedChannel, order, capture, revision);
+		}
+
+		public void EndEarlyForParking(double tick)
+		{
 			if (!IsManual || !_inRow || _nextManualRow.HasValue)
 				throw new InvalidOperationException("Drain the previous manual row delivery before replacing it.");
-			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
 			if (tick < _rowStartTick - TickTolerance || tick > RowEndTick + TickTolerance)
 				throw new InvalidOperationException("Manual boundary lies outside the current row.");
 			if (_readyTiming.Count != 0)
 				throw new InvalidOperationException("Resolve the current row's initial timing before replacing it.");
-			_nextManualRow = (pattern, row, selectedChannel, order, capture, revision);
 			_earlyEndTick = tick;
 			_eventIndex = _rowEvents.Count;
 			_repeated.Clear();
@@ -511,7 +598,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		{
 			// Manual acquisition is independent of authored flow. Its
 			// cleanup belongs to this row, never a future backward visit.
-			if (_manualPattern is not null || _rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
+			if (_manualPattern is not null || PauseAfterCurrentRow || _rowEndCommands.Count == 0 || _rowFlowCommands.Count != 0)
 				return;
 			bool backward = false;
 			foreach (var instruction in _rowLoopCommands
@@ -551,6 +638,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 			if (_preparation is null)
 			{
+				AcquireRecordingRevision();
 				_rowStartTick = tick;
 				_rowStartTime = now;
 				_rowSpeed = Context.State.Speed;
@@ -916,6 +1004,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			}
 			else
 				Row = nextRow;
+			if (PauseAfterCurrentRow)
+			{
+				PauseAfterCurrentRow = false;
+				Parked = true;
+			}
 			return flow;
 		}
 
@@ -1155,7 +1248,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
-		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null);
+		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
+		long? RowVisitOrdinal = null);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1236,6 +1330,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// <summary>Emitted when a cursor finishes preparing a new row.
 	/// This is observability, not an extra note event or audible action.</summary>
 	public event Action<long, int, TimeSpan>? RowBegan;
+	// Row visit boundaries are producer observations. Retire the exact
+	// committed visit even if FinishRow acquires a new manual row in place.
+	private long _nextRowVisitOrdinal;
+	internal event Action<PatternRowVisit>? RowVisitBegan;
+	internal event Action<PatternRowVisit, TimeSpan, PatternFlowControl>? RowVisitEnded;
 	/// <summary>Fires at the exact musical boundary where an invocation
 	/// finishes its final row, independently of unfinished child sources,
 	/// deferred wall-time notes, and sounding playback voices.</summary>
@@ -1267,7 +1366,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	{
 		if (_disposed)
 			throw new ObjectDisposedException(nameof(IncrementalPatternTimeline));
-		return _active.Any(c => c.Sequence == invocationId && !c.Complete);
+		return _active.Any(c => c.Sequence == invocationId && (!c.Complete || c.Parked));
 	}
 
 	/// <summary>
@@ -1373,7 +1472,33 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		=> _active.FirstOrDefault(c => c.Sequence == invocationId)?.ManualOccurrence;
 
 	public bool IsAwaitingManualRow(long invocationId)
-		=> _active.Any(c => c.Sequence == invocationId && c.Parked);
+		=> _active.Any(c => c.Sequence == invocationId && c.IsManual && c.Parked);
+
+	/// <summary>Stop successor acquisition, not the current row. Even a
+	/// terminal cursor is retained at its natural boundary until released,
+	/// so ordinary Flow/RowsEnded handling cannot run ahead of the latch.</summary>
+	internal void SetRecordingRevisionProvider(long invocationId, Func<ManualCatalog?> provider)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).SetRecordingRevisionProvider(provider);
+
+	internal void RequestAutomaticPause(long invocationId)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RequestAutomaticPause();
+
+	internal void ResumeAutomatic(long invocationId)
+	{
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		cursor.ResumeAutomatic(_tick);
+		if (cursor.Complete)
+			RowsEnded?.Invoke(cursor.Sequence, Elapsed);
+	}
+
+	// Retire only the unacquired suffix. Existing delayed emissions and
+	// independently active descendants keep their normal lifetime.
+	internal void DiscardParkedAutomatic(long invocationId)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).DiscardAutomaticSuffix(_tick);
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through)
@@ -1418,6 +1543,24 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		cursor.EndEarlyForDelivery(row, _tick, selectedChannel, pattern, order, capture, revision);
 		// Synthetic tracker wall deadlines are row-scoped. Independently
 		// authored fixed-wall events have the ordinary persistence rule.
+		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
+		EndManualTempoContribution(invocationId);
+	}
+
+	/// <summary>Retire the active manual row through the same early
+	/// boundary path as a manual replacement, without acquiring another
+	/// row. The cursor, channel memory, and independently active children
+	/// remain live. A parked manual cursor is already ready.</summary>
+	internal void ParkManualRowAtCurrentTime(long invocationId)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		if (!cursor.IsManual)
+			throw new ArgumentException("A manual cursor is required.", nameof(invocationId));
+		if (cursor.Parked)
+			return;
+		cursor.EndEarlyForParking(_tick);
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
 		EndManualTempoContribution(invocationId);
 	}
@@ -1721,6 +1864,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				{
 					InvocationId = nextWall.Owner.Sequence,
 					Revision = nextWall.Revision,
+					RowVisitOrdinal = nextWall.RowVisitOrdinal,
 				};
 				return true;
 			}
@@ -1760,6 +1904,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 						ready.Sequence, _tick, Elapsed);
 					return true;
 				}
+				ready.ActiveVisit = new PatternRowVisit(ready.Sequence,
+					checked(_nextRowVisitOrdinal++), ready.Row, ready.RowCount,
+					Elapsed, ready.RowRevision, ready.ManualOccurrence);
+				RowVisitBegan?.Invoke(ready.ActiveVisit);
 				RowBegan?.Invoke(ready.Sequence, ready.Row, Elapsed);
 			}
 			// Standalone global Tempo/Speed takes priority over tracker
@@ -2515,6 +2663,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2587,7 +2736,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				_delayed.Add(new DeferredNote(current,
 					raw with { Offset = MusicalTime.Zero },
-					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision));
+					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
 				current.ConsumeEvent();
 				return false;
 			}
@@ -2652,6 +2801,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2746,7 +2896,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick, Revision: current.RowRevision));
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2758,6 +2908,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2773,6 +2924,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
+				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 			};
 			return true;
 		}
@@ -2816,8 +2968,11 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, current)
 			&& n.RowEndTick is double limit
 			&& _tick >= limit - TickTolerance);
+		PatternRowVisit endedVisit = current.ActiveVisit;
 		PatternFlowControl completed = current.FinishRow(Elapsed);
-		if (current.Complete)
+		current.ActiveVisit = default;
+		RowVisitEnded?.Invoke(endedVisit, Elapsed, completed);
+		if (current.Complete && !current.Parked)
 			RowsEnded?.Invoke(current.Sequence, Elapsed);
 		result = completed.HasControl
 			? new IncrementalPatternTimelineStep.Flow(

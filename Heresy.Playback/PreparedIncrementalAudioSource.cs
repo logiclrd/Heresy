@@ -26,7 +26,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 {
 	private const int MaximumStepsPerRender = 1_000_000;
 	internal sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
-		ManualCatalog? Revision);
+		ManualCatalog? Revision, RootRowEmission? RootEmission);
 
 	private readonly IncrementalRecursiveTimeline _timeline;
 	private readonly SequencingCancellation? _cancellation;
@@ -38,6 +38,11 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? _revisionTransform;
 	private readonly Action? _afterRender;
 	private readonly long? _manualRoot;
+	public RecordingVisitHistory? RecordingVisits { get; }
+	/// <summary>Exact root event identity at renderer delivery, including
+	/// flattened-source begin and delayed onset. A producer-only observer;
+	/// consumers must not dispatch to the UI or allocate at this boundary.</summary>
+	public event Action<RootRowEmission, long, NoteEvent>? RootRowEventApplied;
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -58,6 +63,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private bool _complete;
 	private bool _inputStopped;
 	private bool _disposed;
+
+	// Recording backing gain is a producer-delivery property, not a
+	// sequencer or voice parameter. Independent Hold is mixed afterwards
+	// by IndependentPatternAuditionSource.
+	private bool _backingAudible = true;
+	private float _backingGain = 1f;
+	private int _backingRampRemaining;
+	private float _backingRampIncrement;
 
 	public PreparedIncrementalAudioSource(
 		IncrementalRecursiveTimeline timeline, PlaybackSession session,
@@ -82,6 +95,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_afterRender = afterRender;
 		_cancellation = cancellation;
 		_manualRoot = manualRoot;
+		if (manualRoot.HasValue)
+		{
+			RecordingVisitHistory history = new();
+			RecordingVisits = history;
+			_timeline.RecordingVisitBegan += history.Commit;
+			_timeline.RecordingVisitEnded += history.End;
+			_timeline.RecordingHeadEnded += history.Finish;
+		}
 		_timeline.ScopeRetired += OnScopeRetired;
 		_timeline.VirtualChannelFinalUse += OnVirtualChannelFinalUse;
 		_timeline.ScopeCanceled += OnScopeCanceled;
@@ -158,6 +179,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_inputStopped)
 			return;
 		_inputStopped = true;
+		RecordingVisits?.Invalidate();
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.StopAllProducing();
@@ -208,6 +230,12 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			|| !_timeline.IsInvocationActive(root))
 			throw new InvalidOperationException("No active manual Pattern root.");
 		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
+		// An actual manual row delivery, unlike cursor navigation alone,
+		// interrupts the resumable session.
+		if (_timeline.PausedRecording.HasValue)
+			RecordingVisits?.Invalidate();
+		_timeline.DiscardRecordingPause();
+		SetBackingAudibility(audible: true);
 		long frame = _session.NextFrame;
 		// If the natural boundary falls in this frame's ceiling interval,
 		// accept the delivery at that exact musical timestamp. Rounding
@@ -228,6 +256,170 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
 		_timeline.DeliverManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
+	}
+
+	/// <summary>Producer-only primitive for starting ordinary automatic
+	/// acquisition while retaining the existing manual source/session.
+	/// The record-head controller will layer traversal/terminal policy,
+	/// revision publication and transport identity over this transition.
+	/// </summary>
+	internal long StartAutomaticRootFromManual(int row, ObjectId? patternId = null,
+		int? sequenceEntryIndex = null, ManualCatalog? revision = null,
+		RecordingTraversal traversal = RecordingTraversal.SequenceOneShot,
+		bool backingAudible = true)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_manualRoot is not long root || _inputStopped || _complete
+			|| !_timeline.IsInvocationActive(root))
+			throw new InvalidOperationException("No active manual Pattern root.");
+		if (revision is not null)
+			_ = PreparedManualSongRevision.Require(revision);
+		// A cold parked source may already have produced many silent
+		// queue frames before the Start command arrives. Do not fade in
+		// a newly acquired backing note for Record-only merely because
+		// frame zero has passed. If prior backing is actually sounding,
+		// preserve the existing click-suppression transition.
+		bool backingWasQuiescent = _session.IsAudioQuiescent;
+		if (_timeline.PausedRecording.HasValue)
+		{
+			ApplyEventsAtCurrentFrame(advanceManualClock: true);
+			bool sameGeometry = CanResumeRecordingPause(row, patternId, sequenceEntryIndex, revision);
+			if (sameGeometry && _timeline.TryResumeRecordingPause(root, row, patternId, sequenceEntryIndex,
+				revision, traversal, out long resumed))
+			{
+				SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
+				return resumed;
+			}
+			_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+			_timeline.DiscardRecordingPause();
+		}
+		else _timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+		long frame = _session.NextFrame;
+		bool offered = frame > 0 && _timeline.OfferManualAutomaticStart(root,
+			row, patternId, sequenceEntryIndex,
+			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
+			FrameTime.FrameStartTime(frame, Format.SampleRate), revision, traversal);
+		if (offered)
+		{
+			bool unused;
+			try { ApplyEventsAtCurrentFrame(advanceManualClock: false); }
+			finally { unused = _timeline.WithdrawManualAutomaticStart(); }
+			if (!unused)
+			{
+				SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
+				return _timeline.TakeStartedAutomaticRoot();
+			}
+		}
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision, traversal);
+		ApplyEventsAtCurrentFrame(advanceManualClock: false);
+		SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
+		return _timeline.TakeStartedAutomaticRoot();
+	}
+
+	internal bool CanResumeRecordingPause(int row, ObjectId? patternId, int? sequenceEntryIndex, ManualCatalog? revision)
+	{
+		if (_timeline.PausedRecording is not RecordingPause pause
+			|| row != pause.Visit.Row || sequenceEntryIndex != pause.Visit.SequenceEntryIndex
+			|| (patternId.HasValue && patternId.Value != pause.Visit.PatternId)
+			|| !ReferenceEquals(revision?.Metadata, pause.Visit.Revision?.Metadata))
+			return false;
+		return revision is null || pause.Visit.Revision is { } old
+			&& PreparedManualSongRevision.Require(old).HasSameRecordingGeometry(
+				PreparedManualSongRevision.Require(revision));
+	}
+
+	internal void InvalidateRecording()
+	{
+		_timeline.InvalidateRecording(FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
+		RecordingVisits?.Invalidate();
+	}
+
+	/// <summary>Apply an already prepared immutable catalog only to future
+	/// row acquisitions of this generation. Incompatible shape/base must
+	/// retire the transport context, not replace a live cursor in place.</summary>
+	internal RecordingRevisionPublication PublishRecordingRevision(long generation,
+		long publication, ManualCatalog revision)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveRecordingGeneration != generation)
+			return RecordingRevisionPublication.Stale;
+		if (revision.GetPreparedResource<PreparedManualSongRevision>() is not { } prepared)
+			return RecordingRevisionPublication.NotPrepared;
+		bool sameGeometry = _timeline.CurrentRecordingRevision is { } current
+			&& PreparedManualSongRevision.Require(current).HasSameRecordingGeometry(prepared);
+		var result = _timeline.PublishRecordingRevision(generation, publication, revision, sameGeometry);
+		if (result == RecordingRevisionPublication.Incompatible)
+		{
+			_timeline.RetireIncompatibleRecording(
+				FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
+			RecordingVisits?.Invalidate();
+		}
+		return result;
+	}
+
+	/// <summary>Switch the backing contribution at this producer boundary,
+	/// without changing acquisition, live channel memory, or the Hold lane.
+	/// A stale generation cannot switch a replacement head. A fresh silent
+	/// start has zero gain immediately; transitions on an existing PCM
+	/// stream use a five-millisecond linear ramp to avoid discontinuities.</summary>
+	internal bool SetRecordingBackingAudible(long generation, bool audible)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveRecordingGeneration != generation)
+			return false;
+		SetBackingAudibility(audible);
+		return true;
+	}
+
+	private void SetBackingAudibility(bool audible, bool immediate = false)
+	{
+		if (_backingAudible == audible)
+			return;
+		_backingAudible = audible;
+		float target = audible ? 1f : 0f;
+		if (immediate || _session.NextFrame == 0 || _backingGain == target)
+		{
+			_backingGain = target;
+			_backingRampRemaining = 0;
+			return;
+		}
+		_backingRampRemaining = Math.Max(1, (int)Math.Ceiling(Format.SampleRate * .005));
+		_backingRampIncrement = (target - _backingGain) / _backingRampRemaining;
+	}
+
+	private void ApplyBackingGain(Span<float> rendered)
+	{
+		if (_backingRampRemaining == 0)
+		{
+			if (!_backingAudible) rendered.Clear();
+			return;
+		}
+		int channels = Format.ChannelCount;
+		int i = 0;
+		for (; i < rendered.Length && _backingRampRemaining > 0; i += channels)
+		{
+			for (int channel = 0; channel < channels; channel++)
+				rendered[i + channel] *= _backingGain;
+			_backingGain += _backingRampIncrement;
+			if (--_backingRampRemaining == 0)
+				_backingGain = _backingAudible ? 1f : 0f;
+		}
+		if (!_backingAudible && _backingRampRemaining == 0)
+			rendered[i..].Clear();
+	}
+
+	/// <summary>Choose the actual producer-owned visit, before draining
+	/// the boundary into a successor. The returned identity is the
+	/// authoritative cursor resting position; row completion may follow.
+	/// Owner thread only.</summary>
+	internal RecordingPause RequestRecordingPause()
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (!_manualRoot.HasValue || _inputStopped || _complete)
+			throw new InvalidOperationException("No active manual playback session.");
+		return _timeline.RequestRecordingPause(
+			FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 	}
 
 	/// <summary>
@@ -328,9 +520,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_timeline.IsInvocationActive(invocationId))
 			return false;
+		bool recordingOwner = invocationId == _manualRoot
+			|| invocationId == _timeline.ActiveRecordingRootInvocation
+			|| invocationId == _timeline.PausedRecording?.Visit.RootInvocationId;
 		List<long> canceledCursors = [];
 		if (!_timeline.Cancel(invocationId, null, canceledCursors))
 			return false;
+		if (recordingOwner)
+			RecordingVisits?.Invalidate();
 		foreach (long cursor in canceledCursors)
 			_session.CancelScopedVoices(cursor);
 		// PendingEvent.Owner and scoped virtual channels both refer to
@@ -421,7 +618,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 						"The recursive event fell behind the PCM render head.");
 				_lastEventFrame = frame;
 				_pendingEvent = new PendingEvent(
-					frame, emit.InvocationId, emit.Note, emit.Revision);
+					frame, emit.InvocationId, emit.Note, emit.Revision, emit.RootEmission);
 				return;
 			}
 			// An Emit can contain both Begin and Cut, and the timeline
@@ -461,6 +658,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			_session.ApplyScopedEvent(
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
+			if (next.RootEmission is RootRowEmission emission)
+				RootRowEventApplied?.Invoke(emission, now, note);
 		}
 		finally
 		{
@@ -557,6 +756,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			// producer, and release/fade, not just explicit Note commands.
 			_editorTraceBoundary?.Invoke(_session.NextFrame);
 		}
+		ApplyBackingGain(destination[..(written * channels)]);
 		_afterRender?.Invoke();
 		return written;
 	}
@@ -567,6 +767,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_disposed)
 			return;
 		_disposed = true;
+		if (RecordingVisits is { } history)
+		{
+			history.Invalidate();
+			_timeline.RecordingVisitBegan -= history.Commit;
+			_timeline.RecordingVisitEnded -= history.End;
+			_timeline.RecordingHeadEnded -= history.Finish;
+		}
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.ScopeRetired -= OnScopeRetired;

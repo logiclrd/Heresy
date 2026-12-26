@@ -96,17 +96,17 @@ the physical computer-keyboard tracker piano alike. The editor has four
 - **Ctrl+Space** selects Play+Record, and **Ctrl+Shift+Space** selects
   Record without Play; while already recording, either shortcut changes
   the active recording variant **without replacing the captured resting mode**.
-  **Escape in Record or Play+Record returns directly to the remembered
-  Stop/Pause mode**. **Escape while in Stop or Pause switches to the other
+  **Shift+Escape in Record or Play+Record returns directly to the remembered
+  Stop/Pause mode**. **Shift+Escape while in Stop or Pause switches to the other
   resting mode**, making it the newly remembered mode for any subsequent
-  recording session. Thus Stop → Record → Escape → Stop and
-  Pause → Record → Escape → Pause, even over repeated start/stop cycles;
-  Stop → Escape → Pause → Record → Escape returns to Pause. These shortcuts
+  recording session. Thus Stop → Record → Shift+Escape → Stop and
+  Pause → Record → Shift+Escape → Pause, even over repeated start/stop cycles;
+  Stop → Shift+Escape → Pause → Record → Shift+Escape returns to Pause. These shortcuts
   choose modes rather than generating note events; standard text editing and
-  unrelated modal contexts must not be hijacked. **macOS shortcut choice
-  remains open:** Command+Space invokes Spotlight and Control+Space may
-  switch input sources. Resolve and qualify platform bindings separately
-  before implementing this recording feature; do not apply K3 mechanically.
+  unrelated modal contexts must not be hijacked. On macOS use Option+Space
+  and Option+Shift+Space rather than Command+Space (Spotlight). Plain
+  Escape exits the editor with existing cancellation precedence. These
+  owner-approved binding changes are deferred to M5b.
 - Stop is **audition-only for notes**: MIDI and the computer piano preview
   sounding notes with no Pattern-document edit, Note-field focus move or
   Skip/cursor advance. **Program Change Source navigation is still active in
@@ -117,9 +117,10 @@ the physical computer-keyboard tracker piano alike. The editor has four
   changes from the Pattern or Sequence. **Record without Play must still
   evaluate tempo/speed changes**, even though the musical rows are not
   sounded. Do not implement silent recording as a fixed-interval timer.
-  MIDI notes (and ordinary computer-keyboard piano notes) arriving before
-  the next head tick replace the currently edited note in turn, so the last
-  event at that row survives; they do **not** themselves advance the head.
+  MIDI notes (and ordinary computer-keyboard piano notes) target the nearest
+  actual **execution** row start: first half current, midpoint or later
+  actual successor, last-half terminal fallback current. They do **not**
+  themselves advance the head. See the [M5a timing/ownership contract](recording-head.md).
 - During record-head modes, keep the selected channel while locking the
   cursor/focus **field** to the **Note** column; arrow navigation or a click
   selecting another channel lands in that channel's Note column. Cursor
@@ -168,6 +169,12 @@ the physical computer-keyboard tracker piano alike. The editor has four
   channel. The scheduling policy for a note recorded exactly on the playing
   row boundary, and re-entry when changing modes, requires a deterministic
   implementation/test contract rather than an implied UI-timer race.
+
+### M5a engine implementation boundary
+
+See [Musical-time recording head](recording-head.md) for actual engine,
+transport, presentation and revision contracts, including producer-selected
+resumable pause. Interactive editor functionality remains M5b.
 
 ### M4 implementation boundary
 
