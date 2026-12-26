@@ -44,7 +44,7 @@ public sealed class ManualSongRevisionBase
 		=> _snapshot.CreateDetachedCopy();
 
 	internal void ValidateOccurrence(ObjectId patternId, int row,
-		ObjectId? sequenceId, int? sequenceEntryIndex)
+		ObjectId? sequenceId, int? sequenceEntryIndex, bool allowBeforeStartRow = false)
 	{
 		if (sequenceId.HasValue != sequenceEntryIndex.HasValue)
 			throw new ArgumentException("Supply both Sequence and occurrence identity, or neither.");
@@ -57,7 +57,7 @@ public sealed class ManualSongRevisionBase
 		if ((uint)order >= (uint)sequence.Entries.Count)
 			throw new ArgumentOutOfRangeException(nameof(sequenceEntryIndex));
 		SequenceEntry entry = sequence.Entries[order];
-		if (entry.PatternId != patternId || row < entry.StartRow)
+		if (entry.PatternId != patternId || (!allowBeforeStartRow && row < entry.StartRow))
 			throw new ArgumentException("Row does not match the pinned Sequence occurrence.");
 	}
 }
@@ -147,12 +147,12 @@ public sealed partial class SongDocument
 	/// included cells or dimensions rather than mixing revisions.</summary>
 	public ManualPatternRowCapture CaptureManualPatternRow(ObjectId patternId, int row,
 		int? selectedChannel = null, ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
-		DataPatternDefinition.CapturedRow? capture = null)
+		DataPatternDefinition.CapturedRow? capture = null, bool allowBeforeStartRow = false)
 	{
 		ManualCatalog revision = CaptureManualSongRevision();
 		if (!revision.TryGet(patternId, out DataPatternDefinition.FrozenContent? pattern))
 			throw new ArgumentException("Manual playback requires a Data Pattern.", nameof(patternId));
-		revision.Metadata.ValidateOccurrence(patternId, row, sequenceId, sequenceEntryIndex);
+		revision.Metadata.ValidateOccurrence(patternId, row, sequenceId, sequenceEntryIndex, allowBeforeStartRow);
 		if (capture is null)
 			capture = pattern.CaptureRow(row, selectedChannel);
 		else

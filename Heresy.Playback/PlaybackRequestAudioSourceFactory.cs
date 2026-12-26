@@ -21,6 +21,10 @@ using Heresy.Render.Sounds;
 using Heresy.Render.Timing;
 using Heresy.Scripting.Analysis;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Playback;
 
 public sealed class PlaybackSourceCompilationException : InvalidOperationException
@@ -68,9 +72,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	internal PreparedManualSongRevision PrepareManualRevision(
 		ManualPatternPlaybackRequest request, ManualPatternRowCapture gesture,
 		PreparedManualSongRevision? previous)
+		=> PrepareManualRevision(request, gesture.Revision, previous);
+
+	internal PreparedManualSongRevision PrepareManualRevision(
+		ManualPatternPlaybackRequest request, ManualCatalog revision,
+		PreparedManualSongRevision? previous)
 	{
 		using var progress = BeginPreparation(request.Snapshot, includeSequencing: false);
-		var prepared = PreparedManualSongRevision.Prepare(gesture.Revision, previous,
+		var prepared = PreparedManualSongRevision.Prepare(revision, previous,
 			progress.ExpressionPreparation);
 		progress.Complete();
 		return prepared;
@@ -542,6 +551,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	/// <summary>Published Source selection from the same root sequencing
 	/// context that delivers ordinary manual rows; no mutable map access
 	/// from the UI.</summary>
+	internal bool TryGetRecordingHistory(ManualPatternPlaybackRequest request,
+		out RecordingVisitHistory? history, out int sampleRate)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out LiveRecursiveSource? live))
+			{
+				history = live.RecordingHistory;
+				sampleRate = live.Format.SampleRate;
+				return history is not null;
+			}
+		history = null;
+		sampleRate = 0;
+		return false;
+	}
+
 	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
 		int channel, out ObjectId source)
 	{
@@ -575,7 +599,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	private sealed class IndependentPatternAuditionSource(
 		LiveRecursiveSource manual, ManualPatternPlaybackRequest request,
 		Func<LiveRecursiveSource> createHold) :
-		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource, IAudioPresentationClockSource,
+		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource, IRecordingHeadAudioOutputSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource,
 		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics, IDisposable
 	{
@@ -597,6 +621,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public void EnqueueRevisionRow(ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
 			=> manual.EnqueueRevisionRow(gesture, timing);
+
+		public void EnqueueRecordingCommand(RecordingHeadCommand command)
+			=> manual.EnqueueRecordingCommand(command);
 
 		public void EnqueuePatternHold(ChannelTarget target, IReadOnlyList<NoteCommand> commands,
 			ManualPatternRowCapture? onset, LiveEventTiming? timing = null, int? patternEntryChannel = null)
@@ -739,7 +766,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired,
-		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput, IAudioPresentationClockSource,
+		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput, IRecordingHeadAudioOutputSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -756,6 +783,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			RowAction row => row.Timing,
 			_ => null,
 		};
+		private sealed record RecordingAction(RecordingHeadCommand Command) : LiveAction;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
@@ -768,6 +796,120 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public bool TracksPresentation => manualRequest is not null;
 		internal long NextFrame => plan.Source.NextFrame;
+		internal RecordingVisitHistory? RecordingHistory => plan.Source.RecordingVisits;
+
+		public void EnqueueRecordingCommand(RecordingHeadCommand command)
+		{
+			if (manualRequest is not { InitialGesture: not null } || command.Cancellation.IsCancellationRequested)
+			{
+				command.Complete(default);
+				return;
+			}
+			if (command.Kind is RecordingHeadCommandKind.Start or RecordingHeadCommandKind.PublishRevision
+				&& (command.Revision is null || command.Revision.GetPreparedResource<PreparedManualSongRevision>() is null))
+			{
+				command.Complete(new(RecordingHeadCommandStatus.Rejected,
+					Revision: RecordingRevisionPublication.NotPrepared));
+				return;
+			}
+			_commands.Enqueue(new RecordingAction(command));
+		}
+
+		private void ApplyRecordingCommand(RecordingHeadCommand command)
+		{
+			if (command.Cancellation.IsCancellationRequested)
+			{
+				command.Complete(default);
+				return;
+			}
+			if (command.Kind != RecordingHeadCommandKind.Start
+				&& plan.Timeline.ActiveRecordingGeneration != command.Generation
+					&& !(command.Kind == RecordingHeadCommandKind.Invalidate
+						&& (plan.Timeline.PausedRecording?.Generation == command.Generation
+							|| plan.Timeline.ActiveRecordingGeneration is null
+							&& plan.Timeline.LastRecordingTermination?.Generation == command.Generation))
+				|| command.Kind == RecordingHeadCommandKind.Start
+					&& plan.Timeline.ActiveRecordingGeneration.HasValue)
+			{
+				command.Complete(new(RecordingHeadCommandStatus.Stale));
+				return;
+			}
+			try
+			{
+				switch (command.Kind)
+				{
+					case RecordingHeadCommandKind.Start:
+						long root = plan.Source.StartAutomaticRootFromManual(command.Row,
+							command.PatternId, command.SequenceEntryIndex, command.Revision,
+							command.Traversal, command.Audible);
+						long generation = plan.Timeline.ActiveRecordingGeneration
+							?? plan.Timeline.LastRecordingTermination?.Generation
+							?? throw new InvalidOperationException("Recording did not acquire a generation.");
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, generation, root));
+						break;
+					case RecordingHeadCommandKind.Pause:
+						var pause = plan.Source.RequestRecordingPause();
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation,
+							pause.Visit.RootInvocationId, pause));
+						break;
+					case RecordingHeadCommandKind.Invalidate:
+						plan.Source.InvalidateRecording();
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation));
+						break;
+					case RecordingHeadCommandKind.Audibility:
+						command.Complete(new(plan.Source.SetRecordingBackingAudible(command.Generation, command.Audible)
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
+							command.Generation));
+						break;
+					case RecordingHeadCommandKind.PublishRevision:
+						var published = plan.Source.PublishRecordingRevision(command.Generation,
+							command.Publication, command.Revision!);
+						command.Complete(new(published == RecordingRevisionPublication.Accepted
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Rejected,
+							command.Generation, Revision: published));
+						break;
+					default:
+						command.Complete(new(RecordingHeadCommandStatus.Rejected));
+						break;
+				}
+			}
+			catch (ArgumentException error)
+			{
+				command.Complete(new(RecordingHeadCommandStatus.Rejected, Error: error));
+			}
+			catch (Exception error)
+			{
+				// A real sequencer/renderer fault must also retire the
+				// output, not masquerade as an unsuccessful edit.
+				command.Complete(new(RecordingHeadCommandStatus.Rejected, Error: error));
+				throw;
+			}
+		}
+
+		// A deliberate different-row start or ordinary manual delivery
+		// interrupts the resumable latch, but must not early-retire the
+		// automatic row which is still executing to its natural boundary.
+		private bool NeedsPauseBoundary(LiveAction action)
+		{
+			if (action is RowAction && plan.Timeline.ActiveRecordingGeneration.HasValue)
+				plan.Source.RequestRecordingPause();
+			if (!plan.Timeline.RecordingPauseBoundaryPending)
+				return false;
+			return action is RowAction || action is RecordingAction
+				{ Command: { Kind: RecordingHeadCommandKind.Start } start }
+				&& !plan.Source.CanResumeRecordingPause(start.Row, start.PatternId,
+					start.SequenceEntryIndex, start.Revision);
+		}
+
+		private void AbandonPendingCommands()
+		{
+			if (_pendingAction is RecordingAction pending)
+				pending.Command.Complete(default);
+			_pendingAction = null;
+			while (_commands.TryDequeue(out LiveAction? action))
+				if (action is RecordingAction recording)
+					recording.Command.Complete(default);
+		}
 
 		internal void RememberHeldVolume(int channel, long frame, double volume)
 		{
@@ -991,6 +1133,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					_liveClock.Reset();
 					continue;
 				}
+				if (_pendingAction is RecordingAction canceled && canceled.Command.Cancellation.IsCancellationRequested)
+				{
+					canceled.Command.Complete(default);
+					_pendingAction = null;
+					continue;
+				}
 				// A real accepted command makes a parked source active before
 				// rendering any of its newly scheduled PCM. Cancelled actions
 				// above never restart it. Existing timestamp cohorts retain
@@ -999,6 +1147,22 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				if (_pendingFrame > now)
 				{
 					int count = (int)Math.Min(frameCount - written, _pendingFrame - now);
+					plan.Source.Render(count, destination.Slice(
+						written * Format.ChannelCount, count * Format.ChannelCount));
+					written += count;
+					continue;
+				}
+				if (NeedsPauseBoundary(_pendingAction!))
+				{
+					if (plan.Timeline.NextDeadline is not TimeSpan due)
+						throw new InvalidOperationException("A pending recording pause has no row deadline.");
+					long boundary = FrameTime.Ceiling(due, Format.SampleRate);
+					if (boundary <= now)
+					{
+						plan.Source.ApplyEventsAtCurrentFrame();
+						continue;
+					}
+					int count = (int)Math.Min(frameCount - written, boundary - now);
 					plan.Source.Render(count, destination.Slice(
 						written * Format.ChannelCount, count * Format.ChannelCount));
 					written += count;
@@ -1024,6 +1188,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId,
 							row.SequenceEntryIndex, row.Capture, row.Gesture?.Revision);
 						break;
+					case RecordingAction recording:
+						_liveClock.Reset();
+						ApplyRecordingCommand(recording.Command);
+						break;
 					case SynthAction synth:
 						plan.AdoptPreparedLiveSynth(synth.Id, synth.Sound,
 							synth.ApplyToExistingVoices);
@@ -1040,8 +1208,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			// Producer boundary; the serialized logical transport will no
 			// longer send this source input. Leave existing voices and
 			// authored sequencing intact, but drop pending live gestures.
-			_pendingAction = null;
-			_commands.Clear();
+			AbandonPendingCommands();
+			if (manualRequest is not null)
+				plan.Source.InvalidateRecording();
 			_activityObserver = null;
 			if (positions?.EditorCallsiteSession is long traceSession)
 				positions.DisableEditorCallsiteTracing(traceSession);
@@ -1053,8 +1222,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			try { plan.Dispose(); }
 			finally
 			{
-				_pendingAction = null;
-				_commands.Clear();
+				AbandonPendingCommands();
 				onRetired?.Invoke(this);
 			}
 		}

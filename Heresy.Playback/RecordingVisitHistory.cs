@@ -226,6 +226,67 @@ public sealed class RecordingVisitHistory
 		return unavailable;
 	}
 
+	/// <summary>Coherent latest producer visit and terminal reason. This is
+	/// a status observation, not an audio presentation-time lookup.</summary>
+	public RecordingHeadSnapshot GetSnapshot(long generation)
+	{
+		for (int attempt = 0; attempt < 8; attempt++)
+		{
+			long before = Volatile.Read(ref _version);
+			if ((before & 1) != 0) continue;
+			RecordingHeadSnapshot result = default;
+			if (_valid && _generation == generation)
+			{
+				int count = _count;
+				Entry latest = count > 0 ? _entries[(_first + count - 1) % _entries.Length] : default;
+				var terminal = _terminal;
+				result = new(terminal.HasValue ? RecordingHeadAvailability.Terminal
+					: count > 0 ? RecordingHeadAvailability.Active : RecordingHeadAvailability.Pending,
+					count > 0 ? latest.Visit : null, latest.End, terminal);
+			}
+			Thread.MemoryBarrier();
+			if (Volatile.Read(ref _version) == before) return result;
+		}
+		return new(RecordingHeadAvailability.Pending);
+	}
+
+	public RecordingPresentationVisit LookupPosition(long generation, AudioPresentationPosition position, int sampleRate)
+	{
+		if (position.Availability != AudioPresentationAvailability.Available)
+			return new(position.Availability == AudioPresentationAvailability.Pending
+				? RecordingHeadAvailability.Pending : RecordingHeadAvailability.Unavailable);
+		if (sampleRate <= 0 || position.SourceFrame < 0 || position.FractionDenominator <= 0
+			|| position.FractionNumerator < 0 || position.FractionNumerator >= position.FractionDenominator)
+			throw new ArgumentOutOfRangeException(nameof(position));
+		Int128 time = ((Int128)position.SourceFrame * position.FractionDenominator
+			+ position.FractionNumerator) * TimeSpan.TicksPerSecond;
+		Int128 scale = (Int128)sampleRate * position.FractionDenominator;
+		for (int attempt = 0; attempt < 8; attempt++)
+		{
+			long before = Volatile.Read(ref _version);
+			if ((before & 1) != 0) continue;
+			RecordingPresentationVisit result = default;
+			if (_valid && _generation == generation)
+			{
+				int first = _first, count = _count;
+				if (_terminal is { } terminal && time >= (Int128)terminal.Time.Ticks * scale)
+					result = new(RecordingHeadAvailability.Terminal);
+				else for (int i = count - 1; i >= 0; i--)
+				{
+					Entry entry = _entries[(first + i) % _entries.Length];
+					if (time < (Int128)entry.Visit.StartTime.Ticks * scale) continue;
+					result = entry.End is TimeSpan end && time >= (Int128)end.Ticks * scale
+						? new(RecordingHeadAvailability.Pending)
+						: new(RecordingHeadAvailability.Active, entry.Visit, entry.End, position, sampleRate);
+					break;
+				}
+			}
+			Thread.MemoryBarrier();
+			if (Volatile.Read(ref _version) == before) return result;
+		}
+		return new(RecordingHeadAvailability.Pending);
+	}
+
 	private static RecordingTarget Target(long generation, RootRowVisit visit, bool forward)
 		=> new(visit.IsDataPattern ? RecordingTargetAvailability.Editable
 			: RecordingTargetAvailability.NonEditable, generation, visit, forward, false);

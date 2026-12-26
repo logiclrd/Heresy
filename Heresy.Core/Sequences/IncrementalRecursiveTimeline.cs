@@ -36,7 +36,7 @@ public readonly record struct RootRowVisit(
 /// <summary>Root musical acquisition scope, independent of audibility.</summary>
 public enum RecordingTraversal { PatternRepeat, SequenceOneShot }
 
-public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow, ResumablePause, IncompatibleRevision }
+public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow, ResumablePause, IncompatibleRevision, Invalidated }
 
 public enum RecordingRevisionPublication { Accepted, Stale, Incompatible, NotPrepared }
 
@@ -183,6 +183,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	private PauseLatch? _pause;
+	public bool RecordingPauseBoundaryPending => _pause is { EndTime: null };
+
 	public RecordingPause? PausedRecording => _pause is { DiscardOnEnd: false } pause
 		? new(pause.PausedGeneration, pause.Original, pause.RequestedAt, pause.EndTime)
 		: null;
@@ -592,8 +594,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		=> RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.ResumablePause);
 
 	public void RetireIncompatibleRecording(TimeSpan producerTime)
+		=> RetireRecording(producerTime, RecordingHeadEndReason.IncompatibleRevision);
+
+	public void InvalidateRecording(TimeSpan producerTime)
+		=> RetireRecording(producerTime, RecordingHeadEndReason.Invalidated);
+
+	private void RetireRecording(TimeSpan producerTime, RecordingHeadEndReason reason)
 	{
-		_ = RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.IncompatibleRevision);
+		if (_automaticRun is not null)
+			_ = RequestRecordingPauseCore(producerTime, reason);
 		if (_pause is not { } pause)
 			return;
 		if (pause.EndTime.HasValue)
@@ -644,14 +653,18 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		root = 0;
 		if (_pause is not { DiscardOnEnd: false } pause || _automaticRun is not null)
 			return false;
-		AutomaticTransition start = ResolveManualAutomaticStart(manualRoot, row,
-			patternId, sequenceEntryIndex, revision);
 		RootRowVisit original = pause.Original;
 		if (manualRoot != pause.OriginalRun.Start.ManualRoot || row != original.Row
 			|| sequenceEntryIndex != original.SequenceEntryIndex
-			|| (patternId ?? start.Source) != original.PatternId
+			|| (patternId ?? pause.OriginalRun.Start.Source) != original.PatternId
 			|| !ReferenceEquals(revision?.Metadata, original.Revision?.Metadata))
 			return false;
+		// A paused scripted order can be resumed, but never started as
+		// a fresh editable Data row. Its already-acquired script cursor
+		// and exact occurrence are retained, as for a Data row.
+		AutomaticTransition start = original.IsDataPattern
+			? ResolveManualAutomaticStart(manualRoot, row, patternId, sequenceEntryIndex, revision)
+			: pause.OriginalRun.Start with { Order = sequenceEntryIndex!.Value, Row = row, Revision = revision };
 		AutomaticRun run = new(checked(++_nextRecordingGeneration), pause.OriginalRun.Root,
 			start with { Traversal = traversal });
 		RootRowVisit visit = original with { StartTime = Elapsed, IsCatchUp = true };

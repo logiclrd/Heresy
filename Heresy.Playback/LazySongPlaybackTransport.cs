@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
+using Heresy.Core.Sequences;
 using Heresy.Render.Realtime;
 
 namespace Heresy.Playback;
@@ -26,6 +27,7 @@ public sealed class LazySongPlaybackTransport
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
 		IManualPatternPlaybackTransport,
+		IRecordingHeadTransport,
 		IPlaybackBufferReservationTransport,
 		IAudioOutputActivity
 {
@@ -327,6 +329,37 @@ public sealed class LazySongPlaybackTransport
 		source = ObjectId.None;
 		return false;
 	}
+
+	public Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
+		RecordingTraversal traversal = RecordingTraversal.PatternRepeat, bool backingAudible = true)
+		=> (GetInner() as IRecordingHeadTransport
+			?? throw new NotSupportedException("Recording head is unavailable."))
+			.StartRecordingAsync(document, patternId, row, sequenceId, sequenceEntryIndex, traversal, backingAudible);
+
+	private IRecordingHeadTransport? RecordingInner => Volatile.Read(ref _inner) as IRecordingHeadTransport;
+
+	public Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle)
+		=> RecordingInner?.PauseRecordingAsync(handle) ?? Task.FromResult<RecordingPause?>(null);
+
+	public Task InvalidateRecordingAsync(RecordingHeadHandle handle)
+		=> RecordingInner?.InvalidateRecordingAsync(handle) ?? Task.CompletedTask;
+
+	public Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible)
+		=> RecordingInner?.SetRecordingBackingAudibleAsync(handle, audible) ?? Task.FromResult(false);
+
+	public Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document)
+		=> RecordingInner?.PublishRecordingRevisionAsync(handle, document) ?? Task.FromResult(RecordingRevisionPublication.Stale);
+
+	public RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle)
+		=> RecordingInner?.GetRecordingHeadSnapshot(handle) ?? default;
+
+	public RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp)
+		=> RecordingInner?.LookupRecordingPosition(handle, timestamp) ?? default;
+
+	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
+		=> RecordingInner?.LookupRecordingTarget(handle, ingressTimestamp)
+			?? new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

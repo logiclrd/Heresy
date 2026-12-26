@@ -228,6 +228,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_timeline.ValidateManualRow(root, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision);
 		// An actual manual row delivery, unlike cursor navigation alone,
 		// interrupts the resumable session.
+		if (_timeline.PausedRecording.HasValue)
+			RecordingVisits?.Invalidate();
 		_timeline.DiscardRecordingPause();
 		SetBackingAudibility(audible: true);
 		long frame = _session.NextFrame;
@@ -268,22 +270,20 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			throw new InvalidOperationException("No active manual Pattern root.");
 		if (revision is not null)
 			_ = PreparedManualSongRevision.Require(revision);
-		_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
-		if (_timeline.PausedRecording is RecordingPause pause)
+		if (_timeline.PausedRecording.HasValue)
 		{
 			ApplyEventsAtCurrentFrame(advanceManualClock: true);
-			bool sameGeometry = revision is null && pause.Visit.Revision is null
-				|| revision is not null && pause.Visit.Revision is { } old
-					&& PreparedManualSongRevision.Require(old).HasSameRecordingGeometry(
-						PreparedManualSongRevision.Require(revision));
+			bool sameGeometry = CanResumeRecordingPause(row, patternId, sequenceEntryIndex, revision);
 			if (sameGeometry && _timeline.TryResumeRecordingPause(root, row, patternId, sequenceEntryIndex,
 				revision, traversal, out long resumed))
 			{
 				SetBackingAudibility(backingAudible);
 				return resumed;
 			}
+			_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
 			_timeline.DiscardRecordingPause();
 		}
+		else _timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
 		long frame = _session.NextFrame;
 		bool offered = frame > 0 && _timeline.OfferManualAutomaticStart(root,
 			row, patternId, sequenceEntryIndex,
@@ -305,6 +305,24 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 		SetBackingAudibility(backingAudible);
 		return _timeline.TakeStartedAutomaticRoot();
+	}
+
+	internal bool CanResumeRecordingPause(int row, ObjectId? patternId, int? sequenceEntryIndex, ManualCatalog? revision)
+	{
+		if (_timeline.PausedRecording is not RecordingPause pause
+			|| row != pause.Visit.Row || sequenceEntryIndex != pause.Visit.SequenceEntryIndex
+			|| (patternId.HasValue && patternId.Value != pause.Visit.PatternId)
+			|| !ReferenceEquals(revision?.Metadata, pause.Visit.Revision?.Metadata))
+			return false;
+		return revision is null || pause.Visit.Revision is { } old
+			&& PreparedManualSongRevision.Require(old).HasSameRecordingGeometry(
+				PreparedManualSongRevision.Require(revision));
+	}
+
+	internal void InvalidateRecording()
+	{
+		_timeline.InvalidateRecording(FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
+		RecordingVisits?.Invalidate();
 	}
 
 	/// <summary>Apply an already prepared immutable catalog only to future

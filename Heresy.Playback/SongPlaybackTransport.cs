@@ -142,7 +142,7 @@ public interface IPlaybackBufferReservationTransport
 	IAudioBufferReservation? ReserveBuffer(int milliseconds);
 }
 
-public sealed class SongPlaybackTransport
+public sealed partial class SongPlaybackTransport
 	: ISongPlaybackTransport,
 		IPlaybackPositionTransport,
 		IPlaybackRuntimeDiagnosticsTransport,
@@ -154,6 +154,7 @@ public sealed class SongPlaybackTransport
 		IEditorCallsiteTraceLifecycleTransport,
 		IPlaybackPreparationTransport,
 		IManualPatternPlaybackTransport,
+		IRecordingHeadTransport,
 		IPlaybackBufferReservationTransport,
 		IAudioOutputActivity
 {
@@ -231,6 +232,8 @@ public sealed class SongPlaybackTransport
 		ManualPatternPlaybackRequest Request, CancellationTokenSource Input)
 	{
 		public PreparedManualSongRevision? LastPrepared { get; set; }
+		public long ContextId { get; } = Interlocked.Increment(ref _nextRecordingContext);
+		public RecordingAdmission? Recording;
 	}
 	private ManualAuditionOwner? _manualAudition;
 
@@ -520,8 +523,11 @@ public sealed class SongPlaybackTransport
 				var timing = new LiveEventTiming(timestamp, existing.Input.Token,
 					inputTimestamp.HasValue, admission);
 				if (holdEvent is null)
+				{
+					Volatile.Read(ref existing.Recording)?.Close(Stopwatch.GetTimestamp());
 					await _controller.SendManualRowAsync(existing.Request, gesture, timing)
 						.ConfigureAwait(false);
+				}
 				else
 					await _controller.SendPatternHoldAsync(existing.Request, holdEvent.Target,
 						holdEvent.Commands, timing, gesture, holdEvent.PatternEntryChannel).ConfigureAwait(false);
