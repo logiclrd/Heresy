@@ -179,7 +179,10 @@ container to height zero until revealed. Changing the container height
 rather than recreating controls or changing every row's height is the
 agreed candidate. Qualify the worst case (StartRow at the last row of the
 Pattern), including layout overhead and audio underruns; no result is
-claimed for an unimplemented UI. Script orders get the agreed four-row
+claimed for an unimplemented UI. Ordinary M4 manual delivery still rejects
+pre-StartRow input; M5b must enable deliberate manual audition/entry in the
+now-revealed prefix without changing natural occurrence start semantics.
+Script orders get the agreed four-row
 noneditable status projection, with actual root visit/progress.
 
 Record entry ignores Skip and uses the shared PC/MIDI edit mask and nearest

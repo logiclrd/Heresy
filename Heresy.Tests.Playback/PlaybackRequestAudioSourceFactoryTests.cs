@@ -1128,6 +1128,68 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void RecordingRepeatedNestedScriptKeepsProducerCollectionsBounded(bool audible)
+	{
+		const int rate = 1000, block = 120;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Scripted backing sample");
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Recursive")
+		{
+			RowCount = 2, ChannelCount = 1,
+			Source = $"Note(0, 0, _O({sample.Value})); Cut(1, 0);",
+		};
+		document.Add(script);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeat")
+			{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(script.Id);
+		document.Add(pattern);
+		var capture = document.CaptureManualPatternRow(pattern.Id, 0);
+		var request = ManualPatternPlaybackRequest.CreateRevisionAware(capture) with
+			{ IndependentHold = true, DeliverInitialRow = false };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, 3000).ToArray())));
+		var output = factory.Create(request);
+		using var cleanup = (IDisposable)output;
+		var start = new RecordingHeadCommand(RecordingHeadCommandKind.Start, default)
+		{
+			PatternId = pattern.Id, Revision = capture.Revision,
+			Traversal = RecordingTraversal.PatternRepeat, Audible = audible,
+		};
+		((IRecordingHeadAudioOutputSource)output).EnqueueRecordingCommand(start);
+		float[] pcm = new float[block];
+		for (int i = 0; i < 32; i++) output.Render(block, pcm);
+		Assert.That(start.TryRead(out var result), Is.True);
+		Assert.That(result.Status, Is.EqualTo(RecordingHeadCommandStatus.Accepted));
+		var diagnostics = (Heresy.Render.Playback.IPlaybackCollectionDiagnostics)output;
+		var counts = diagnostics.GetCollectionCounts();
+		long bytes = GC.GetAllocatedBytesForCurrentThread(), started = Stopwatch.GetTimestamp();
+		float peak = 0;
+		const int measured = 1100;
+		for (int i = 0; i < measured; i++)
+		{
+			output.Render(block, pcm);
+			counts = counts.Max(diagnostics.GetCollectionCounts());
+			foreach (float value in pcm) peak = Math.Max(peak, Math.Abs(value));
+		}
+		long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+		double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+		TestContext.Progress.WriteLine($"Recording nested Script repeat: audible={audible}, rows={measured}, " +
+			$"bytes={allocated}, bytes/row={(double)allocated / measured:F1}, elapsed ms={elapsed:F2}, peak={peak:R}, collections={counts}");
+		Assert.That(float.IsFinite(peak), Is.True);
+		if (audible) Assert.That(peak, Is.GreaterThan(0));
+		else Assert.That(peak, Is.Zero);
+		Assert.That(counts.PhysicalChannels, Is.LessThanOrEqualTo(8), "repeat must not retain every child scope");
+		Assert.That(counts.TargetedVirtualChannels, Is.Zero);
+		Assert.That(counts.ScopedVirtualChannels, Is.Zero);
+		Assert.That(factory.TryGetRecordingHistory(request, out var history, out _), Is.True);
+		var snapshot = history!.GetSnapshot(result.Generation);
+		Assert.That(snapshot.LatestVisit!.Value.PatternId, Is.EqualTo(pattern.Id));
+		Assert.That(snapshot.LatestVisit!.Value.Ordinal, Is.GreaterThanOrEqualTo(measured));
+	}
+
+
 	[Test]
 	public void RecordingResumesExactPausedScriptOccurrenceWithoutReacquisition()
 	{
