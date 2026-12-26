@@ -1354,6 +1354,277 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		return TryStepCore(deadline, out result, advanceClockToDeadline);
 	}
 
+	/// <summary>Admit one performed start into the currently acquired root
+	/// Data Pattern's actual context, at the PCM frontier. The revision is
+	/// the latest compatible producer pin; this is not a score emission and
+	/// must not consume its own reservation. The caller owns exact visit
+	/// decisions independently of the context used to execute the sound.</summary>
+	public IncrementalPatternTimelineStep.Emit? PrepareRecordingRootStart(
+		long generation, int channel, StartNoteCommand start, TimeSpan time,
+		bool selectSource)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_automaticRun is not { } run || run.Generation != generation
+			|| run.LastVisit is not { IsDataPattern: true } visit
+			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long frameId)
+			|| !_frames.TryGetValue(frameId, out Invocation? frame)
+			|| channel < 0 || time < Elapsed || start.SourceId.IsNone)
+			return null;
+		if (selectSource)
+			frame.Context.GetPhysicalChannelState(channel).CurrentSourceId = start.SourceId;
+		NoteEvent raw = new(new Heresy.Core.Timing.MusicalTime(time, 0),
+			ChannelTarget.Physical(frame.Context.MapPhysicalChannel(channel)), [start]);
+		return PrepareEmission(frame, new IncrementalPatternTimelineStep.Emit(raw, 0, time)
+		{
+			InvocationId = visit.PatternCursorId,
+			Revision = run.CurrentRevision ?? frame.Revision,
+		}, null);
+	}
+
+	/// <summary>Clear only the exact current logical instigator after
+	/// a targeted Cut; an already displaced scope cannot clear the newer
+	/// source memory. Off leaves the release addressable for escalation.</summary>
+	public void ForgetCutRecordingRootScope(int channel, long scopeId)
+	{
+		SequencingChannelState state = _root.GetPhysicalChannelState(channel);
+		if (state.ActiveFlattenedSourceScopeId != scopeId)
+			return;
+		state.ActiveFlattenedSourceScopeId = 0;
+		state.FlattenedSourceDisplacementAction = null;
+	}
+
+	private IncrementalPatternTimelineStep.Emit? PrepareEmission(
+		Invocation frame, IncrementalPatternTimelineStep.Emit emit, RootRowEmission? rootEmission)
+	{
+		ManualCatalog? eventRevision = emit.Revision ?? frame.Revision;
+		List<NoteCommand> retained = [];
+		foreach (NoteCommand authored in emit.Note.Commands)
+		{
+			// A performed start owns the authored onset, not
+			// the enclosing event/row. Intercept it before any
+			// logical source displacement or child acquisition.
+			if (authored is StartNoteCommand claimedStart
+				&& rootEmission is RootRowEmission origin
+				&& frame.IsDataPattern
+				&& emit.Note.Target.Kind == ChannelTargetKind.Physical
+				&& _automaticRun is { } recording && recording.Root == origin.RootInvocationId
+				&& ClaimRecordingRootStart?.Invoke(origin, emit.Note.Target, claimedStart) == true)
+				continue;
+			NoteCommand command = authored;
+			SequencingChannelState? logical = emit.Note.Target.Kind
+				== ChannelTargetKind.Physical
+					? frame.Context.GetPhysicalChannelState(
+						emit.Note.Target.PhysicalChannel -
+						frame.Context.PhysicalChannelBase)
+					: null;
+			if (logical is not null && command is
+				SetCurrentVoiceDisplacementActionCommand overrideAction
+				&& logical.ActiveFlattenedSourceScopeId > 0)
+				logical.FlattenedSourceDisplacementAction =
+					overrideAction.Action;
+	
+			// Past is resolved at this event's deadline, after all
+			// earlier replacements. Stop only former logical
+			// sources of this channel; retain the Past command
+			// for ordinary displaced voices and retired audio tails.
+			if (logical is not null && command is ApplyPastNoteActionCommand)
+				StopPastSourceProducers(frame.Context.PhysicalPlaybackOwner,
+					emit.Note.Target.PhysicalChannel);
+	
+			// Note Off releases all voices in this logical source.
+			// Cut immediately stops them. Both end its future
+			// note production, but neither touches host siblings.
+			if (logical is not null
+				&& logical.ActiveFlattenedSourceScopeId is > 0
+				&& command is NoteOffCommand or NoteCutCommand)
+			{
+				long scopeId = logical.ActiveFlattenedSourceScopeId;
+				NoteDisplacementAction action = command is NoteCutCommand
+					? NoteDisplacementAction.Cut : NoteDisplacementAction.Off;
+				retained.Add(new ControlFlattenedSourceCommand(
+					scopeId, action));
+				StopSourceProducer(scopeId);
+				if (action == NoteDisplacementAction.Cut)
+				{
+					logical.ActiveFlattenedSourceScopeId = 0;
+					logical.FlattenedSourceDisplacementAction = null;
+				}
+				continue;
+			}
+	
+			// An instigating source is one logical note for NNA
+			// displacement. Continue leaves its producer running;
+			// Cut/Off/Fade end its future note emission.
+			if (logical is not null
+				&& logical.ActiveFlattenedSourceScopeId is > 0
+				&& command is StartNoteCommand)
+			{
+				long oldScope = logical.ActiveFlattenedSourceScopeId;
+				NoteDisplacementAction action =
+					logical.FlattenedSourceDisplacementAction
+					?? NoteDisplacementAction.Cut;
+				retained.Add(new ControlFlattenedSourceCommand(
+					oldScope, action));
+				if (action != NoteDisplacementAction.Continue)
+					StopSourceProducer(oldScope);
+				else if (_frames.Values.Any(f => f.Context.ScopeId == oldScope))
+					_displacedSourceProducers[oldScope] =
+						(frame.Context.PhysicalPlaybackOwner, emit.Note.Target.PhysicalChannel);
+				logical.ActiveFlattenedSourceScopeId = 0;
+				logical.FlattenedSourceDisplacementAction = null;
+			}
+			if (command is SetNoteVolumeCommand noteVolume
+				&& emit.Note.Target.Kind == ChannelTargetKind.Physical)
+				frame.Context.GetPhysicalChannelState(
+					emit.Note.Target.PhysicalChannel -
+					frame.Context.PhysicalChannelBase).NoteVolume = noteVolume.Volume;
+			// A generated virtual identity is an owned logical
+			// channel, never a flattened subtree. Infer private
+			// recursion from the frozen source catalog here, at
+			// resolution, not by setting Mixdown on direct sounds.
+			// Generation zero retains legacy explicit semantics.
+			if (command is StartNoteCommand candidate
+				&& !candidate.Mixdown
+				&& emit.Note.Target.Kind == ChannelTargetKind.Virtual
+				&& emit.Note.Target.VirtualIdentity.Generation != 0
+				&& _root.IsFlattenedSource!(candidate.SourceId))
+				command = candidate with { Mixdown = true };
+			if (command is not StartNoteCommand start || start.Mixdown
+				|| !_resolver.TryResolve(start.SourceId, out SongObject? source)
+				|| source is not (PatternDefinition or SequenceDefinition))
+			{
+				if (command is StartNoteCommand regularStart)
+				{
+					// An invocation's initial pitch transposes the
+					// actual child notes, not their musical deadlines.
+					// Flattened starts below pass the *local* factor
+					// into the new child context exactly once.
+					double composedPitch = regularStart.PitchMultiplier
+						* frame.Context.PitchMultiplier;
+					double composedGain = regularStart.GainMultiplier
+						* frame.Context.GainMultiplier;
+					if (composedGain < 0.0 || !double.IsFinite(composedGain))
+						throw new InvalidOperationException(
+							"Recursive gain multiplier is negative or non-finite.");
+					if (!(composedPitch > 0.0)
+						|| !double.IsFinite(composedPitch))
+						throw new InvalidOperationException(
+							"Recursive pitch multiplier is not positive and finite.");
+					if (emit.Note.Target.Kind == ChannelTargetKind.Physical)
+					{
+						SequencingChannelState state =
+							frame.Context.GetPhysicalChannelState(
+								emit.Note.Target.PhysicalChannel -
+								frame.Context.PhysicalChannelBase);
+						state.ActiveFlattenedSourceScopeId = 0;
+						state.FlattenedSourceDisplacementAction = null;
+						if (regularStart.Volume.HasValue)
+							state.NoteVolume = regularStart.Volume.Value;
+					}
+					retained.Add(regularStart with
+					{
+						PitchMultiplier = composedPitch,
+						GainMultiplier = composedGain,
+						ParentOverallChannels =
+							frame.Context.ParentOverallChannels.Count == 0
+								? null
+								: frame.Context.ParentOverallChannels,
+						ParentSourceScopes =
+							frame.Context.ParentSourceScopes.Count == 0
+								? null
+								: frame.Context.ParentSourceScopes,
+					});
+				}
+				else
+					retained.Add(command is SetPlaybackFrequencyCommand frequency
+						? frequency with
+						{
+							LocalPitchContextMultiplier = frame.Context.PitchMultiplier,
+						}
+						: command);
+				continue;
+			}
+			if (emit.Note.Target.Kind != ChannelTargetKind.Physical)
+				throw new NotSupportedException(
+					"Flattened Pattern/Sequence sources require a physical parent channel. Legacy numeric virtual targets must use explicit mixdown.");
+			// Starting a flattened source is a *real start*
+			// for the caller's remembered volume, but does not
+			// create or control one individual playback voice.
+			// The child's logical channel memory is fresh and
+			// never absorbs the caller's host memory.
+			int localChannel = emit.Note.Target.PhysicalChannel -
+				frame.Context.PhysicalChannelBase;
+			double startingSourceVolume = start.Volume
+				?? ReadRememberedNoteVolume?.Invoke(
+					frame.Context.PhysicalPlaybackOwner,
+					emit.Note.Target.PhysicalChannel, emit.Time)
+				?? frame.Context.GetPhysicalChannelState(
+					localChannel).NoteVolume;
+			if (startingSourceVolume < 0 || !double.IsFinite(startingSourceVolume))
+				throw new InvalidOperationException(
+					"Recalled flattened source volume is invalid.");
+			if (start.Volume.HasValue)
+			{
+				frame.Context.GetPhysicalChannelState(localChannel)
+					.NoteVolume = start.Volume.Value;
+				// The begin command below captures this volume
+				// without changing an older physical voice.
+			}
+			// A live source controller owns note volume; only
+			// the independent constant gain stays captured.
+			double localGain = start.GainMultiplier;
+			if (localGain < 0.0 || !double.IsFinite(localGain))
+				throw new InvalidOperationException(
+					"Flattened source gain is negative or non-finite.");
+	
+			int physicalOffset = emit.Note.Target.PhysicalChannel
+				- frame.Context.PhysicalChannelBase;
+			if (physicalOffset < 0)
+				throw new InvalidOperationException(
+					"Child channels cannot precede parent channel space.");
+			SequencingContext child = frame.Context.FlattenedChild(
+				pitchMultiplier: start.PitchMultiplier,
+				playbackSpeedMultiplier: start.PlaybackSpeedMultiplier,
+				physicalChannelOffset: physicalOffset,
+				gainMultiplier: localGain);
+			child.TimelineOrigin = emit.Time;
+			frame.Context.GetPhysicalChannelState(localChannel)
+				.ActiveFlattenedSourceScopeId = child.ScopeId;
+			frame.Context.GetPhysicalChannelState(localChannel)
+				.FlattenedSourceDisplacementAction = null;
+			retained.Add(new BeginFlattenedSourceVolumeCommand(
+				child.ScopeId, startingSourceVolume,
+				start.EventFilterDefinitionId)
+			{
+				EventFilterConfiguration =
+					start.EventFilterConfiguration?.Clone(),
+				InitialPitchMultiplier = start.PitchMultiplier,
+				EditorOriginCallsite = start.EditorOriginCallsite,
+			});
+			try
+			{
+				AddInvocation(source, child, frame.Id, revision: eventRevision);
+			}
+			catch
+			{
+				_root.ScopedMemory.ForgetScope(child.ScopeId);
+				throw;
+			}
+		}
+		if (retained.Count == 0)
+			return null;
+		return emit with
+		{
+			Revision = eventRevision,
+			RootEmission = rootEmission,
+			Note = emit.Note with
+			{
+				Commands = retained.ToArray(),
+				PhysicalPlaybackOwner = frame.Context.PhysicalPlaybackOwner,
+			},
+		};
+	}
+
 	private bool TryStepCore(TimeSpan? limit, out IncrementalPatternTimelineStep? result,
 		bool advanceClockToDeadline)
 	{
@@ -1416,233 +1687,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 								RootRowEventEmitting?.Invoke(rootEmission.Value, emit.Note);
 							}
 						}
-						ManualCatalog? eventRevision = emit.Revision ?? frame.Revision;
-						List<NoteCommand> retained = [];
-						foreach (NoteCommand authored in emit.Note.Commands)
-						{
-							// A performed start owns the authored onset, not
-							// the enclosing event/row. Intercept it before any
-							// logical source displacement or child acquisition.
-							if (authored is StartNoteCommand claimedStart
-								&& rootEmission is RootRowEmission origin
-								&& frame.IsDataPattern
-								&& emit.Note.Target.Kind == ChannelTargetKind.Physical
-								&& _automaticRun is { } recording && recording.Root == origin.RootInvocationId
-								&& ClaimRecordingRootStart?.Invoke(origin, emit.Note.Target, claimedStart) == true)
-								continue;
-							NoteCommand command = authored;
-							SequencingChannelState? logical = emit.Note.Target.Kind
-								== ChannelTargetKind.Physical
-									? frame.Context.GetPhysicalChannelState(
-										emit.Note.Target.PhysicalChannel -
-										frame.Context.PhysicalChannelBase)
-									: null;
-							if (logical is not null && command is
-								SetCurrentVoiceDisplacementActionCommand overrideAction
-								&& logical.ActiveFlattenedSourceScopeId > 0)
-								logical.FlattenedSourceDisplacementAction =
-									overrideAction.Action;
-
-							// Past is resolved at this event's deadline, after all
-							// earlier replacements. Stop only former logical
-							// sources of this channel; retain the Past command
-							// for ordinary displaced voices and retired audio tails.
-							if (logical is not null && command is ApplyPastNoteActionCommand)
-								StopPastSourceProducers(frame.Context.PhysicalPlaybackOwner,
-									emit.Note.Target.PhysicalChannel);
-
-							// Note Off releases all voices in this logical source.
-							// Cut immediately stops them. Both end its future
-							// note production, but neither touches host siblings.
-							if (logical is not null
-								&& logical.ActiveFlattenedSourceScopeId is > 0
-								&& command is NoteOffCommand or NoteCutCommand)
-							{
-								long scopeId = logical.ActiveFlattenedSourceScopeId;
-								NoteDisplacementAction action = command is NoteCutCommand
-									? NoteDisplacementAction.Cut : NoteDisplacementAction.Off;
-								retained.Add(new ControlFlattenedSourceCommand(
-									scopeId, action));
-								StopSourceProducer(scopeId);
-								if (action == NoteDisplacementAction.Cut)
-								{
-									logical.ActiveFlattenedSourceScopeId = 0;
-									logical.FlattenedSourceDisplacementAction = null;
-								}
-								continue;
-							}
-
-							// An instigating source is one logical note for NNA
-							// displacement. Continue leaves its producer running;
-							// Cut/Off/Fade end its future note emission.
-							if (logical is not null
-								&& logical.ActiveFlattenedSourceScopeId is > 0
-								&& command is StartNoteCommand)
-							{
-								long oldScope = logical.ActiveFlattenedSourceScopeId;
-								NoteDisplacementAction action =
-									logical.FlattenedSourceDisplacementAction
-									?? NoteDisplacementAction.Cut;
-								retained.Add(new ControlFlattenedSourceCommand(
-									oldScope, action));
-								if (action != NoteDisplacementAction.Continue)
-									StopSourceProducer(oldScope);
-								else if (_frames.Values.Any(f => f.Context.ScopeId == oldScope))
-									_displacedSourceProducers[oldScope] =
-										(frame.Context.PhysicalPlaybackOwner, emit.Note.Target.PhysicalChannel);
-								logical.ActiveFlattenedSourceScopeId = 0;
-								logical.FlattenedSourceDisplacementAction = null;
-							}
-							if (command is SetNoteVolumeCommand noteVolume
-								&& emit.Note.Target.Kind == ChannelTargetKind.Physical)
-								frame.Context.GetPhysicalChannelState(
-									emit.Note.Target.PhysicalChannel -
-									frame.Context.PhysicalChannelBase).NoteVolume = noteVolume.Volume;
-							// A generated virtual identity is an owned logical
-							// channel, never a flattened subtree. Infer private
-							// recursion from the frozen source catalog here, at
-							// resolution, not by setting Mixdown on direct sounds.
-							// Generation zero retains legacy explicit semantics.
-							if (command is StartNoteCommand candidate
-								&& !candidate.Mixdown
-								&& emit.Note.Target.Kind == ChannelTargetKind.Virtual
-								&& emit.Note.Target.VirtualIdentity.Generation != 0
-								&& _root.IsFlattenedSource!(candidate.SourceId))
-								command = candidate with { Mixdown = true };
-							if (command is not StartNoteCommand start || start.Mixdown
-								|| !_resolver.TryResolve(start.SourceId, out SongObject? source)
-								|| source is not (PatternDefinition or SequenceDefinition))
-							{
-								if (command is StartNoteCommand regularStart)
-								{
-									// An invocation's initial pitch transposes the
-									// actual child notes, not their musical deadlines.
-									// Flattened starts below pass the *local* factor
-									// into the new child context exactly once.
-									double composedPitch = regularStart.PitchMultiplier
-										* frame.Context.PitchMultiplier;
-									double composedGain = regularStart.GainMultiplier
-										* frame.Context.GainMultiplier;
-									if (composedGain < 0.0 || !double.IsFinite(composedGain))
-										throw new InvalidOperationException(
-											"Recursive gain multiplier is negative or non-finite.");
-									if (!(composedPitch > 0.0)
-										|| !double.IsFinite(composedPitch))
-										throw new InvalidOperationException(
-											"Recursive pitch multiplier is not positive and finite.");
-									if (emit.Note.Target.Kind == ChannelTargetKind.Physical)
-									{
-										SequencingChannelState state =
-											frame.Context.GetPhysicalChannelState(
-												emit.Note.Target.PhysicalChannel -
-												frame.Context.PhysicalChannelBase);
-										state.ActiveFlattenedSourceScopeId = 0;
-										state.FlattenedSourceDisplacementAction = null;
-										if (regularStart.Volume.HasValue)
-											state.NoteVolume = regularStart.Volume.Value;
-									}
-									retained.Add(regularStart with
-									{
-										PitchMultiplier = composedPitch,
-										GainMultiplier = composedGain,
-										ParentOverallChannels =
-											frame.Context.ParentOverallChannels.Count == 0
-												? null
-												: frame.Context.ParentOverallChannels,
-										ParentSourceScopes =
-											frame.Context.ParentSourceScopes.Count == 0
-												? null
-												: frame.Context.ParentSourceScopes,
-									});
-								}
-								else
-									retained.Add(command is SetPlaybackFrequencyCommand frequency
-										? frequency with
-										{
-											LocalPitchContextMultiplier = frame.Context.PitchMultiplier,
-										}
-										: command);
-								continue;
-							}
-							if (emit.Note.Target.Kind != ChannelTargetKind.Physical)
-								throw new NotSupportedException(
-									"Flattened Pattern/Sequence sources require a physical parent channel. Legacy numeric virtual targets must use explicit mixdown.");
-							// Starting a flattened source is a *real start*
-							// for the caller's remembered volume, but does not
-							// create or control one individual playback voice.
-							// The child's logical channel memory is fresh and
-							// never absorbs the caller's host memory.
-							int localChannel = emit.Note.Target.PhysicalChannel -
-								frame.Context.PhysicalChannelBase;
-							double startingSourceVolume = start.Volume
-								?? ReadRememberedNoteVolume?.Invoke(
-									frame.Context.PhysicalPlaybackOwner,
-									emit.Note.Target.PhysicalChannel, emit.Time)
-								?? frame.Context.GetPhysicalChannelState(
-									localChannel).NoteVolume;
-							if (startingSourceVolume < 0 || !double.IsFinite(startingSourceVolume))
-								throw new InvalidOperationException(
-									"Recalled flattened source volume is invalid.");
-							if (start.Volume.HasValue)
-							{
-								frame.Context.GetPhysicalChannelState(localChannel)
-									.NoteVolume = start.Volume.Value;
-								// The begin command below captures this volume
-								// without changing an older physical voice.
-							}
-							// A live source controller owns note volume; only
-							// the independent constant gain stays captured.
-							double localGain = start.GainMultiplier;
-							if (localGain < 0.0 || !double.IsFinite(localGain))
-								throw new InvalidOperationException(
-									"Flattened source gain is negative or non-finite.");
-
-							int physicalOffset = emit.Note.Target.PhysicalChannel
-								- frame.Context.PhysicalChannelBase;
-							if (physicalOffset < 0)
-								throw new InvalidOperationException(
-									"Child channels cannot precede parent channel space.");
-							SequencingContext child = frame.Context.FlattenedChild(
-								pitchMultiplier: start.PitchMultiplier,
-								playbackSpeedMultiplier: start.PlaybackSpeedMultiplier,
-								physicalChannelOffset: physicalOffset,
-								gainMultiplier: localGain);
-							child.TimelineOrigin = emit.Time;
-							frame.Context.GetPhysicalChannelState(localChannel)
-								.ActiveFlattenedSourceScopeId = child.ScopeId;
-							frame.Context.GetPhysicalChannelState(localChannel)
-								.FlattenedSourceDisplacementAction = null;
-							retained.Add(new BeginFlattenedSourceVolumeCommand(
-								child.ScopeId, startingSourceVolume,
-								start.EventFilterDefinitionId)
-							{
-								EventFilterConfiguration =
-									start.EventFilterConfiguration?.Clone(),
-								InitialPitchMultiplier = start.PitchMultiplier,
-								EditorOriginCallsite = start.EditorOriginCallsite,
-							});
-							try
-							{
-								AddInvocation(source, child, frame.Id, revision: eventRevision);
-							}
-							catch
-							{
-								_root.ScopedMemory.ForgetScope(child.ScopeId);
-								throw;
-							}
-						}
-						if (retained.Count == 0)
+						result = PrepareEmission(frame, emit, rootEmission);
+						if (result is null)
 							continue;
-						result = emit with
-						{
-							Revision = eventRevision,
-							RootEmission = rootEmission,
-							Note = emit.Note with
-							{
-								Commands = retained.ToArray(),
-								PhysicalPlaybackOwner = frame.Context.PhysicalPlaybackOwner,
-							},
-						};
 						return true;
 					default:
 						result = step;

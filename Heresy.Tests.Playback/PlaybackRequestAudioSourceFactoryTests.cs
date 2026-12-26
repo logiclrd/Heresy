@@ -1297,6 +1297,101 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 
 
 	[Test]
+	public void PerformedRootStartUsesActualChannelNnaAndExactDisplacedVoiceControl()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Recording")
+			{ RowCount = 4, ChannelCount = 1 };
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Continue));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		plan.Source.StartAutomaticRootFromManual(0);
+		plan.Source.Render(30, new float[30]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		var old = plan.Source.Session.CaptureRootArticulation(0)!.Value;
+		var oldVoice = plan.Session.GetChannelState(0).CurrentVoice!;
+		plan.Source.ApplyRecordingRootStart(generation + 1, 0, new StartNoteCommand(sample)).Should().BeNull();
+		var performed = plan.Source.ApplyRecordingRootStart(generation, 0,
+			new StartNoteCommand(sample, Volume: .5))!.Value;
+		var newVoice = plan.Session.GetChannelState(0).CurrentVoice!;
+		newVoice.Should().NotBeSameAs(oldVoice);
+		newVoice.StartFrame.Should().Be(30);
+		plan.Session.VirtualVoices.Should().ContainSingle().Which.Should().BeSameAs(oldVoice);
+		plan.Session.ReadRootNoteVolume(0).Should().Be(.5);
+		plan.SequencingContext.GetPhysicalChannelState(0).CurrentSourceId.Should().Be(sample);
+		float[] overlap = new float[20];
+		plan.Source.Render(overlap.Length, overlap);
+		overlap[^1].Should().BeApproximately(.375f, 1e-6f);
+
+		// Provisional Off and subsequent Cut must address the same old
+		// articulation, even though the channel has a newer current note.
+		plan.Source.ApplyRecordingArticulationAction(old, NoteDisplacementAction.Off).Should().BeTrue();
+		oldVoice.SoundState.NoteOffTime.Should().NotBeNull();
+		plan.Source.ApplyRecordingArticulationAction(old, NoteDisplacementAction.Cut).Should().BeTrue();
+		plan.Session.VirtualVoices.Should().BeEmpty();
+		plan.Session.GetChannelState(0).CurrentVoice.Should().BeSameAs(newVoice);
+		newVoice.SoundState.NoteOffTime.Should().BeNull();
+		plan.Source.ApplyRecordingArticulationAction(old, NoteDisplacementAction.Cut).Should().BeFalse();
+		float[] after = new float[20];
+		plan.Source.Render(after.Length, after);
+		after[^1].Should().BeApproximately(.125f, 1e-6f);
+		plan.Source.ApplyRecordingArticulationAction(performed, NoteDisplacementAction.Cut).Should().BeTrue();
+		plan.Session.GetChannelState(0).CurrentVoice.Should().BeNull();
+	}
+
+	[Test]
+	public void PerformedFlattenedRootStartUsesCurrentTickAndStopsOnlyOwnedProducer()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+			{ RowCount = 3, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		child.Grid.GetOrCreateCell(1, 0).Note = new StartPatternNote(sample);
+		document.Add(child);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Recording")
+			{ RowCount = 4, ChannelCount = 1 };
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		plan.Source.StartAutomaticRootFromManual(0);
+		plan.Source.Render(30, new float[30]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		var performed = plan.Source.ApplyRecordingRootStart(generation, 0,
+			new StartNoteCommand(child.Id))!.Value;
+		long scope = performed.FlattenedScopeId;
+		scope.Should().BeGreaterThan(0);
+		float[] onset = new float[10];
+		plan.Source.Render(onset.Length, onset);
+		plan.Session.GetChannelState(0, scope).CurrentVoice!.StartFrame.Should().Be(30);
+		onset[^1].Should().BeApproximately(.25f, 1e-6f);
+		plan.Source.ApplyRecordingArticulationAction(performed, NoteDisplacementAction.Off).Should().BeTrue();
+		plan.Source.ApplyRecordingArticulationAction(performed, NoteDisplacementAction.Cut).Should().BeTrue();
+		var newer = plan.Source.ApplyRecordingRootStart(generation, 0,
+			new StartNoteCommand(sample, Volume: .5))!.Value;
+		var newerVoice = plan.Session.GetChannelState(0).CurrentVoice!;
+		// The stopped scope's second scheduled start would be at frame 150.
+		// Neither a late release nor that deadline can affect the new voice.
+		plan.Source.ApplyRecordingArticulationAction(performed, NoteDisplacementAction.Cut).Should().BeTrue();
+		float[] after = new float[160];
+		plan.Source.Render(after.Length, after);
+		plan.Session.GetChannelState(0).CurrentVoice.Should().BeSameAs(newerVoice);
+		after[^1].Should().BeApproximately(.125f, 1e-6f);
+		plan.Session.RetainedFlattenedSourceControllerCount.Should().Be(0);
+		plan.Source.ApplyRecordingArticulationAction(newer, NoteDisplacementAction.Cut).Should().BeTrue();
+	}
+
+	[Test]
 	public void ClaimedRootStartDoesNotInstantiateChildAndLaterVisitRunsNormally()
 	{
 		const int rate = 1000;

@@ -447,6 +447,60 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_session.ApplyLiveEvent(prepared.Target, prepared.Commands);
 	}
 
+	/// <summary>Producer-only performed onset in the ordinary recursive
+	/// root. Resolve any applicable scheduled-start claims before calling:
+	/// due work is applied through this PCM frontier so that a flattened
+	/// child starts at the actual current shared musical tick.</summary>
+	public PlaybackSession.RootArticulation? ApplyRecordingRootStart(
+		long generation, int channel, StartNoteCommand start, bool selectSource = true)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveRecordingGeneration != generation)
+			return null;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		long now = _session.NextFrame;
+		_applyingEvent = true;
+		try
+		{
+			var emit = _timeline.PrepareRecordingRootStart(generation, channel, start,
+				FrameTime.FrameStartTime(now, Format.SampleRate), selectSource);
+			if (emit is null)
+				return null;
+			_validateNote?.Invoke(emit.Note);
+			NoteEvent prepared = TransformEvent(emit.Note, now, emit.InvocationId, emit.Revision);
+			_session.ApplyScopedEvent(emit.InvocationId, prepared.Target,
+				prepared.Commands, prepared.PhysicalPlaybackOwner);
+			return _session.CaptureRootArticulation(channel);
+		}
+		finally
+		{
+			_applyingEvent = false;
+			FlushRetiredScopes();
+		}
+	}
+
+	/// <summary>Apply Off or Cut to the exact performed or scheduled
+	/// articulation, not the current channel. Stop only the owned
+	/// flattened producer and discard any prefetched child emission.</summary>
+	public bool ApplyRecordingArticulationAction(PlaybackSession.RootArticulation articulation,
+		NoteDisplacementAction action)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (!_session.OwnsRootArticulation(articulation))
+			return false;
+		if (articulation.FlattenedScopeId is > 0)
+		{
+			OnFlattenedCompletionStoppedProducer(articulation.FlattenedScopeId, _session.NextFrame);
+			if (action == NoteDisplacementAction.Cut)
+				_timeline.ForgetCutRecordingRootScope(articulation.Channel, articulation.FlattenedScopeId);
+		}
+		bool applied = _session.ApplyRootArticulationAction(articulation, action);
+		FlushRetiredScopes();
+		return applied;
+	}
+
 	private void OnRootPatternRowsEnded(long invocationId, TimeSpan time)
 	{
 		// F6 loops the source rows, not its still-sounding notes or

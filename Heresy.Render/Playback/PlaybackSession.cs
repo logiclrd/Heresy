@@ -918,6 +918,85 @@ public sealed class PlaybackSession
 	public PlaybackChannelState GetChannelState(int channel)
 		=> GetChannelState(channel, 0);
 
+	/// <summary>Exact physical root onset identity. A direct or private
+	/// voice retains its instance through NNA; a flattened source retains
+	/// its unique scope. A handle is valid only in its original session.</summary>
+	public readonly struct RootArticulation
+	{
+		internal RootArticulation(PlaybackSession session, int channel,
+			PlaybackVoice? voice, long scope)
+		{
+			Session = session;
+			Channel = channel;
+			Voice = voice;
+			FlattenedScopeId = scope;
+		}
+
+		internal PlaybackSession? Session { get; }
+		public int Channel { get; }
+		internal PlaybackVoice? Voice { get; }
+		public long FlattenedScopeId { get; }
+	}
+
+	/// <summary>Capture the actual renderer articulation immediately after
+	/// a successful root start, not a pitch, row or channel proxy.</summary>
+	public RootArticulation? CaptureRootArticulation(int channel)
+	{
+		if (!TryGetChannelState(channel, out PlaybackChannelState? state) || state is null)
+			return null;
+		if (state.CurrentFlattenedSource is { } scope)
+			return new(this, channel, null, scope.ScopeId);
+		return state.CurrentVoice is { } voice
+			? new RootArticulation(this, channel, voice, 0) : null;
+	}
+
+	public bool OwnsRootArticulation(RootArticulation articulation)
+		=> ReferenceEquals(articulation.Session, this);
+
+	/// <summary>Release or cut a particular root articulation even after
+	/// ordinary NNA displacement. A stale direct voice is a no-op, never
+	/// an instruction to act on a newer current voice at the same host.
+	/// The caller must separately stop a flattened scope's producer.</summary>
+	public bool ApplyRootArticulationAction(RootArticulation articulation,
+		NoteDisplacementAction action)
+	{
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (!OwnsRootArticulation(articulation))
+			return false;
+		if (articulation.FlattenedScopeId > 0)
+		{
+			ApplyFlattenedScopeAction(articulation.FlattenedScopeId, action);
+			return true;
+		}
+		if (articulation.Voice is not { } voice
+			|| !TryGetChannelState(articulation.Channel, out PlaybackChannelState? channel)
+			|| channel is null)
+			return false;
+		if (ReferenceEquals(channel.CurrentVoice, voice))
+		{
+			if (action == NoteDisplacementAction.Cut)
+				channel.CutCurrentVoice(_nextFrame);
+			else
+			{
+				voice.ApplyNoteOff(_nextFrame, SampleRate);
+				CullFinishedCurrentVoice(channel, _nextFrame);
+			}
+			return true;
+		}
+		int index = _virtualVoices.IndexOf(voice);
+		if (index < 0)
+			return false;
+		if (action == NoteDisplacementAction.Cut)
+		{
+			voice.AddCutTo(channel.AntiClickTail);
+			RetireDisplacedVoiceAt(index);
+		}
+		else
+			voice.ApplyNoteOff(_nextFrame, SampleRate);
+		return true;
+	}
+
 	/// <summary>Recalled note volume as of the requested future musical
 	/// boundary, including the currently playing voice's volume curve.</summary>
 	public double GetRememberedNoteVolume(int host, long owner, long frame)
