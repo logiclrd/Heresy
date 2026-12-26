@@ -68,6 +68,7 @@ internal sealed class FlattenedSourceVolume
 
 	// Root onset ownership remains on the instigator, not its children.
 	internal RootRowEmission? ScheduledRootOrigin { get; set; }
+	internal ManualAuthoredNote? ManualAuthorship { get; set; }
 
 	public long ScopeId { get; }
 

@@ -437,18 +437,19 @@ public sealed class SongPlaybackTransportTests
 		long generation = transport.CurrentPlaybackSnapshot.Generation;
 		Func<Task> wrong = () => transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 1);
 		await wrong.Should().ThrowAsync<ArgumentException>();
-		Func<Task> skipped = () => transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 2);
-		await skipped.Should().ThrowAsync<ArgumentOutOfRangeException>();
+		Func<Task> invalid = () => transport.AuditionPatternRowAsync(document, wide.Id, -1, sequence.Id, 2);
+		await invalid.Should().ThrowAsync<ArgumentOutOfRangeException>();
+		await transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 2);
 		await transport.AuditionPatternRowAsync(document, wide.Id, 0, sequence.Id, 0);
 		factory.Requests.Should().ContainSingle();
 		var request = (ManualPatternPlaybackRequest)factory.Requests[0];
 		request.SequenceId.Should().Be(sequence.Id);
 		request.InitialSequenceEntryIndex.Should().Be(0);
 		request.InitialSelectedChannel.Should().Be(2);
-		factory.Sources[0].Rows.Should().Equal(1, 1, 0);
+		factory.Sources[0].Rows.Should().Equal(1, 1, 0, 0);
 		factory.Sources[0].Occurrences.Should().Equal(
-			((ObjectId?)narrow.Id, (int?)1), ((ObjectId?)wide.Id, (int?)2), ((ObjectId?)wide.Id, (int?)0));
-		factory.Sources[0].SelectedChannels.Should().Equal(new int?[] { null, 2, null });
+			((ObjectId?)narrow.Id, (int?)1), ((ObjectId?)wide.Id, (int?)2), ((ObjectId?)wide.Id, (int?)2), ((ObjectId?)wide.Id, (int?)0));
+		factory.Sources[0].SelectedChannels.Should().Equal(new int?[] { null, 2, null, null });
 		factory.Sources[0].Timings[0]!.Value.InputTimestamp.Should().Be(origin + 10);
 		factory.Sources[0].Timings[1]!.Value.InputTimestamp.Should().Be(origin + 20);
 		factory.Sources[0].Timings[1]!.Value.Cancellation.Should().Be(request.InitialTiming!.Value.Cancellation);

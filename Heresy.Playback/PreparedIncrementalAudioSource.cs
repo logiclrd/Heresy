@@ -417,6 +417,16 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(commands);
+		if (commands.Count == 1 && commands[0] is ManualAuthoredNoteControlCommand control)
+		{
+			control.Note.ApplyControl(control.Action, control.PitchRatio);
+			if (_session.FindManualAuthoredArticulation(control.Note, priorCell: false) is { } owned)
+			{
+				if (control.Action is { } action) ApplyRecordingArticulationAction(owned, action);
+				if (control.PitchRatio is double ratio) _session.SetRootArticulationPitch(owned, ratio);
+			}
+			return;
+		}
 		if (commands.Count == 1 && commands[0] is StartSamplePreviewCommand
 			or UpdateSamplePreviewCommand or StartDirectPreviewCommand
 			or SetExternalPreviewPitchCommand)
@@ -853,9 +863,43 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			_validateNote?.Invoke(next.Note);
 			NoteEvent note = TransformEvent(next.Note, now, next.Owner, next.Revision);
+			ManualAuthoredNote? authored = null;
+			PlaybackSession.RootArticulation? previous = null;
+			if (note.PhysicalPlaybackOwner == 0 && note.Target.Kind == ChannelTargetKind.Physical)
+			{
+				for (int i = 0; i < note.Commands.Count && authored is null; i++)
+					authored = note.Commands[i] switch
+					{
+						StartNoteCommand start => start.ManualAuthorship,
+						BeginFlattenedSourceVolumeCommand begin => begin.ManualAuthorship,
+						_ => null,
+					};
+				if (authored is not null)
+				{
+					previous = _session.CaptureRootArticulation(authored.Channel);
+					// Only true stationary-cell replacement overrides NNA.
+					// Do not cut prior gestures when an intentional repeated
+					// onset belongs to this same capture. Recursive setup has
+					// not yet reached the renderer or committed a PCM sample.
+					if (!authored.HasStarted && _session.FindManualAuthoredArticulation(authored,
+						priorCell: true) is { } supplanted)
+						ApplyRecordingArticulationAction(supplanted, NoteDisplacementAction.Cut);
+				}
+			}
 			_session.ApplyScopedEvent(
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
+			if (authored is not null
+				&& _session.CaptureRootArticulation(authored.Channel) is { } articulation
+				&& !articulation.Equals(previous))
+			{
+				_session.MarkManualAuthorship(articulation, authored);
+				authored.HasStarted = true;
+				if (authored.EnableBend && _session.EnableRootArticulationPitch(articulation))
+					_session.SetRootArticulationPitch(articulation, authored.PitchRatio);
+				if (authored.Release is { } release)
+					ApplyRecordingArticulationAction(articulation, release);
+			}
 			if (next.RootEmission is RootRowEmission emission)
 			{
 				// Tag only a retained physical root start after real delivery,

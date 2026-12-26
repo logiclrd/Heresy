@@ -654,6 +654,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_ = PreparedManualSongRevision.Require(onset.Revision);
 			}
 			if (timing?.IsCancelled == true) return;
+			if (commands.Count == 1 && commands[0] is ManualAuthoredNoteControlCommand)
+			{
+				// These gestures share the root row FIFO. They never enter
+				// the separately prepared independent Hold renderer.
+				manual.EnqueueNote(target, commands, timing);
+				return;
+			}
 			var hold = Volatile.Read(ref _hold);
 			if (hold is null)
 			{

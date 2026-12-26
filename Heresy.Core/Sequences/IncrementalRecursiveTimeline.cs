@@ -1609,6 +1609,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				EventFilterConfiguration =
 					start.EventFilterConfiguration?.Clone(),
 				InitialPitchMultiplier = start.PitchMultiplier,
+				ManualAuthorship = start.ManualAuthorship,
 				EditorOriginCallsite = start.EditorOriginCallsite,
 			});
 			try

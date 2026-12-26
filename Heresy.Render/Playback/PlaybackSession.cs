@@ -1000,6 +1000,51 @@ public sealed class PlaybackSession
 		return null;
 	}
 
+	/// <summary>Remember authored Pause identity on its actual voice or
+	/// scope, not in a separate unbounded mapping or on the current channel.</summary>
+	public void MarkManualAuthorship(RootArticulation articulation, ManualAuthoredNote note)
+	{
+		if (!OwnsRootArticulation(articulation)) return;
+		if (articulation.Voice is { } voice) voice.ManualAuthorship = note;
+		else if (TryGetChannelState(articulation.Channel, out var state)
+			&& state?.CurrentFlattenedSource is { } scope
+			&& scope.ScopeId == articulation.FlattenedScopeId)
+			scope.ManualAuthorship = note;
+	}
+
+	/// <summary>Find the newest surviving authored articulation of this cell,
+	/// or the exact gesture for physical release/retune even after NNA.</summary>
+	public RootArticulation? FindManualAuthoredArticulation(ManualAuthoredNote note, bool priorCell)
+	{
+		RootArticulation? result = null;
+		long latest = long.MinValue;
+		void Consider(ManualAuthoredNote? other, PlaybackVoice? voice, long scope)
+		{
+			if (other is null || other.Id <= latest
+				|| (priorCell ? !(other.Id < note.Id && other.SameCell(note)) : !ReferenceEquals(other, note)))
+				return;
+			latest = other.Id;
+			result = new RootArticulation(this, note.Channel, voice, scope);
+		}
+		if (TryGetChannelState(note.Channel, out var state) && state is not null)
+		{
+			if (state.CurrentFlattenedSource is { IsCut: false } scope)
+				Consider(scope.ManualAuthorship, null, scope.ScopeId);
+			if (state.CurrentVoice is { } voice)
+				Consider(voice.ManualAuthorship, voice, 0);
+		}
+		for (int i = _virtualVoices.Count - 1; i >= 0; i--)
+		{
+			var voice = _virtualVoices[i];
+			if (voice.OriginPhysicalPlaybackOwner == 0 && voice.OriginPhysicalChannel == note.Channel)
+				Consider(voice.ManualAuthorship, voice, 0);
+		}
+		foreach (var displaced in _displacedFlattenedSources.Values)
+			if (displaced.Owner == 0 && displaced.Host == note.Channel && !displaced.Source.IsCut)
+				Consider(displaced.Source.ManualAuthorship, null, displaced.Source.ScopeId);
+		return result;
+	}
+
 	public bool OwnsRootArticulation(RootArticulation articulation)
 		=> ReferenceEquals(articulation.Session, this);
 

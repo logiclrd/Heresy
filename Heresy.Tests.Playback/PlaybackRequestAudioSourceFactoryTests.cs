@@ -1346,6 +1346,64 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		plan.Session.GetChannelState(0).CurrentVoice.Should().BeNull();
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void AuthoredPauseRowsUseOrdinaryNnaExceptExactStationaryCellReplacement(bool flattened)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		ObjectId selected = sample;
+		if (flattened)
+		{
+			var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+				{ RowCount = 4, ChannelCount = 1 };
+			child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+			document.Add(child);
+			selected = child.Id;
+		}
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Pause")
+			{ RowCount = 2, ChannelCount = 1 };
+		for (int row = 0; row < 2; row++)
+		{
+			var cell = pattern.Grid.GetOrCreateCell(row, 0);
+			cell.Note = new StartPatternNote(selected);
+			cell.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Continue));
+		}
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		ManualAuthoredNote Deliver(int row)
+		{
+			var authored = new ManualAuthoredNote(pattern.Id, row, 0, selected, enableBend: !flattened);
+			plan.Source.DeliverManualRow(row, 0, capture:
+				pattern.CaptureRow(row, 0).WithManualAuthorship([authored]));
+			return authored;
+		}
+		void Level(float expected)
+		{
+			float[] pcm = new float[20];
+			plan.Source.Render(pcm.Length, pcm);
+			pcm[^1].Should().BeApproximately(expected, 1e-6f);
+		}
+		void Cut(ManualAuthoredNote note) => plan.Source.ApplyLiveEvent(ChannelTarget.Virtual(1),
+			[new ManualAuthoredNoteControlCommand(note, NoteDisplacementAction.Cut)]);
+		var first = Deliver(0);
+		Level(.25f);
+		var second = Deliver(1);
+		Level(.5f); // distinct row: ordinary Continue NNA
+		var replacement = Deliver(0);
+		Level(.5f); // exact old row-0 articulation Cut, unrelated row-1 survives
+		Cut(first);
+		Level(.5f); // stale press must not cut the replacement
+		Cut(second);
+		Level(.25f); // exact displaced row-1 press
+		Cut(replacement);
+		Level(0);
+	}
+
 	[Test]
 	public void PerformedFlattenedRootStartUsesCurrentTickAndStopsOnlyOwnedProducer()
 	{

@@ -528,6 +528,7 @@ public sealed class PlaybackVoice
 	// Exact root score-onset provenance follows this voice through NNA.
 	// Recursive descendants are not themselves root articulations.
 	internal RootRowEmission? ScheduledRootOrigin { get; set; }
+	internal ManualAuthoredNote? ManualAuthorship { get; set; }
 
 	public SoundState SoundState { get; }
 

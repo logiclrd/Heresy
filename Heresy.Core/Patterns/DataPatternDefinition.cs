@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Sequencing;
@@ -111,6 +112,8 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 		private readonly PatternCell?[] _cells;
 		private readonly HashSet<int>? _included;
 		private PatternCell?[]? _auditionCells;
+		private ManualAuthoredNote[]? _manualAuthorship;
+		public CancellationToken AuthoredAdmissionCancellation { get; private set; }
 
 		internal CapturedRow(DataPatternDefinition pattern, int row, int? selectedChannel,
 			HashSet<int>? included = null)
@@ -205,10 +208,40 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 			return result;
 		}
 
+		/// <summary>Attach performed identities and captured fallback sources to
+		/// only the entered pitches. Original authored cells remain unchanged.</summary>
+		public CapturedRow WithManualAuthorship(IReadOnlyList<ManualAuthoredNote> notes,
+			CancellationToken admission = default)
+		{
+			ArgumentNullException.ThrowIfNull(notes);
+			var result = (CapturedRow)MemberwiseClone();
+			result._manualAuthorship = new ManualAuthoredNote[notes.Count];
+			result._auditionCells = (PatternCell?[])(_auditionCells ?? _cells).Clone();
+			result.AuthoredAdmissionCancellation = admission;
+			for (int n = 0; n < notes.Count; n++)
+			{
+				ManualAuthoredNote note = notes[n];
+				int index = note.Channel - (SelectedChannel ?? 0);
+				if (note.Pattern != PatternId || note.Row != Row
+					|| (uint)index >= (uint)_cells.Length
+					|| result._auditionCells[index] is not { Note: StartPatternNote } cell)
+					throw new ArgumentException("Authored identity must match an entered pitch.", nameof(notes));
+				result._manualAuthorship[n] = note;
+				if (cell.EffectiveSourceSelectionId.IsNone && !note.FallbackSource.IsNone)
+				{
+					var copy = new PatternCell { Note = cell.Note, SourceId = note.FallbackSource, Volume = cell.Volume };
+					copy.Effects.AddRange(cell.Effects);
+					result._auditionCells[index] = copy;
+				}
+			}
+			return result;
+		}
+
 		/// <summary>Translate only when delivered, with the producer's
 		/// current sequencing context and effect/Source memory.</summary>
 		public IEnumerable<RawPatternStep> EnumerateRawSteps(SequencingContext context)
-			=> EnumerateRawRange(context, Row, Row + 1, SelectedChannel, null, _auditionCells ?? _cells);
+			=> EnumerateRawRange(context, Row, Row + 1, SelectedChannel, null, _auditionCells ?? _cells,
+				manualAuthorship: _manualAuthorship);
 	}
 
 	private IEnumerable<RawPatternStep> EnumerateRawRange(
@@ -219,7 +252,8 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 	private static IEnumerable<RawPatternStep> EnumerateRawRange(
 		SequencingContext context, int startRow, int? endRowExclusive,
 		int? selectedChannel, DataPatternDefinition? pattern, PatternCell?[]? capturedCells,
-		PatternCell?[]?[]? frozenRows = null, int? frozenChannelCount = null)
+		PatternCell?[]?[]? frozenRows = null, int? frozenChannelCount = null,
+		ManualAuthoredNote[]? manualAuthorship = null)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
@@ -307,11 +341,15 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 			{
 				if (startsNewNote)
 				{
-					channelCommands.Add(
-						TranslateStartNote(
-							startNote,
-							resolvedSourceId,
-							cell.Volume));
+					StartNoteCommand command = TranslateStartNote(startNote, resolvedSourceId, cell.Volume);
+					if (manualAuthorship is not null)
+						foreach (ManualAuthoredNote authored in manualAuthorship)
+							if (authored.Channel == channel)
+							{
+								command = command with { ManualAuthorship = authored, IsPerformed = true };
+								break;
+							}
+					channelCommands.Add(command);
 				}
 			}
 			else if (cell.Note is not null)

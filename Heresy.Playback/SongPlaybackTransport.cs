@@ -481,7 +481,7 @@ public sealed partial class SongPlaybackTransport
 		uint revision = gesture.Revision.Metadata.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
-		CancellationToken admission = holdEvent?.AdmissionCancellation ?? default;
+		CancellationToken admission = holdEvent?.AdmissionCancellation ?? gesture.Row.AuthoredAdmissionCancellation;
 		bool retainManualOnHoldFailure = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
@@ -544,7 +544,7 @@ public sealed partial class SongPlaybackTransport
 			try
 			{
 				var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue)) with
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue, admission)) with
 				{
 					IndependentHold = true,
 					DeliverInitialRow = holdEvent is null,

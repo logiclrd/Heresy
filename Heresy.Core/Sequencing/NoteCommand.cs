@@ -67,6 +67,9 @@ public sealed record StartNoteCommand(
 	[JsonIgnore]
 	public bool IsPerformed { get; init; }
 
+	[JsonIgnore]
+	public ManualAuthoredNote? ManualAuthorship { get; init; }
+
 	/// <summary>Enclosing source-instigating logical channel volumes,
 	/// evaluated live in the renderer rather than captured from a host.</summary>
 	public IReadOnlyList<ParentVolumeChannel>? ParentOverallChannels { get; init; }
@@ -156,6 +159,9 @@ public sealed record BeginFlattenedSourceVolumeCommand(
 	long ChildScopeId, double InitialVolume,
 	ObjectId? EventFilterDefinitionId = null) : NoteCommand
 {
+	[JsonIgnore]
+	public ManualAuthoredNote? ManualAuthorship { get; init; }
+
 	/// <summary>Local pitch baked into this flattened source's child context.
 	/// Live Gxx transposition is relative to this immutable starting pitch.</summary>
 	public double InitialPitchMultiplier { get; init; } = 1.0;
