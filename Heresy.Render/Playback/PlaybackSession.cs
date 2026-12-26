@@ -950,6 +950,54 @@ public sealed class PlaybackSession
 			? new RootArticulation(this, channel, voice, 0) : null;
 	}
 
+	/// <summary>Assign exact authored provenance after an actual root
+	/// Start or Begin command has been applied. Existing direct voices and
+	/// instigator scopes already own their lifetimes, so no visit-indexed
+	/// history of retired voices is required.</summary>
+	public void MarkScheduledRootArticulation(int channel, RootRowEmission origin)
+	{
+		if (!TryGetChannelState(channel, out PlaybackChannelState? state) || state is null)
+			return;
+		if (state.CurrentFlattenedSource is { } scope)
+			scope.ScheduledRootOrigin = origin;
+		else if (state.CurrentVoice is { } voice && voice.StartFrame == _nextFrame)
+			voice.ScheduledRootOrigin = origin;
+	}
+
+	private static bool MatchesRootVisit(RootRowEmission? origin, RootRowVisit visit)
+		=> origin is RootRowEmission value
+			&& value.RootInvocationId == visit.RootInvocationId
+			&& value.PatternCursorId == visit.PatternCursorId
+			&& value.VisitOrdinal == visit.Ordinal;
+
+	/// <summary>Locate the score articulation of an exact visit, including
+	/// a surviving displaced direct voice or flattened instigator. Never
+	/// compare authored coordinates or pitch; a later traversal is distinct.
+	/// The lookup retains no new reference after the caller releases its handle.</summary>
+	public RootArticulation? FindScheduledRootArticulation(int channel, RootRowVisit visit)
+	{
+		if (TryGetChannelState(channel, out PlaybackChannelState? state) && state is not null)
+		{
+			if (state.CurrentFlattenedSource is { } scope && !scope.IsCut
+				&& MatchesRootVisit(scope.ScheduledRootOrigin, visit))
+				return new(this, channel, null, scope.ScopeId);
+			if (state.CurrentVoice is { } voice && MatchesRootVisit(voice.ScheduledRootOrigin, visit))
+				return new(this, channel, voice, 0);
+		}
+		for (int i = _virtualVoices.Count - 1; i >= 0; i--)
+		{
+			PlaybackVoice voice = _virtualVoices[i];
+			if (voice.OriginPhysicalPlaybackOwner == 0 && voice.OriginPhysicalChannel == channel
+				&& MatchesRootVisit(voice.ScheduledRootOrigin, visit))
+				return new(this, channel, voice, 0);
+		}
+		foreach (var displaced in _displacedFlattenedSources.Values)
+			if (displaced.Owner == 0 && displaced.Host == channel && !displaced.Source.IsCut
+				&& MatchesRootVisit(displaced.Source.ScheduledRootOrigin, visit))
+				return new(this, channel, null, displaced.Source.ScopeId);
+		return null;
+	}
+
 	public bool OwnsRootArticulation(RootArticulation articulation)
 		=> ReferenceEquals(articulation.Session, this);
 

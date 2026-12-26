@@ -523,6 +523,10 @@ public sealed class PlaybackVoice
 			UsesOlderAudio = true;
 	}
 
+	// Exact root score-onset provenance follows this voice through NNA.
+	// Recursive descendants are not themselves root articulations.
+	internal RootRowEmission? ScheduledRootOrigin { get; set; }
+
 	public SoundState SoundState { get; }
 
 	public NoteConfigurationSnapshot Configuration { get; }

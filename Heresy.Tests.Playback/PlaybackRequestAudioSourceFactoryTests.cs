@@ -1391,6 +1391,51 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		plan.Source.ApplyRecordingArticulationAction(newer, NoteDisplacementAction.Cut).Should().BeTrue();
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	public void ScheduledSupplantationCutsOnlyTheExactVisitAcrossRepeatedCell(bool flattened)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		ObjectId source = sample;
+		if (flattened)
+		{
+			var child = new DataPatternDefinition(document.AllocateObjectId(), "Child")
+				{ RowCount = 4, ChannelCount = 1 };
+			child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+			document.Add(child);
+			source = child.Id;
+		}
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeat")
+			{ RowCount = 1, ChannelCount = 1 };
+		var cell = pattern.Grid.GetOrCreateCell(0, 0);
+		cell.Note = new StartPatternNote(source);
+		cell.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Continue));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		List<RootRowVisit> visits = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.StartAutomaticRootFromManual(0, traversal: RecordingTraversal.PatternRepeat);
+		float[] overlap = new float[140];
+		plan.Source.Render(overlap.Length, overlap);
+		visits.Should().HaveCount(2);
+		visits[0].Row.Should().Be(visits[1].Row);
+		visits[0].Ordinal.Should().NotBe(visits[1].Ordinal);
+		overlap[^1].Should().BeApproximately(.5f, 1e-6f);
+		var current = plan.Session.CaptureRootArticulation(0)!.Value;
+		plan.Session.FindScheduledRootArticulation(0, visits[1]).Should().Be(current);
+		plan.Source.CutScheduledRecordingArticulation(visits[0], 0).Should().BeTrue();
+		plan.Session.FindScheduledRootArticulation(0, visits[0]).Should().BeNull();
+		plan.Session.CaptureRootArticulation(0).Should().Be(current);
+		float[] after = new float[30];
+		plan.Source.Render(after.Length, after);
+		after[^1].Should().BeApproximately(.25f, 1e-6f);
+	}
+
 	[Test]
 	public void ClaimedRootStartDoesNotInstantiateChildAndLaterVisitRunsNormally()
 	{

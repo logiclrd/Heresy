@@ -501,6 +501,17 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return applied;
 	}
 
+	/// <summary>Reconcile a score onset already delivered before a
+	/// same-visit authoring decision became conclusive. A different visit,
+	/// including another pass of the same underlying cell, is not cut.</summary>
+	public bool CutScheduledRecordingArticulation(RootRowVisit visit, int channel)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		return visit.IsDataPattern
+			&& _session.FindScheduledRootArticulation(channel, visit) is { } articulation
+			&& ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
+	}
+
 	private void OnRootPatternRowsEnded(long invocationId, TimeSpan time)
 	{
 		// F6 loops the source rows, not its still-sounding notes or
@@ -713,7 +724,19 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
 			if (next.RootEmission is RootRowEmission emission)
+			{
+				// Tag only a retained physical root start after real delivery,
+				// not a suppressed onset or its recursively generated children.
+				if (RecordingVisits is not null && note.PhysicalPlaybackOwner == 0
+					&& note.Target.Kind == ChannelTargetKind.Physical)
+					for (int i = 0; i < note.Commands.Count; i++)
+						if (note.Commands[i] is StartNoteCommand or BeginFlattenedSourceVolumeCommand)
+						{
+							_session.MarkScheduledRootArticulation(note.Target.PhysicalChannel, emission);
+							break;
+						}
 				RootRowEventApplied?.Invoke(emission, now, note);
+			}
 		}
 		finally
 		{
