@@ -634,6 +634,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 
 		_playbackPosition = position;
+		if (position is not null)
+			RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
 		RemapPlaybackDisplayRows();
 		RefreshCursorVisuals();
 		RefreshPlaybackRowHeaders();
@@ -1285,6 +1287,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_volumeTexts.Clear();
 		_effectStrips.Clear();
 		_scriptRecordingDisplays.Clear();
+		_realizedRows.Clear();
+		_prefixLayouts.Clear();
+		_nextHiddenRow = 0;
 
 		// Analyze displayed Sequence occurrences once per grid rebuild.
 		// Repeated Patterns can carry different inherited Sources.
@@ -1338,40 +1343,18 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				gridRow++;
 			}
 
-			for (int offset = 0; offset < segment.DisplayRowCount; offset++)
+			if (segment.Pattern is not null && segment.DisplayRowCount > 0
+				&& segment.StartRow > 0 && segment.SequenceEntryIndex is int order)
 			{
-				int displayRow = segment.FirstDisplayRow + offset;
-				PatternEditorRow row = _context.GetRow(displayRow);
-				grid.RowDefinitions.Add(
-					new RowDefinition(new GridLength(RowHeight)));
-
-				IBrush? rowBackground =
-					GetDisplayRowBackground(
-						displayRow,
-						row.Pattern,
-						row.PatternRow);
-				AddPlaybackRowHeader(
-					grid,
-					displayRow,
-					row.PatternRow,
-					gridRow,
-					rowBackground);
-
-				for (int channel = 0; channel < channelCount; channel++)
+				AddPrefixAndSuffix(grid, segment, order, channelCount, ref gridRow);
+			}
+			else
+			{
+				for (int offset = 0; offset < segment.DisplayRowCount; offset++)
 				{
-					Border cell =
-						channel < row.Pattern.ChannelCount
-							? BuildCell(
-								displayRow,
-								row,
-								channel,
-								rowBackground)
-							: BuildUnavailableCell(rowBackground);
-					Grid.SetRow(cell, gridRow);
-					Grid.SetColumn(cell, channel + 1);
-					grid.Children.Add(cell);
+					int displayRow = segment.FirstDisplayRow + offset;
+					AddRealizedRow(grid, gridRow++, channelCount, displayRow, _context.GetRow(displayRow));
 				}
-				gridRow++;
 			}
 		}
 
@@ -1458,11 +1441,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private Border BuildCell(
-		int displayRow,
+		RealizedRowAddress address,
 		PatternEditorRow row,
 		int channel,
 		IBrush? rowBackground)
 	{
+		int displayRow = address.DisplayRow;
 		PatternCellViewModel view =
 			PatternCellViewModel.Create(
 				_workspace.Document,
@@ -1570,7 +1554,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		ToolTip.SetTip(sourceField, view.SourceText);
 		MenuItem clearSource = new() { Header = "Clear" };
 		clearSource.Click += (_, _) =>
-			ClearSource(displayRow, channel);
+			ClearSource(address.DisplayRow, channel);
 		sourceField.ContextMenu =
 			new ContextMenu
 			{
@@ -1603,58 +1587,58 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				CellWidth - 2,
 				EffectWidth,
 				RowHeight - 2,
-				() => ExpandVisualEffects(displayRow, channel),
+				() => ExpandVisualEffects(address.DisplayRow, channel),
 				(effectIndex, field) =>
 					SelectExpandedEffect(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						field),
 				effectIndex =>
 					_ = EditNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex),
 				(effectIndex, after) =>
 					_ = InsertNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after),
 				() =>
 					_ = InsertNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex: null,
 						after: false),
 				() =>
 					_ = CopyEffectStackAsync(
-						displayRow,
+						address.DisplayRow,
 						channel),
 				() =>
 					_ = PasteEffectStackAsync(
-						displayRow,
+						address.DisplayRow,
 						channel),
 				effectIndex =>
 					DeleteEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex),
 				(effectIndex, after) =>
 					InsertEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after),
 				(sourceIndex, targetIndex) =>
 					ReorderEffectByDrag(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						sourceIndex,
 						targetIndex),
 				(effectIndex, after, command) =>
 					InsertTrackerEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after,
@@ -1739,14 +1723,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			};
 
 		cell.LostFocus += (_, _) =>
-			CommitPendingVolumeOnFocusLoss(displayRow, channel);
+			CommitPendingVolumeOnFocusLoss(address.DisplayRow, channel);
 		cell.PointerPressed += (_, e) =>
-			OnCellPointerPressed(displayRow, channel, cell, e);
+			OnCellPointerPressed(address.DisplayRow, channel, cell, e);
 		cell.KeyDown += async (_, e) =>
-			await OnCellKeyDownAsync(displayRow, channel, e);
+			await OnCellKeyDownAsync(address.DisplayRow, channel, e);
 		cell.KeyUp += (_, e) => OnCellKeyUp(e);
 		cell.TextInput += (_, e) =>
-			OnCellTextInput(displayRow, channel, e);
+			OnCellTextInput(address.DisplayRow, channel, e);
 
 		_cellBorders[(displayRow, channel)] = cell;
 		_cellTintLayers[(displayRow, channel)] = content;
@@ -4704,7 +4688,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		list.Focus();
 	}
 
-	internal void RefreshCell(int row, int channel)
+	internal void RefreshCell(int row, int channel, bool preserveUnchangedEffects = false)
 	{
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -4749,7 +4733,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_sourceFields.TryGetValue((row, channel), out Border? sourceField))
 			ToolTip.SetTip(sourceField, view.SourceText);
 		volume.Text = view.VolumeText;
-		effects.SetEffects(view.Effects);
+		if (!preserveUnchangedEffects || !effects.HasSameEffects(view.Effects))
+			effects.SetEffects(view.Effects);
 		RefreshCellEffectState(row, channel);
 	}
 
@@ -4887,6 +4872,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_workspace.Document, _context);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
+			if (row < 0) continue;
 			if (changedCells is not null && !changedCells.Contains((row, channel)))
 			{
 				previousIndications.TryGetValue((row, channel), out var oldIndication);
@@ -5051,6 +5037,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 		foreach (((int row, int channel), Border border) in _cellBorders)
 		{
+			if (row < 0) continue;
 			bool active =
 				_context.Rows.Count > 0
 					&& row == _cursor.Row

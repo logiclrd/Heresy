@@ -248,6 +248,7 @@ public sealed partial class PatternEditorControl
 
 	private void FocusRecordingPosition(ObjectId pattern, int row, ObjectId? sequence, int? order, bool focus = true)
 	{
+		RevealRecordingPrefix(pattern, row, sequence, order);
 		int display = _context.FindPlaybackDisplayRows(pattern, row, sequence, order).FirstOrDefault(-1);
 		if (display < 0) return;
 		int channel = Math.Min(_cursor.Channel, _context.GetRow(display).Pattern.ChannelCount - 1);

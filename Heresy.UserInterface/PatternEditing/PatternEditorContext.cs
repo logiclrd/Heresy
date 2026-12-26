@@ -32,7 +32,10 @@ public sealed record PatternEditorSegment(
 	DataPatternDefinition? Pattern,
 	int FirstDisplayRow,
 	int DisplayRowCount,
-	string? Status);
+	string? Status)
+{
+	public int VisibleStartRow => Pattern is null ? StartRow : Pattern.RowCount - DisplayRowCount;
+}
 
 public sealed record PatternEditorPlaybackCursor(
 	ObjectId PatternId,
@@ -54,6 +57,7 @@ public sealed class PatternEditorContext
 	private readonly int _initialEntryIndex;
 	private readonly List<PatternEditorRow> _rows = [];
 	private readonly List<PatternEditorSegment> _segments = [];
+	private readonly HashSet<(int Order, ObjectId Pattern)> _revealedPrefixes = [];
 
 	private PatternEditorContext(
 		SongDocument document,
@@ -329,10 +333,10 @@ public sealed class PatternEditorContext
 				int desiredPatternRow =
 					Math.Clamp(
 						preferredRow.PatternRow,
-						segment.StartRow,
-						segment.StartRow + segment.DisplayRowCount - 1);
+						segment.VisibleStartRow,
+						segment.VisibleStartRow + segment.DisplayRowCount - 1);
 				return segment.FirstDisplayRow
-					+ (desiredPatternRow - segment.StartRow);
+					+ (desiredPatternRow - segment.VisibleStartRow);
 			}
 		}
 		else if (_singlePattern is not null)
@@ -344,6 +348,22 @@ public sealed class PatternEditorContext
 		}
 
 		return InitialDisplayRow;
+	}
+
+	/// <summary>Reveal only the exact occurrence which actually reached its prefix.
+	/// This is projection state, not a modification to the Sequence's configured start.</summary>
+	public bool RevealPrefix(ObjectId patternId, int row, ObjectId? sequenceId, int? order)
+	{
+		if (_sequence is null || sequenceId != _sequence.Id || order is not int index)
+			return false;
+		PatternEditorSegment? segment = _segments.FirstOrDefault(s =>
+			s.SequenceEntryIndex == index && s.PatternId == patternId);
+		if (segment?.Pattern is not { } pattern || segment.DisplayRowCount == 0
+			|| row < 0 || row >= segment.VisibleStartRow || row >= pattern.RowCount
+			|| !_revealedPrefixes.Add((index, patternId)))
+			return false;
+		Build();
+		return true;
 	}
 
 	private PatternEditorSegment GetSegmentForRow(
@@ -439,7 +459,8 @@ public sealed class PatternEditorContext
 			}
 
 			int startRow =
-				Math.Min(entry.StartRow, pattern.RowCount);
+				_revealedPrefixes.Contains((entryIndex, entry.PatternId)) && entry.StartRow < pattern.RowCount
+					? 0 : Math.Min(entry.StartRow, pattern.RowCount);
 			int visibleRows =
 				Math.Max(0, pattern.RowCount - startRow);
 			for (int row = startRow; row < pattern.RowCount; row++)
@@ -481,7 +502,7 @@ public sealed class PatternEditorContext
 			_segments.FirstOrDefault(
 				segment => segment.SequenceEntryIndex == entryIndex);
 		if (selected is not null && selected.DisplayRowCount > 0)
-			return selected.FirstDisplayRow;
+			return selected.FirstDisplayRow + selected.StartRow - selected.VisibleStartRow;
 
 		foreach (PatternEditorSegment segment in _segments)
 		{

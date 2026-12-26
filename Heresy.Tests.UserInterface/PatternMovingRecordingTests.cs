@@ -183,6 +183,54 @@ public sealed class PatternMovingRecordingTests
 	}
 
 	[AvaloniaTest]
+	public async Task LongPrefixRevealKeepsPreRealizedControlsAndOtherAliasesConcealed()
+	{
+		var workspace = new DocumentWorkspace();
+		const int rows = 256;
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long prefix", rows, 2);
+		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Orders");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		workspace.Document.Add(sequence);
+		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			Assert.That(context.Rows.Count, Is.EqualTo(2));
+			var grid = editor.PatternGridForTesting;
+			var prefix = editor.RealizedOccurrenceCellForTesting(0, 0, 1);
+			var suffix = editor.RealizedOccurrenceCellForTesting(0, rows - 1, 1);
+			var alias = editor.RealizedOccurrenceCellForTesting(1, 0, 1);
+			Assert.That(editor.PrefixVisibleForTesting(0), Is.False);
+			Assert.That(editor.PrefixVisibleForTesting(1), Is.False);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.PresentedOverride = new RootRowVisit(8, 42, 100, pattern.Id,
+				sequence.Id, 0, 0, rows, rows - 1, true, TimeSpan.Zero, null);
+			editor.ObserveRecordingForTesting();
+			window.UpdateLayout();
+			Assert.That(context.Rows.Count, Is.EqualTo(rows + 1));
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+			Assert.That(editor.PatternGridForTesting, Is.SameAs(grid));
+			Assert.That(editor.CellBordersForTesting[(0, 1)], Is.SameAs(prefix));
+			Assert.That(editor.CellBordersForTesting[(rows - 1, 1)], Is.SameAs(suffix));
+			Assert.That(editor.RealizedOccurrenceCellForTesting(1, 0, 1), Is.SameAs(alias));
+			Assert.That(editor.PrefixVisibleForTesting(0), Is.True);
+			Assert.That(editor.PrefixVisibleForTesting(1), Is.False);
+			Assert.That(prefix.Bounds.Height, Is.EqualTo(suffix.Bounds.Height).Within(.01));
+			Assert.That(prefix.Bounds.Height, Is.GreaterThan(0));
+			Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(rows - 1));
+			TestContext.Out.WriteLine($"Reveal 255 prefix rows x 2 channels, existing grid and cells retained: {editor.LastPrefixRevealTimeForTesting.TotalMilliseconds:F2} ms (headless UI/layout).");
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
 	public async Task ScriptStatusFollowsOnlyTheExactPresentedOccurrence()
 	{
 		var workspace = new DocumentWorkspace();

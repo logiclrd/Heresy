@@ -162,7 +162,7 @@ public sealed class PatternEditorToolbarTests
 			{
 				Point point = part.TranslatePoint(new Point(part.Bounds.Width / 2, part.Bounds.Height / 2),
 					window)!.Value;
-				TestContext.WriteLine($"Mask hit {part.Text}: bounds {part.Bounds}, window point {point}, client {window.ClientSize}");
+				TestContext.Out.WriteLine($"Mask hit {part.Text}: bounds {part.Bounds}, window point {point}, client {window.ClientSize}");
 				Assert.That(new Rect(window.ClientSize).Contains(point), Is.True, "the toolbar must reveal the mask before clicking");
 				window.MouseMove(point);
 				window.MouseDown(point, MouseButton.Left);

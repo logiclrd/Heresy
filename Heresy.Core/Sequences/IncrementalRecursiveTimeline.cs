@@ -558,8 +558,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (sequenceEntryIndex is not int order || !patternId.HasValue)
 				throw new ArgumentException("A Sequence delivery requires Pattern and occurrence identity.");
 			pattern = ResolveManualOccurrence(sequence, order, patternId);
-			if (row < sequence.Entries[order].StartRow)
-				throw new ArgumentOutOfRangeException(nameof(row));
+			// Explicit delivery does not redefine the natural Sequence entry offset.
 		}
 		else
 		{

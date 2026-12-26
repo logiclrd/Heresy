@@ -1713,6 +1713,35 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void ExplicitManualDeliveryCanPlayTheHiddenPrefixWithoutChangingNaturalStart()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Prefix sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Prefix")
+			{ RowCount = 4, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 3));
+		document.Add(sequence);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.5f, rate).ToArray())));
+		using var manual = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			manualPattern: true, manualSequenceEntryIndex: 0);
+		manual.Source.DeliverManualRow(0, null, pattern.Id, 0);
+		float[] output = new float[100];
+		manual.Source.Render(output.Length, output);
+		output.Should().OnlyContain(value => value == .5f);
+		using var natural = factory.Create(document, sequence.Id);
+		natural.Source.Render(output.Length, output);
+		output.Should().OnlyContain(value => value == 0f);
+		sequence.Entries[0].StartRow.Should().Be(3);
+	}
+
+	[Test]
 	public void EarlyManualRowCancelsDelayedCutAndLateWaitPreservesSampleVoice()
 	{
 		const int rate = 1000;
@@ -1828,8 +1857,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 				wrongPattern.Should().Throw<ArgumentException>();
 				Action wrongChannel = () => manual.Source.DeliverManualRow(0, 2, narrow.Id, 1);
 				wrongChannel.Should().Throw<ArgumentOutOfRangeException>();
-				Action skippedRow = () => manual.Source.DeliverManualRow(0, null, again.Id, 3);
-				skippedRow.Should().Throw<ArgumentOutOfRangeException>();
+				Action invalidRow = () => manual.Source.DeliverManualRow(-1, null, again.Id, 3);
+				invalidRow.Should().Throw<ArgumentOutOfRangeException>();
 			}
 			manual.Source.DeliverManualRow(d.Row, d.Channel, d.Pattern, d.Order);
 			for (int at = At(i * 120); at < At((i + 1) * 120);)

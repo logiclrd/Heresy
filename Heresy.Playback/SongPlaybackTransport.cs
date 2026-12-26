@@ -477,7 +477,7 @@ public sealed partial class SongPlaybackTransport
 		// Capture both row and complete view before the asynchronous gate.
 		// The gesture may await cold preparation while any Pattern changes.
 		ManualPatternRowCapture gesture = document.CaptureManualPatternRow(patternId, row,
-			selectedChannel, sequenceId, sequenceEntryIndex, capture);
+			selectedChannel, sequenceId, sequenceEntryIndex, capture, allowBeforeStartRow: true);
 		uint revision = gesture.Revision.Metadata.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
