@@ -38,6 +38,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? _revisionTransform;
 	private readonly Action? _afterRender;
 	private readonly long? _manualRoot;
+	public RecordingVisitHistory? RecordingVisits { get; }
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -82,6 +83,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_afterRender = afterRender;
 		_cancellation = cancellation;
 		_manualRoot = manualRoot;
+		if (manualRoot.HasValue)
+		{
+			RecordingVisitHistory history = new();
+			RecordingVisits = history;
+			_timeline.RootRowVisitBegan += RecordVisitBegan;
+			_timeline.RootRowVisitEnded += RecordVisitEnded;
+			_timeline.RecordingHeadEnded += history.Finish;
+		}
 		_timeline.ScopeRetired += OnScopeRetired;
 		_timeline.VirtualChannelFinalUse += OnVirtualChannelFinalUse;
 		_timeline.ScopeCanceled += OnScopeCanceled;
@@ -96,6 +105,20 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	}
 
 	public void RequestStop() => _cancellation?.RequestStop();
+
+	private void RecordVisitBegan(RootRowVisit visit)
+	{
+		if (_timeline.ActiveRecordingGeneration is long generation
+			&& _timeline.ActiveRecordingRootInvocation == visit.RootInvocationId)
+			RecordingVisits!.Commit(generation, visit);
+	}
+
+	private void RecordVisitEnded(RootRowVisit visit, TimeSpan time, PatternFlowControl flow)
+	{
+		if (_timeline.ActiveRecordingGeneration is long generation
+			&& _timeline.ActiveRecordingRootInvocation == visit.RootInvocationId)
+			RecordingVisits!.End(generation, visit, time);
+	}
 
 	internal void CheckCancellation() => _cancellation?.ThrowIfCancellationRequested();
 
@@ -158,6 +181,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_inputStopped)
 			return;
 		_inputStopped = true;
+		RecordingVisits?.Invalidate();
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.StopAllProducing();
@@ -602,6 +626,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_disposed)
 			return;
 		_disposed = true;
+		if (RecordingVisits is { } history)
+		{
+			history.Invalidate();
+			_timeline.RootRowVisitBegan -= RecordVisitBegan;
+			_timeline.RootRowVisitEnded -= RecordVisitEnded;
+			_timeline.RecordingHeadEnded -= history.Finish;
+		}
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.ScopeRetired -= OnScopeRetired;

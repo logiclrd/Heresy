@@ -612,7 +612,19 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		long auto = plan.Source.StartAutomaticRootFromManual(1);
 		plan.Source.Render(output.Length - 45, output.AsSpan(45));
 		output.Take(165).Should().OnlyContain(x => x == 0.5f);
-		output.Skip(165).Should().OnlyContain(x => x == 0);
+		// Compare the complete PCM (including the existing click-suppression
+		// tail after Cut) with explicit manual delivery at the same
+		// boundaries, not an assumed instantaneous discontinuity.
+		using var reference = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id,
+			manualPattern: true);
+		float[] expected = new float[output.Length];
+		reference.Source.DeliverManualRow(0);
+		reference.Source.Render(45, expected.AsSpan(0, 45));
+		reference.Source.DeliverManualRow(1);
+		reference.Source.Render(120, expected.AsSpan(45, 120));
+		reference.Source.DeliverManualRow(2);
+		reference.Source.Render(expected.Length - 165, expected.AsSpan(165));
+		output.Should().Equal(expected);
 		began.Select(v => v.Row).Should().Equal(0, 1, 2);
 		began.Select(v => v.StartTime).Should().Equal(TimeSpan.Zero,
 			TimeSpan.FromMilliseconds(45), TimeSpan.FromMilliseconds(165));
@@ -710,6 +722,17 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 			end.Destination.Should().Be(new RecordingFlowDestination(
 				sequence.Id, 1, pattern.Id, 0, 5, true));
 			end.Flow.Should().Be(new PatternFlowControl(null, 0) { SourceRow = 1 });
+			RecordingVisitHistory history = plan.Source.RecordingVisits!;
+			history.LookupFrame(end.Generation, 59, rate).Visit.Should().Be(visits[0]);
+			RecordingTarget forward = history.LookupFrame(end.Generation, 60, rate);
+			forward.Visit.Should().Be(visits[1]);
+			forward.Forward.Should().BeTrue();
+			RecordingTarget terminal = history.LookupFrame(end.Generation, 239, rate);
+			terminal.Visit.Should().Be(visits[1]);
+			terminal.Forward.Should().BeFalse();
+			terminal.TerminalFallback.Should().BeTrue();
+			history.LookupFrame(end.Generation, 240, rate).Availability
+				.Should().Be(RecordingTargetAvailability.Unavailable);
 		}
 		else
 		{
@@ -778,7 +801,11 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		visits.Select(v => v.StartRow).Should().OnlyContain(row => row == 3);
 		visits.Select(v => v.SequenceEntryIndex).Should().OnlyContain(index => index == 0);
 		output.Take(240).Should().OnlyContain(x => x == 0.5f);
-		output.Skip(240).Should().OnlyContain(x => x == 0);
+		using var reference = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			startOrder: 0, startRow: 1);
+		float[] expected = new float[output.Length];
+		reference.Source.Render(expected.Length, expected);
+		output.Should().Equal(expected);
 	}
 
 	[Test]
