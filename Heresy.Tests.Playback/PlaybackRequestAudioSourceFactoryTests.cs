@@ -710,8 +710,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
 			new RecordingSampleProvider(new MemorySampleData(rate, 1,
 				Enumerable.Repeat(.5f, rate * 2).ToArray())));
-		using var plan = factory.Create(first.Metadata.CreateDetachedBaseSnapshot(), root,
-			manualPattern: true, manualSequenceEntryIndex: sequenceScope ? 0 : null, revision: first);
+		using var plan = factory.CreateRevisionAware(first, root,
+			manualSequenceEntryIndex: sequenceScope ? 0 : null);
 		var visits = new System.Collections.Generic.List<RootRowVisit>();
 		plan.Timeline.RootRowVisitBegan += visits.Add;
 		plan.Source.StartAutomaticRootFromManual(0, sequenceScope ? backing.Id : null,
