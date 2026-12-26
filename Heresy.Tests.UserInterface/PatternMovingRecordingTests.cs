@@ -134,7 +134,7 @@ public sealed class PatternMovingRecordingTests
 	public async Task MovingEditorUsesPresentedCursorAndCommitsCorrectionAsSingleUndo()
 	{
 		var workspace = new DocumentWorkspace();
-		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 1);
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 2);
 		var sample = workspace.Document.AllocateObjectId();
 		workspace.Document.Add(new SampleDefinition(sample, "Source",
 			new ExternalAssetReference(Path.GetFullPath("not-loaded.wav"))));
@@ -155,6 +155,11 @@ public sealed class PatternMovingRecordingTests
 			transport.Presented = 0;
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+			await editor.OnCellKeyDownAsync(0, 0, new KeyEventArgs { Key = Key.Right, KeyModifiers = KeyModifiers.Shift });
+			Assert.That(editor.CursorForTesting.Channel, Is.EqualTo(1));
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
+			await editor.OnCellKeyDownAsync(0, 1, new KeyEventArgs { Key = Key.Left });
+			Assert.That(editor.CursorForTesting.Channel, Is.Zero);
 			transport.Target = 1;
 			transport.Forward = true;
 			await editor.HandleAsync(new PianoPreviewNoteOn(10, 0, 1, false)
@@ -175,9 +180,15 @@ public sealed class PatternMovingRecordingTests
 			await editor.SetMidiBendAsync(0, 1.25, null);
 			Assert.That(transport.Commands, Does.Contain("bend:0:1.25"));
 			Assert.That(transport.Commands, Does.Contain("bend:1:1.25"));
+			transport.Presented = 2;
+			editor.ObserveRecordingForTesting();
 			editor.ReplayHistory(redo: false);
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2), "Undo must not detach the live cursor");
+			Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Note));
 			Assert.That(pattern.Grid[0, 0], Is.Null);
 			Assert.That(pattern.Grid[1, 0]!.Note, Is.EqualTo(new StartPatternNote(pitchMultiplier: 1)));
+			await editor.OnCellKeyDownAsync(2, 0, new KeyEventArgs { PhysicalKey = PhysicalKey.Period });
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2), "Clear must ignore the stationary Skip");
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
 			await editor.SelectRecordingTraversalForTestingAsync(RecordingTraversal.SequenceOneShot);
 			Assert.That(transport.Commands, Does.Contain("audible:True"));

@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
 using Heresy.Render.Playback;
 
@@ -30,6 +31,8 @@ public sealed class RecordingPerformedNote
 		Channel = channel;
 		Start = start;
 		SelectSource = selectSource;
+		Authorship = new ManualAuthoredNote(ObjectId.None, -1, channel,
+			start.SourceId, enableBend, decision.Handle.Generation);
 		_release = release;
 		_supplant = supplant;
 		_move = move;
@@ -41,6 +44,7 @@ public sealed class RecordingPerformedNote
 	public int Channel { get; }
 	public RecordingPerformedNoteStatus Status => (RecordingPerformedNoteStatus)Volatile.Read(ref _status);
 	internal StartNoteCommand Start { get; }
+	internal ManualAuthoredNote Authorship { get; }
 	internal bool SelectSource { get; }
 	internal bool EnableBend { get; }
 	internal PlaybackSession.RootArticulation? Articulation { get; set; }

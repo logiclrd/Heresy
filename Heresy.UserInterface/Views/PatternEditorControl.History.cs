@@ -248,6 +248,10 @@ public sealed partial class PatternEditorControl
             try
             {
                 _historyChanges = null;
+                // Undo/Redo changes the score, not the presented transport
+                // cursor. Preserve the live logical cell through any rebuild.
+                HistoryLocation? movingFocus = _recordingHandle.HasValue
+                    ? CurrentHistoryLocation() with { Field = PatternCellField.Note, EffectIndex = null, Layout = null } : null;
                 Vector previousOffset = _scroll.Offset;
                 var previousPattern = GetCurrentPattern();
                 string?[] previousLayoutText = [_rowCount.Text, _channelCount.Text,
@@ -262,7 +266,7 @@ public sealed partial class PatternEditorControl
                     _ = PublishMovingRevisionAsync();
                 }
                 _historyRevision = _historyDocument.DocumentRevision;
-                var focus = _historyLocation ?? CurrentHistoryLocation();
+                var focus = movingFocus ?? _historyLocation ?? CurrentHistoryLocation();
                 var changes = _historyChanges!;
                 int row = changes.RequiresGridRebuild ? _context.Refresh(focus.Row)
                     : focus.Row is { } logical
@@ -322,7 +326,8 @@ public sealed partial class PatternEditorControl
                             ReferenceEquals(previousPattern, GetCurrentPattern())
                                 ? previousLayoutText[(int)layout] : null);
                     }
-                    ScrollHistoryRegion(addresses, previousOffset);
+                    if (movingFocus is null) ScrollHistoryRegion(addresses, previousOffset);
+                    else ScrollCursorIntoView();
                 }
                 finally { _scroll.BringIntoViewOnFocusChange = autoScroll; }
                 _historyChannel = channel;

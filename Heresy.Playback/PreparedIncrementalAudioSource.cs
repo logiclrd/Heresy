@@ -50,6 +50,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private struct RecordingReservation
 	{
 		public RecordingTargetDecision? Decision;
+		public ManualAuthoredNote? Authorship;
 		public int Channel;
 		public bool Reconciled;
 		public RootRowVisit? ReassignedVisit;
@@ -450,7 +451,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// release. False means no onset was admitted by this route.</summary>
 	public bool TryApplyRecordingRootStart(RecordingTargetDecision decision, int channel,
 		StartNoteCommand start, out PlaybackSession.RootArticulation? articulation,
-		bool selectSource = true)
+		bool selectSource = true, ManualAuthoredNote? authorship = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		articulation = null;
@@ -468,13 +469,22 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			Decision = decision,
 			Channel = channel,
+			Authorship = authorship,
 		};
 		// Install before due work is drained. A conflicting start at
 		// this frontier can consume the reservation, including when the
 		// editor has not yet observed the visit decision.
 		RefreshRecordingReservations();
 		articulation = ApplyRecordingRootStart(decision.Handle.Generation, channel, start, selectSource);
-		if (articulation.HasValue) return true;
+		if (articulation is { } performed)
+		{
+			if (authorship is not null)
+			{
+				_session.MarkManualAuthorship(performed, authorship);
+				authorship.HasStarted = true;
+			}
+			return true;
+		}
 		// A root can become noneditable/terminal as due work is drained.
 		// A failed onset never leaves a claim for a later scheduled note.
 		for (int i = 0; i < _recordingReservationCount; i++)
@@ -558,7 +568,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 
 	/// <summary>Producer-only transfer of outstanding exact-visit
 	/// suppression. Corrected score never replays or cuts that performance.</summary>
-	internal bool MoveRecordingReservation(RecordingTargetDecision decision, int channel, RootRowVisit destination)
+	internal bool MoveRecordingReservation(RecordingTargetDecision decision, int channel, RootRowVisit destination,
+		ManualAuthoredNote? authorship = null)
 	{
 		if (_recordingReservations is null || RecordingVisits is null
 			|| (_timeline.ActiveRecordingGeneration != decision.Handle.Generation
@@ -571,11 +582,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			|| prior.PatternCursorId != destination.PatternCursorId)
 			return false;
 		RefreshRecordingReservations();
+		authorship?.AssociateRecordingVisit(prior);
 		for (int i = 0; i < _recordingReservationCount; i++)
 		{
 			ref RecordingReservation reserved = ref _recordingReservations[i];
 			if (!ReferenceEquals(reserved.Decision, decision) || reserved.Channel != channel) continue;
 			reserved.ReassignedVisit = prior;
+			reserved.Authorship = authorship ?? reserved.Authorship;
 			reserved.Reconciled = true;
 			RefreshRecordingReservations();
 			return true;
@@ -583,7 +596,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_recordingReservationCount >= _recordingReservations.Length) return false;
 		_recordingReservations[_recordingReservationCount++] = new()
 		{
-			Decision = decision, Channel = channel, ReassignedVisit = prior, Reconciled = true,
+			Decision = decision, Channel = channel, Authorship = authorship, ReassignedVisit = prior, Reconciled = true,
 		};
 		RefreshRecordingReservations();
 		return true;
@@ -604,12 +617,16 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			}
 			if (target.Availability != RecordingTargetAvailability.Editable || target.Visit is not { } visit)
 				continue;
+			reservation.Authorship?.AssociateRecordingVisit(visit);
 			if (!reservation.Reconciled)
 			{
 				// The score onset may already have been delivered before
 				// the input or its decision arrived. Cut the exact old
 				// articulation, never the just-performed current voice.
 				CutScheduledRecordingArticulation(visit, reservation.Channel);
+				if (reservation.Authorship is { } authored
+					&& _session.FindEarlierRecordingArticulation(authored, visit) is { } earlier)
+					ApplyRecordingArticulationAction(earlier, NoteDisplacementAction.Cut);
 				reservation.Reconciled = true;
 			}
 			if (_timeline.HasOutstandingRecordingVisit(visit)

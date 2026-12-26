@@ -1863,14 +1863,27 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			row = _cursor.Row;
 			channel = _cursor.Channel;
-			if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Left or Key.Right
+			// Primary Up/Down changes the selected Source, not the row.
+			if (PatternSourceNavigationKeyboard.TryGetDelta(e.Key, e.KeyModifiers, out int movingSourceDelta))
+			{
+				MoveCurrentSource(movingSourceDelta);
+				e.Handled = true;
+				FocusCursorCell();
+				return;
+			}
+			if (e.Key is Key.Left or Key.Right
 				|| e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
 			{
-				int delta = e.Key == Key.Left || e.KeyModifiers == KeyModifiers.Shift ? -1 : 1;
-				int next = Math.Clamp(channel + delta, 0, _context.GetRow(row).Pattern.ChannelCount - 1);
-				_cursor.SetPosition(row, next, PatternCellField.Note);
-				RefreshCursorVisuals();
-				FocusCursorCell();
+				if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Alt)
+				{
+					int delta = e.Key == Key.Left || e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift ? -1 : 1;
+					int next = Math.Clamp(channel + delta, 0, _context.GetRow(row).Pattern.ChannelCount - 1);
+					_cursor.SetPosition(row, next, PatternCellField.Note);
+					if (e.Key != Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
+						_selection.Extend(row, channel, row, next);
+					RefreshCursorVisuals();
+					FocusCursorCell();
+				}
 				e.Handled = true;
 				return;
 			}
@@ -2427,11 +2440,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (_recordingHandle.HasValue)
 			{
 				e.Handled = true;
-				_suppressHandledTrackerKeyTextInput = true;
 				if (PatternNoteKeyboard.TryGetTrackerCharacter(e.PhysicalKey, out char lifecycleKey)
 					&& lifecycleKey is '1' or '`' or '~')
+				{
+					_suppressHandledTrackerKeyTextInput = true;
 					await EnterMovingGestureAsync(new(0, 1, null, inputTimestamp), null,
 						lifecycleKey == '1' ? NoteDisplacementAction.Cut : NoteDisplacementAction.Off);
+				}
 				return;
 			}
 			if (_inputMode.Mode == PatternInputMode.Stop
@@ -4560,6 +4575,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// including Sequence boundaries and a zero-row Skip.</summary>
 	private void AdvanceAfterTrackerClear()
 	{
+		if (_recordingHandle.HasValue) return;
 		// Extra Down presses after the last display row are inert.
 		int available = Math.Max(0, _context.Rows.Count - 1 - _cursor.Row);
 		int steps = Math.Min(_noteInputState.SkipRows, available);

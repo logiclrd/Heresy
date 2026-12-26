@@ -1015,14 +1015,29 @@ public sealed class PlaybackSession
 	/// <summary>Find the newest surviving authored articulation of this cell,
 	/// or the exact gesture for physical release/retune even after NNA.</summary>
 	public RootArticulation? FindManualAuthoredArticulation(ManualAuthoredNote note, bool priorCell)
+		=> FindAuthoredArticulation(note, priorCell, null);
+
+	/// <summary>Only a retained visit from an earlier moving recording
+	/// generation is unconditionally supplanted here. Same-generation
+	/// performances still require the editor's correction transaction;
+	/// cutting those early would destroy a note that might shift back.</summary>
+	public RootArticulation? FindEarlierRecordingArticulation(ManualAuthoredNote note, RootRowVisit visit)
+		=> FindAuthoredArticulation(note, false, visit);
+
+	private RootArticulation? FindAuthoredArticulation(ManualAuthoredNote note, bool priorCell,
+		RootRowVisit? priorVisit)
 	{
 		RootArticulation? result = null;
 		long latest = long.MinValue;
 		void Consider(ManualAuthoredNote? other, PlaybackVoice? voice, long scope)
 		{
-			if (other is null || other.Id <= latest
-				|| (priorCell ? !(other.Id < note.Id && other.SameCell(note)) : !ReferenceEquals(other, note)))
+			if (other is null || other.Id <= latest)
 				return;
+			bool matches = priorVisit is { } visit
+				? other.Id < note.Id && other.RecordingGeneration < note.RecordingGeneration
+					&& other.MatchesRecordingVisit(visit)
+				: priorCell ? other.Id < note.Id && other.SameCell(note) : ReferenceEquals(other, note);
+			if (!matches) return;
 			latest = other.Id;
 			result = new RootArticulation(this, note.Channel, voice, scope);
 		}

@@ -950,7 +950,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			try
 			{
 				if (!plan.Source.TryApplyRecordingRootStart(note.Decision, note.Channel, note.Start,
-					out var articulation, note.SelectSource))
+					out var articulation, note.SelectSource, note.Authorship))
 				{
 					note.SetStatus(RecordingPerformedNoteStatus.Rejected);
 					Interlocked.Decrement(ref _performedInFlight);
@@ -1531,7 +1531,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						ApplyPerformedSupplant(supplant.Note, supplant.RequiresGeneration);
 						break;
 					case PerformedMoveAction move:
-						plan.Source.MoveRecordingReservation(move.Note.Decision, move.Note.Channel, move.Destination);
+						plan.Source.MoveRecordingReservation(move.Note.Decision, move.Note.Channel, move.Destination, move.Note.Authorship);
 						break;
 					case PerformedPitchAction pitch:
 						ApplyPerformedPitch(pitch.Note);

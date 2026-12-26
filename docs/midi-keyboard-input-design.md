@@ -176,6 +176,29 @@ See [Musical-time recording head](recording-head.md) for actual engine,
 transport, presentation and revision contracts, including producer-selected
 resumable pause. Interactive editor functionality remains M5b.
 
+### M5b interactive recording
+
+The live editor now exposes the four-mode model, initial Pause/P, and
+producer-owned P/S traversal. The mode shortcuts are Ctrl+Space and
+Ctrl+Shift+Space on Linux/Windows, Option+Space and Option+Shift+Space on
+macOS. Shift+Escape returns to remembered rest or toggles Stop/Pause
+while resting; plain Escape exits the editor normally. This supersedes
+the earlier proposed Escape binding below.
+
+PC and MIDI pitched gestures share admission, nearest actual row-visit
+quantization, masks, chord/velocity capture and atomic correction/history.
+A performed note joins the actual root channel and is audible immediately
+even in Record-only, rather than waiting for its snapped-to row.
+Explicit PC Note Off/Cut follow the same live-now, quantized-on-replay
+rule. At the recorded visit, only its authored Note-column operation is
+suppressed; regular effects and later iterations are not suppressed.
+MIDI Note Off still releases only its owned press, never writing an Off
+to the score. In Pause, authored same-cell replacement cuts the earlier
+associated articulation; distinct cells use ordinary NNA. Independent
+non-authoring auditions remain independent. See [recording-head.md](recording-head.md)
+for exact runtime association, retirement, pending decisions and the
+limits of timing/voice coordination.
+
 ### M4 implementation boundary
 
 Stop and Pause are the only exposed transport modes; the pure transition
