@@ -206,14 +206,19 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			DataPatternDefinition? suppliedPattern, int? order, DataPatternDefinition.CapturedRow? capture,
 			ManualCatalog? revision)
 		{
+			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
+			EndEarlyForParking(tick);
+			_nextManualRow = (pattern, row, selectedChannel, order, capture, revision);
+		}
+
+		public void EndEarlyForParking(double tick)
+		{
 			if (!IsManual || !_inRow || _nextManualRow.HasValue)
 				throw new InvalidOperationException("Drain the previous manual row delivery before replacing it.");
-			DataPatternDefinition pattern = ValidateManualDelivery(suppliedPattern, row, selectedChannel, capture);
 			if (tick < _rowStartTick - TickTolerance || tick > RowEndTick + TickTolerance)
 				throw new InvalidOperationException("Manual boundary lies outside the current row.");
 			if (_readyTiming.Count != 0)
 				throw new InvalidOperationException("Resolve the current row's initial timing before replacing it.");
-			_nextManualRow = (pattern, row, selectedChannel, order, capture, revision);
 			_earlyEndTick = tick;
 			_eventIndex = _rowEvents.Count;
 			_repeated.Clear();
@@ -1428,6 +1433,24 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		cursor.EndEarlyForDelivery(row, _tick, selectedChannel, pattern, order, capture, revision);
 		// Synthetic tracker wall deadlines are row-scoped. Independently
 		// authored fixed-wall events have the ordinary persistence rule.
+		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
+		EndManualTempoContribution(invocationId);
+	}
+
+	/// <summary>Retire the active manual row through the same early
+	/// boundary path as a manual replacement, without acquiring another
+	/// row. The cursor, channel memory, and independently active children
+	/// remain live. A parked manual cursor is already ready.</summary>
+	internal void ParkManualRowAtCurrentTime(long invocationId)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		Cursor cursor = _active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId));
+		if (!cursor.IsManual)
+			throw new ArgumentException("A manual cursor is required.", nameof(invocationId));
+		if (cursor.Parked)
+			return;
+		cursor.EndEarlyForParking(_tick);
 		_delayed.RemoveAll(n => ReferenceEquals(n.Owner, cursor) && n.RowEndTick.HasValue);
 		EndManualTempoContribution(invocationId);
 	}

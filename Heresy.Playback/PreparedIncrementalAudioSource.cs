@@ -230,6 +230,40 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
 	}
 
+	/// <summary>Producer-only primitive for starting ordinary automatic
+	/// acquisition while retaining the existing manual source/session.
+	/// The record-head controller will layer traversal/terminal policy,
+	/// revision publication and transport identity over this transition.
+	/// </summary>
+	internal long StartAutomaticRootFromManual(int row, ObjectId? patternId = null,
+		int? sequenceEntryIndex = null, ManualCatalog? revision = null)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_manualRoot is not long root || _inputStopped || _complete
+			|| !_timeline.IsInvocationActive(root))
+			throw new InvalidOperationException("No active manual Pattern root.");
+		if (revision is not null)
+			_ = PreparedManualSongRevision.Require(revision);
+		_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+		long frame = _session.NextFrame;
+		bool offered = frame > 0 && _timeline.OfferManualAutomaticStart(root,
+			row, patternId, sequenceEntryIndex,
+			FrameTime.FrameStartTime(frame - 1, Format.SampleRate),
+			FrameTime.FrameStartTime(frame, Format.SampleRate), revision);
+		if (offered)
+		{
+			bool unused;
+			try { ApplyEventsAtCurrentFrame(advanceManualClock: false); }
+			finally { unused = _timeline.WithdrawManualAutomaticStart(); }
+			if (!unused)
+				return _timeline.TakeStartedAutomaticRoot();
+		}
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
+		ApplyEventsAtCurrentFrame(advanceManualClock: false);
+		return _timeline.TakeStartedAutomaticRoot();
+	}
+
 	/// <summary>
 	/// Live-preview commands enter on the same PCM worker and pass through the
 	/// identical recursive-source transformation as scripted note starts.

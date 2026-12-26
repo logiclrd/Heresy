@@ -46,6 +46,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public long? ParentId { get; } = parentId;
 		public ManualCatalog? Revision { get; init; }
 		public bool RevisionAwareManual { get; init; }
+		public bool IsManualRoot { get; init; }
 		public bool IsDataPattern { get; init; }
 		public RootRowVisit? ActiveRootVisit { get; set; }
 		public HashSet<long> Children { get; } = [];
@@ -80,6 +81,16 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public int RetainedDisplacedSourceProducerCount => _displacedSourceProducers.Count;
 	private long _nextFrameId;
 	private ManualSongRevisionBase? _revisionBase;
+	// One producer-owned manual-to-ordinary acquisition transition, not
+	// a second sequencer. The previous manual invocation remains parked
+	// and continues to own any already-started flattened descendants.
+	private readonly record struct AutomaticTransition(
+		long ManualRoot, ObjectId Source, int Order, int Row, ManualCatalog? Revision,
+		TimeSpan? After, TimeSpan? Through);
+
+	private AutomaticTransition? _automaticTransition;
+	private bool _automaticTransitionReady;
+	private long? _completedAutomaticRoot;
 	private bool _disposed;
 
 	public IncrementalRecursiveTimeline(
@@ -194,6 +205,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			|| rootVisit.Ordinal != visit.Ordinal)
 			return;
 		frame.ActiveRootVisit = null;
+		if (_automaticTransition is { } transition
+			&& transition.ManualRoot == rootVisit.RootInvocationId
+			&& _timeline.IsAwaitingManualRow(visit.CursorId)
+			&& (!transition.After.HasValue
+				|| time > transition.After.Value && time <= transition.Through!.Value))
+			_automaticTransitionReady = true;
 		RootRowVisitEnded?.Invoke(rootVisit, time, flow);
 	}
 
@@ -373,6 +390,122 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			ResolveManualRow(invocationId, row, selectedChannel, patternId, sequenceEntryIndex, capture, revision),
 			sequenceEntryIndex, capture, revision);
 
+	/// <summary>Validate a deliberate automatic start in the same root
+	/// scope as a parked/manual editor. The normal Sequence entry offset
+	/// is not a restriction on a real authored start position.</summary>
+	public void ValidateManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, ManualCatalog? revision = null)
+		=> ResolveManualAutomaticStart(manualRoot, row, patternId, sequenceEntryIndex, revision);
+
+	private AutomaticTransition ResolveManualAutomaticStart(long manualRoot, int row,
+		ObjectId? patternId, int? sequenceEntryIndex, ManualCatalog? revision)
+	{
+		RequireRootPatternCursor(manualRoot);
+		Invocation manual = _frames[manualRoot];
+		if (!manual.IsManualRoot)
+			throw new ArgumentException("A manual root is required.", nameof(manualRoot));
+		if (manual.RevisionAwareManual != (revision is not null))
+			throw new ArgumentException("Automatic start revision must match the manual root's revision mode.", nameof(revision));
+		ValidateRevisionBase(revision);
+
+		DataPatternDefinition definition;
+		int order = 0;
+		if (manual.ManualSequence is { } sequence)
+		{
+			if (sequenceEntryIndex is not int index || !patternId.HasValue)
+				throw new ArgumentException("A Sequence start requires Pattern and occurrence identity.");
+			order = index;
+			definition = ResolveManualOccurrence(sequence, order, patternId);
+		}
+		else
+		{
+			if (sequenceEntryIndex.HasValue || (patternId.HasValue && patternId.Value != manual.SourceId)
+				|| !_resolver.TryResolve(manual.SourceId, out SongObject? source)
+				|| source is not DataPatternDefinition direct)
+				throw new ArgumentException("Start must belong to the original Data Pattern.", nameof(patternId));
+			definition = direct;
+		}
+		int count = definition.RowCount;
+		if (revision is not null)
+		{
+			if (!revision.TryGet(definition.Id, out DataPatternDefinition.FrozenContent? frozen))
+				throw new ArgumentException("Start Pattern is missing from the revision.", nameof(revision));
+			count = frozen.RowCount;
+		}
+		if ((uint)row >= (uint)count)
+			throw new ArgumentOutOfRangeException(nameof(row));
+		return new(manualRoot, manual.SourceId, order, row, revision, null, null);
+	}
+
+	private void EnsureNoAutomaticTransition()
+	{
+		if (_automaticTransition.HasValue || _completedAutomaticRoot.HasValue)
+			throw new InvalidOperationException("An automatic acquisition transition is already outstanding.");
+	}
+
+	/// <summary>Offer a natural manual row boundary in the producer's
+	/// ceiling-frame interval. Starting the successor is deferred until
+	/// the real outgoing row has retired, before another clock operation.
+	/// Withdraw an unused offer before requesting an early transition.</summary>
+	public bool OfferManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, TimeSpan after, TimeSpan through, ManualCatalog? revision = null)
+	{
+		EnsureNoAutomaticTransition();
+		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
+			patternId, sequenceEntryIndex, revision);
+		if (through <= after)
+			throw new ArgumentOutOfRangeException(nameof(through));
+		if (_timeline.IsAwaitingManualRow(RequireRootPatternCursor(manualRoot)))
+			return false;
+		_automaticTransition = transition with { After = after, Through = through };
+		return true;
+	}
+
+	public bool WithdrawManualAutomaticStart()
+	{
+		if (_automaticTransitionReady)
+			throw new InvalidOperationException("The automatic successor is already committed.");
+		bool unused = _automaticTransition.HasValue;
+		_automaticTransition = null;
+		return unused;
+	}
+
+	/// <summary>Start from the current producer time, retiring any active
+	/// manual row by the existing early-delivery cleanup and Tempo policy.
+	/// The same timeline and SequencingContext are retained. The ordinary
+	/// root scheduler owns all successor rows, effects and child producers.</summary>
+	public void BeginManualAutomaticStart(long manualRoot, int row, ObjectId? patternId,
+		int? sequenceEntryIndex, ManualCatalog? revision = null)
+	{
+		EnsureNoAutomaticTransition();
+		AutomaticTransition transition = ResolveManualAutomaticStart(manualRoot, row,
+			patternId, sequenceEntryIndex, revision);
+		long cursor = RequireRootPatternCursor(manualRoot);
+		_timeline.ParkManualRowAtCurrentTime(cursor);
+		_automaticTransition = transition;
+		_automaticTransitionReady = _timeline.IsAwaitingManualRow(cursor);
+	}
+
+	private void ActivateAutomaticTransition()
+	{
+		if (!_automaticTransitionReady || _automaticTransition is not AutomaticTransition transition)
+			return;
+		_automaticTransition = null;
+		_automaticTransitionReady = false;
+		_completedAutomaticRoot = AddRoot(transition.Source, transition.Order,
+			transition.Row, revision: transition.Revision);
+	}
+
+	/// <summary>Collect the exact ordinary invocation produced after the
+	/// caller has driven the producer through the transition boundary.</summary>
+	public long TakeStartedAutomaticRoot()
+	{
+		long started = _completedAutomaticRoot
+			?? throw new InvalidOperationException("No automatic root has been acquired.");
+		_completedAutomaticRoot = null;
+		return started;
+	}
+
 	public bool IsInvocationActive(long invocationId)
 		=> _frames.ContainsKey(invocationId);
 
@@ -404,6 +537,11 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (!_frames.ContainsKey(invocationId))
 			return false;
+		if (_automaticTransition?.ManualRoot == invocationId)
+		{
+			_automaticTransition = null;
+			_automaticTransitionReady = false;
+		}
 		RemoveSubtree(invocationId, canceledInvocations,
 			cancelAudible: true,
 			canceledPatternCursors: canceledPatternCursors);
@@ -416,6 +554,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public void StopAllProducing()
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
+		_automaticTransition = null;
+		_automaticTransitionReady = false;
+		_completedAutomaticRoot = null;
 		foreach (long id in _frames.Values.Where(f => f.ParentId is null)
 			.Select(f => f.Id).ToArray())
 			RemoveSubtree(id);
@@ -488,6 +629,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			ManualSequence = manualSequence,
 			Revision = manualRoot ? null : revision,
 			RevisionAwareManual = manualRoot && revision is not null,
+			IsManualRoot = manualRoot,
 			IsDataPattern = source is DataPatternDefinition,
 		};
 		switch (source)
@@ -687,7 +829,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Inspect only scheduling metadata. A ready sequence order
 	/// requires work at the current time, not speculative enumeration.</summary>
-	public TimeSpan? NextDeadline => HasReadySequence() ? Elapsed : _timeline.NextDeadline;
+	public TimeSpan? NextDeadline => _automaticTransitionReady || HasReadySequence()
+		? Elapsed : _timeline.NextDeadline;
 
 	public bool TryStep(out IncrementalPatternTimelineStep? result)
 		=> TryStepCore(null, out result, advanceClockToDeadline: false);
@@ -707,6 +850,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		result = null;
 		for (int budget = 0; budget < MaximumCooperationPerStep; budget++)
 		{
+			ActivateAutomaticTransition();
 			PrepareSequences();
 			PruneCompleted();
 			// A missing/skipped order must not cause bounded stepping to
