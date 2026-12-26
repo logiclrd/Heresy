@@ -68,12 +68,14 @@ public sealed class RecordingHeadTransportTests
 		private readonly IAudioOutputSource _source;
 		private readonly Queue _queue = new();
 		private readonly BufferedAudioOutputSource _producer;
+		private readonly int _capacity;
 		public long Consumed { get; private set; }
 		public long NextObservationTimestamp => _queue.Timestamp + 1;
-		public Session(IAudioOutputSource source)
+		public Session(IAudioOutputSource source, int capacity)
 		{
 			_source = source;
-			_producer = new(source, Capacity, 4, destination: _queue,
+			_capacity = capacity;
+			_producer = new(source, capacity, 4, destination: _queue,
 				presentationTimestamp: () => _queue.Observed);
 		}
 		public AudioOutputFormat Format => _source.Format;
@@ -91,7 +93,7 @@ public sealed class RecordingHeadTransportTests
 			long stamp = _queue.Timestamp;
 			while (Consumed < frame)
 			{
-				Wait(() => _producer.BufferedFrames >= Capacity - 3);
+				Wait(() => _producer.BufferedFrames >= _capacity - 3);
 				int count = (int)Math.Min(16, frame - Consumed);
 				stamp = _queue.Advance(count);
 				Consumed += count;
@@ -99,7 +101,7 @@ public sealed class RecordingHeadTransportTests
 				Wait(() => LookupPresentation(_source, stamp) is { Availability: AudioPresentationAvailability.Available } p
 					&& p.SourceFrame == expected);
 			}
-			Wait(() => _producer.BufferedFrames >= Capacity - 3);
+			Wait(() => _producer.BufferedFrames >= _capacity - 3);
 			return stamp;
 		}
 
@@ -110,14 +112,14 @@ public sealed class RecordingHeadTransportTests
 		}
 	}
 
-	private sealed class Backend : IAudioOutputBackend
+	private sealed class Backend(int capacity = Capacity) : IAudioOutputBackend
 	{
 		private Session? _session;
 		public Session? Current => Volatile.Read(ref _session);
 		public int OpenCount { get; private set; }
 		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
 		{
-			var session = new Session(source);
+			var session = new Session(source, capacity);
 			OpenCount++;
 			Volatile.Write(ref _session, session);
 			return session;
@@ -242,6 +244,36 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(transport.GetRecordingHeadSnapshot(resumed.Value).Availability,
 			Is.EqualTo(RecordingHeadAvailability.Unavailable));
 		Assert.That(await transport.PauseRecordingAsync(resumed.Value), Is.Null);
+	}
+
+	[Test]
+	public async Task ForwardDecisionResolvesWhenActualSuccessorIsAcquiredRatherThanPresented()
+	{
+		// Producer lead is shorter than half the row. By the time the
+		// input is admitted, its presentation mapping is known but the
+		// actual successor is still not acquired. No guessed successor
+		// or editor-side retry is needed when the producer gets there.
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Long enough") { RowCount = 4 };
+		document.Add(pattern);
+		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0)))!.Value;
+		var session = backend.Current!;
+		var first = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		long start = FrameTime.Ceiling(first.StartTime, Rate);
+		long midpoint = session.AdvanceTo(start + 60);
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit, Is.EqualTo(first));
+		var decision = transport.AdmitRecordingTarget(handle, midpoint);
+		Assert.That(decision.Result.Availability, Is.EqualTo(RecordingTargetAvailability.Pending));
+		long beforeSuccessorPresentation = session.AdvanceTo(start + 100);
+		Assert.That(SpinWait.SpinUntil(() => decision.Result.Availability != RecordingTargetAvailability.Pending,
+			TimeSpan.FromSeconds(5)), Is.True);
+		var next = transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value;
+		Assert.That(next.Row, Is.EqualTo(1));
+		Assert.That(decision.Result, Is.EqualTo(new RecordingTarget(
+			RecordingTargetAvailability.Editable, handle.Generation, next, true, false)));
+		Assert.That(transport.LookupRecordingPosition(handle, beforeSuccessorPresentation).Visit, Is.EqualTo(first));
 	}
 
 	[Test]

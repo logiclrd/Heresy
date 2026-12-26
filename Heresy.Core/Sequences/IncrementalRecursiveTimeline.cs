@@ -228,6 +228,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// identified authored start with a pre-admitted live articulation.</summary>
 	public event Action<RootRowEmission, NoteEvent>? RootRowEventEmitting;
 
+	/// <summary>Optional recording-owner claim of a single authored root
+	/// Start. Called on the PCM producer before displacement, recursive
+	/// instantiation, and renderer application, with the actual acquisition
+	/// provenance. A claim suppresses only that Start (including its onset
+	/// attributes), never other commands in the row, a retrigger command,
+	/// a descendant, or a Script Pattern onset. The owner must match the
+	/// exact visit and channel; no globally persistent row/pitch filter.</summary>
+	public Func<RootRowEmission, ChannelTarget, StartNoteCommand, bool>? ClaimRecordingRootStart { get; set; }
+
 	private bool _disposed;
 
 	public IncrementalRecursiveTimeline(
@@ -1318,6 +1327,16 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 						List<NoteCommand> retained = [];
 						foreach (NoteCommand authored in emit.Note.Commands)
 						{
+							// A performed start owns the authored onset, not
+							// the enclosing event/row. Intercept it before any
+							// logical source displacement or child acquisition.
+							if (authored is StartNoteCommand claimedStart
+								&& rootEmission is RootRowEmission origin
+								&& frame.IsDataPattern
+								&& emit.Note.Target.Kind == ChannelTargetKind.Physical
+								&& _automaticRun is { } recording && recording.Root == origin.RootInvocationId
+								&& ClaimRecordingRootStart?.Invoke(origin, emit.Note.Target, claimedStart) == true)
+								continue;
 							NoteCommand command = authored;
 							SequencingChannelState? logical = emit.Note.Target.Kind
 								== ChannelTargetKind.Physical

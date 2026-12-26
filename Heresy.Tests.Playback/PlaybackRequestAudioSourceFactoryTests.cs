@@ -1297,6 +1297,51 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 
 
 	[Test]
+	public void ClaimedRootStartDoesNotInstantiateChildAndLaterVisitRunsNormally()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		ObjectId child = AddPatternWithNote(document, sample);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Loop")
+			{ RowCount = 1, ChannelCount = 2 };
+		var claimedCell = pattern.Grid.GetOrCreateCell(0, 0);
+		claimedCell.Note = new StartPatternNote(child);
+		claimedCell.Effects.Add(new SetOverallChannelVolumePatternEffect(.5));
+		pattern.Grid.GetOrCreateCell(0, 1).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		List<RootRowVisit> visits = [];
+		List<(RootRowEmission Origin, NoteEvent Note)> applied = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.RootRowEventApplied += (origin, _, note) => applied.Add((origin, note));
+		int claims = 0;
+		plan.Timeline.ClaimRecordingRootStart = (origin, channel, start) =>
+		{
+			if (origin.VisitOrdinal != visits[0].Ordinal || channel.PhysicalChannel != 0
+				|| start.SourceId != child) return false;
+			claims++;
+			return true;
+		};
+		plan.Source.StartAutomaticRootFromManual(0, traversal: RecordingTraversal.PatternRepeat);
+		float[] first = new float[120], next = new float[120];
+		plan.Source.Render(first.Length, first);
+		claims.Should().Be(1);
+		first[^1].Should().BeApproximately(.25f, 1e-6f);
+		applied.Where(e => e.Origin.VisitOrdinal == visits[0].Ordinal)
+			.SelectMany(e => e.Note.Commands).Should().Contain(c => c is SetOverallChannelVolumeCommand);
+		applied.SelectMany(e => e.Note.Commands).Should().NotContain(c => c is BeginFlattenedSourceVolumeCommand);
+		plan.Source.Render(next.Length, next);
+		claims.Should().Be(1);
+		applied.Where(e => e.Origin.VisitOrdinal == visits[1].Ordinal)
+			.SelectMany(e => e.Note.Commands).Should().Contain(c => c is BeginFlattenedSourceVolumeCommand);
+		next[^1].Should().BeGreaterThan(.25f);
+	}
+
+	[Test]
 	public void RecordingRootEmissionIdentitySurvivesWallDelayAndExcludesNestedStarts()
 	{
 		const int rate = 1000;

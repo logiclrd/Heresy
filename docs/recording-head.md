@@ -223,3 +223,13 @@ the performed gesture must resolve through the same shared target decision
 and claim the authored onset, independently of prepared revision publication.
 If presentation evidence remains pending at that frontier, do not guess a
 visit, reconstruct prior PCM, or claim the performed note can be resurrected.
+
+The recursive coordinator exposes `ClaimRecordingRootStart` on the actual
+root Start-command path, before any old flattened source is displaced or a new
+child instantiated. An exact claim removes only the onset and its
+onset-specific attributes; other commands still run through the ordinary path.
+The callback is scoped to physical Data Pattern roots of the active recording
+run and receives the actual emission's visit and channel. It cannot claim an
+unrelated Script/descendant start, or suppress a retrigger command. The
+recording articulation owner must still supply exact, visit-scoped claims;
+this primitive alone does not implement forward-snap ownership.
