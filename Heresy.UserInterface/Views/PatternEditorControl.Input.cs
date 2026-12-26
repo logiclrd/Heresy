@@ -40,6 +40,14 @@ public sealed partial class PatternEditorControl
 	{
 		layout.Children.Add(_stopInput);
 		layout.Children.Add(_pauseInput);
+		StackPanel moving = new() { Orientation = Orientation.Horizontal };
+		moving.Children.Add(_playInput);
+		moving.Children.Add(_recordInput);
+		layout.Children.Add(moving);
+		StackPanel traversal = new() { Orientation = Orientation.Horizontal };
+		traversal.Children.Add(_patternTraversal);
+		traversal.Children.Add(_sequenceTraversal);
+		layout.Children.Add(traversal);
 		layout.Children.Add(new TextBlock { Text = "Velocity", VerticalAlignment = VerticalAlignment.Center });
 		_velocityInput.ItemsSource = _velocityChoices;
 		layout.Children.Add(_velocityInput);
@@ -70,9 +78,7 @@ public sealed partial class PatternEditorControl
 
 	private void SelectRestingInputMode(PatternInputMode mode)
 	{
-		InterruptPatternHistory();
-		_inputMode.Select(mode);
-		RefreshInputModeControls();
+		_ = SelectInputModeAsync(mode);
 	}
 
 	private void RefreshInputModeControls()
@@ -82,6 +88,7 @@ public sealed partial class PatternEditorControl
 		{
 			_stopInput.IsChecked = _inputMode.Mode == PatternInputMode.Stop;
 			_pauseInput.IsChecked = _inputMode.Mode == PatternInputMode.Pause;
+			RefreshMovingControls();
 			_velocityInput.SelectedItem = _velocityChoices.First(item => Equals(item.Tag, _velocity.Mode));
 		}
 		finally { _refreshingInputControls = false; }
@@ -108,6 +115,8 @@ public sealed partial class PatternEditorControl
 	{
 		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document) || _historyReplaying)
 			return Task.CompletedTask;
+		if (!_inputMode.IsResting)
+			return EnterMovingGestureAsync(gesture, midi);
 		if ((uint)_cursor.Row >= (uint)_context.Rows.Count)
 		{
 			// A zero-row Pattern has no manual row context to prepare.
@@ -254,9 +263,12 @@ public sealed partial class PatternEditorControl
 						on.MidiVelocity, on.InputTimestamp ?? System.Diagnostics.Stopwatch.GetTimestamp()), midi: on);
 					break;
 				case PianoPreviewNoteOff { IsMidi: true } off:
+					ReleaseMovingMidiPress(off.PressId);
 					await ReleasePatternPressAsync(true, off.PressId, off.InputTimestamp);
 					break;
 				case PianoPreviewStopAll:
+					foreach (var press in _recordingMidiPresses) press.Note.Release(cut: true);
+					RetireRecordingEditor();
 					OwnershipInvalidated?.Invoke();
 					await Task.WhenAll(CutPatternVoicesAsync(true), CutPatternVoicesAsync(false));
 					break;
@@ -363,10 +375,18 @@ public sealed partial class PatternEditorControl
 		return Task.WhenAll(voices.Select(v => SendHoldAsync(v, new NoteCutCommand(), null)));
 	}
 
-	public Task StopMidiAsync() => CutPatternVoicesAsync(true);
+	public Task StopMidiAsync()
+	{
+		foreach (var press in _recordingMidiPresses) press.Note.Release(cut: true);
+		_recordingMidiPresses.Clear();
+		foreach (var gesture in _movingGestures)
+			if (gesture.Midi is not null) gesture.Released = true;
+		return CutPatternVoicesAsync(true);
+	}
 
 	public void Invalidate()
 	{
+		RetireRecordingEditor();
 		OwnershipInvalidated?.Invoke();
 		CancelAdmissions(true);
 		CancelAdmissions(false);

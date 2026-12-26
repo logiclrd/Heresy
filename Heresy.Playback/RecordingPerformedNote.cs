@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 
 using Heresy.Core.Sequencing;
+using Heresy.Core.Sequences;
 using Heresy.Render.Playback;
 
 namespace Heresy.Playback;
@@ -15,11 +16,12 @@ public sealed class RecordingPerformedNote
 {
 	private Action<RecordingPerformedNote, NoteDisplacementAction>? _release;
 	private Action<RecordingPerformedNote>? _supplant;
+	private Action<RecordingPerformedNote, RootRowVisit>? _move;
 	private int _status;
 	internal RecordingPerformedNote(RecordingTargetDecision decision, int channel,
 		StartNoteCommand start, bool selectSource,
 		Action<RecordingPerformedNote, NoteDisplacementAction> release,
-		Action<RecordingPerformedNote> supplant)
+		Action<RecordingPerformedNote> supplant, Action<RecordingPerformedNote, RootRowVisit> move)
 	{
 		Decision = decision;
 		Channel = channel;
@@ -27,6 +29,7 @@ public sealed class RecordingPerformedNote
 		SelectSource = selectSource;
 		_release = release;
 		_supplant = supplant;
+		_move = move;
 	}
 
 	public RecordingTargetDecision Decision { get; }
@@ -52,12 +55,18 @@ public sealed class RecordingPerformedNote
 	/// This does not change the ordinary physical-release policy.</summary>
 	public void CutSupplanted() => Interlocked.Exchange(ref _supplant, null)?.Invoke(this);
 
+	/// <summary>Correction changes authored ownership, never onset time.
+	/// A shifted gesture is ineligible for any subsequent shift.</summary>
+	public void MoveAuthoredVisit(RootRowVisit predecessor)
+		=> Interlocked.Exchange(ref _move, null)?.Invoke(this, predecessor);
+
 	internal void SetStatus(RecordingPerformedNoteStatus status)
 	{
 		if (status is RecordingPerformedNoteStatus.Rejected or RecordingPerformedNoteStatus.Retired)
 		{
 			Interlocked.Exchange(ref _release, null);
 			Interlocked.Exchange(ref _supplant, null);
+			Interlocked.Exchange(ref _move, null);
 		}
 		Volatile.Write(ref _status, (int)status);
 	}

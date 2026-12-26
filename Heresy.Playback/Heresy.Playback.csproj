@@ -16,6 +16,7 @@
 
 	<ItemGroup>
 		<InternalsVisibleTo Include="Heresy.Tests.Playback" />
+		<InternalsVisibleTo Include="Heresy.Tests.UserInterface" />
 	</ItemGroup>
 
 </Project>

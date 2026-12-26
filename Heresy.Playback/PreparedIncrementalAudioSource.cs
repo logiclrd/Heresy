@@ -52,6 +52,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		public RecordingTargetDecision? Decision;
 		public int Channel;
 		public bool Reconciled;
+		public RootRowVisit? ReassignedVisit;
 	}
 	private readonly RecordingReservation[]? _recordingReservations;
 	private int _recordingReservationCount;
@@ -492,7 +493,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			ref RecordingReservation reservation = ref _recordingReservations![i];
 			if (reservation.Channel != target.PhysicalChannel) continue;
-			RecordingTarget decision = reservation.Decision!.ResolveFromProducer();
+			RecordingTarget decision = ResolveReservation(reservation);
 			if (decision.Availability == RecordingTargetAvailability.Editable
 				&& decision.Visit is { } visit)
 			{
@@ -502,6 +503,41 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return false;
 	}
 
+	private static RecordingTarget ResolveReservation(RecordingReservation reservation)
+		=> reservation.ReassignedVisit is { } visit
+			? new(RecordingTargetAvailability.Editable, reservation.Decision!.Handle.Generation, visit, false, false)
+			: reservation.Decision!.ResolveFromProducer();
+
+	/// <summary>Producer-only transfer of outstanding exact-visit
+	/// suppression. Corrected score never replays or cuts that performance.</summary>
+	internal bool MoveRecordingReservation(RecordingTargetDecision decision, int channel, RootRowVisit destination)
+	{
+		if (_recordingReservations is null || RecordingVisits is null
+			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation
+			|| decision.ResolveFromProducer().Visit is not { } original
+			|| RecordingVisits.GetNaturalPredecessor(decision.Handle.Generation, original) is not { } prior
+			|| prior.Ordinal != destination.Ordinal || prior.RootInvocationId != destination.RootInvocationId
+			|| prior.PatternCursorId != destination.PatternCursorId)
+			return false;
+		RefreshRecordingReservations();
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reserved = ref _recordingReservations[i];
+			if (!ReferenceEquals(reserved.Decision, decision) || reserved.Channel != channel) continue;
+			reserved.ReassignedVisit = prior;
+			reserved.Reconciled = true;
+			RefreshRecordingReservations();
+			return true;
+		}
+		if (_recordingReservationCount >= _recordingReservations.Length) return false;
+		_recordingReservations[_recordingReservationCount++] = new()
+		{
+			Decision = decision, Channel = channel, ReassignedVisit = prior, Reconciled = true,
+		};
+		RefreshRecordingReservations();
+		return true;
+	}
+
 	private void RefreshRecordingReservations()
 	{
 		if (_recordingReservationCount == 0) return;
@@ -509,7 +545,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		for (int i = 0; i < _recordingReservationCount; i++)
 		{
 			RecordingReservation reservation = _recordingReservations![i];
-			RecordingTarget target = reservation.Decision!.ResolveFromProducer();
+			RecordingTarget target = ResolveReservation(reservation);
 			if (target.Availability == RecordingTargetAvailability.Pending)
 			{
 				_recordingReservations[retained++] = reservation;

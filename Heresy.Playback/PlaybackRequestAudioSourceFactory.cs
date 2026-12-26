@@ -804,6 +804,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record RecordingTargetAction(RecordingTargetDecision Decision) : LiveAction;
 		private sealed record PerformedStartAction(RecordingPerformedNote Note) : LiveAction;
 		private sealed record PerformedSupplantAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedMoveAction(RecordingPerformedNote Note, RootRowVisit Destination) : LiveAction;
 		private sealed record PerformedReleaseAction(RecordingPerformedNote Note,
 			NoteDisplacementAction Action) : LiveAction;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
@@ -847,7 +848,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				Interlocked.Decrement(ref _performedInFlight);
 				return null;
 			}
-			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant);
+			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant, EnqueuePerformedMove);
 			_commands.Enqueue(new PerformedStartAction(note));
 			if (Volatile.Read(ref _recordingTargetsRetired) != 0)
 			{
@@ -867,6 +868,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
 				_commands.Enqueue(new PerformedSupplantAction(note));
+		}
+
+		private void EnqueuePerformedMove(RecordingPerformedNote note, RootRowVisit destination)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedMoveAction(note, destination));
 		}
 
 		private void ApplyPerformedSupplant(RecordingPerformedNote note)
@@ -1444,6 +1451,9 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 					case PerformedSupplantAction supplant:
 						ApplyPerformedSupplant(supplant.Note);
+						break;
+					case PerformedMoveAction move:
+						plan.Source.MoveRecordingReservation(move.Note.Decision, move.Note.Channel, move.Destination);
 						break;
 					case RecordingTargetAction target:
 						TrackRecordingTarget(target.Decision);

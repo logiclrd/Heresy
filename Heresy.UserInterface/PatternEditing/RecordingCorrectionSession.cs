@@ -160,6 +160,16 @@ internal sealed class RecordingCorrectionSession
 		return false;
 	}
 
+	/// <summary>The conclusive editor path commits the score before
+	/// enqueuing a new articulation (so exact superseded notes are cut
+	/// first). Bind its newly issued token without recalculating the plan.</summary>
+	internal void BindPerformed(RootRowVisit visit, int channel, RecordingPerformedNote performed)
+	{
+		var address = At(visit, channel);
+		if (_owners.TryGetValue(address, out var owner) && SameVisit(owner.Visit, visit))
+			_owners[address] = owner with { Performed = performed };
+	}
+
 	/// <summary>Call within the editor's single gesture history transaction.
 	/// Validate all dependencies before the first legitimate document write;
 	/// the caller may publish one coherent revision after this returns.</summary>

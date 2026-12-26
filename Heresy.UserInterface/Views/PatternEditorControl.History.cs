@@ -185,6 +185,15 @@ public sealed partial class PatternEditorControl
             });
             if (changed)
             {
+                if (!_applyingRecordingGesture)
+                {
+                    _correction?.Invalidate();
+                    if (_recordingHandle.HasValue)
+                    {
+                        _recordingRevisionDirty = true;
+                        _ = PublishMovingRevisionAsync();
+                    }
+                }
                 if (fresh)
                 {
                     _history?.Dispose();
@@ -243,6 +252,13 @@ public sealed partial class PatternEditorControl
                 string?[] previousLayoutText = [_rowCount.Text, _channelCount.Text,
                     _minorHighlight.Text, _majorHighlight.Text];
                 if (!(redo ? _history.TryRedo() : _history.TryUndo())) return;
+                _correction?.Invalidate();
+                if (_recordingHandle.HasValue)
+                {
+                    _presentedRecordingVisit = null;
+                    _recordingRevisionDirty = true;
+                    _ = PublishMovingRevisionAsync();
+                }
                 _historyRevision = _historyDocument.DocumentRevision;
                 var focus = _historyLocation ?? CurrentHistoryLocation();
                 var changes = _historyChanges!;

@@ -39,6 +39,7 @@ public sealed class PatternEditMaskStatusCell : Border
 		Padding = new Thickness(5, 2);
 		Margin = new Thickness(0, 0, RightGutter, 0);
 		VerticalAlignment = VerticalAlignment.Center;
+		IsHitTestVisible = true;
 
 		StackPanel cell = new()
 		{
@@ -51,21 +52,30 @@ public sealed class PatternEditMaskStatusCell : Border
 		cell.Children.Add(VolumeSegment);
 		cell.Children.Add(EffectSegment);
 		Child = cell;
-		Connect(NoteSegment, PatternCellField.Note);
-		Connect(SourceSegment, PatternCellField.Source);
-		Connect(VolumeSegment, PatternCellField.Volume);
+		PointerPressed += OnMaskPointerPressed;
 		SetMask(PatternEditMask.Default);
 	}
 
-	private void Connect(TextBlock segment, PatternCellField field)
+	private void OnMaskPointerPressed(object? sender, PointerPressedEventArgs e)
 	{
-		segment.PointerPressed += (_, e) =>
+		if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+		// The colored parent owns hit testing, including the blank
+		// portions of each text segment. Text glyph hit testing can
+		// otherwise send the gesture to their parent.
+		PatternCellField? field = Contains(NoteSegment) ? PatternCellField.Note
+			: Contains(SourceSegment) ? PatternCellField.Source
+			: Contains(VolumeSegment) ? PatternCellField.Volume : null;
+		if (field is { } chosen)
 		{
-			if (!e.GetCurrentPoint(segment).Properties.IsLeftButtonPressed)
-				return;
-			FieldClicked?.Invoke(field);
+			FieldClicked?.Invoke(chosen);
 			e.Handled = true;
-		};
+		}
+
+		bool Contains(TextBlock part)
+		{
+			var point = e.GetPosition(part);
+			return new Rect(part.Bounds.Size).Contains(point);
+		}
 	}
 
 	public void SetMask(PatternEditMask mask)
