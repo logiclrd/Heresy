@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
 using ManualCatalog = Heresy.Core.Objects.SongRevision<
@@ -373,4 +374,17 @@ public sealed partial class SongPlaybackTransport
 			decision.Abandon();
 		return decision;
 	}
+	public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource = true)
+	{
+		ArgumentNullException.ThrowIfNull(decision);
+		ArgumentNullException.ThrowIfNull(start);
+		if (channel < 0 || start.SourceId.IsNone
+			|| !TryGetRecordingOwner(decision.Handle, out var owner, out var admission)
+			|| !admission.Includes(decision.IngressTimestamp)
+			|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
+			return null;
+		return factory.TryStartPerformedRecordingNote(owner.Request, decision, channel, start, selectSource);
+	}
+
 }

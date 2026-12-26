@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
 namespace Heresy.Playback;
@@ -48,4 +49,9 @@ public interface IRecordingHeadTransport
 	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);
 	RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
 	RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
+	/// <summary>Queue a performed authored note on the exact existing
+	/// manual root. No preparation or audio-device open is performed.
+	/// The supplied decision must belong to the admitted physical ingress.</summary>
+	RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource = true);
 }

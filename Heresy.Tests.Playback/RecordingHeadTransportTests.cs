@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,8 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
+using Heresy.Core.Samples;
 using Heresy.Playback;
 using Heresy.Render.Configuration;
 using Heresy.Render.Realtime;
@@ -33,6 +36,8 @@ public sealed class RecordingHeadTransportTests
 		private long _timestamp = Stopwatch.GetTimestamp();
 		private long _observed;
 		private int _queued;
+		private float _lastSample;
+		public float LastSample { get { lock (_gate) return _lastSample; } }
 		public long Observed => Interlocked.Read(ref _observed);
 		public long Timestamp { get { lock (_gate) return _timestamp; } }
 		public long Advance(int count)
@@ -58,7 +63,11 @@ public sealed class RecordingHeadTransportTests
 		}
 		public void Submit(ReadOnlySpan<float> pcm)
 		{
-			lock (_gate) _queued += pcm.Length;
+			lock (_gate)
+			{
+				_queued += pcm.Length;
+				if (!pcm.IsEmpty) _lastSample = pcm[^1];
+			}
 		}
 		public void ChangeSource(bool attached, bool preserveBufferedAudio) { }
 	}
@@ -71,6 +80,7 @@ public sealed class RecordingHeadTransportTests
 		private readonly int _capacity;
 		public long Consumed { get; private set; }
 		public long NextObservationTimestamp => _queue.Timestamp + 1;
+		public float LastSubmittedSample => _queue.LastSample;
 		public Session(IAudioOutputSource source, int capacity)
 		{
 			_source = source;
@@ -277,6 +287,72 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(decision.Result, Is.EqualTo(new RecordingTarget(
 			RecordingTargetAvailability.Editable, handle.Generation, next, true, false)));
 		Assert.That(transport.LookupRecordingPosition(handle, beforeSuccessorPresentation).Visit, Is.EqualTo(first));
+	}
+
+	[Test]
+	public async Task PerformedPressUsesActualProducerFifoAndExactReleaseInSilentRecord()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		ObjectId sample = document.AllocateObjectId();
+		using MemoryStream stream = new();
+		using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+		{
+			const int frames = Rate * 2;
+			writer.Write("RIFF"u8);
+			writer.Write(36 + frames * 2);
+			writer.Write("WAVEfmt "u8);
+			writer.Write(16);
+			writer.Write((short)1);
+			writer.Write((short)1);
+			writer.Write(Rate);
+			writer.Write(Rate * 2);
+			writer.Write((short)2);
+			writer.Write((short)16);
+			writer.Write("data"u8);
+			writer.Write(frames * 2);
+			for (int i = 0; i < frames; i++) writer.Write((short)8192);
+		}
+		document.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", stream.ToArray()));
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Editor") { RowCount = 16, ChannelCount = 1 };
+		document.Add(pattern);
+		var handle = (await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 0, backingAudible: false)))!.Value;
+		var session = backend.Current!;
+		long firstTime = session.NextObservationTimestamp;
+		var firstDecision = transport.AdmitRecordingTarget(handle, firstTime);
+		var first = transport.StartPerformedRecordingNote(firstDecision, 0,
+			new StartNoteCommand(sample, Volume: .5))!;
+		Assert.That(first, Is.Not.Null);
+		// Release arrives before a right-hand presentation observation
+		// and must remain ordered behind that exact pending press.
+		first.Release(cut: true);
+		session.AdvanceTo(session.Consumed + 20);
+		Assert.That(first.Status, Is.EqualTo(RecordingPerformedNoteStatus.Released));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+
+		long secondTime = session.AdvanceTo(session.Consumed + 4);
+		var secondDecision = transport.AdmitRecordingTarget(handle, secondTime);
+		var second = transport.StartPerformedRecordingNote(secondDecision, 0,
+			new StartNoteCommand(sample, Volume: .5))!;
+		Assert.That(second, Is.Not.Null);
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(second.Status, Is.EqualTo(RecordingPerformedNoteStatus.Started));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(transport.TryReadManualChannelVolume(document, pattern.Id, null, 0, out double volume), Is.True);
+		Assert.That(volume, Is.EqualTo(.5));
+		Assert.That(transport.TryReadManualChannelSource(document, pattern.Id, null, 0, out ObjectId remembered), Is.True);
+		Assert.That(remembered, Is.EqualTo(sample));
+
+		first.Release(cut: true); // old press cannot cut the newer one
+		session.AdvanceTo(session.Consumed + 8);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		second.Release(cut: true);
+		session.AdvanceTo(session.Consumed + 32);
+		Assert.That(second.Status, Is.EqualTo(RecordingPerformedNoteStatus.Released));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(transport.StartPerformedRecordingNote(secondDecision, 0, new StartNoteCommand(sample)), Is.Null);
 	}
 
 	[Test]
