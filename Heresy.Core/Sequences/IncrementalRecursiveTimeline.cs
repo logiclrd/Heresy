@@ -36,7 +36,9 @@ public readonly record struct RootRowVisit(
 /// <summary>Root musical acquisition scope, independent of audibility.</summary>
 public enum RecordingTraversal { PatternRepeat, SequenceOneShot }
 
-public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow, ResumablePause }
+public enum RecordingHeadEndReason { NaturalEnd, ForeignFlow, ResumablePause, IncompatibleRevision }
+
+public enum RecordingRevisionPublication { Accepted, Stale, Incompatible, NotPrepared }
 
 /// <summary>The exact producer-acknowledged resting row. EndTime becomes
 /// available when the ordinary acquired row completes naturally.</summary>
@@ -125,6 +127,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public long Generation { get; } = generation;
 		public long Root { get; set; } = root;
 		public AutomaticTransition Start { get; } = start;
+		public ManualCatalog? CurrentRevision { get; set; } = start.Revision;
+		public long RevisionPublication { get; set; }
 		public RootRowVisit? LastVisit { get; set; }
 		public PatternFlowControl LastFlow { get; set; }
 		public bool RepeatPending { get; set; }
@@ -133,6 +137,34 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private long _nextRecordingGeneration;
 	private AutomaticRun? _automaticRun;
 	private RecordingHeadTermination? _lastRecordingTermination;
+	private Func<ManualCatalog?>? _recordingRevisionProvider;
+
+	public ManualCatalog? CurrentRecordingRevision => _automaticRun?.CurrentRevision;
+
+	// Compatibility of immutable row geometry is established from
+	// off-producer preparation before this generation-fenced exchange.
+	public RecordingRevisionPublication PublishRecordingRevision(long generation,
+		long publication, ManualCatalog revision, bool sameGeometry)
+	{
+		if (_automaticRun is not { } run || run.Generation != generation
+			|| publication <= run.RevisionPublication)
+			return RecordingRevisionPublication.Stale;
+		if (run.CurrentRevision is not { } current || !sameGeometry
+			|| !ReferenceEquals(current.Metadata, revision.Metadata))
+			return RecordingRevisionPublication.Incompatible;
+		run.CurrentRevision = revision;
+		run.RevisionPublication = publication;
+		return RecordingRevisionPublication.Accepted;
+	}
+
+	private ManualCatalog? GetRecordingRevision() => _automaticRun?.CurrentRevision;
+
+	private void ConfigureRecordingCursor(long invocation, ManualCatalog? revision)
+	{
+		if (revision is not null && _frames[invocation].PatternId is long cursor)
+			_timeline.SetRecordingRevisionProvider(cursor,
+				_recordingRevisionProvider ??= GetRecordingRevision);
+	}
 
 	private sealed class PauseLatch(AutomaticRun originalRun, RootRowVisit original,
 		TimeSpan requestedAt)
@@ -143,6 +175,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public TimeSpan RequestedAt { get; set; } = requestedAt;
 		public TimeSpan? EndTime { get; set; }
 		public PatternFlowControl Flow { get; set; }
+		public bool DiscardOnEnd { get; set; }
 		public RootRowVisit? CatchUp { get; set; }
 		public long CatchUpGeneration { get; set; }
 		public TimeSpan? CatchUpEnd => CatchUp is RootRowVisit visit && EndTime is TimeSpan end
@@ -150,7 +183,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	private PauseLatch? _pause;
-	public RecordingPause? PausedRecording => _pause is { } pause
+	public RecordingPause? PausedRecording => _pause is { DiscardOnEnd: false } pause
 		? new(pause.PausedGeneration, pause.Original, pause.RequestedAt, pause.EndTime)
 		: null;
 
@@ -312,6 +345,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				RecordingVisitEnded?.Invoke(pause.CatchUpGeneration, stopped, stoppedEnd);
 				pause.CatchUp = null;
 			}
+			if (pause.DiscardOnEnd)
+				DiscardRecordingPause();
 		}
 		else if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
 		{
@@ -554,6 +589,21 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// selecting the actually acquired cursor visit without draining into
 	/// a successor first. Let that row execute to its ordinary endpoint.</summary>
 	public RecordingPause RequestRecordingPause(TimeSpan producerTime)
+		=> RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.ResumablePause);
+
+	public void RetireIncompatibleRecording(TimeSpan producerTime)
+	{
+		_ = RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.IncompatibleRevision);
+		if (_pause is not { } pause)
+			return;
+		if (pause.EndTime.HasValue)
+			DiscardRecordingPause();
+		else
+			pause.DiscardOnEnd = true;
+	}
+
+	private RecordingPause RequestRecordingPauseCore(TimeSpan producerTime,
+		RecordingHeadEndReason reason)
 	{
 		AutomaticRun run = _automaticRun
 			?? throw new InvalidOperationException("No active recording head.");
@@ -572,13 +622,13 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			}
 			existing.PausedGeneration = run.Generation;
 			existing.RequestedAt = producerTime;
-			EndAutomaticRun(run, RecordingHeadEndReason.ResumablePause, producerTime,
+			EndAutomaticRun(run, reason, producerTime,
 				existing.Flow);
 			return PausedRecording!.Value;
 		}
 		_timeline.RequestAutomaticPause(visit.PatternCursorId);
 		_pause = new(run, visit, producerTime);
-		EndAutomaticRun(run, RecordingHeadEndReason.ResumablePause, producerTime,
+		EndAutomaticRun(run, reason, producerTime,
 			PatternFlowControl.None);
 		return PausedRecording!.Value;
 	}
@@ -592,7 +642,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		out long root)
 	{
 		root = 0;
-		if (_pause is not { } pause || _automaticRun is not null)
+		if (_pause is not { DiscardOnEnd: false } pause || _automaticRun is not null)
 			return false;
 		AutomaticTransition start = ResolveManualAutomaticStart(manualRoot, row,
 			patternId, sequenceEntryIndex, revision);
@@ -714,6 +764,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		_completedAutomaticRoot = root;
 		_lastRecordingTermination = null;
 		_automaticRun = new(checked(++_nextRecordingGeneration), root, transition);
+		ConfigureRecordingCursor(root, transition.Revision);
 	}
 
 	private void ActivateRecordingRepeat()
@@ -723,7 +774,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		run.RepeatPending = false;
 		// Standalone P wraps to its natural beginning, not the row
 		// selected when the recording head was first activated.
-		run.Root = AddRoot(run.Start.Source, startRow: 0, revision: run.Start.Revision);
+		run.Root = AddRoot(run.Start.Source, startRow: 0, revision: run.CurrentRevision);
+		ConfigureRecordingCursor(run.Root, run.CurrentRevision);
 	}
 
 	private void EndAutomaticRun(AutomaticRun run, RecordingHeadEndReason reason,
@@ -748,7 +800,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			return null;
 		int row = flow.BreakRow ?? entry.StartRow;
 		int rowCount = pattern.RowCount;
-		if (pattern is DataPatternDefinition && run.Start.Revision is { } revision)
+		if (pattern is DataPatternDefinition && run.CurrentRevision is { } revision)
 		{
 			if (!revision.TryGet(pattern.Id, out DataPatternDefinition.FrozenContent? frozen))
 				return null;
@@ -995,6 +1047,13 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (source is not PatternDefinition)
 			throw new NotSupportedException(
 				$"Sequence order {sequence.Order} requires an incremental Pattern.");
+		if (_automaticRun is { } recording && recording.Root == sequence.Id)
+		{
+			long acquired = AddInvocation(source, sequence.Context, sequence.Id,
+				startRow: startRow, revision: recording.CurrentRevision);
+			ConfigureRecordingCursor(acquired, recording.CurrentRevision);
+			return acquired;
+		}
 		return AddInvocation(source, sequence.Context, sequence.Id,
 			startRow: startRow);
 	}

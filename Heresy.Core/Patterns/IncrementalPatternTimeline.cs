@@ -119,7 +119,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			public byte RemainingRepeats { get; set; }
 		}
 
-		private readonly IIncrementalRawPatternNoteGenerator _generator;
+		private IIncrementalRawPatternNoteGenerator _generator;
+		private Func<ManualCatalog?>? _recordingRevisionProvider;
 		private readonly DataPatternDefinition? _manualPattern;
 		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, ManualCatalog? Revision)? _nextManualRow;
 		private double? _earlyEndTick;
@@ -220,6 +221,46 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public bool IsManual => _manualPattern is not null;
 		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
+
+		public void SetRecordingRevisionProvider(Func<ManualCatalog?> provider)
+		{
+			if (IsManual || _inRow || _preparation is not null || _recordingRevisionProvider is not null)
+				throw new InvalidOperationException("Install before automatic row acquisition.");
+			_recordingRevisionProvider = provider;
+		}
+
+		private void AcquireRecordingRevision()
+		{
+			if (_recordingRevisionProvider is null)
+				return;
+			ManualCatalog revision = _recordingRevisionProvider()
+				?? throw new InvalidOperationException("Missing prepared recording revision.");
+			if (ReferenceEquals(RowRevision, revision))
+				return;
+			if (_generator is DataPatternDefinition.FrozenContent old)
+			{
+				if (!revision.TryGet(old.Id, out DataPatternDefinition.FrozenContent? next)
+					|| next.RowCount != old.RowCount || next.ChannelCount != old.ChannelCount)
+					throw new InvalidOperationException("Incompatible recording row geometry.");
+				if (!ReferenceEquals(old, next))
+				{
+					// Ordinary raw iteration may already contain lookahead
+					// from a future authored row. It cannot survive a
+					// changed frozen payload. The common unchanged path
+					// retains its enumerator without new allocations.
+					_source.Dispose();
+					_generator = next;
+					_source = next.EnumerateRawFrom(Context, Row).GetEnumerator();
+					_lookahead = null;
+					_ended = false;
+					_lastRow = Row;
+				}
+			}
+			// Scripts retain their base-compiled iterator, while each
+			// acquired root row gets the current recursive catalog pin.
+			RowRevision = revision;
+		}
+
 		public PatternRowVisit ActiveVisit { get; set; }
 		public (ObjectId PatternId, int? Order)? ManualOccurrence { get; private set; }
 
@@ -586,6 +627,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 
 			if (_preparation is null)
 			{
+				AcquireRecordingRevision();
 				_rowStartTick = tick;
 				_rowStartTime = now;
 				_rowSpeed = Context.State.Speed;
@@ -1423,6 +1465,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	/// <summary>Stop successor acquisition, not the current row. Even a
 	/// terminal cursor is retained at its natural boundary until released,
 	/// so ordinary Flow/RowsEnded handling cannot run ahead of the latch.</summary>
+	internal void SetRecordingRevisionProvider(long invocationId, Func<ManualCatalog?> provider)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).SetRecordingRevisionProvider(provider);
+
 	internal void RequestAutomaticPause(long invocationId)
 		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RequestAutomaticPause();
