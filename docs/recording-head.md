@@ -33,8 +33,8 @@ not root cursor positions.
 
 Both backing variants fully evaluate/render the identical arrangement.
 The prepared backing source applies its own gain before the independent
-Hold lane is mixed in. Cold silent starts contribute zero backing PCM.
-Changes on an existing source use a five-ms linear ramp at the producer
+Hold lane is mixed in. Cold silent starts contribute zero backing PCM, even after prefill from
+the parked source. Changes on an existing sounding source use a five-ms linear ramp at the producer
 delivery frontier; already submitted PCM cannot change. The head clock,
 voices and Source/Volume state do not restart. A paused/finished head
 retains its last backing gain; deliberate later manual row delivery returns

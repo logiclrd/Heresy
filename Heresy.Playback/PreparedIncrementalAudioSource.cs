@@ -274,6 +274,12 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			throw new InvalidOperationException("No active manual Pattern root.");
 		if (revision is not null)
 			_ = PreparedManualSongRevision.Require(revision);
+		// A cold parked source may already have produced many silent
+		// queue frames before the Start command arrives. Do not fade in
+		// a newly acquired backing note for Record-only merely because
+		// frame zero has passed. If prior backing is actually sounding,
+		// preserve the existing click-suppression transition.
+		bool backingWasQuiescent = _session.IsAudioQuiescent;
 		if (_timeline.PausedRecording.HasValue)
 		{
 			ApplyEventsAtCurrentFrame(advanceManualClock: true);
@@ -281,7 +287,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			if (sameGeometry && _timeline.TryResumeRecordingPause(root, row, patternId, sequenceEntryIndex,
 				revision, traversal, out long resumed))
 			{
-				SetBackingAudibility(backingAudible);
+				SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
 				return resumed;
 			}
 			_timeline.ValidateManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision);
@@ -300,14 +306,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			finally { unused = _timeline.WithdrawManualAutomaticStart(); }
 			if (!unused)
 			{
-				SetBackingAudibility(backingAudible);
+				SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
 				return _timeline.TakeStartedAutomaticRoot();
 			}
 		}
 		ApplyEventsAtCurrentFrame(advanceManualClock: true);
 		_timeline.BeginManualAutomaticStart(root, row, patternId, sequenceEntryIndex, revision, traversal);
 		ApplyEventsAtCurrentFrame(advanceManualClock: false);
-		SetBackingAudibility(backingAudible);
+		SetBackingAudibility(backingAudible, immediate: backingWasQuiescent);
 		return _timeline.TakeStartedAutomaticRoot();
 	}
 
@@ -366,13 +372,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return true;
 	}
 
-	private void SetBackingAudibility(bool audible)
+	private void SetBackingAudibility(bool audible, bool immediate = false)
 	{
 		if (_backingAudible == audible)
 			return;
 		_backingAudible = audible;
 		float target = audible ? 1f : 0f;
-		if (_session.NextFrame == 0 || _backingGain == target)
+		if (immediate || _session.NextFrame == 0 || _backingGain == target)
 		{
 			_backingGain = target;
 			_backingRampRemaining = 0;

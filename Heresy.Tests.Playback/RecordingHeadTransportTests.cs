@@ -183,6 +183,14 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(transport.LookupRecordingTarget(handle, midpoint), Is.EqualTo(forward),
 			"dispatcher delay and a backing mode change cannot affect old ingress");
 
+		pattern.Grid.GetOrCreateCell(3, 0).Volume = .5;
+		document.MarkDataPatternChanged(pattern, 3, 0);
+		var updated = document.CaptureManualSongRevision();
+		Assert.That(await backend.Pump(transport.PublishRecordingRevisionAsync(handle, document)),
+			Is.EqualTo(RecordingRevisionPublication.Accepted));
+		Assert.That(transport.GetRecordingHeadSnapshot(handle).LatestVisit!.Value.Revision, Is.SameAs(first.Revision),
+			"the already acquired row must keep its original pin");
+
 		var pause = await backend.Pump(transport.PauseRecordingAsync(handle));
 		Assert.That(pause.HasValue, Is.True);
 		Assert.That(pause!.Value.Visit, Is.EqualTo(forward.Visit),
@@ -201,6 +209,13 @@ public sealed class RecordingHeadTransportTests
 		var caught = transport.GetRecordingHeadSnapshot(resumed.Value).LatestVisit!.Value;
 		Assert.That(caught.IsCatchUp, Is.True);
 		Assert.That(caught.Ordinal, Is.EqualTo(pause.Value.Visit.Ordinal));
+		Assert.That(caught.Revision, Is.SameAs(first.Revision));
+		session.AdvanceTo(Math.Max(session.Consumed, FrameTime.Ceiling(caught.StartTime + TimeSpan.FromMilliseconds(120), Rate)));
+		var successor = transport.GetRecordingHeadSnapshot(resumed.Value).LatestVisit!.Value;
+		Assert.That(successor.Row, Is.EqualTo(3));
+		Assert.That(successor.Revision, Is.SameAs(updated));
+		await transport.InvalidateRecordingAsync(handle); // old handle must not clear new generation
+		Assert.That(transport.GetRecordingHeadSnapshot(resumed.Value).Availability, Is.EqualTo(RecordingHeadAvailability.Active));
 		Assert.That(await transport.SetRecordingBackingAudibleAsync(handle, true), Is.False);
 		Assert.That(transport.LookupRecordingTarget(handle, midpoint).Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
@@ -211,6 +226,23 @@ public sealed class RecordingHeadTransportTests
 			Is.EqualTo(RecordingHeadAvailability.Unavailable));
 		Assert.That(await transport.PauseRecordingAsync(resumed.Value), Is.Null);
 	}
+
+	[Test]
+	public async Task PanicDuringColdStartCannotLeaveAnAdmittedHead()
+	{
+		var backend = new Backend();
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Cold") { RowCount = 4 };
+		document.Add(pattern);
+		var start = transport.StartRecordingAsync(document, pattern.Id, 0);
+		var stop = transport.StopAsync();
+		await Task.WhenAll(start, stop).WaitAsync(TimeSpan.FromSeconds(10));
+		if ((await start) is { } handle)
+			Assert.That(transport.GetRecordingHeadSnapshot(handle).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
+		Assert.That(transport.IsActive, Is.False);
+	}
+
 
 	[Test]
 	public async Task LazyQueriesAndStaleCommandsDoNotInitializeAudio()

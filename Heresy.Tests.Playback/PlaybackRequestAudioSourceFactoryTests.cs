@@ -1069,6 +1069,10 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		using var cleanup = (IDisposable)output;
 		float[] pcm = new float[block];
 		var commands = (IRecordingHeadAudioOutputSource)output;
+		// Simulate the cold transport filling committed queue PCM from
+		// the parked backing before the recording command is delivered.
+		output.Render(block, pcm);
+		Assert.That(pcm, Is.All.Zero);
 		var start = new RecordingHeadCommand(RecordingHeadCommandKind.Start, default)
 		{
 			PatternId = pattern.Id, Row = 0, Revision = capture.Revision,
@@ -1079,8 +1083,10 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		Assert.That(start.TryRead(out var result), Is.True);
 		Assert.That(result.Status, Is.EqualTo(RecordingHeadCommandStatus.Accepted));
 		Assert.That(pcm, Is.All.EqualTo(audible ? .25f : 0f));
-		Assert.That(factory.TryGetRecordingHistory(request, out var history, out _), Is.True);
+		Assert.That(factory.TryGetRecordingHistory(request, out var foundHistory, out _), Is.True);
+		RecordingVisitHistory history = foundHistory!;
 		long generation = result.Generation;
+		long oldFrame = FrameTime.Ceiling(history.GetSnapshot(generation).LatestVisit!.Value.StartTime, rate);
 		// Independent Hold must mix after backing gain, even if Record
 		// has rendered the entire authored backing silently.
 		var hold = (IPatternHoldAudioOutputSource)output;
@@ -1091,6 +1097,8 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		hold.EnqueuePatternHold(held, [new NoteCutCommand()], null);
 		output.Render(block, pcm);
 		Assert.That(pcm[^1], Is.EqualTo(audible ? .25f : 0f).Within(1e-6));
+		Assert.That(history.LookupFrame(generation, oldFrame, rate).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Editable));
 
 		// Enough real repeat acquisitions to evict the preallocated visit
 		// history; measure the complete committed production source path,
@@ -1104,10 +1112,10 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
 		TestContext.Progress.WriteLine($"Recording production repeat: audible={audible}, rows={measured}, " +
 			$"bytes={allocated}, bytes/row={(double)allocated / measured:F1}, elapsed ms={elapsed * 1000.0 / Stopwatch.Frequency:F2}");
-		var snapshot = history!.GetSnapshot(generation);
+		var snapshot = history.GetSnapshot(generation);
 		Assert.That(snapshot.Availability, Is.EqualTo(RecordingHeadAvailability.Active));
 		Assert.That(snapshot.LatestVisit!.Value.Ordinal, Is.GreaterThanOrEqualTo(measured));
-		Assert.That(history.LookupFrame(generation, 0, rate).Availability,
+		Assert.That(history.LookupFrame(generation, oldFrame, rate).Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
 		if (!audible) Assert.That(pcm, Is.All.Zero);
 		var pause = new RecordingHeadCommand(RecordingHeadCommandKind.Pause, default) { Generation = generation };
@@ -1117,6 +1125,42 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		Assert.That(paused.Pause.HasValue, Is.True);
 		Assert.That(history.GetSnapshot(generation).Termination!.Value.Reason,
 			Is.EqualTo(RecordingHeadEndReason.ResumablePause));
+	}
+
+
+	[Test]
+	public void RecordingResumesExactPausedScriptOccurrenceWithoutReacquisition()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		var entry = new DataPatternDefinition(document.AllocateObjectId(), "Data") { RowCount = 1 };
+		document.Add(entry);
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Script")
+			{ RowCount = 3, ChannelCount = 1, Source = "Cut(0, 0); Cut(1, 0);" };
+		document.Add(script);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(entry.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(script.Id, 0));
+		document.Add(sequence);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, new float[rate])));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), sequence.Id,
+			manualPattern: true, manualSequenceEntryIndex: 0);
+		List<RootRowVisit> acquired = [];
+		plan.Timeline.RootRowVisitBegan += acquired.Add;
+		plan.Source.StartAutomaticRootFromManual(0, entry.Id, 0);
+		plan.Source.Render(135, new float[135]);
+		RecordingPause pause = plan.Source.RequestRecordingPause();
+		Assert.That(pause.Visit.PatternId, Is.EqualTo(script.Id));
+		Assert.That(pause.Visit.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(pause.Visit.IsDataPattern, Is.False);
+		plan.Source.Render(15, new float[15]);
+		plan.Source.StartAutomaticRootFromManual(pause.Visit.Row, script.Id, 1);
+		long resumed = plan.Timeline.ActiveRecordingGeneration!.Value;
+		Assert.That(plan.Source.RecordingVisits!.GetSnapshot(resumed).LatestVisit!.Value.IsCatchUp, Is.True);
+		plan.Source.Render(121, new float[121]);
+		acquired.Select(v => (v.PatternId, v.Row)).Should().Equal((entry.Id, 0), (script.Id, 0), (script.Id, 1));
+		acquired.Last().StartTime.Should().Be(TimeSpan.FromMilliseconds(270));
 	}
 
 
