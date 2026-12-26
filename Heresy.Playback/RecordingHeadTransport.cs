@@ -56,4 +56,8 @@ public interface IRecordingHeadTransport
 	/// The supplied decision must belong to the admitted physical ingress.</summary>
 	RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
 		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false);
+	/// <summary>Execute an explicit tracker Cut/Off on the real root
+	/// immediately; reserve only its exact quantized authored visit.
+	/// This is distinct from a MIDI press's owned articulation release.</summary>
+	bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action);
 }

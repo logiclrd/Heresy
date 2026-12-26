@@ -258,14 +258,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// identified authored start with a pre-admitted live articulation.</summary>
 	public event Action<RootRowEmission, NoteEvent>? RootRowEventEmitting;
 
-	/// <summary>Optional recording-owner claim of a single authored root
-	/// Start. Called on the PCM producer before displacement, recursive
-	/// instantiation, and renderer application, with the actual acquisition
-	/// provenance. A claim suppresses only that Start (including its onset
-	/// attributes), never other commands in the row, a retrigger command,
-	/// a descendant, or a Script Pattern onset. The owner must match the
-	/// exact visit and channel; no globally persistent row/pitch filter.</summary>
-	public Func<RootRowEmission, ChannelTarget, StartNoteCommand, bool>? ClaimRecordingRootStart { get; set; }
+	/// <summary>Optional recording-owner claim of the authored root
+	/// Note-column operation. Called on the producer before displacement,
+	/// recursive instantiation or application. A claim excludes independent
+	/// SCx, retrigger, intentional SEy repeats, other row fields/effects,
+	/// Script and descendant events. Match only the actual visit/channel.</summary>
+	public Func<RootRowEmission, ChannelTarget, NoteCommand, bool>? ClaimRecordingRootNote { get; set; }
 
 	private bool _disposed;
 
@@ -1409,14 +1407,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		List<NoteCommand> retained = [];
 		foreach (NoteCommand authored in emit.Note.Commands)
 		{
-			// A performed start owns the authored onset, not
-			// the enclosing event/row. Intercept it before any
-			// logical source displacement or child acquisition.
-			if (authored is StartNoteCommand claimedStart && !emit.IsRepeatedOnset
+			// A performed note or lifecycle action owns only the
+			// Note-column operation of its authored visit. A stale
+			// revision might contain a different kind of operation.
+			if (authored is StartNoteCommand or NoteOffCommand or NoteCutCommand
+				&& !emit.IsRepeatedOnset && !emit.IsEffectGeneratedCut
 				&& rootEmission is RootRowEmission origin
 				&& frame.IsDataPattern
 				&& emit.Note.Target.Kind == ChannelTargetKind.Physical
-				&& ClaimRecordingRootStart?.Invoke(origin, emit.Note.Target, claimedStart) == true)
+				&& ClaimRecordingRootNote?.Invoke(origin, emit.Note.Target, authored) == true)
 				continue;
 			NoteCommand command = authored;
 			SequencingChannelState? logical = emit.Note.Target.Kind

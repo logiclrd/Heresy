@@ -404,4 +404,15 @@ public sealed partial class SongPlaybackTransport
 		return factory.TryStartPerformedRecordingNote(owner.Request, decision, channel, start, selectSource, enableBend);
 	}
 
+	public bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+	{
+		ArgumentNullException.ThrowIfNull(decision);
+		if (channel < 0 || action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut)
+			|| !TryGetRecordingOwner(decision.Handle, out var owner, out var admission)
+			|| !admission.Includes(decision.IngressTimestamp)
+			|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
+			return false;
+		return factory.TryPerformRecordingLifecycle(owner.Request, decision, channel, action);
+	}
+
 }

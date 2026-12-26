@@ -367,8 +367,24 @@ public sealed class RecordingHeadTransportTests
 		session.AdvanceTo(session.Consumed + 32);
 		Assert.That(second.Status, Is.EqualTo(RecordingPerformedNoteStatus.Released));
 		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+		// Explicit Cut shares the performed FIFO, including admission
+		// before the next output observation. It addresses the current
+		// root, independently of the MIDI press's ownership token.
+		long thirdTime = session.NextObservationTimestamp;
+		var thirdDecision = transport.AdmitRecordingTarget(handle, thirdTime);
+		var third = transport.StartPerformedRecordingNote(thirdDecision, 0,
+			new StartNoteCommand(sample, Volume: .5))!;
+		Assert.That(third, Is.Not.Null);
+		var cutDecision = transport.AdmitRecordingTarget(handle, thirdTime);
+		Assert.That(transport.PerformRecordingLifecycle(cutDecision, 0, NoteDisplacementAction.Cut), Is.True);
+		session.AdvanceTo(session.Consumed + 24);
+		Assert.That(third.Status, Is.EqualTo(RecordingPerformedNoteStatus.Started));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+		third.Release();
+
 		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
 		Assert.That(transport.StartPerformedRecordingNote(secondDecision, 0, new StartNoteCommand(sample)), Is.Null);
+		Assert.That(transport.PerformRecordingLifecycle(cutDecision, 0, NoteDisplacementAction.Off), Is.False);
 	}
 
 	[Test]

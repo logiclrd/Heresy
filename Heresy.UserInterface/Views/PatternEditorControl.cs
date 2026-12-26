@@ -2427,6 +2427,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (_recordingHandle.HasValue)
 			{
 				e.Handled = true;
+				_suppressHandledTrackerKeyTextInput = true;
+				if (PatternNoteKeyboard.TryGetTrackerCharacter(e.PhysicalKey, out char lifecycleKey)
+					&& lifecycleKey is '1' or '`' or '~')
+					await EnterMovingGestureAsync(new(0, 1, null, inputTimestamp), null,
+						lifecycleKey == '1' ? NoteDisplacementAction.Cut : NoteDisplacementAction.Off);
 				return;
 			}
 			if (_inputMode.Mode == PatternInputMode.Stop
@@ -3021,7 +3026,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return;
 		}
 
-		if (_cursor.Row != row || _cursor.Channel != channel)
+		if (!_recordingHandle.HasValue && (_cursor.Row != row || _cursor.Channel != channel))
 			_cursor.SetPosition(row, channel, PatternCellField.Note);
 
 		char value = e.Text[0];
@@ -3044,7 +3049,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			CommitPendingVolumeOnFocusLoss();
 			_volumeInput.Reset();
 			RefreshVolumePreview();
-			SwitchPattern(patternDelta);
+			if (!_recordingHandle.HasValue) SwitchPattern(patternDelta);
 			e.Handled = true;
 			return;
 		}

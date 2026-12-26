@@ -47,9 +47,11 @@ public sealed partial class PatternEditorControl
 		ObjectId AudibleSource, double AuditionVolume, double? OfferedVolume)
 	{
 		public RecordingPerformedNote? Press { get; set; }
+		public bool LifecycleAttempted { get; set; }
 	}
 	private sealed record MovingGesture(RecordingTargetDecision Decision, PatternEditMask Mask,
-		MovingTone[] Tones, PianoPreviewNoteOn? Midi, PatternEditorPlaybackCursor FallbackCursor)
+		MovingTone[] Tones, PianoPreviewNoteOn? Midi, PatternEditorPlaybackCursor FallbackCursor,
+		NoteDisplacementAction? Lifecycle = null)
 	{
 		public bool Released { get; set; }
 	}
@@ -355,7 +357,8 @@ public sealed partial class PatternEditorControl
 			_ = _recordingTransport.InvalidateRecordingAsync(owned);
 	}
 
-	private Task EnterMovingGestureAsync(PatternPitchedGesture gesture, PianoPreviewNoteOn? midi)
+	private Task EnterMovingGestureAsync(PatternPitchedGesture gesture, PianoPreviewNoteOn? midi,
+		NoteDisplacementAction? lifecycle = null)
 	{
 		if (_recordingTransport is null || _recordingHandle is not { } handle
 			|| (uint)_cursor.Row >= (uint)_context.Rows.Count)
@@ -381,10 +384,10 @@ public sealed partial class PatternEditorControl
 		if (!selected.IsNone && (!_workspace.Document.TryGet(selected, out var selectedObject)
 			|| selectedObject is null || !PatternSourceCatalog.IsSoundSource(selectedObject.Kind)))
 			selected = ObjectId.None;
-		var offsets = _chordInputState.IsActive
+		var offsets = lifecycle is null && _chordInputState.IsActive
 			? _chordInputState.ToneOffsets.Where((_, i) => _chordInputState.EnabledTones[i]).ToArray()
 			: new[] { 0 };
-		if (_chordInputState.IsActive)
+		if (lifecycle is null && _chordInputState.IsActive)
 		{
 			_chordInputState.SetRoot(gesture.RelativeSemitone);
 			UpdateChordStatus();
@@ -408,11 +411,12 @@ public sealed partial class PatternEditorControl
 				}
 			tones.Add(new(channel++, pitch, selected, source, level.Audition, level.Offered));
 		}
-		var admitted = new MovingGesture(decision, mask, tones.ToArray(), midi, fallback);
+		var admitted = new MovingGesture(decision, mask, tones.ToArray(), midi, fallback, lifecycle);
 		// If no earlier gesture remains unresolved, the common conclusive
 		// path commits score/ownership and queues exact Cuts before the new
 		// onset. Only an unresolved timing/order race auditions first.
-		if (resolved.Availability == RecordingTargetAvailability.Pending || _movingGestures.Count != 0)
+		if (resolved.Availability == RecordingTargetAvailability.Pending || _movingGestures.Count != 0
+			|| (lifecycle.HasValue && resolved.Availability == RecordingTargetAvailability.NonEditable))
 			foreach (var tone in admitted.Tones)
 				StartMovingTone(admitted, tone, resolved);
 		_movingGestures.Enqueue(admitted);
@@ -422,8 +426,17 @@ public sealed partial class PatternEditorControl
 
 	private void StartMovingTone(MovingGesture gesture, MovingTone tone, RecordingTarget target)
 	{
-		if (_recordingTransport is null || gesture.Released || tone.Press is not null
-			|| tone.AudibleSource.IsNone || (gesture.Mask & PatternEditMask.Note) == 0)
+		if (_recordingTransport is null || (gesture.Mask & PatternEditMask.Note) == 0)
+			return;
+		if (gesture.Lifecycle is { } lifecycle)
+		{
+			if (tone.LifecycleAttempted) return;
+			tone.LifecycleAttempted = true;
+			if (!_recordingTransport.PerformRecordingLifecycle(gesture.Decision, tone.Channel, lifecycle))
+				_message.Text = "Recording lifecycle audition was not admitted.";
+			return;
+		}
+		if (gesture.Released || tone.Press is not null || tone.AudibleSource.IsNone)
 			return;
 		if (target.Availability is RecordingTargetAvailability.Editable or RecordingTargetAvailability.Pending)
 		{
@@ -455,7 +468,7 @@ public sealed partial class PatternEditorControl
 
 	private void ConsiderRecordingFallback(MovingGesture gesture, MovingTone tone)
 	{
-		if (gesture.Released || tone.AudibleSource.IsNone) return;
+		if (gesture.Lifecycle.HasValue || gesture.Released || tone.AudibleSource.IsNone) return;
 		switch (tone.Press?.Status)
 		{
 			case RecordingPerformedNoteStatus.Started or RecordingPerformedNoteStatus.Released
@@ -509,9 +522,14 @@ public sealed partial class PatternEditorControl
 			{
 				if ((uint)tone.Channel >= (uint)pattern.ChannelCount) break;
 				var prior = pattern.Grid[visit.Row, tone.Channel]?.Note as StartPatternNote;
-				var note = new StartPatternNote(prior?.SourceId ?? ObjectId.None,
-					tone.Pitch, prior?.PlaybackSpeedMultiplier ?? 1, prior?.Mixdown ?? false,
-					prior?.EventFilterDefinitionId);
+				PatternNoteEntry note = gesture.Lifecycle switch
+				{
+					NoteDisplacementAction.Off => new PatternNoteOff(),
+					NoteDisplacementAction.Cut => new PatternNoteCut(),
+					_ => new StartPatternNote(prior?.SourceId ?? ObjectId.None,
+						tone.Pitch, prior?.PlaybackSpeedMultiplier ?? 1, prior?.Mixdown ?? false,
+						prior?.EventFilterDefinitionId),
+				};
 				entries.Add(new(tone.Channel, gesture.Mask,
 					new(note, tone.SelectedSource, tone.OfferedVolume), tone.Press));
 			}

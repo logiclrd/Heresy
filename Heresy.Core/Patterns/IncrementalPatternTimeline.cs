@@ -47,6 +47,10 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 
 		/// <summary>Intentional SEy repeat, not the authored initial onset.</summary>
 		public bool IsRepeatedOnset { get; init; }
+
+		/// <summary>SCx's independent tick action is not the authored
+		/// Note-column Cut and must never consume its recording claim.</summary>
+		public bool IsEffectGeneratedCut { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)
@@ -1259,7 +1263,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
 		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
-		long? RowVisitOrdinal = null, bool IsRepeatedOnset = false);
+		long? RowVisitOrdinal = null, bool IsRepeatedOnset = false, bool IsEffectGeneratedCut = false);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1893,6 +1897,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					Revision = nextWall.Revision,
 					RowVisitOrdinal = nextWall.RowVisitOrdinal,
 					IsRepeatedOnset = nextWall.IsRepeatedOnset,
+					IsEffectGeneratedCut = nextWall.IsEffectGeneratedCut,
 				};
 				return true;
 			}
@@ -2925,7 +2930,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
 					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal,
-					IsRepeatedOnset: scheduled.Kind == TickOperationKind.RepeatedDelayed));
+					IsRepeatedOnset: scheduled.Kind == TickOperationKind.RepeatedDelayed,
+					IsEffectGeneratedCut: scheduled.Kind == TickOperationKind.Cut));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2939,6 +2945,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
 				IsRepeatedOnset = scheduled.Kind == TickOperationKind.RepeatedDelayed,
+				IsEffectGeneratedCut = scheduled.Kind == TickOperationKind.Cut,
 			};
 			return true;
 		}

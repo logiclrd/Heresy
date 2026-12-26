@@ -1561,6 +1561,75 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		}
 	}
 
+	[TestCase(NoteDisplacementAction.Off, false)]
+	[TestCase(NoteDisplacementAction.Cut, false)]
+	[TestCase(NoteDisplacementAction.Off, true)]
+	[TestCase(NoteDisplacementAction.Cut, true)]
+	public void ExplicitLifecycleActsImmediatelyAndClaimsOnlyItsAuthoredVisit(
+		NoteDisplacementAction action, bool staleStart)
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Lifecycle")
+			{ RowCount = 2, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		var target = pattern.Grid.GetOrCreateCell(1, 0);
+		target.Note = staleStart ? new StartPatternNote(sample)
+			: action == NoteDisplacementAction.Off ? new PatternNoteOff() : new PatternNoteCut();
+		target.Effects.Add(new SetOverallChannelVolumePatternEffect(.5));
+		if (staleStart) target.Effects.Add(new TrackerNoteCutPatternEffect(2));
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		List<RootRowVisit> visits = [];
+		List<(RootRowEmission Origin, NoteEvent Note)> applied = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.RootRowEventApplied += (origin, _, note) => applied.Add((origin, note));
+		plan.Source.StartAutomaticRootFromManual(0, traversal: RecordingTraversal.PatternRepeat);
+		plan.Source.Render(80, new float[80]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		var old = plan.Session.GetChannelState(0).CurrentVoice!;
+		var handle = new RecordingHeadHandle(1, generation, visits[0].RootInvocationId);
+		var decision = new RecordingTargetDecision(handle, 1,
+			() => new(AudioPresentationAvailability.Available, 60),
+			p => plan.Source.RecordingVisits!.LookupPresentation(generation, p, rate), () => true);
+		decision.ResolveFromEditor().Availability.Should().Be(RecordingTargetAvailability.Pending);
+		plan.Source.TryApplyRecordingRootLifecycle(decision, 0, action).Should().BeTrue();
+		if (action == NoteDisplacementAction.Off)
+			old.SoundState.NoteOffTime.Should().NotBeNull("Off executes before the quantized visit");
+		else
+			plan.Session.CaptureRootArticulation(0).Should().BeNull("Cut executes before the quantized visit");
+
+		// A newer articulation arrives before the snapped-to visit.
+		// Neither the old score's onset nor the authored lifecycle may
+		// be executed against this newer articulation at frame 120.
+		var newer = plan.Source.ApplyRecordingRootStart(generation, 0, new StartNoteCommand(sample))!.Value;
+		var newerVoice = plan.Session.GetChannelState(0).CurrentVoice!;
+		float[] first = new float[70];
+		plan.Source.Render(first.Length, first);
+		decision.Result.Visit.Should().Be(visits[1]);
+		decision.Result.Forward.Should().BeTrue();
+		plan.Session.CaptureRootArticulation(0).Should().Be(newer);
+		newerVoice.SoundState.NoteOffTime.Should().BeNull();
+		first[^1].Should().BeApproximately(.125f, 1e-6f, "the other row commands still execute");
+		var authoredCommands = applied.Where(e => e.Origin.VisitOrdinal == visits[1].Ordinal)
+			.SelectMany(e => e.Note.Commands);
+		authoredCommands.Where(c => c is StartNoteCommand or NoteOffCommand or NoteCutCommand).Should().BeEmpty();
+		if (staleStart)
+		{
+			plan.Source.Render(30, new float[30]);
+			plan.Session.CaptureRootArticulation(0).Should().BeNull("SCx is an independent tick action");
+		}
+		// Subsequent traversal of the same cell is ordinary playback.
+		plan.Source.Render(370 - (int)plan.Source.NextFrame, new float[370 - (int)plan.Source.NextFrame]);
+		var subsequent = applied.Where(e => e.Origin.VisitOrdinal == visits[3].Ordinal)
+			.SelectMany(e => e.Note.Commands);
+		subsequent.Any(c => c is StartNoteCommand or NoteOffCommand or NoteCutCommand).Should().BeTrue();
+	}
+
 	[TestCase(0)]
 	[TestCase(1)]
 	[TestCase(2)]
@@ -1633,7 +1702,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 				Enumerable.Repeat(.25f, rate).ToArray())));
 		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
 		int claims = 0;
-		plan.Timeline.ClaimRecordingRootStart = (_, _, _) => { claims++; return true; };
+		plan.Timeline.ClaimRecordingRootNote = (_, _, _) => { claims++; return true; };
 		plan.Source.StartAutomaticRootFromManual(0, traversal: RecordingTraversal.PatternRepeat);
 		float[] first = new float[159], repeat = new float[41];
 		plan.Source.Render(first.Length, first);
@@ -1668,10 +1737,10 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		plan.Timeline.RootRowVisitBegan += visits.Add;
 		plan.Source.RootRowEventApplied += (origin, _, note) => applied.Add((origin, note));
 		int claims = 0;
-		plan.Timeline.ClaimRecordingRootStart = (origin, channel, start) =>
+		plan.Timeline.ClaimRecordingRootNote = (origin, channel, start) =>
 		{
 			if (origin.VisitOrdinal != visits[0].Ordinal || channel.PhysicalChannel != 0
-				|| start.SourceId != child) return false;
+				|| start is not StartNoteCommand note || note.SourceId != child) return false;
 			claims++;
 			return true;
 		};

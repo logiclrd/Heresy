@@ -122,6 +122,12 @@ public sealed class PatternMovingRecordingTests
 			Performed.Add(press);
 			return press;
 		}
+		public bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+		{
+			Commands.Add($"lifecycle:{channel}:{action}");
+			return true;
+		}
+
 	}
 
 	[AvaloniaTest]
@@ -234,6 +240,57 @@ public sealed class PatternMovingRecordingTests
 			editor.ObserveRecordingForTesting();
 			Assert.That(pattern.Grid[2, 0], Is.Null);
 			Assert.That(transport.Commands, Does.Contain("invalidate"));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task ExplicitTrackerLifecycleAuditionsBeforePendingTargetAndDoesNotSupplantByCut()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Lifecycle", 8, 1);
+		var sample = workspace.Document.AllocateObjectId();
+		workspace.Document.Add(new SampleDefinition(sample, "Source",
+			new ExternalAssetReference(Path.GetFullPath("not-loaded.wav"))));
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { },
+			inputAudition: new((_, _) => Task.CompletedTask, (_, _) => .75),
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			editor.SetInputSourceForTesting(sample);
+			editor.SetInputSkipRowsForTesting(7);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.Target = 1;
+			transport.Forward = true;
+			await editor.HandleAsync(new PianoPreviewNoteOn(10, 0, 1, false)
+				{ MidiChannel = 0, MidiVelocity = 100, ExactOnsetPitch = 1 });
+			Assert.That(pattern.Grid[1, 0]!.Note, Is.TypeOf<StartPatternNote>());
+			transport.PendingTarget = true;
+			KeyEventArgs off = new() { PhysicalKey = PhysicalKey.Backquote };
+			await editor.OnCellKeyDownAsync(0, 0, off);
+			Assert.That(off.Handled, Is.True);
+			Assert.That(transport.Commands, Does.Contain("lifecycle:0:Off"));
+			Assert.That(pattern.Grid[1, 0]!.Note, Is.TypeOf<StartPatternNote>(), "decision still pending");
+			transport.PendingTarget = false;
+			editor.ObserveRecordingForTesting();
+			Assert.That(pattern.Grid[1, 0]!.Note, Is.TypeOf<PatternNoteOff>());
+			Assert.That(transport.Commands.FindAll(c => c == "lifecycle:0:Off").Count, Is.EqualTo(1));
+			Assert.That(transport.Commands, Does.Not.Contain("supplant:0"));
+			Assert.That(pattern.Grid[0, 0], Is.Null, "lifecycle is not a pitched correction");
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Target = 2;
+			KeyEventArgs cut = new() { Key = Key.D1, PhysicalKey = PhysicalKey.Digit1 };
+			await editor.OnCellKeyDownAsync(0, 0, cut);
+			Assert.That(cut.Handled, Is.True);
+			Assert.That(pattern.Grid[2, 0]!.Note, Is.TypeOf<PatternNoteCut>());
+			Assert.That(transport.Commands.FindAll(c => c == "lifecycle:0:Cut").Count, Is.EqualTo(1));
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
 		}
 		finally { window.Close(); }
 	}

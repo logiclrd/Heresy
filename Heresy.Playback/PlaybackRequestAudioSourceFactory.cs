@@ -583,6 +583,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				? live.TryStartPerformedRecordingNote(decision, channel, start, selectSource, enableBend) : null;
 	}
 
+	internal bool TryPerformRecordingLifecycle(ManualPatternPlaybackRequest request,
+		RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+	{
+		lock (_gate)
+			return _active.TryGetValue(request, out LiveRecursiveSource? live)
+				&& live.TryPerformRecordingLifecycle(decision, channel, action);
+	}
+
 	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
 		int channel, out ObjectId source)
 	{
@@ -810,6 +818,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private sealed record RecordingAction(RecordingHeadCommand Command) : LiveAction;
 		private sealed record RecordingTargetAction(RecordingTargetDecision Decision) : LiveAction;
 		private sealed record PerformedStartAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedLifecycleAction(RecordingTargetDecision Decision,
+			int Channel, NoteDisplacementAction Action) : LiveAction;
 		private sealed record PerformedSupplantAction(RecordingPerformedNote Note, bool RequiresGeneration) : LiveAction;
 		private sealed record PerformedMoveAction(RecordingPerformedNote Note, RootRowVisit Destination) : LiveAction;
 		private sealed record PerformedPitchAction(RecordingPerformedNote Note) : LiveAction;
@@ -843,7 +853,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private const int MaximumPerformedPresses = 512;
 		private readonly RecordingPerformedNote?[]? _performedPresses = manualRequest is null
 			? null : new RecordingPerformedNote?[MaximumPerformedPresses];
-		private int _performedCount, _performedInFlight;
+		private int _performedCount, _performedInFlight, _lifecycleInFlight;
 
 		internal RecordingPerformedNote? TryStartPerformedRecordingNote(RecordingTargetDecision decision,
 			int channel, StartNoteCommand start, bool selectSource, bool enableBend)
@@ -864,6 +874,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				return null;
 			}
 			return note;
+		}
+
+		internal bool TryPerformRecordingLifecycle(RecordingTargetDecision decision,
+			int channel, NoteDisplacementAction action)
+		{
+			if (_performedPresses is null || Volatile.Read(ref _recordingTargetsRetired) != 0
+				|| decision.Result.Availability == RecordingTargetAvailability.Unavailable)
+				return false;
+			if (Interlocked.Increment(ref _lifecycleInFlight) > MaximumPerformedPresses)
+			{
+				Interlocked.Decrement(ref _lifecycleInFlight);
+				return false;
+			}
+			_commands.Enqueue(new PerformedLifecycleAction(decision, channel, action));
+			return Volatile.Read(ref _recordingTargetsRetired) == 0;
 		}
 
 		private void EnqueuePerformedRelease(RecordingPerformedNote note, NoteDisplacementAction action)
@@ -1173,6 +1198,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				AbandonRecordingTarget(pendingTarget.Decision);
 			else if (_pendingAction is PerformedStartAction pendingNote)
 				AbandonPerformedStart(pendingNote.Note);
+			else if (_pendingAction is PerformedLifecycleAction)
+				Interlocked.Decrement(ref _lifecycleInFlight);
 			_pendingAction = null;
 			while (_commands.TryDequeue(out LiveAction? action))
 				if (action is RecordingAction recording)
@@ -1181,6 +1208,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					AbandonRecordingTarget(target.Decision);
 				else if (action is PerformedStartAction performed)
 					AbandonPerformedStart(performed.Note);
+				else if (action is PerformedLifecycleAction)
+					Interlocked.Decrement(ref _lifecycleInFlight);
 			RetirePerformedPresses(cutPerformed);
 			for (int i = 0; i < _recordingTargetCount; i++)
 				AbandonRecordingTarget(_recordingTargets![i]!);
@@ -1447,9 +1476,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					written += count;
 					continue;
 				}
-				if (_pendingAction is PerformedStartAction awaiting
-					&& awaiting.Note.Decision.ResolveFromProducer().Availability == RecordingTargetAvailability.Pending
-					&& !awaiting.Note.Decision.HasPresentationEvidence)
+				var awaitingDecision = _pendingAction switch
+				{
+					PerformedStartAction awaiting => awaiting.Note.Decision,
+					PerformedLifecycleAction awaiting => awaiting.Decision,
+					_ => null,
+				};
+				if (awaitingDecision is not null
+					&& awaitingDecision.ResolveFromProducer().Availability == RecordingTargetAvailability.Pending
+					&& !awaitingDecision.HasPresentationEvidence)
 				{
 					// Keep FIFO press/release ordering while a new output
 					// observation is required. No wait or UI round trip on
@@ -1480,6 +1515,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 					case PerformedStartAction performed:
 						ApplyPerformedStart(performed.Note);
+						break;
+					case PerformedLifecycleAction lifecycle:
+						try
+						{
+							plan.Source.TryApplyRecordingRootLifecycle(lifecycle.Decision,
+								lifecycle.Channel, lifecycle.Action);
+						}
+						finally { Interlocked.Decrement(ref _lifecycleInFlight); }
 						break;
 					case PerformedReleaseAction release:
 						ApplyPerformedRelease(release.Note, release.Action);

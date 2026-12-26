@@ -43,7 +43,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// flattened-source begin and delayed onset. A producer-only observer;
 	/// consumers must not dispatch to the UI or allocate at this boundary.</summary>
 	public event Action<RootRowEmission, long, NoteEvent>? RootRowEventApplied;
-	// Performed starts reserve only exact scheduler visits, never row
+	// Performed Note-column operations reserve only exact scheduler visits, never row
 	// coordinates. This bounded producer array retains reservations only
 	// while a decision or its actual scheduled visit is outstanding.
 	private const int MaximumRecordingReservations = 512;
@@ -107,7 +107,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			RecordingVisitHistory history = new();
 			RecordingVisits = history;
 			_recordingReservations = new RecordingReservation[MaximumRecordingReservations];
-			_timeline.ClaimRecordingRootStart = ClaimReservedRootStart;
+			_timeline.ClaimRecordingRootNote = ClaimReservedRootNote;
 			_timeline.RecordingVisitBegan += history.Commit;
 			_timeline.RecordingVisitEnded += history.End;
 			_timeline.RecordingHeadEnded += history.Finish;
@@ -490,11 +490,49 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return false;
 	}
 
+	/// <summary>Perform an explicitly entered Cut/Off now, reserving its
+	/// exact authored visit against duplicate (or stale-score) Note-column
+	/// delivery. Never turn an Off into the pitched replacement's
+	/// supplantation Cut. A silent channel is a successful no-op.</summary>
+	public bool TryApplyRecordingRootLifecycle(RecordingTargetDecision decision, int channel,
+		NoteDisplacementAction action)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (_inputStopped || _recordingReservations is null || channel < 0
+			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation)
+			return false;
+		RecordingTarget target = decision.ResolveFromProducer();
+		if (target.Availability == RecordingTargetAvailability.Unavailable || !decision.HasPresentationEvidence)
+			return false;
+		RefreshRecordingReservations();
+		if (target.Availability is RecordingTargetAvailability.Editable or RecordingTargetAvailability.Pending)
+		{
+			if (_recordingReservationCount == _recordingReservations.Length)
+				return false;
+			_recordingReservations[_recordingReservationCount++] = new()
+			{
+				Decision = decision, Channel = channel,
+				// Lifecycle responds to the currently attached note,
+				// not an additional older articulation of that visit.
+				Reconciled = true,
+			};
+		}
+		// First drain legitimate due work with the claim installed.
+		// The current articulation at the producer frontier is precisely
+		// the ordinary physical root channel's lifecycle recipient.
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		if (_session.CaptureRootArticulation(channel) is { } current)
+			ApplyRecordingArticulationAction(current, action);
+		return true;
+	}
+
 	private static bool MatchesReservedVisit(RootRowEmission emission, RootRowVisit visit)
 		=> emission.RootInvocationId == visit.RootInvocationId
 			&& emission.PatternCursorId == visit.PatternCursorId && emission.VisitOrdinal == visit.Ordinal;
 
-	private bool ClaimReservedRootStart(RootRowEmission emission, ChannelTarget target, StartNoteCommand start)
+	private bool ClaimReservedRootNote(RootRowEmission emission, ChannelTarget target, NoteCommand command)
 	{
 		// This callback executes inside the recursive transform, before
 		// its displacement/instantiation. Resolve only; do not mutate

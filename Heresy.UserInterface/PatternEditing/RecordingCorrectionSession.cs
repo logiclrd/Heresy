@@ -102,7 +102,11 @@ internal sealed class RecordingCorrectionSession
 			// No completely valid route to an unused Note slot: nothing
 			// moves, including when this same authored row was previously
 			// visited under a different occurrence or loop iteration.
-			if (writesNote && _owners.TryGetValue(key, out var replaced)
+			// Only an incoming pitched replacement supplants an exact
+			// prior articulation by Cut. Explicit lifecycle entry must
+			// retain Off semantics and act on the current channel once.
+			if (writesNote && entry.Values.Note is StartPatternNote
+				&& _owners.TryGetValue(key, out var replaced)
 				&& SameVisit(replaced.Visit, visit) && Equals(current.Note, replaced.After.Note)
 				&& replaced.Performed is { } performed)
 				supplanted.Add(performed);
