@@ -1,0 +1,17 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Heresy.UserInterface.Images.Pause"
+             x:Name="Root"
+             Width="16.933333"
+             Height="16.933333">
+    <Image Width="16.933333" Height="16.933333" Stretch="Uniform">
+        <DrawingImage>
+            <DrawingGroup>
+                <GeometryDrawing>
+                    <RectangleGeometry Rect="0,0,16.933333,16.933333" />
+                </GeometryDrawing>
+                <GeometryDrawing Brush="{Binding #Root.Foreground}" Geometry="M 3.5031455,2.7093953 V 14.223938 H 6.8900189 V 2.7093953 Z m 6.5401695,0 V 14.223938 h 3.386873 V 2.7093953 Z" />
+            </DrawingGroup>
+        </DrawingImage>
+    </Image>
+</UserControl>
