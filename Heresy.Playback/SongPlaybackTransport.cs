@@ -239,6 +239,7 @@ public sealed partial class SongPlaybackTransport
 
 	private void ResetManualAudition()
 	{
+		ResetAutomaticOwner();
 		if (_manualAudition is not { } owner)
 			return;
 		Volatile.Write(ref _manualAudition, null);
@@ -860,11 +861,13 @@ public sealed partial class SongPlaybackTransport
 		ArgumentNullException.ThrowIfNull(request);
 		InvalidateLiveInput();
 		InvalidatePreparation();
+		var automatic = CaptureAutomaticOwner(ref request, sourceDocument);
 
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			ResetManualAudition();
+			Volatile.Write(ref _automaticOwner, automatic);
 			_liveAuditionActive = false;
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
@@ -872,6 +875,8 @@ public sealed partial class SongPlaybackTransport
 			await PrepareAsync(sourceDocument, request.Snapshot,
 				() => _controller.PlayAsync(request)).ConfigureAwait(false);
 			PublishPlaybackSnapshot(sourceDocument, request.Snapshot.AudioRevision);
+			if (automatic is not null)
+				automatic.UsesPresentationClock = _controller.HasPresentationClock(request);
 			PollAudioHealth();
 
 			lock (_positionGate)
@@ -888,9 +893,12 @@ public sealed partial class SongPlaybackTransport
 			}
 			else
 				_positionTimer.Change(dueTime: 5, period: 20);
+			if (automatic is not null) ActivateAutomaticOwner(automatic);
 		}
 		catch
 		{
+			ResetAutomaticOwner(request);
+			if (automatic is not null) RetireAutomaticOwner(automatic);
 			StopPositionTracking();
 			PublishPlaybackSnapshot(null, 0);
 			throw;
@@ -1135,7 +1143,8 @@ public sealed partial class SongPlaybackTransport
 			_positionTimeline = timeline;
 			_positionStopwatch.Restart();
 			SetCurrentPlaybackPositionLocked(
-				timeline.GetPositionAt(TimeSpan.Zero));
+				Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true
+						? null : timeline.GetPositionAt(TimeSpan.Zero));
 			_positionTimer.Change(
 				dueTime: 5,
 				period: 5);
@@ -1239,6 +1248,7 @@ public sealed partial class SongPlaybackTransport
 			_currentPlaybackSnapshot = state;
 			_positionTimer.Change(Timeout.Infinite, Timeout.Infinite);
 		}
+		ResetAutomaticOwner(completed);
 		NotifyPlaybackSnapshotChanged(state);
 	}
 
@@ -1251,8 +1261,29 @@ public sealed partial class SongPlaybackTransport
 			if (timeline is null)
 				return;
 
-			TimeSpan elapsed =
-				_positionStopwatch.Elapsed;
+			TimeSpan elapsed = _positionStopwatch.Elapsed;
+			if (_diagnosticRequest is { AutomaticRevision: not null } request)
+			{
+				if (ReferenceEquals(_controller.LastCompletedRequest, request))
+				{
+					_positionTimeline = null;
+					_positionStopwatch.Stop();
+					SetCurrentPlaybackPositionLocked(null);
+					return;
+				}
+				if (Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true)
+				{
+					var presentation = _controller.LookupLatestPresentation(request);
+					int rate = Volatile.Read(ref _automaticOwner)?.SampleRate ?? 0;
+					if (presentation.Availability != AudioPresentationAvailability.Available || rate <= 0)
+					{
+						SetCurrentPlaybackPositionLocked(null);
+						return;
+					}
+					elapsed = TimeSpan.FromSeconds((presentation.SourceFrame
+						+ presentation.FractionNumerator / (double)presentation.FractionDenominator) / rate);
+				}
+			}
 			SetCurrentPlaybackPositionLocked(
 				timeline.GetPositionAt(elapsed));
 

@@ -1619,7 +1619,7 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		visits.Select(v => v.Row).Should().Equal(0, 1, 0, 1);
 		plan.Session.CaptureRootArticulation(0).Should().NotBe(performed);
 		var scheduled = plan.Session.GetChannelState(0).CurrentVoice!;
-		plan.Session.FindScheduledRootArticulation(0, visits[3]).Should().BeNotNull();
+		plan.Session.FindScheduledRootArticulation(0, visits[3]).Should().NotBeNull();
 		plan.Source.ApplyRecordingArticulationAction(performed!.Value, NoteDisplacementAction.Off);
 		plan.Session.GetChannelState(0).CurrentVoice.Should().BeSameAs(scheduled);
 		scheduled.SoundState.NoteOffTime.Should().BeNull();

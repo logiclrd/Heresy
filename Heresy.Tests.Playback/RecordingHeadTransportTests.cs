@@ -154,6 +154,82 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task OrdinaryHeadPublishesCompletedEditsAndFencesIncompatibleGeometry()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		ObjectId sample = document.AllocateObjectId();
+		using MemoryStream stream = new();
+		using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+		{
+			const int frames = Rate * 2;
+			writer.Write("RIFF"u8);
+			writer.Write(36 + frames * 2);
+			writer.Write("WAVEfmt "u8);
+			writer.Write(16);
+			writer.Write((short)1);
+			writer.Write((short)1);
+			writer.Write(Rate);
+			writer.Write(Rate * 2);
+			writer.Write((short)2);
+			writer.Write((short)16);
+			writer.Write("data"u8);
+			writer.Write(frames * 2);
+			for (int i = 0; i < frames; i++) writer.Write((short)8192);
+		}
+		document.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", stream.ToArray()));
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Ordinary")
+			{ RowCount = 64, ChannelCount = 1 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition?.PatternRow == 0,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+
+		// This is ordinary completed-transaction publication, with no
+		// Pattern Editor, explicit row delivery or recording admission.
+		var cell = pattern.Grid.GetOrCreateCell(8, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = .5;
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		uint edited = document.AudioRevision;
+		var pending = Task.Run(() => SpinWait.SpinUntil(() =>
+			transport.CurrentPlaybackSnapshot.AudioRevision == edited
+				&& transport.CurrentPlaybackSnapshot.AutomaticRevision == AutomaticRevisionState.Current,
+			TimeSpan.FromSeconds(5)));
+		Assert.That(await backend.Pump(pending), Is.True);
+		Assert.That(session.Consumed, Is.LessThan(900));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		session.AdvanceTo(970);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition?.PatternRow == 8,
+			TimeSpan.FromSeconds(5)), Is.True);
+
+		// Shape migration and even an immediate undo cannot restore
+		// compatibility by equal IDs. The old audio does not stop.
+		pattern.RowCount = 65;
+		document.MarkDataPatternChanged(pattern);
+		Assert.That(transport.CurrentPlaybackSnapshot.AutomaticRevision, Is.EqualTo(AutomaticRevisionState.Incompatible));
+		Assert.That(PlaybackSnapshotIndicator.GetState(transport.CurrentPlaybackSnapshot, document),
+			Is.EqualTo(PlaybackSnapshotIndicatorState.IncompatibleStructure));
+		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
+		pattern.RowCount = 64;
+		document.MarkDataPatternChanged(pattern);
+		session.AdvanceTo(1100);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(transport.CurrentPlaybackSnapshot.AudioRevision, Is.EqualTo(edited));
+		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
+	}
+
+	[Test]
 	public async Task QueuePresentationQuantizationAndProducerAcknowledgedPauseResumeUseSameContext()
 	{
 		var backend = new Backend();

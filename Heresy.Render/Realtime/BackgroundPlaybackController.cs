@@ -43,7 +43,7 @@ public sealed class BackgroundPlaybackController
 		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
 		ManualPatternRowCapture? Onset, int? PatternEntryChannel, TaskCompletionSource Completion) : Command(Completion);
 
-	private sealed record RecordingCommand(ManualPatternPlaybackRequest Request,
+	private sealed record RecordingCommand(PlaybackRequest Request,
 		RecordingHeadCommand Input, TaskCompletionSource Completion) : Command(Completion);
 
 	private sealed record PublishSynthCommand(
@@ -220,7 +220,7 @@ public sealed class BackgroundPlaybackController
 	/// may defer acquisition; cancellation or replacement ends the wait.
 	/// No completion continuation is scheduled by the PCM producer.</summary>
 	public async Task<RecordingHeadCommandResult> SendRecordingCommandAsync(
-		ManualPatternPlaybackRequest request, RecordingHeadCommand input)
+		PlaybackRequest request, RecordingHeadCommand input)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		ArgumentNullException.ThrowIfNull(input);
@@ -242,10 +242,16 @@ public sealed class BackgroundPlaybackController
 	public AudioPresentationPosition LookupPresentation(ManualPatternPlaybackRequest request, long timestamp)
 		=> LookupPresentationCore(request, timestamp);
 
-	public AudioPresentationPosition LookupLatestPresentation(ManualPatternPlaybackRequest request)
+	/// <summary>Distinguish a backend without presentation tracking from a
+	/// tracked source whose observations are temporarily unavailable.</summary>
+	public bool HasPresentationClock(PlaybackRequest request)
+		=> ReferenceEquals(Volatile.Read(ref _activeRequest), request)
+			&& Volatile.Read(ref _audioSession).Session is IAudioPresentationClockSession;
+
+	public AudioPresentationPosition LookupLatestPresentation(PlaybackRequest request)
 		=> LookupPresentationCore(request, null);
 
-	private AudioPresentationPosition LookupPresentationCore(ManualPatternPlaybackRequest request, long? timestamp)
+	private AudioPresentationPosition LookupPresentationCore(PlaybackRequest request, long? timestamp)
 	{
 		AudioSession session = Volatile.Read(ref _audioSession);
 		IAudioOutputSource? source = Volatile.Read(ref _source);

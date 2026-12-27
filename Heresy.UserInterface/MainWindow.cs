@@ -2947,7 +2947,7 @@ public sealed class MainWindow : Window
 		if (!TrySetEditorContent(editor))
 			return;
 		editor.SetPlaybackPosition(
-			_playbackPositionTransport?.CurrentPlaybackPosition);
+			CurrentCompatiblePlaybackPosition());
 		editor.FocusHistoryTarget();
 		UpdateWindowTitle();
 		SetStatus($"Editing sequence {sequence.Name}");
@@ -3230,8 +3230,7 @@ public sealed class MainWindow : Window
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(
-			_playbackPositionTransport
-				?.CurrentPlaybackPosition);
+			CurrentCompatiblePlaybackPosition());
 		UpdateWindowTitle();
 		SetStatus(status);
 		return true;
@@ -4429,7 +4428,7 @@ public sealed class MainWindow : Window
 						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
 							?.DeactivateEditorCallsiteTrace(session);
 					script.SetPlaybackPosition(
-						_playbackPositionTransport?.CurrentPlaybackPosition);
+						CurrentCompatiblePlaybackPosition());
 				}
 				else
 				{
@@ -4453,7 +4452,7 @@ public sealed class MainWindow : Window
 						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
 							?.DeactivateEditorCallsiteTrace(session);
 					script.SetPlaybackPosition(
-						_playbackPositionTransport?.CurrentPlaybackPosition);
+						CurrentCompatiblePlaybackPosition());
 				}
 				else
 				{
@@ -4564,6 +4563,16 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private bool CanPresentPlaybackPosition()
+	{
+		var snapshot = _playbackSnapshotTransport?.CurrentPlaybackSnapshot ?? _playbackSnapshot;
+		return !snapshot.IsActive || ReferenceEquals(snapshot.SourceDocument, _workspace.Document)
+			&& snapshot.AutomaticRevision != AutomaticRevisionState.Incompatible;
+	}
+
+	private PlaybackPatternPosition? CurrentCompatiblePlaybackPosition()
+		=> CanPresentPlaybackPosition() ? _playbackPositionTransport?.CurrentPlaybackPosition : null;
+
 	private void OnPlaybackPositionChanged(
 		object? sender,
 		PlaybackPositionChangedEventArgs e)
@@ -4574,6 +4583,8 @@ public sealed class MainWindow : Window
 		Dispatcher.UIThread.Post(
 			() =>
 			{
+				if (!CanPresentPlaybackPosition())
+					position = null;
 				if (_mainContent.Content is PatternEditorControl editor)
 					editor.SetPlaybackPosition(position);
 				else if (_mainContent.Content is SequenceEditorControl sequence)
@@ -4734,13 +4745,19 @@ public sealed class MainWindow : Window
 				_playbackSnapshot, _workspace.Document);
 		_playbackSnapshotIndicator.IsVisible =
 			state is PlaybackSnapshotIndicatorState.OlderAudio
-				or PlaybackSnapshotIndicatorState.DifferentDocument;
+				or PlaybackSnapshotIndicatorState.DifferentDocument
+				or PlaybackSnapshotIndicatorState.IncompatibleStructure
+				or PlaybackSnapshotIndicatorState.RevisionPreparationFailed;
 		_playbackSnapshotIndicator.Text = state switch
 		{
 			PlaybackSnapshotIndicatorState.OlderAudio =>
 				"Playback uses older audio",
 			PlaybackSnapshotIndicatorState.DifferentDocument =>
 				"Playback uses another song",
+			PlaybackSnapshotIndicatorState.IncompatibleStructure =>
+				"Playback uses older song structure",
+			PlaybackSnapshotIndicatorState.RevisionPreparationFailed =>
+				"Playback revision preparation failed",
 			_ => string.Empty,
 		};
 		ToolTip.SetTip(_playbackSnapshotIndicator, state switch
@@ -4750,6 +4767,10 @@ public sealed class MainWindow : Window
 				+ "edit. Compatible edits may still update that note; new notes "
 				+ "may use newly prepared audio. The warning disappears when "
 				+ "the last affected note ends.",
+			PlaybackSnapshotIndicatorState.IncompatibleStructure =>
+				"Playback retains the last compatible song structure. Restart playback to use current layout, arrangement or resources.",
+			PlaybackSnapshotIndicatorState.RevisionPreparationFailed =>
+				"A newer Data Pattern revision could not be prepared. Playback retains the last valid catalog.",
 			PlaybackSnapshotIndicatorState.DifferentDocument =>
 				"Playback was started from another song document. Stop or "
 				+ "restart playback to use this song.",

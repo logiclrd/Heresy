@@ -75,7 +75,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		=> PrepareManualRevision(request, gesture.Revision, previous);
 
 	internal PreparedManualSongRevision PrepareManualRevision(
-		ManualPatternPlaybackRequest request, ManualCatalog revision,
+		PlaybackRequest request, ManualCatalog revision,
 		PreparedManualSongRevision? previous)
 	{
 		using var progress = BeginPreparation(request.Snapshot, includeSequencing: false);
@@ -181,6 +181,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			plan = request switch
 			{
+				SequencePlaybackRequest { AutomaticRevision: { } revision } sequence =>
+					factory.CreateRevisionAwareAutomatic(revision, sequence.SequenceId,
+						startOrder: sequence.StartPosition?.Order ?? 0,
+						startRow: sequence.StartPosition?.Row,
+						instrumentedSequenceId: sequence.EditorCallsiteSession.HasValue ? sequence.SequenceId : null),
+				PatternPlaybackRequest { AutomaticRevision: { } revision } pattern =>
+					factory.CreateRevisionAwareAutomatic(revision, pattern.PatternId,
+						startRow: pattern.StartRow, repeatPattern: pattern.Repeat,
+						instrumentedPatternId: pattern.EditorCallsiteSession.HasValue ? pattern.PatternId : null),
 				SequencePlaybackRequest sequence => factory.Create(
 					sequence.Snapshot, sequence.SequenceId,
 					startOrder: sequence.StartPosition?.Order ?? 0,
@@ -456,7 +465,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		LiveRecursiveSource live = new(plan, positions, canCompleteNaturally, canBecomeIdle,
 			request as ManualPatternPlaybackRequest,
 			request is ManualPatternPlaybackRequest ? retired => RetireManualSource(request, retired) : null,
-			manualVolumes, manualSources);
+			manualVolumes, manualSources, automaticHead: request.AutomaticRevision is not null);
 		IAudioOutputSource output = live;
 		try
 		{
@@ -501,6 +510,23 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		}
 		progress.Complete();
 		return output;
+	}
+
+	// Read immutable source identity/configuration, never mutable timeline state.
+	internal bool TryGetAutomaticHead(PlaybackRequest request, out long generation, out int sampleRate)
+	{
+		lock (_gate)
+		{
+			if (_active.TryGetValue(request, out var live) && live.AutomaticHeadGeneration is long head)
+			{
+				generation = head;
+				sampleRate = live.Format.SampleRate;
+				return true;
+			}
+		}
+		generation = 0;
+		sampleRate = 0;
+		return false;
 	}
 
 	// Manual requests have no final position timeline or natural completion
@@ -798,7 +824,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		PreparedIncrementalPlaybackPlan plan,
 		PlaybackPositionTimeline? positions, bool canCompleteNaturally, bool canBecomeIdle,
 		ManualPatternPlaybackRequest? manualRequest, Action<LiveRecursiveSource>? onRetired,
-		double[]? manualVolumes, uint[]? manualSources) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput, IRecordingHeadAudioOutputSource,
+		double[]? manualVolumes, uint[]? manualSources, bool automaticHead = false) : ITimedLiveAudioOutputSource, IRevisionManualPatternAudioOutputSource, ILiveSynthSourceRevisionOutput, IRecordingHeadAudioOutputSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource, IRenderQuiescenceSource, INaturalPlaybackCompletion, IPlaybackCollectionDiagnostics, IDisposable
 	{
 		// Publication and note messages share FIFO ordering on the producer.
@@ -835,7 +861,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private readonly record struct HeldVolume(long Frame, double Value);
 		private readonly HeldVolume?[]? _heldVolumes = manualVolumes is null ? null : new HeldVolume?[manualVolumes.Length];
 
-		public bool TracksPresentation => manualRequest is not null;
+		public bool TracksPresentation => manualRequest is not null || AutomaticHeadGeneration.HasValue;
+		internal long? AutomaticHeadGeneration { get; } = automaticHead ? plan.Timeline.ActiveAutomaticGeneration : null;
 		internal long NextFrame => plan.Source.NextFrame;
 		internal RecordingVisitHistory? RecordingHistory => plan.Source.RecordingVisits;
 
@@ -1074,12 +1101,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public void EnqueueRecordingCommand(RecordingHeadCommand command)
 		{
-			if (manualRequest is not { InitialGesture: not null } || command.Cancellation.IsCancellationRequested)
+			if ((command.Kind == RecordingHeadCommandKind.PublishAutomaticRevision
+				? !AutomaticHeadGeneration.HasValue : manualRequest is not { InitialGesture: not null })
+				|| command.Cancellation.IsCancellationRequested)
 			{
 				command.Complete(default);
 				return;
 			}
-			if (command.Kind is RecordingHeadCommandKind.Start or RecordingHeadCommandKind.PublishRevision
+			if (command.Kind is RecordingHeadCommandKind.Start or RecordingHeadCommandKind.PublishRevision or RecordingHeadCommandKind.PublishAutomaticRevision
 				&& (command.Revision is null || command.Revision.GetPreparedResource<PreparedManualSongRevision>() is null))
 			{
 				command.Complete(new(RecordingHeadCommandStatus.Rejected,
@@ -1096,14 +1125,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				command.Complete(default);
 				return;
 			}
-			if (command.Kind != RecordingHeadCommandKind.Start
+			if (command.Kind != RecordingHeadCommandKind.PublishAutomaticRevision
+				&& (command.Kind != RecordingHeadCommandKind.Start
 				&& plan.Timeline.ActiveRecordingGeneration != command.Generation
 					&& !(command.Kind == RecordingHeadCommandKind.Invalidate
 						&& (plan.Timeline.PausedRecording?.Generation == command.Generation
 							|| plan.Timeline.ActiveRecordingGeneration is null
 							&& plan.Timeline.LastRecordingTermination?.Generation == command.Generation))
 				|| command.Kind == RecordingHeadCommandKind.Start
-					&& plan.Timeline.ActiveRecordingGeneration.HasValue)
+					&& plan.Timeline.ActiveRecordingGeneration.HasValue))
 			{
 				command.Complete(new(RecordingHeadCommandStatus.Stale));
 				return;
@@ -1112,6 +1142,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			{
 				switch (command.Kind)
 				{
+					case RecordingHeadCommandKind.PublishAutomaticRevision:
+						var automaticPublished = plan.Source.PublishAutomaticRevision(command.Generation,
+							command.Publication, command.Revision!);
+						command.Complete(new(automaticPublished == RecordingRevisionPublication.Accepted
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Rejected,
+							command.Generation, Revision: automaticPublished));
+						break;
 					case RecordingHeadCommandKind.Start:
 						long root = plan.Source.StartAutomaticRootFromManual(command.Row,
 							command.PatternId, command.SequenceEntryIndex, command.Revision,
@@ -1540,7 +1577,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						TrackRecordingTarget(target.Decision);
 						break;
 					case RecordingAction recording:
-						_liveClock.Reset();
+						if (recording.Command.Kind != RecordingHeadCommandKind.PublishAutomaticRevision)
+							_liveClock.Reset();
 						ApplyRecordingCommand(recording.Command);
 						break;
 					case SynthAction synth:
