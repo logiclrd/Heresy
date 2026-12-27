@@ -3360,6 +3360,39 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void OrdinaryFiniteRootCompletionWaitsForIndependentHoldButStopsSchedulingRows()
+	{
+		const int rate = 1000;
+		var document = new SongDocument();
+		ObjectId sample = AddSample(document, "Hold");
+		var root = new DataPatternDefinition(document.AllocateObjectId(), "Ordinary")
+		{ RowCount = 1, ChannelCount = 1 };
+		document.Add(root);
+		var onset = document.CaptureManualPatternRow(root.Id, 0);
+		var request = PatternPlaybackRequest.Create(document, root.Id) with
+		{ AutomaticRevision = onset.Revision };
+		var factory = new PlaybackRequestAudioSourceFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, 2000).ToArray())));
+		var source = factory.Create(request);
+		using var cleanup = (IDisposable)source;
+		var hold = (IPatternHoldAudioOutputSource)source;
+		var completion = (INaturalPlaybackCompletion)source;
+		var target = ChannelTarget.Virtual(0x60000001);
+		Assert.That(completion.CanCompleteNaturally, Is.True);
+		Assert.That(factory.IsSchedulingAutomaticRows, Is.True);
+		hold.EnqueuePatternHold(target, [new StartNoteCommand(sample, Volume: .5)], onset);
+		float[] pcm = new float[160];
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(factory.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(completion.IsPlaybackComplete, Is.False);
+		hold.EnqueuePatternHold(target, [new NoteCutCommand()], null);
+		source.Render(pcm.Length, pcm);
+		Assert.That(pcm[^1], Is.EqualTo(0f).Within(1e-6f));
+		Assert.That(completion.IsPlaybackComplete, Is.True);
+	}
+
+	[Test]
 	public void PatternHoldNoteOffReleasesInstrumentEnvelopeWithoutReleasingManualVoice()
 	{
 		const int rate = 1000;

@@ -493,6 +493,15 @@ public sealed partial class SongPlaybackTransport
 					}).ConfigureAwait(false);
 				return;
 			}
+			if (!timing.IsCancelled && Volatile.Read(ref _automaticOwner) is { } ordinary
+				&& ReferenceEquals(ordinary.Document, document))
+			{
+				// Release/retune addresses only the previously installed
+				// independent Hold lane; no latest-row mapping or preparation.
+				await _controller.SendPatternHoldAsync(ordinary.Request, evt.Target,
+					evt.Commands, timing).ConfigureAwait(false);
+				return;
+			}
 			if (!timing.IsCancelled && _manualAudition is { } owner
 				&& owner.Request.IndependentHold && !owner.Input.IsCancellationRequested
 				&& ReferenceEquals(owner.Document, document)
@@ -533,6 +542,13 @@ public sealed partial class SongPlaybackTransport
 			// an automatic Start may have committed while the gesture waited.
 			if (holdEvent is null && capture is null && IsSchedulingAutomaticRows)
 				return;
+			if (holdEvent is not null && Volatile.Read(ref _automaticOwner) is { } holdOwner)
+			{
+				retainOrdinaryOnEntryFailure = true;
+				await AuditionOrdinaryHoldAsync(holdOwner, document, gesture, holdEvent, timestamp,
+					admission).ConfigureAwait(false);
+				return;
+			}
 			if (holdEvent is null && capture is not null
 				&& Volatile.Read(ref _automaticOwner) is { } automatic)
 			{

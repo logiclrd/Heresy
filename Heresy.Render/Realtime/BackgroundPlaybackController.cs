@@ -39,7 +39,7 @@ public sealed class BackgroundPlaybackController
 		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion,
 		ManualPatternRowCapture? Gesture = null) : Command(Completion);
 
-	private sealed record PatternHoldCommand(ManualPatternPlaybackRequest Request,
+	private sealed record PatternHoldCommand(PlaybackRequest Request,
 		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
 		ManualPatternRowCapture? Onset, int? PatternEntryChannel, TaskCompletionSource Completion) : Command(Completion);
 
@@ -206,7 +206,7 @@ public sealed class BackgroundPlaybackController
 
 	/// <summary>Deliver to the exact installed interactive source's Hold
 	/// renderer, never to the manual row renderer or a replacement session.</summary>
-	public Task SendPatternHoldAsync(ManualPatternPlaybackRequest request,
+	public Task SendPatternHoldAsync(PlaybackRequest request,
 		ChannelTarget target, IReadOnlyList<NoteCommand> commands,
 		LiveEventTiming timing, ManualPatternRowCapture? onset = null, int? patternEntryChannel = null)
 	{

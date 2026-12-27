@@ -348,6 +348,23 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
 		Assert.That(backend.Current, Is.SameAs(session));
 
+		// Non-authoring Hold in another editor scope can coexist with
+		// the actual advancing root, without changing its channel memory.
+		var hold = ChannelTarget.Virtual(0x60000001);
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, unrelated.Id, 0,
+			null, null, new LivePlaybackEvent(hold,
+				[new StartNoteCommand(sample, Volume: .5)]) { PatternEntryChannel = 1 })));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.25f).Within(1e-6f));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		Assert.That(transport.TryReadManualChannelVolume(document, pattern.Id, null, 0, out level), Is.True);
+		Assert.That(level, Is.EqualTo(.5));
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, unrelated.Id, 0,
+			null, null, new LivePlaybackEvent(hold, [new NoteCutCommand()]))));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(backend.Current, Is.SameAs(session));
+
 		// An incompatible cursor can author its own score but cannot
 		// accidentally audition a different physical channel or reset playback.
 		unrelated.Grid.GetOrCreateCell(8, 1).Note = new StartPatternNote(sample);

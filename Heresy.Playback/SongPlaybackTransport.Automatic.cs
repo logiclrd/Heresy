@@ -86,6 +86,40 @@ public sealed partial class SongPlaybackTransport
 			throw new InvalidOperationException("No compatible live root channel or Source for the entered note.");
 	}
 
+	// A nonauthoring Hold can use any compatible editor Pattern's
+	// prepared Source, independent of the actual root's current occurrence.
+	// It must never deliver rows, select a root channel or replace backing.
+	private async Task AuditionOrdinaryHoldAsync(AutomaticOwner owner, SongDocument document,
+		ManualPatternRowCapture gesture, LivePlaybackEvent evt, long timestamp, CancellationToken admission)
+	{
+		CancellationToken publication;
+		PreparedManualSongRevision? previous;
+		lock (owner.Gate)
+		{
+			if (!ReferenceEquals(owner.Document, document) || !owner.Ready || owner.Retired
+				|| owner.State == AutomaticRevisionState.Incompatible
+				|| !CompatibleAutomaticGeometry(owner.Initial, gesture.Revision))
+				throw new InvalidOperationException("No compatible independent Hold Source for the current playback.");
+			publication = owner.PublicationCancellation.Token;
+			previous = owner.LastPrepared;
+		}
+		if (gesture.Revision.GetPreparedResource<PreparedManualSongRevision>() is null)
+		{
+			var factory = (PlaybackRequestAudioSourceFactory)_sourceFactory;
+			await PrepareAsync(document, owner.Request.Snapshot, () => Task.Run(() =>
+			{
+				factory.PrepareManualRevision(owner.Request, gesture.Revision, previous);
+			})).ConfigureAwait(false);
+		}
+		if (publication.IsCancellationRequested || admission.IsCancellationRequested)
+			return;
+		// Non-authoring Hold does not take over the ordinary root's live
+		// channel volume/source memory, even if a logical channel was supplied.
+		await _controller.SendPatternHoldAsync(owner.Request, evt.Target, evt.Commands,
+			new LiveEventTiming(timestamp, publication, evt.InputTimestamp.HasValue, admission),
+			gesture).ConfigureAwait(false);
+	}
+
 	private bool TryReadOrdinaryChannel(SongDocument document, ObjectId pattern, ObjectId? sequence,
 		int channel, out double volume, out ObjectId source)
 	{

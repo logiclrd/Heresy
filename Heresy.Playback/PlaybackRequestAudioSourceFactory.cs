@@ -478,18 +478,21 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					live.EnqueueManualRow(initial.InitialRow, initial.InitialTiming, initial.InitialSelectedChannel,
 						initial.PatternId, initial.InitialSequenceEntryIndex, initial.InitialCapture);
 			}
-			if (request is ManualPatternPlaybackRequest { IndependentHold: true, InitialGesture: not null } interactive)
+			var holdRevision = request is ManualPatternPlaybackRequest { IndependentHold: true, InitialGesture: { } initialHold }
+				? initialHold.Revision : request.AutomaticRevision;
+			if (holdRevision is not null)
 			{
 				// Use a distinct recursive playback plan, not merely a virtual
 				// ID in the manual renderer: authored virtual broadcasts, NNA,
 				// global parameters and clock changes must not reach Hold.
 				// Cold preparation of the second plan is deferred until the
-				// first Hold onset on the control worker; ordinary manual row
-				// audition pays no duplicate Source/script preparation cost.
-				output = new IndependentPatternAuditionSource(live, interactive, () =>
+				// first Hold onset on the control worker; no primary source
+				// pays duplicate Source/script preparation until then.
+				output = new IndependentPatternAuditionSource(live, holdRevision,
+					publishHeldVolume: request is ManualPatternPlaybackRequest, () =>
 				{
 					var previewFactory = new PreparedIncrementalPlaybackFactory(configuration, _samples);
-					var previewPlan = previewFactory.CreateAdHoc(interactive.Snapshot,
+					var previewPlan = previewFactory.CreateAdHoc(request.Snapshot,
 						new NoteScheduleBuilder().Freeze(), reserveSynthMultiHeadroom: true);
 					return new LiveRecursiveSource(previewPlan, null, false, true, null, null, null, null);
 				});
@@ -672,11 +675,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 	/// onset contributes its actual renderer volume to logical channel
 	/// capture, without changing the manual lane's voice or effects.</summary>
 	private sealed class IndependentPatternAuditionSource(
-		LiveRecursiveSource manual, ManualPatternPlaybackRequest request,
-		Func<LiveRecursiveSource> createHold) :
+		LiveRecursiveSource manual, ManualCatalog initial,
+		bool publishHeldVolume, Func<LiveRecursiveSource> createHold) :
 		IRevisionManualPatternAudioOutputSource, IPatternHoldAudioOutputSource, IRecordingHeadAudioOutputSource,
 		IFirPreparationAudioSource, ICooperativeRenderStop, ICommittedPlaybackSource,
-		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics, IDisposable
+		IRenderQuiescenceSource, IRenderActivityObserver, IPlaybackCollectionDiagnostics,
+		INaturalPlaybackCompletion, ITimedLiveAudioOutputSource, ILiveSynthSourceRevisionOutput, IDisposable
 	{
 		private const int ScratchFrames = 1024;
 		private readonly float[] _scratch = new float[checked(ScratchFrames * manual.Format.ChannelCount)];
@@ -686,8 +690,28 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private LiveRecursiveSource? _observedHold;
 		private IRenderActivityObserver? _observer;
 		private bool _quiescent;
+		private int _holdSubmission, _renderedHoldSubmission;
 		public AudioOutputFormat Format => manual.Format;
 		public bool IsRenderQuiescent => _quiescent;
+
+		// Preserve finite ordinary completion, but do not truncate a
+		// still-sounding independent preview merely because the score ended.
+		public bool CanCompleteNaturally => manual.CanCompleteNaturally;
+		public bool IsPlaybackComplete => manual.IsPlaybackComplete
+			&& (Volatile.Read(ref _hold) is not { } hold
+				|| Volatile.Read(ref _holdSubmission) == Volatile.Read(ref _renderedHoldSubmission)
+				&& hold.IsRenderQuiescent);
+
+		// Preserve the primary source's previously available interfaces.
+		// Explicit Pattern Hold alone targets the separate preview lane.
+		public void EnqueueLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands)
+			=> manual.EnqueueLiveEvent(target, commands);
+		public void EnqueueTimedLiveEvent(ChannelTarget target, IReadOnlyList<NoteCommand> commands, LiveEventTiming timing)
+			=> manual.EnqueueTimedLiveEvent(target, commands, timing);
+		public void EnqueueLiveSynthSource(ObjectId sourceId, ISound sound)
+			=> manual.EnqueueLiveSynthSource(sourceId, sound);
+		public void EnqueueLiveSynthParameters(ObjectId sourceId, ISound sound)
+			=> manual.EnqueueLiveSynthParameters(sourceId, sound);
 
 		public void EnqueueManualRow(int row, LiveEventTiming? timing = null,
 			int? selectedChannel = null, ObjectId? patternId = null,
@@ -707,7 +731,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				throw new ArgumentException("Hold requires an individually owned virtual note.", nameof(target));
 			if (onset is not null)
 			{
-				if (!ReferenceEquals(request.InitialGesture!.Revision.Metadata, onset.Revision.Metadata))
+				if (!ReferenceEquals(initial.Metadata, onset.Revision.Metadata))
 					throw new ArgumentException("Hold onset belongs to an incompatible revision.", nameof(onset));
 				_ = PreparedManualSongRevision.Require(onset.Revision);
 			}
@@ -733,10 +757,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				// Queue the initial event before publishing so the first
 				// render cannot observe an apparently empty lane.
 				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
+				Interlocked.Increment(ref _holdSubmission);
 				Volatile.Write(ref _hold, hold);
 			}
 			else
+			{
 				hold.EnqueueNote(target, commands, timing, onset, patternEntryChannel);
+				Interlocked.Increment(ref _holdSubmission);
+			}
 		}
 
 		public void Render(int frameCount, Span<float> destination)
@@ -759,6 +787,10 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				SetQuiescent(manual.IsRenderQuiescent);
 				return;
 			}
+			// Snapshot before render. A concurrent submission is not
+			// acknowledged as rendered until the next block, even if it
+			// arrived immediately before the current block's final sample.
+			int submitted = Volatile.Read(ref _holdSubmission);
 			int channels = Format.ChannelCount;
 			for (int offset = 0; offset < frameCount;)
 			{
@@ -770,12 +802,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				long holdFrameOffset = manual.NextFrame - hold.NextFrame;
 				manual.Render(frames, result, publishManualState: false);
 				scratch.Clear();
-				hold.Render(frames, scratch, volumeOwner: manual, frameOffset: holdFrameOffset);
+				hold.Render(frames, scratch, volumeOwner: publishHeldVolume ? manual : null, frameOffset: holdFrameOffset);
 				manual.PublishManualState();
 				for (int i = 0; i < result.Length; i++)
 					result[i] += scratch[i];
 				offset += frames;
 			}
+			Volatile.Write(ref _renderedHoldSubmission, submitted);
 			SetQuiescent(manual.IsRenderQuiescent && hold.IsRenderQuiescent);
 		}
 
@@ -1340,7 +1373,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private int _playbackComplete;
 		private IRenderActivityObserver? _activityObserver;
 		private bool _renderQuiescent;
-		public bool IsRenderQuiescent => _renderQuiescent;
+		public bool IsRenderQuiescent => Volatile.Read(ref _renderQuiescent);
 
 		public void SetRenderActivityObserver(IRenderActivityObserver observer)
 		{
@@ -1350,7 +1383,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		private void SetQuiescent(bool quiescent)
 		{
 			if (_renderQuiescent == quiescent) return;
-			_renderQuiescent = quiescent;
+			Volatile.Write(ref _renderQuiescent, quiescent);
 			_activityObserver?.RenderActivityChanged(this, quiescent);
 		}
 		private int _canCompleteNaturally = canCompleteNaturally ? 1 : 0;
@@ -1575,7 +1608,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			// Only committed interactive sources install this observer. No
 			// graph scan on ordinary playback or legacy pull. Once quiescent,
 			// only an accepted command can make this source active again.
-			if (_activityObserver is not null && !_renderQuiescent
+			if (canBecomeIdle && !_renderQuiescent
 				&& _pendingAction is null && _commands.IsEmpty
 				&& plan.Source.IsAwaitingExternalInput)
 				SetQuiescent(true);
