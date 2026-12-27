@@ -3277,7 +3277,8 @@ public sealed class MainWindow : Window
 				recordingTransport: _playbackTransport as IRecordingHeadTransport,
 				isSchedulingAutomaticRows: () => _playbackTransport?.IsSchedulingAutomaticRows == true,
 				startOrdinaryPlayback: _playbackTransport is null ? null : PlayFromCurrentRowAsync,
-				stopOrdinaryPlayback: _playbackTransport is null ? null : () => _playbackTransport.StopAsync());
+				stopOrdinaryPlayback: _playbackTransport is null ? null : () => _playbackTransport.StopAsync(),
+				panicPlayback: _playbackTransport is null ? null : () => HandlePlaybackKeyAsync(Key.F8));
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(

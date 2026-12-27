@@ -21,7 +21,7 @@ namespace Heresy.UserInterface.Views;
 public sealed partial class PatternEditorControl
 {
 	private readonly IRecordingHeadTransport? _recordingTransport;
-	private readonly Func<Task>? _startOrdinaryPlayback, _stopOrdinaryPlayback;
+	private readonly Func<Task>? _startOrdinaryPlayback, _stopOrdinaryPlayback, _panicPlayback;
 	private bool? _savedOrdinaryFollow;
 	private readonly ToggleButton _patternTraversal = new() { Content = "P", Height = 24, Padding = new Avalonia.Thickness(10, 0) };
 	private readonly ToggleButton _sequenceTraversal = new() { Content = "S", Height = 24, Padding = new Avalonia.Thickness(10, 0) };

@@ -323,7 +323,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
 		IRecordingHeadTransport? recordingTransport = null,
 		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
-		Func<Task>? stopOrdinaryPlayback = null)
+		Func<Task>? stopOrdinaryPlayback = null, Func<Task>? panicPlayback = null)
 		: this(
 			owner,
 			workspace,
@@ -336,7 +336,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			liveAudition,
 			switchPattern,
 			initialState,
-			manualRowAudition, inputAudition, midiConnected, recordingTransport, isSchedulingAutomaticRows, startOrdinaryPlayback, stopOrdinaryPlayback)
+			manualRowAudition, inputAudition, midiConnected, recordingTransport, isSchedulingAutomaticRows, startOrdinaryPlayback, stopOrdinaryPlayback, panicPlayback)
 	{
 	}
 
@@ -356,7 +356,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
 		IRecordingHeadTransport? recordingTransport = null,
 		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
-		Func<Task>? stopOrdinaryPlayback = null)
+		Func<Task>? stopOrdinaryPlayback = null, Func<Task>? panicPlayback = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -368,6 +368,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_isSchedulingAutomaticRows = isSchedulingAutomaticRows;
 		_startOrdinaryPlayback = startOrdinaryPlayback;
 		_stopOrdinaryPlayback = stopOrdinaryPlayback;
+		_panicPlayback = panicPlayback;
 		_inputAudition = inputAudition;
 		_recordingTransport = recordingTransport;
 		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);

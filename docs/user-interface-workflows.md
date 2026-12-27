@@ -1343,16 +1343,21 @@ independently toggles recording admission: either half can be added to or
 removed from the combined state. Turning off the sole active half returns
 to remembered Stop/Pause. The Bridge selects both halves, or returns to
 remembered rest if both are already active. All four icon buttons occupy
-the same full upper row, and the Bridge occupies its own lower row under
-Record and Play with a one-DIP neutral gap. While a mode change is awaiting
+the same full-height central row, balanced by equal-height top and bottom
+rows; the Bridge occupies only the bottom row under Record and Play,
+with the theme's intrinsic button borders providing separation.
+While a mode change is awaiting
 the producer, the controls retain their last acknowledged checked state
-and normal appearance; competing mode/traversal commands are ignored.
+and normal appearance; competing mode/traversal commands are ignored
+except explicit Stop/panic.
 PlayOnly retains the remembered Stop/Pause editing policy:
 ordinary cursor/Skip entry is not quantized; live authored audition uses
 the actual root channel's normal NNA where compatible. F8 stops all
 voices and invalidates admission. The editor remains in remembered rest
 when panic detaches the musical request, including while the persistent
-output device is still open or retiring old sources.
+output device is still open or retiring old sources. Clicking the Stop
+button explicitly selects Stop and invokes the same global panic, even
+from Pause or Stop. Shift+Escape's resting-mode toggle does not panic.
 
 Ctrl+Space selects PlayRecord and Ctrl+Shift+Space selects Record on
 Linux/Windows (Option instead of Ctrl on macOS). Shift+Escape returns
@@ -1395,7 +1400,11 @@ Sequence rows before an occurrence's configured StartRow are revealed
 when execution deliberately reaches them; the configured start is still
 marked by a dashed separator. Repeated references reveal independently.
 A Script Pattern has a noneditable progress display during moving modes;
-input over a noneditable target is audition-only, not a fabricated row.
+the exact currently presented Script occurrence's identity row (second
+of four rows) uses the same playback highlight as Data Pattern grid rows.
+Progress and highlight follow actual occurrence identity in ordinary or
+recording playback and clear on departure. Input over a noneditable
+target is audition-only, not a fabricated row.
 
 ## Gxx tone portamento and GFF snap
 

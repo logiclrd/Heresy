@@ -46,7 +46,7 @@ public sealed partial class PatternEditorControl
 		_velocityInput.ItemsSource = _velocityChoices;
 		layout.Children.Add(_velocityInput);
 		RefreshInputModeControls();
-		_recordHead.StopClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Stop);
+		_recordHead.StopClick += async (_, _) => await StopFromControlAsync();
 		_recordHead.PauseClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Pause);
 		// SelectionChanged cannot observe deliberate re-selection of the
 		// current Channel item (the initial automatic choice).
@@ -68,6 +68,28 @@ public sealed partial class PatternEditorControl
 			InterruptPatternHistory();
 			_velocity.Select(mode);
 		};
+	}
+
+	// Only the explicit Stop button includes global panic. Shift-Escape
+	// and ordinary rest selection remain non-panic editing operations.
+	private async Task StopFromControlAsync()
+	{
+		if (_historyEnded) return;
+		FocusCursorCell();
+		if (_panicPlayback is null)
+		{
+			await SelectInputModeAsync(PatternInputMode.Stop);
+			return;
+		}
+
+		// Remember Stop before F8 invalidates the exact active/parked
+		// admission and every held input. This also works when already
+		// resting in Pause or Stop, or when a transition is pending.
+		InterruptPatternHistory();
+		_inputMode.Select(PatternInputMode.Stop);
+		RefreshInputModeControls();
+		try { await _panicPlayback(); }
+		catch (Exception error) { _message.Text = $"Playback failed: {error.Message}"; }
 	}
 
 	private void SelectInputModeFromControl(PatternInputMode mode)

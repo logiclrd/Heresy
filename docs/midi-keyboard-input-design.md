@@ -211,7 +211,9 @@ The five editor states are Stop, Pause, PlayOnly, Record and PlayRecord.
 Play and Record independently toggle playback and recording; switching
 off the last active half returns to remembered rest. The joined Play +
 Record Bridge selects both, or returns to remembered rest when both are
-already selected. PlayOnly keeps that resting editing policy. Ordinary
+already selected. Explicit Stop-button click remembers Stop and invokes
+global F8 panic, whereas Shift+Escape's resting-mode toggle does not.
+PlayOnly keeps that resting editing policy. Ordinary
 MIDI/PC authored entry writes the selected cell and performs once on the actual compatible root channel using
 ordinary NNA, not quantized recording claims. Nonauthoring previews
 continue in independent Hold. Exact press release/bend remains independent

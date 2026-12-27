@@ -144,6 +144,20 @@ Do not reintroduce completed-task checklists here.
 
 ## Script objects and editor UX
 
+- [ ] **Admit safe C# array collection expressions in Script policy.**
+  Owner found while preparing M5c Script acceptance that
+  `int[] whiteKeys = new[] { 0, 2, 4, 5, 7, 9, 11 };` is accepted,
+  but the equivalent `int[] whiteKeys = [ 0, 2, 4, 5, 7, 9, 11 ];`
+  is rejected. Investigate the existing operation verifier
+  (`ICollectionExpressionOperation` in `ScriptRuntimeOperationVerifier`)
+  and permit the statically typed array case when it has the same
+  allocation/element and execution policy as an already-allowed array
+  initializer. Preserve all sandbox, bounded-execution and applicable
+  allocation restrictions; separately qualify spread elements, non-array
+  targets, builder/conversion invocation and generated IL before allowing
+  broader syntax. Add positive and negative compiler/policy tests.
+  No change to Script admission in M5c.
+
 - [ ] **Revisit Instrument model, common tone editor, and procedural
   Script Instrument authoring (exploratory design; no implementation yet).**
   Currently `InstrumentDefinition` (Data Instrument) and

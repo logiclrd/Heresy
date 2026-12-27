@@ -11,6 +11,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -304,27 +305,29 @@ public sealed class PatternMovingRecordingTests
 				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(bridge));
 			}
 			// No part of the four equally sized icon buttons is used for
-			// the bridge. All four cells occupy the entire first row.
+			// the bridge. Owner-tuned symmetric spacer/Bridge rows
+			// vertically center the identical full-size icon cells.
 			var layout = (Grid)head.Content!;
-			Assert.That(layout.RowDefinitions.Count, Is.EqualTo(2));
-			Assert.That(layout.RowDefinitions[0].Height.Value, Is.EqualTo(1));
-			Assert.That(layout.RowDefinitions[1].Height.Value, Is.EqualTo(.25));
+			Assert.That(layout.RowDefinitions.Count, Is.EqualTo(3));
+			Assert.That(layout.RowDefinitions[0].Height.Value, Is.EqualTo(.35));
+			Assert.That(layout.RowDefinitions[1].Height.Value, Is.EqualTo(1));
+			Assert.That(layout.RowDefinitions[2].Height.Value, Is.EqualTo(.35));
 			var upper = new[] { "Stop", "Pause", "Record", "Play" }
 				.Select(name => Button(name).GetVisualAncestors().OfType<Viewbox>().First()).ToArray();
 			var bridgeRegion = Button("Play + Record").GetVisualAncestors().OfType<Border>()
 				.First(b => b.ClipToBounds);
 			Assert.That(bridgeRegion.Child, Is.SameAs(Button("Play + Record")));
-			Assert.That(bridgeRegion.Margin, Is.EqualTo(new Thickness(0, 1, 0, 0)));
-			Assert.That(Grid.GetRow(bridgeRegion), Is.EqualTo(1));
+			Assert.That(bridgeRegion.Margin, Is.EqualTo(new Thickness(0)));
+			Assert.That(Grid.GetRow(bridgeRegion), Is.EqualTo(2));
 			Assert.That(Grid.GetRowSpan(bridgeRegion), Is.EqualTo(1));
 			foreach (var icon in upper)
 			{
 				Assert.That(icon.GetVisualParent(), Is.SameAs(layout));
-				Assert.That(Grid.GetRow(icon), Is.Zero);
+				Assert.That(Grid.GetRow(icon), Is.EqualTo(1));
 				Assert.That(Grid.GetRowSpan(icon), Is.EqualTo(1));
 				Assert.That(icon.Bounds.Height, Is.EqualTo(upper[0].Bounds.Height).Within(1));
 				Assert.That(icon.Bounds.Width, Is.EqualTo(upper[0].Bounds.Width).Within(1));
-				Assert.That(icon.Bounds.Bottom, Is.LessThan(bridgeRegion.Bounds.Top));
+				Assert.That(icon.Bounds.Bottom, Is.LessThanOrEqualTo(bridgeRegion.Bounds.Top + .01));
 			}
 			editor._followCheckbox.IsChecked = false;
 			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
@@ -394,6 +397,70 @@ public sealed class PatternMovingRecordingTests
 		finally { window.Close(); }
 	}
 
+
+	[AvaloniaTest]
+	public async Task ExplicitStopButtonPanicsButShiftEscapeOnlyChangesEditingMode()
+	{
+		var transport = new Transport(ObjectId.None);
+		var window = new MainWindow(transport) { Width = 1800, Height = 800 };
+		var workspace = window._workspace;
+		window.Show();
+		try
+		{
+			var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 2);
+			window.ShowPatternEditor(PatternEditorContext.ForPattern(workspace.Document, pattern),
+				() => { }, "Back", "Testing", null, null);
+			var editor = (PatternEditorControl)window._mainContent.Content!;
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var head = editor.GetVisualDescendants().OfType<RecordHeadControls>().Single();
+			var stop = head.GetVisualDescendants().OfType<ToggleButton>()
+				.Single(b => AutomationProperties.GetName(b) == "Stop");
+			async Task ShiftEscape()
+			{
+				var cursor = editor.CursorForTesting;
+				var cell = editor.CellBordersForTesting[(cursor.Row, cursor.Channel)];
+				cell.Focus();
+				cell.RaiseEvent(new KeyEventArgs
+				{
+					RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape,
+					PhysicalKey = PhysicalKey.Escape, KeyModifiers = KeyModifiers.Shift,
+				});
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			async Task ClickStop()
+			{
+				stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, stop));
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.Stop));
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
+			}
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			transport.Commands.Clear();
+			await ShiftEscape();
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
+			await ShiftEscape();
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			Assert.That(transport.Commands, Is.Empty, "rest toggle must not panic");
+
+			await ClickStop(); // Pause -> Stop, even with no moving head
+			await ClickStop(); // Stop -> Stop must still silence held previews
+			Assert.That(transport.Commands, Is.EqualTo(new[] { "stop", "stop" }));
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await ClickStop();
+			Assert.That(transport.Commands, Does.Contain("invalidate"));
+			Assert.That(transport.Commands, Does.Contain("stop"));
+			Assert.That(transport.Commands, Does.Not.Contain("pause"));
+			Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		}
+		finally
+		{
+			workspace.New();
+			window.Close();
+		}
+	}
 
 	[AvaloniaTest]
 	public async Task GlobalPlaybackCommandsBubbleFromFocusedMovingNoteCell()
@@ -726,30 +793,79 @@ public sealed class PatternMovingRecordingTests
 		sequence.Entries.Add(new SequenceEntry(data.Id));
 		sequence.Entries.Add(new SequenceEntry(script.Id));
 		sequence.Entries.Add(new SequenceEntry(script.Id));
+		sequence.Entries.Add(new SequenceEntry(data.Id));
 		workspace.Document.Add(sequence);
 		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
 		var transport = new Transport(data.Id);
 		Window window = new() { Width = 1800, Height = 800 };
+		var configuration = new UserInterfaceConfiguration();
 		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
-			recordingTransport: transport);
+			configuration: configuration, recordingTransport: transport,
+			isSchedulingAutomaticRows: () => transport.IsSchedulingAutomaticRows,
+			startOrdinaryPlayback: () => { transport.Ordinary = true; return Task.CompletedTask; });
 		window.Content = editor;
 		window.Show();
 		try
 		{
+			void AssertIdentityHighlight(int order, bool active)
+			{
+				var row = editor.ScriptIdentityRowForTesting(order);
+				Assert.That(Grid.GetRow(row), Is.EqualTo(1), "second placeholder row, containing identity");
+				Assert.That(((ISolidColorBrush)row.Background!).Color, Is.EqualTo(active
+					? configuration.PatternPlaybackRowHighlight : Colors.Transparent));
+			}
+			void AssertDataHighlight(int order, int row, bool active)
+			{
+				int displayRow = context.FindPlaybackDisplayRows(data.Id, row, sequence.Id, order).Single();
+				var background = (editor.RowHeadersForTesting[displayRow].Background as ISolidColorBrush)?.Color;
+				Assert.That(background == configuration.PatternPlaybackRowHighlight, Is.EqualTo(active));
+			}
+
 			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, false);
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
 			transport.PresentedOverride = new RootRowVisit(8, 42, 100, script.Id,
 				sequence.Id, 1, 4, 17, 0, false, TimeSpan.Zero, null);
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.EqualTo("Row: 5 / 17"));
 			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
+			AssertIdentityHighlight(1, true);
+			AssertIdentityHighlight(2, false);
 			transport.PresentedOverride = transport.PresentedOverride.Value with
 				{ SequenceEntryIndex = 2, PatternCursorId = 43, Ordinal = 101, Row = 0 };
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
 			Assert.That(editor.ScriptProgressForTesting(2), Is.EqualTo("Row: 1 / 17"));
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, true);
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Pause);
 			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
+			AssertIdentityHighlight(2, false);
+
+			// Ordinary playback crosses both repeated Script occurrences
+			// and then returns to Data row highlighting. Only the exact
+			// represented occurrence receives the common background.
+			transport.Ordinary = true;
+			editor.SetPlaybackPosition(new(data.Id, 3, sequence.Id, 0));
+			AssertDataHighlight(0, 3, true);
+			AssertIdentityHighlight(1, false);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 4, sequence.Id, 1) { ScriptRowCount = 17 });
+			AssertDataHighlight(0, 3, false);
+			AssertIdentityHighlight(1, true);
+			AssertIdentityHighlight(2, false);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 0, sequence.Id, 2) { ScriptRowCount = 17 });
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, true);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 0, (ObjectId)12345U, 2) { ScriptRowCount = 17 });
+			AssertIdentityHighlight(2, false);
+			editor.SetPlaybackPosition(new(data.Id, 1, sequence.Id, 3));
+			AssertDataHighlight(3, 1, true);
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, false);
+			transport.Ordinary = false;
+			editor.SetPlaybackPosition(null);
+			AssertDataHighlight(3, 1, false);
 		}
 		finally { window.Close(); }
 	}
