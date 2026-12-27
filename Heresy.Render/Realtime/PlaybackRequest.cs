@@ -185,8 +185,7 @@ public sealed record ManualPatternPlaybackRequest(
 			SequenceEntry entry = sequence.Entries[order];
 			if (entry.PatternId != patternId)
 				throw new ArgumentException("Pattern does not match the Sequence occurrence.", nameof(patternId));
-			if (row < entry.StartRow)
-				throw new ArgumentOutOfRangeException(nameof(row));
+			// Explicit manual delivery can select any authored row of this occurrence.
 		}
 	}
 }

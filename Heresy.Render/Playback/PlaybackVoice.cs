@@ -376,7 +376,7 @@ public sealed class PlaybackVoice
 			TrySetExternalPitchFactor(update.Factor, absoluteFrame);
 	}
 
-	private bool TrySetExternalPitchFactor(double factor, long absoluteFrame)
+	internal bool TrySetExternalPitchFactor(double factor, long absoluteFrame)
 	{
 		long relativeFrame = checked(absoluteFrame - StartFrame);
 		double trajectory = SoundState.PitchTrajectory.GetMultiplier(relativeFrame);
@@ -522,6 +522,13 @@ public sealed class PlaybackVoice
 		if (retainedOldChild)
 			UsesOlderAudio = true;
 	}
+
+	// Monitor ownership remains with the voice through displacement.
+	internal bool IsPerformed { get; set; }
+	// Exact root score-onset provenance follows this voice through NNA.
+	// Recursive descendants are not themselves root articulations.
+	internal RootRowEmission? ScheduledRootOrigin { get; set; }
+	internal ManualAuthoredNote? ManualAuthorship { get; set; }
 
 	public SoundState SoundState { get; }
 

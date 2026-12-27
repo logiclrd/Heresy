@@ -234,7 +234,7 @@ public sealed class PlaybackSession
 	// A finished or cut NNA voice may leave residual DSP state on its own
 	// forked dynamic output host. Keep processing that zero-input tail after
 	// the source voice is removed; never redirect it to its original host.
-	private readonly List<ChannelOutputFilterState> _displacedOutputTails = [];
+	private readonly List<(ChannelOutputFilterState Filter, bool IsPerformed)> _displacedOutputTails = [];
 	// Set only while applying one physical event from the coroutine.
 	// Live previews and prebuilt schedules have no cancelable cursor owner.
 	private long? _activePatternCursorId;
@@ -416,7 +416,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _channels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 				{
 					return false;
 				}
@@ -425,7 +425,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _targetedVirtualChannels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 				{
 					return false;
 				}
@@ -433,7 +433,7 @@ public sealed class PlaybackSession
 			foreach (PlaybackChannelState channel in _scopedVirtualChannels.Values)
 			{
 				if (channel.CurrentVoice is not null
-					|| channel.AntiClickTail.IsActive)
+					|| channel.HasAntiClickTail)
 					return false;
 			}
 			return true;
@@ -635,8 +635,10 @@ public sealed class PlaybackSession
 	{
 		if (scopeId <= 0)
 			throw new ArgumentOutOfRangeException(nameof(scopeId));
-		if (!_sourceVolumes.TryGetValue(scopeId, out FlattenedSourceVolume? owner))
-			_pendingFlattenedCompletionOwners.TryGetValue(scopeId, out owner);
+		if (!_sourceVolumes.TryGetValue(scopeId, out FlattenedSourceVolume? owner)
+			&& !_pendingFlattenedCompletionOwners.TryGetValue(scopeId, out owner)
+			&& _displacedFlattenedSources.TryGetValue(scopeId, out var displaced))
+			owner = displaced.Source;
 		ApplyFlattenedScopeActionAtFrame(scopeId, owner, action, _nextFrame);
 	}
 
@@ -670,7 +672,7 @@ public sealed class PlaybackSession
 						? GetScopedChannel(virtualOwner, virtualId)
 						: GetVirtualChannelState(virtualId)
 					: GetChannelState(voice.OriginPhysicalChannel, voice.OriginPhysicalPlaybackOwner);
-				voice.AddCutTo(host.AntiClickTail);
+				voice.AddCutTo(host.CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 			else if (action == NoteDisplacementAction.Off)
@@ -777,8 +779,8 @@ public sealed class PlaybackSession
             if (filter.TryPreparePendingFirs()) prepared++;
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             if (filter.TryPreparePendingFirs()) prepared++;
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            if (filter.TryPreparePendingFirs()) prepared++;
+        foreach (var tail in _displacedOutputTails)
+            if (tail.Filter.TryPreparePendingFirs()) prepared++;
         foreach (PlaybackVoice voice in _virtualVoices)
             if (voice.DisplacedOutputFilterState?.TryPreparePendingFirs() == true)
                 prepared++;
@@ -809,8 +811,8 @@ public sealed class PlaybackSession
             filter.AdoptPreparedFirs();
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             filter.AdoptPreparedFirs();
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            filter.AdoptPreparedFirs();
+        foreach (var tail in _displacedOutputTails)
+            tail.Filter.AdoptPreparedFirs();
     }
 
     /// <summary>Bounded latest-wins capture at the end of a PCM quantum.
@@ -835,8 +837,8 @@ public sealed class PlaybackSession
             filter.QueuePendingFirs(scheduler);
         foreach (ChannelOutputFilterState filter in _scopedVirtualOutputFilters.Values)
             filter.QueuePendingFirs(scheduler);
-        foreach (ChannelOutputFilterState filter in _displacedOutputTails)
-            filter.QueuePendingFirs(scheduler);
+        foreach (var tail in _displacedOutputTails)
+            tail.Filter.QueuePendingFirs(scheduler);
     }
 
 	/// <summary>Diagnostic count of non-root logical channel entries,
@@ -892,7 +894,7 @@ public sealed class PlaybackSession
 				if (pair.Key.Owner != scopeId)
 					continue;
 				if (pair.Value.CurrentVoice is not null
-					|| pair.Value.AntiClickTail.IsActive)
+					|| pair.Value.HasAntiClickTail)
 				{
 					retained = true;
 					break;
@@ -917,6 +919,219 @@ public sealed class PlaybackSession
 
 	public PlaybackChannelState GetChannelState(int channel)
 		=> GetChannelState(channel, 0);
+
+	/// <summary>Exact physical root onset identity. A direct or private
+	/// voice retains its instance through NNA; a flattened source retains
+	/// its unique scope. A handle is valid only in its original session.</summary>
+	public readonly struct RootArticulation
+	{
+		internal RootArticulation(PlaybackSession session, int channel,
+			PlaybackVoice? voice, long scope)
+		{
+			Session = session;
+			Channel = channel;
+			Voice = voice;
+			FlattenedScopeId = scope;
+		}
+
+		internal PlaybackSession? Session { get; }
+		public int Channel { get; }
+		internal PlaybackVoice? Voice { get; }
+		public long FlattenedScopeId { get; }
+	}
+
+	/// <summary>Capture the actual renderer articulation immediately after
+	/// a successful root start, not a pitch, row or channel proxy.</summary>
+	public RootArticulation? CaptureRootArticulation(int channel)
+	{
+		if (!TryGetChannelState(channel, out PlaybackChannelState? state) || state is null)
+			return null;
+		if (state.CurrentFlattenedSource is { } scope)
+			return new(this, channel, null, scope.ScopeId);
+		return state.CurrentVoice is { } voice
+			? new RootArticulation(this, channel, voice, 0) : null;
+	}
+
+	/// <summary>Assign exact authored provenance after an actual root
+	/// Start or Begin command has been applied. Existing direct voices and
+	/// instigator scopes already own their lifetimes, so no visit-indexed
+	/// history of retired voices is required.</summary>
+	public void MarkScheduledRootArticulation(int channel, RootRowEmission origin)
+	{
+		if (!TryGetChannelState(channel, out PlaybackChannelState? state) || state is null)
+			return;
+		if (state.CurrentFlattenedSource is { } scope)
+			scope.ScheduledRootOrigin = origin;
+		else if (state.CurrentVoice is { } voice && voice.StartFrame == _nextFrame)
+			voice.ScheduledRootOrigin = origin;
+	}
+
+	private static bool MatchesRootVisit(RootRowEmission? origin, RootRowVisit visit)
+		=> origin is RootRowEmission value
+			&& value.RootInvocationId == visit.RootInvocationId
+			&& value.PatternCursorId == visit.PatternCursorId
+			&& value.VisitOrdinal == visit.Ordinal;
+
+	/// <summary>Locate the score articulation of an exact visit, including
+	/// a surviving displaced direct voice or flattened instigator. Never
+	/// compare authored coordinates or pitch; a later traversal is distinct.
+	/// The lookup retains no new reference after the caller releases its handle.</summary>
+	public RootArticulation? FindScheduledRootArticulation(int channel, RootRowVisit visit)
+	{
+		if (TryGetChannelState(channel, out PlaybackChannelState? state) && state is not null)
+		{
+			if (state.CurrentFlattenedSource is { } scope && !scope.IsCut
+				&& MatchesRootVisit(scope.ScheduledRootOrigin, visit))
+				return new(this, channel, null, scope.ScopeId);
+			if (state.CurrentVoice is { } voice && MatchesRootVisit(voice.ScheduledRootOrigin, visit))
+				return new(this, channel, voice, 0);
+		}
+		for (int i = _virtualVoices.Count - 1; i >= 0; i--)
+		{
+			PlaybackVoice voice = _virtualVoices[i];
+			if (voice.OriginPhysicalPlaybackOwner == 0 && voice.OriginPhysicalChannel == channel
+				&& MatchesRootVisit(voice.ScheduledRootOrigin, visit))
+				return new(this, channel, voice, 0);
+		}
+		foreach (var displaced in _displacedFlattenedSources.Values)
+			if (displaced.Owner == 0 && displaced.Host == channel && !displaced.Source.IsCut
+				&& MatchesRootVisit(displaced.Source.ScheduledRootOrigin, visit))
+				return new(this, channel, null, displaced.Source.ScopeId);
+		return null;
+	}
+
+	/// <summary>Remember authored Pause identity on its actual voice or
+	/// scope, not in a separate unbounded mapping or on the current channel.</summary>
+	public void MarkManualAuthorship(RootArticulation articulation, ManualAuthoredNote note)
+	{
+		if (!OwnsRootArticulation(articulation)) return;
+		if (articulation.Voice is { } voice) voice.ManualAuthorship = note;
+		else if (TryGetChannelState(articulation.Channel, out var state)
+			&& state?.CurrentFlattenedSource is { } scope
+			&& scope.ScopeId == articulation.FlattenedScopeId)
+			scope.ManualAuthorship = note;
+	}
+
+	/// <summary>Find the newest surviving authored articulation of this cell,
+	/// or the exact gesture for physical release/retune even after NNA.</summary>
+	public RootArticulation? FindManualAuthoredArticulation(ManualAuthoredNote note, bool priorCell)
+		=> FindAuthoredArticulation(note, priorCell, null);
+
+	/// <summary>Only a retained visit from an earlier moving recording
+	/// generation is unconditionally supplanted here. Same-generation
+	/// performances still require the editor's correction transaction;
+	/// cutting those early would destroy a note that might shift back.</summary>
+	public RootArticulation? FindEarlierRecordingArticulation(ManualAuthoredNote note, RootRowVisit visit)
+		=> FindAuthoredArticulation(note, false, visit);
+
+	private RootArticulation? FindAuthoredArticulation(ManualAuthoredNote note, bool priorCell,
+		RootRowVisit? priorVisit)
+	{
+		RootArticulation? result = null;
+		long latest = long.MinValue;
+		void Consider(ManualAuthoredNote? other, PlaybackVoice? voice, long scope)
+		{
+			if (other is null || other.Id <= latest)
+				return;
+			bool matches = priorVisit is { } visit
+				? other.Id < note.Id && other.RecordingGeneration < note.RecordingGeneration
+					&& other.MatchesRecordingVisit(visit)
+				: priorCell ? other.Id < note.Id && other.SameCell(note) : ReferenceEquals(other, note);
+			if (!matches) return;
+			latest = other.Id;
+			result = new RootArticulation(this, note.Channel, voice, scope);
+		}
+		if (TryGetChannelState(note.Channel, out var state) && state is not null)
+		{
+			if (state.CurrentFlattenedSource is { IsCut: false } scope)
+				Consider(scope.ManualAuthorship, null, scope.ScopeId);
+			if (state.CurrentVoice is { } voice)
+				Consider(voice.ManualAuthorship, voice, 0);
+		}
+		for (int i = _virtualVoices.Count - 1; i >= 0; i--)
+		{
+			var voice = _virtualVoices[i];
+			if (voice.OriginPhysicalPlaybackOwner == 0 && voice.OriginPhysicalChannel == note.Channel)
+				Consider(voice.ManualAuthorship, voice, 0);
+		}
+		foreach (var displaced in _displacedFlattenedSources.Values)
+			if (displaced.Owner == 0 && displaced.Host == note.Channel && !displaced.Source.IsCut)
+				Consider(displaced.Source.ManualAuthorship, null, displaced.Source.ScopeId);
+		return result;
+	}
+
+	public bool OwnsRootArticulation(RootArticulation articulation)
+		=> ReferenceEquals(articulation.Session, this);
+
+	/// <summary>Only direct Sample/FM performed onsets can opt into the
+	/// existing forward-only preview pitch trajectory. Enable at onset,
+	/// before rendering its first sample; do not retrofit a trajectory
+	/// onto a note already partway through an ordinary playback integral.</summary>
+	public bool EnableRootArticulationPitch(RootArticulation articulation)
+		=> OwnsRootArticulation(articulation) && articulation.Voice is { } voice
+			&& voice.IsPerformed && voice.StartFrame == _nextFrame
+			&& voice.Sound is SampleSound or FmSynthSound
+			&& voice.TrySetExternalPitchFactor(1, _nextFrame);
+
+	/// <summary>Prospective ratio relative to the captured exact onset
+	/// pitch, even after NNA displacement or physical note release.
+	/// No generalized retune of nested/mixdown/Instrument sources.</summary>
+	public bool SetRootArticulationPitch(RootArticulation articulation, double ratio)
+	{
+		if (!OwnsRootArticulation(articulation) || articulation.Voice is not { } voice
+			|| !voice.SoundState.HasExternalPreviewPitch
+			|| !(ratio >= SetExternalPreviewPitchCommand.MinimumFactor
+				&& ratio <= SetExternalPreviewPitchCommand.MaximumFactor))
+			return false;
+		if ((!TryGetChannelState(articulation.Channel, out var state)
+				|| !ReferenceEquals(state?.CurrentVoice, voice)) && !_virtualVoices.Contains(voice))
+			return false;
+		return voice.TrySetExternalPitchFactor(ratio, _nextFrame);
+	}
+
+	/// <summary>Release or cut a particular root articulation even after
+	/// ordinary NNA displacement. A stale direct voice is a no-op, never
+	/// an instruction to act on a newer current voice at the same host.
+	/// The caller must separately stop a flattened scope's producer.</summary>
+	public bool ApplyRootArticulationAction(RootArticulation articulation,
+		NoteDisplacementAction action)
+	{
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (!OwnsRootArticulation(articulation))
+			return false;
+		if (articulation.FlattenedScopeId > 0)
+		{
+			ApplyFlattenedScopeAction(articulation.FlattenedScopeId, action);
+			return true;
+		}
+		if (articulation.Voice is not { } voice
+			|| !TryGetChannelState(articulation.Channel, out PlaybackChannelState? channel)
+			|| channel is null)
+			return false;
+		if (ReferenceEquals(channel.CurrentVoice, voice))
+		{
+			if (action == NoteDisplacementAction.Cut)
+				channel.CutCurrentVoice(_nextFrame);
+			else
+			{
+				voice.ApplyNoteOff(_nextFrame, SampleRate);
+				CullFinishedCurrentVoice(channel, _nextFrame);
+			}
+			return true;
+		}
+		int index = _virtualVoices.IndexOf(voice);
+		if (index < 0)
+			return false;
+		if (action == NoteDisplacementAction.Cut)
+		{
+			voice.AddCutTo(channel.CutTailFor(voice));
+			RetireDisplacedVoiceAt(index);
+		}
+		else
+			voice.ApplyNoteOff(_nextFrame, SampleRate);
+		return true;
+	}
 
 	/// <summary>Recalled note volume as of the requested future musical
 	/// boundary, including the currently playing voice's volume curve.</summary>
@@ -1164,7 +1379,7 @@ public sealed class PlaybackSession
 					voice.OriginPhysicalChannel,
 					voice.OriginPhysicalPlaybackOwner);
 			voice.AddCutTo(
-				origin.AntiClickTail);
+				origin.CutTailFor(voice));
 			RetireDisplacedVoiceAt(index);
 		}
 	}
@@ -1292,14 +1507,14 @@ public sealed class PlaybackSession
 			if (voice.OriginScopedVirtualOwner == invocationId)
 			{
 				voice.AddCutTo(GetScopedChannel(
-					invocationId, voice.OriginVirtualIdentity!.Value).AntiClickTail);
+					invocationId, voice.OriginVirtualIdentity!.Value).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 			else if (voice.OriginPatternCursorId == invocationId)
 			{
 				voice.AddCutTo(GetChannelState(
 					voice.OriginPhysicalChannel,
-					voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+					voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 		}
@@ -1456,7 +1671,7 @@ public sealed class PlaybackSession
 			{
 				voice.AddCutTo(GetChannelState(
 					voice.OriginPhysicalChannel,
-					voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+					voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 				RetireDisplacedVoiceAt(i);
 			}
 		}
@@ -1692,7 +1907,7 @@ public sealed class PlaybackSession
 				case FilterEnvelopeCompletionAction.Cut:
 					voice.AddCutTo(GetChannelState(
 						voice.OriginPhysicalChannel,
-						voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+						voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 					RetireDisplacedVoiceAt(i);
 					break;
 				case FilterEnvelopeCompletionAction.Off:
@@ -1844,7 +2059,7 @@ public sealed class PlaybackSession
 		if (action == FilterEnvelopeCompletionAction.Cut)
 		{
 			voice.AddCutTo(GetChannelState(voice.OriginPhysicalChannel,
-				voice.OriginPhysicalPlaybackOwner).AntiClickTail);
+				voice.OriginPhysicalPlaybackOwner).CutTailFor(voice));
 			RetireDisplacedVoiceAt(index);
 		}
 		else if (action == FilterEnvelopeCompletionAction.Off)
@@ -2148,7 +2363,7 @@ public sealed class PlaybackSession
 			switch (action)
 			{
 				case TrackerPastNoteAction.Cut:
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 					RetireDisplacedVoiceAt(i);
 					break;
 				case TrackerPastNoteAction.Off:
@@ -2248,6 +2463,7 @@ public sealed class PlaybackSession
 			OriginScopedVirtualOwner = scopedOwner,
 			OriginSourceId = start.Mixdown ? ObjectId.None : start.SourceId,
 			EditorOriginCallsite = start.EditorOriginCallsite,
+			IsPerformed = start.IsPerformed,
 		};
 
 		if (initialPitch is not null && !voice.InitializeExternalPreviewPitch(initialPitch))
@@ -2674,7 +2890,7 @@ public sealed class PlaybackSession
 				else
 				{
 					PlaybackVoice voice = channel.CurrentVoice;
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 
 					voice.ApplyRetriggerVolume(eventFrame, retrigger.VolumeTransform);
 					channel.CaptureCurrentNoteVolume(voice.GetRememberedNoteVolume(eventFrame));
@@ -3505,6 +3721,7 @@ public sealed class PlaybackSession
 
 		voice.OriginSourceId = start.Mixdown ? ObjectId.None : start.SourceId;
 		voice.EditorOriginCallsite = start.EditorOriginCallsite;
+		voice.IsPerformed = start.IsPerformed;
 		voice.OriginPatternCursorId = _activePatternCursorId;
 		channel.AttachVoice(voice, eventFrame);
 		// A private recursive source owns a producer, not a reusable
@@ -3608,7 +3825,7 @@ public sealed class PlaybackSession
 			switch (action)
 			{
 				case TrackerPastNoteAction.Cut:
-					voice.AddCutTo(channel.AntiClickTail);
+					voice.AddCutTo(channel.CutTailFor(voice));
 					RetireDisplacedVoiceAt(index);
 					break;
 
@@ -3635,7 +3852,7 @@ public sealed class PlaybackSession
 	{
 		PlaybackVoice voice = _virtualVoices[index];
 		if (voice.DisplacedOutputFilterState is { HasTail: true } tail)
-			_displacedOutputTails.Add(tail);
+			_displacedOutputTails.Add((tail, voice.IsPerformed));
 		voice.CancelPendingLivePreparation();
 		_virtualVoices.RemoveAt(index);
 	}
@@ -3672,7 +3889,7 @@ public sealed class PlaybackSession
 		switch (action)
 		{
 			case NewNoteAction.Cut:
-				oldVoice.AddCutTo(channel.AntiClickTail);
+				oldVoice.AddCutTo(channel.CutTailFor(oldVoice));
 				oldVoice.CancelPendingLivePreparation();
 				break;
 
@@ -3711,7 +3928,7 @@ public sealed class PlaybackSession
 				{
 					// A zero-length displacement Fade is a Cut, including
 					// the ordinary anti-click tail, without entering Release.
-					oldVoice.AddCutTo(channel.AntiClickTail);
+					oldVoice.AddCutTo(channel.CutTailFor(oldVoice));
 					oldVoice.CancelPendingLivePreparation();
 					break;
 				}
@@ -3726,6 +3943,58 @@ public sealed class PlaybackSession
 			default:
 				throw new InvalidOperationException(
 					$"Unsupported new-note action {action}.");
+		}
+	}
+
+	private float _recordingBackingStartGain = 1f, _recordingBackingTargetGain = 1f;
+	private long _recordingBackingRampStart, _recordingBackingRampEnd;
+
+	/// <summary>Monitor backing contributions without changing note
+	/// volumes, envelopes, voice clocks, source controllers, or NNA.
+	/// Shared host/master audio filters process the resulting audible mix,
+	/// while all individual voice processing continues normally.</summary>
+	public void SetRecordingBackingAudibility(bool audible, bool immediate = false)
+	{
+		float target = audible ? 1f : 0f;
+		if (target == _recordingBackingTargetGain) return;
+		float current = RecordingBackingGainAt(_nextFrame);
+		_recordingBackingTargetGain = target;
+		_recordingBackingRampStart = _nextFrame;
+		if (immediate || _nextFrame == 0 || current == target)
+		{
+			_recordingBackingStartGain = target;
+			_recordingBackingRampEnd = _nextFrame;
+		}
+		else
+		{
+			_recordingBackingStartGain = current;
+			_recordingBackingRampEnd = checked(_nextFrame + Math.Max(1,
+				(int)Math.Ceiling(SampleRate * .005)));
+		}
+	}
+
+	private float RecordingBackingGainAt(long frame)
+	{
+		if (frame >= _recordingBackingRampEnd) return _recordingBackingTargetGain;
+		float progress = (float)(frame - _recordingBackingRampStart)
+			/ (_recordingBackingRampEnd - _recordingBackingRampStart);
+		return _recordingBackingStartGain
+			+ (_recordingBackingTargetGain - _recordingBackingStartGain) * progress;
+	}
+
+	private void ApplyRecordingBackingGain(long startFrame, Span<float> buffer)
+	{
+		if (startFrame >= _recordingBackingRampEnd)
+		{
+			if (_recordingBackingTargetGain == 0f) buffer.Clear();
+			return;
+		}
+		int channels = OutputChannelCount;
+		for (int i = 0; i < buffer.Length; i += channels)
+		{
+			float gain = RecordingBackingGainAt(startFrame + i / channels);
+			for (int c = 0; c < channels; c++)
+				buffer[i + c] *= gain;
 		}
 	}
 
@@ -3805,6 +4074,8 @@ public sealed class PlaybackSession
 	{
 		int outputChannelCount = _context.Configuration.OutputChannelCount;
 		int sampleCount = checked(frameCount * outputChannelCount);
+		bool attenuateBacking = _recordingBackingTargetGain != 1f
+			|| absoluteStartFrame < _recordingBackingRampEnd;
 		float[] rented = ArrayPool<float>.Shared.Rent(sampleCount);
 		Dictionary<int, float[]>? physicalBuses =
 			_physicalOutputFilters.Count == 0 ? null : _physicalHostBuses;
@@ -3867,21 +4138,25 @@ public sealed class PlaybackSession
 							}
 						}
 
+						if (attenuateBacking && !voice.IsPerformed)
+							ApplyRecordingBackingGain(absoluteFrame, outputFrame);
 						if (finished)
 							channel.DetachCurrentVoice();
 					}
 				}
-				else if (channel.CurrentVoice is not null)
+				else if (channel.CurrentVoice is { } currentVoice)
 				{
 					channel.SynchronizeContinuousState(
 						absoluteStartFrame);
 
 					bool finished = RenderVoice(
-						channel.CurrentVoice,
+						currentVoice,
 						absoluteStartFrame,
 						frameCount,
 						channelBuffer, channel);
 
+					if (attenuateBacking && !currentVoice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
@@ -3891,7 +4166,8 @@ public sealed class PlaybackSession
 					Span<float> outputFrame = channelBuffer.Slice(
 						frame * outputChannelCount,
 						outputChannelCount);
-					channel.AntiClickTail.RenderFrame(outputFrame);
+					channel.RenderCutTails(outputFrame, attenuateBacking
+						? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				}
 
 				if (trackDisplacedSources)
@@ -3909,13 +4185,15 @@ public sealed class PlaybackSession
 					rented.AsSpan(0, sampleCount);
 				channelBuffer.Clear();
 
-				if (channel.CurrentVoice is not null)
+				if (channel.CurrentVoice is { } voice)
 				{
 					bool finished = RenderVoice(
-						channel.CurrentVoice,
+						voice,
 						absoluteStartFrame,
 						frameCount,
 						channelBuffer);
+					if (attenuateBacking && !voice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
@@ -3926,7 +4204,8 @@ public sealed class PlaybackSession
 						channelBuffer.Slice(
 							frame * outputChannelCount,
 							outputChannelCount);
-					channel.AntiClickTail.RenderFrame(outputFrame);
+					channel.RenderCutTails(outputFrame, attenuateBacking
+						? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				}
 
 				if (trackDisplacedSources)
@@ -3935,7 +4214,7 @@ public sealed class PlaybackSession
 					_targetedVirtualOutputFilters, virtualBuses, sampleCount);
 
 				if (channel.CurrentVoice is null
-					&& !channel.AntiClickTail.IsActive)
+					&& !channel.HasAntiClickTail)
 				{
 					emptyVirtualChannels ??= [];
 					emptyVirtualChannels.Add(pair.Key);
@@ -3957,23 +4236,26 @@ public sealed class PlaybackSession
 				PlaybackChannelState channel = pair.Value;
 				Span<float> channelBuffer = rented.AsSpan(0, sampleCount);
 				channelBuffer.Clear();
-				if (channel.CurrentVoice is not null)
+				if (channel.CurrentVoice is { } voice)
 				{
 					bool finished = RenderVoice(
 						channel.CurrentVoice, absoluteStartFrame,
 						frameCount, channelBuffer);
+					if (attenuateBacking && !voice.IsPerformed)
+						ApplyRecordingBackingGain(absoluteStartFrame, channelBuffer);
 					if (finished)
 						channel.DetachCurrentVoice();
 				}
 				for (int frame = 0; frame < frameCount; frame++)
-					channel.AntiClickTail.RenderFrame(channelBuffer.Slice(
-						frame * outputChannelCount, outputChannelCount));
+					channel.RenderCutTails(channelBuffer.Slice(
+						frame * outputChannelCount, outputChannelCount),
+						attenuateBacking ? RecordingBackingGainAt(absoluteStartFrame + frame) : 1f);
 				if (trackDisplacedSources)
 					MarkLiveDisplacedSources(channel.CurrentVoice);
 				AccumulateHost(pair.Key, channelBuffer, destination,
 					_scopedVirtualOutputFilters, scopedBuses, sampleCount);
 				if (channel.CurrentVoice is null
-					&& !channel.AntiClickTail.IsActive)
+					&& !channel.HasAntiClickTail)
 				{
 					emptyScoped ??= [];
 					emptyScoped.Add(pair.Key);
@@ -3989,11 +4271,13 @@ public sealed class PlaybackSession
 			// segment, so none is processed twice for one PCM frame.
 			for (int index = 0; index < _displacedOutputTails.Count;)
 			{
-				ChannelOutputFilterState tail = _displacedOutputTails[index];
+				var (tail, performed) = _displacedOutputTails[index];
 				Span<float> tailBuffer = rented.AsSpan(0, sampleCount);
 				tailBuffer.Clear();
 				tail.ProcessInterleaved(tailBuffer, absoluteStartFrame,
                     ChannelFilterCommandRejected);
+				if (attenuateBacking && !performed)
+					ApplyRecordingBackingGain(absoluteStartFrame, tailBuffer);
 				AddBuffer(destination, tailBuffer);
 				if (!tail.HasTail)
 					_displacedOutputTails.RemoveAt(index);
@@ -4020,6 +4304,8 @@ public sealed class PlaybackSession
 				if (voice.DisplacedOutputFilterState is { } displaced)
 					displaced.ProcessInterleaved(voiceBuffer, absoluteStartFrame,
                         ChannelFilterCommandRejected);
+				if (attenuateBacking && !voice.IsPerformed)
+					ApplyRecordingBackingGain(absoluteStartFrame, voiceBuffer);
 				AddBuffer(destination, voiceBuffer);
 
 				if (finished)

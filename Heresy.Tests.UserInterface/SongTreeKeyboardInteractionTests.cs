@@ -378,7 +378,7 @@ public sealed class SongTreeKeyboardInteractionTests
     }
 
     [AvaloniaTest]
-    public async Task PatternEscapeSwitchesRestingModeButInlineRenameRetainsItsOwnCancellation()
+    public async Task PatternShiftEscapeSwitchesRestingModeAndPlainEscapeExitsUnlessRenaming()
     {
         MainWindow window = new() { Width = 1200, Height = 900 };
         var workspace = window._workspace;
@@ -404,12 +404,15 @@ public sealed class SongTreeKeyboardInteractionTests
             Assert.That(main.Content, Is.SameAs(editor));
             Press(editor, Key.Escape, KeyModifiers.Control);
             Assert.That(main.Content, Is.SameAs(editor));
-            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            Assert.That(Press(editor, Key.Escape, KeyModifiers.Shift).Handled, Is.True);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(main.Content, Is.SameAs(editor));
             Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
-            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            Assert.That(Press(editor, Key.Escape, KeyModifiers.Shift).Handled, Is.True);
             Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+            Assert.That(Press(editor, Key.Escape).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(main.Content, Is.Not.SameAs(editor));
         }
         finally { workspace.New(); window.Close(); }
     }

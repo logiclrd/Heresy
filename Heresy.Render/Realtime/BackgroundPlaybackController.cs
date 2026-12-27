@@ -240,6 +240,12 @@ public sealed class BackgroundPlaybackController
 	}
 
 	public AudioPresentationPosition LookupPresentation(ManualPatternPlaybackRequest request, long timestamp)
+		=> LookupPresentationCore(request, timestamp);
+
+	public AudioPresentationPosition LookupLatestPresentation(ManualPatternPlaybackRequest request)
+		=> LookupPresentationCore(request, null);
+
+	private AudioPresentationPosition LookupPresentationCore(ManualPatternPlaybackRequest request, long? timestamp)
 	{
 		AudioSession session = Volatile.Read(ref _audioSession);
 		IAudioOutputSource? source = Volatile.Read(ref _source);
@@ -247,7 +253,8 @@ public sealed class BackgroundPlaybackController
 			|| source is null || session.Session is not IAudioPresentationClockSession clock
 			|| session.Session.Fault is not null)
 			return default;
-		var position = clock.LookupPresentation(source, timestamp);
+		var position = timestamp is long ingress ? clock.LookupPresentation(source, ingress)
+			: clock.LookupLatestPresentation(source);
 		return ReferenceEquals(session, Volatile.Read(ref _audioSession))
 			&& ReferenceEquals(source, Volatile.Read(ref _source))
 			&& ReferenceEquals(request, Volatile.Read(ref _activeRequest)) ? position : default;

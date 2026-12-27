@@ -1322,6 +1322,50 @@ clipboard actions) retain their previous behavior. Replacing an existing start n
 but preserves its playback-speed multiplier and mixdown flag; Enter remains
 available for the detailed semantic note dialog.
 
+## Interactive Pattern recording
+
+The Pattern toolbar initially selects Pause and P. Stop auditions without
+writing notes. Pause authors notes with the configured Skip and auditions
+them through the musical root. Replacing a note at the same stationary
+cell cuts the earlier associated articulation; different cells use normal
+NNA. Shift+piano remains a non-authoring held preview.
+
+Click Record for moving recording with silent scheduled backing; click Play
+for moving recording with audible backing (both halves selected). Performed
+notes are audible in both variants. Clicking Play while Record-only changes
+monitoring; clicking either active half when both are selected, or Record
+when Record-only, returns to remembered Stop/Pause. Ctrl+Space selects
+Play+Record and Ctrl+Shift+Space selects Record on Linux/Windows (Option
+instead of Ctrl on macOS). Shift+Escape returns to remembered rest or
+toggles Stop/Pause while resting. Plain Escape exits the editor; F8 stops
+all voices and invalidates the recording session.
+
+P repeats the current exact Pattern occurrence, honoring its normal
+StartRow; S follows the actual Pattern or Sequence until its execution
+ends. While moving, the highlighted/edit row follows presented playback,
+not the quantized destination. Left/Right and Tab select channels; click
+another editable row to request a jump at the next uncommitted natural
+row boundary without interrupting the beat. In P an intentional click on
+another occurrence selects that occurrence as the new repeat scope.
+Source, Velocity, chord and mask controls remain available; click Note,
+Source and Volume mask headings. Moving entry ignores Skip.
+
+A note sounds immediately and is authored at the nearest actual row start;
+a midpoint tie snaps forward. On replay it sounds where authored. Explicit
+PC Off/Cut follow the same rule. An eligible collision shifts previously
+forward-snapped notes backward only if a contiguous free Note cell can
+be reached; otherwise the incoming entry replaces the target. One gesture
+and its correction form one Undo/Redo transaction, retaining independent
+fields and effects. MIDI release does not write a Note Off. The real
+producer may already have committed some sound; previously delivered audio
+cannot be erased.
+
+Sequence rows before an occurrence's configured StartRow are revealed
+when execution deliberately reaches them; the configured start is still
+marked by a dashed separator. Repeated references reveal independently.
+A Script Pattern has a noneditable progress display during moving modes;
+input over a noneditable target is audition-only, not a fabricated row.
+
 ## Gxx tone portamento and GFF snap
 
 Gxx changes the **base pitch** of an ongoing note, without restarting its

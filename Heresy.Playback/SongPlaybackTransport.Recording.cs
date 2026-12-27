@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
 using ManualCatalog = Heresy.Core.Objects.SongRevision<
@@ -236,6 +237,41 @@ public sealed partial class SongPlaybackTransport
 		finally { _commandGate.Release(); }
 	}
 
+	public async Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
+	{
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+			var result = await _controller.SendRecordingCommandAsync(owner.Request,
+				new RecordingHeadCommand(RecordingHeadCommandKind.Traversal, owner.Input.Token)
+					{ Generation = handle.Generation, Traversal = traversal }).ConfigureAwait(false);
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated
+				&& result.Status == RecordingHeadCommandStatus.Accepted;
+		}
+		finally { _commandGate.Release(); }
+	}
+
+	public async Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId,
+		int row, int? sequenceEntryIndex = null)
+	{
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+			var result = await _controller.SendRecordingCommandAsync(owner.Request,
+				new RecordingHeadCommand(RecordingHeadCommandKind.Jump, owner.Input.Token)
+				{
+					Generation = handle.Generation, PatternId = patternId,
+					Row = row, SequenceEntryIndex = sequenceEntryIndex,
+				}).ConfigureAwait(false);
+			if (result.Error is { } error) throw error;
+			return StillOwnsRecording(owner, admission) && !admission.IsInvalidated
+				&& result.Status == RecordingHeadCommandStatus.Accepted;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public async Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle,
 		SongDocument document)
 	{
@@ -303,13 +339,80 @@ public sealed partial class SongPlaybackTransport
 		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : default;
 	}
 
+	public RecordingPresentationVisit GetLatestRecordingPosition(RecordingHeadHandle handle)
+	{
+		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate))
+			return default;
+		var result = history.LookupPosition(handle.Generation,
+			_controller.LookupLatestPresentation(owner.Request), rate);
+		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : default;
+	}
+
+	public RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination)
+	{
+		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out _))
+			return null;
+		var result = history.GetNaturalPredecessor(handle.Generation, destination);
+		return StillOwnsRecording(owner, admission) && !admission.IsInvalidated ? result : null;
+	}
+
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 	{
 		RecordingTarget unavailable = new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);
 		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate)
 			|| !admission.Includes(ingressTimestamp)) return unavailable;
-		var result = history.LookupPresentation(handle.Generation,
-			_controller.LookupPresentation(owner.Request, ingressTimestamp), rate);
-		return StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp) ? result : unavailable;
+		return LookupRecordingTarget(owner, admission, history, rate, ingressTimestamp);
 	}
+
+	// The pinned history and output ledger are the same authorities for
+	// both callers. No source-factory lock or transport command gate here.
+	private RecordingTarget LookupRecordingTarget(ManualAuditionOwner owner, RecordingAdmission admission,
+		RecordingVisitHistory history, int rate, long ingressTimestamp)
+	{
+		var result = history.LookupPresentation(admission.Handle.Generation,
+			_controller.LookupPresentation(owner.Request, ingressTimestamp), rate);
+		return StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp) ? result
+			: new(RecordingTargetAvailability.Unavailable, admission.Handle.Generation, null, false, false);
+	}
+
+	public RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
+	{
+		if (!TryGetRecordingHistory(handle, out var owner, out var admission, out var history, out int rate)
+			|| !admission.Includes(ingressTimestamp))
+			return new(handle, ingressTimestamp);
+		var decision = new RecordingTargetDecision(handle, ingressTimestamp,
+			() => _controller.LookupPresentation(owner.Request, ingressTimestamp),
+			position => history.LookupPresentation(handle.Generation, position, rate),
+			() => StillOwnsRecording(owner, admission) && admission.Includes(ingressTimestamp)
+				&& _controller.GetAudioHealth() is { IsActive: true, Fault: null });
+		if (decision.ResolveFromEditor().Availability == RecordingTargetAvailability.Pending
+			&& (_sourceFactory is not PlaybackRequestAudioSourceFactory factory
+				|| !factory.TryTrackRecordingTarget(owner.Request, decision)))
+			decision.Abandon();
+		return decision;
+	}
+	public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
+	{
+		ArgumentNullException.ThrowIfNull(decision);
+		ArgumentNullException.ThrowIfNull(start);
+		if (channel < 0 || start.SourceId.IsNone
+			|| !TryGetRecordingOwner(decision.Handle, out var owner, out var admission)
+			|| !admission.Includes(decision.IngressTimestamp)
+			|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
+			return null;
+		return factory.TryStartPerformedRecordingNote(owner.Request, decision, channel, start, selectSource, enableBend);
+	}
+
+	public bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+	{
+		ArgumentNullException.ThrowIfNull(decision);
+		if (channel < 0 || action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut)
+			|| !TryGetRecordingOwner(decision.Handle, out var owner, out var admission)
+			|| !admission.Includes(decision.IngressTimestamp)
+			|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
+			return false;
+		return factory.TryPerformRecordingLifecycle(owner.Request, decision, channel, action);
+	}
+
 }

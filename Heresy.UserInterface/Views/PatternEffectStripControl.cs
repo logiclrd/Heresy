@@ -182,6 +182,10 @@ public sealed class PatternEffectStripControl : UserControl
 		}
 	}
 
+	internal bool HasSameEffects(IReadOnlyList<PatternEffectViewModel> effects)
+		=> _effects.Count == effects.Count && _effects.Zip(effects).All(pair =>
+			Equals(pair.First.Effect, pair.Second.Effect));
+
 	public void SetEffects(IReadOnlyList<PatternEffectViewModel> effects)
 	{
 		ArgumentNullException.ThrowIfNull(effects);

@@ -477,11 +477,11 @@ public sealed partial class SongPlaybackTransport
 		// Capture both row and complete view before the asynchronous gate.
 		// The gesture may await cold preparation while any Pattern changes.
 		ManualPatternRowCapture gesture = document.CaptureManualPatternRow(patternId, row,
-			selectedChannel, sequenceId, sequenceEntryIndex, capture);
+			selectedChannel, sequenceId, sequenceEntryIndex, capture, allowBeforeStartRow: true);
 		uint revision = gesture.Revision.Metadata.ManualPreparationRevision;
 		CancellationToken epoch = Volatile.Read(ref _liveInputEpoch).Token;
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
-		CancellationToken admission = holdEvent?.AdmissionCancellation ?? default;
+		CancellationToken admission = holdEvent?.AdmissionCancellation ?? gesture.Row.AuthoredAdmissionCancellation;
 		bool retainManualOnHoldFailure = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
@@ -544,7 +544,7 @@ public sealed partial class SongPlaybackTransport
 			try
 			{
 				var request = ManualPatternPlaybackRequest.CreateRevisionAware(gesture,
-					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue)) with
+					new LiveEventTiming(timestamp, input.Token, inputTimestamp.HasValue, admission)) with
 				{
 					IndependentHold = true,
 					DeliverInitialRow = holdEvent is null,

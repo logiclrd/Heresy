@@ -1,6 +1,10 @@
+using System;
+
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 
 using Heresy.Core.Objects;
@@ -20,6 +24,8 @@ public sealed class PatternEditMaskStatusCell : Border
 	public const double DisabledOpacity = 0.6;
 	public const double EnabledOpacity = 1.0;
 
+	public event Action<PatternCellField>? FieldClicked;
+
 	public TextBlock NoteSegment { get; } = Segment("C-5");
 	public TextBlock SourceSegment { get; } = Segment("src");
 	public TextBlock VolumeSegment { get; } = Segment("48");
@@ -34,7 +40,7 @@ public sealed class PatternEditMaskStatusCell : Border
 		Padding = new Thickness(5, 2);
 		Margin = new Thickness(0, 0, RightGutter, 0);
 		VerticalAlignment = VerticalAlignment.Center;
-		IsHitTestVisible = false;
+		IsHitTestVisible = true;
 
 		StackPanel cell = new()
 		{
@@ -47,7 +53,30 @@ public sealed class PatternEditMaskStatusCell : Border
 		cell.Children.Add(VolumeSegment);
 		cell.Children.Add(EffectSegment);
 		Child = cell;
+		AddHandler(InputElement.PointerPressedEvent, OnMaskPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
 		SetMask(PatternEditMask.Default);
+	}
+
+	private void OnMaskPointerPressed(object? sender, PointerPressedEventArgs e)
+	{
+		if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+		// The colored parent owns hit testing, including the blank
+		// portions of each text segment. Text glyph hit testing can
+		// otherwise send the gesture to their parent.
+		PatternCellField? field = Contains(NoteSegment) ? PatternCellField.Note
+			: Contains(SourceSegment) ? PatternCellField.Source
+			: Contains(VolumeSegment) ? PatternCellField.Volume : null;
+		if (field is { } chosen)
+		{
+			FieldClicked?.Invoke(chosen);
+			e.Handled = true;
+		}
+
+		bool Contains(TextBlock part)
+		{
+			var point = e.GetPosition(part);
+			return new Rect(part.Bounds.Size).Contains(point);
+		}
 	}
 
 	public void SetMask(PatternEditMask mask)

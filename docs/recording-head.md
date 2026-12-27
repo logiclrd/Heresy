@@ -95,11 +95,24 @@ trigger and destination and does not mean all voice tails are complete.
 `LookupRecordingPosition` returns the containing presentation visit and
 the rational source-frame position for display/progress (if the real end
 is not yet known, the end is absent). `LookupRecordingTarget` instead
-returns the nearest actual row start from the physical input's Stopwatch
-ingress timestamp. Before the actual interval midpoint the current visit
-is the target; at the midpoint or later the actual successor is selected.
-The interval end and next visit come from scheduler acquisition, not
-tempo/speed arithmetic at the UI. A natural/foreign terminal editable row
+quantizes the physical input's Stopwatch ingress timestamp within its
+actual containing visit. Once the scheduler has resolved initial timing
+and drained due initial operations (including already-started recursive
+sources), it publishes an immutable projected row-end reference before
+the first PCM segment. The shared clock's captured tick span, current
+tempo and already-planned tempo ramps supply this reference. Before its
+midpoint the current visit is the target; at the midpoint or later the
+actual successor is selected. The real ends and actual successors still
+come from scheduler traversal, not the projection or UI arithmetic.
+A later tempo change can lengthen/shorten the containing interval but
+does not retroactively change its locked midpoint. The projection is
+separate from the actual end in status/presentation. A catch-up projects
+its already-retained row duration (actual when known, otherwise the
+original visit's initial projection). A visit that ends before any PCM
+segment uses the actual boundary. A completed PCM prefix certifies that
+a timestamp belongs to a still-open visit; thus ordinary first-half
+inputs resolve in the editor before the row end. A racing publication,
+missing output evidence or not-yet-acquired successor can remain pending. A natural/foreign terminal editable row
 clamps its latter half to the current visit, classified backward/current.
 The successor of an editable row can be noneditable; a Script row itself
 is audition-only. No crossing a terminal boundary or fabricating a
@@ -169,28 +182,124 @@ provenance only; no filtering, new note mutation, or voice reconciliation
 is performed by M5a. Do not store an unbounded onset journal or dispatch
 UI callbacks from these boundaries.
 
-## Deferred M5b presentation and entry
+## M5b interactive presentation and entry
 
-When playback/recording enters pre-StartRow authored rows of a visible
-Sequence occurrence, reveal them immediately and show StartRow by a
-two-pixel-tall dashed line across the Pattern width. Realize both sides in
-separate containers at their normal child row heights; clip the pre-start
-container to height zero until revealed. Changing the container height
-rather than recreating controls or changing every row's height is the
-agreed candidate. Qualify the worst case (StartRow at the last row of the
-Pattern), including layout overhead and audio underruns; no result is
-claimed for an unimplemented UI. Ordinary M4 manual delivery still rejects
-pre-StartRow input; M5b must enable deliberate manual audition/entry in the
-now-revealed prefix without changing natural occurrence start semantics.
-Script orders get the agreed four-row
-noneditable status projection, with actual root visit/progress.
+The Pattern editor exposes Stop, Pause, Record and Play+Record, with Pause
+and P initially selected irrespective of MIDI availability. Moving variants
+use the same generation, selecting only the audibility of scheduled backing.
+Shift+Escape returns to remembered rest or toggles Stop/Pause while resting;
+plain Escape retains ordinary editor exit semantics.
 
-Record entry ignores Skip and uses the shared PC/MIDI edit mask and nearest
-target. Play+Record state changes use the same handle/gain; M5b owns
-the Note column lock, cursor, remembered Stop/Pause, P/S selector, undo
-and same-visit Cut vs ordinary NNA; forward-snapped note starts are not
-played a second time at their authored destination. Forward-collision
-correction atomically shifts only a contiguous eligible same-session
-forward-snapped block back into a reachable empty cell; shifted notes
-cease being eligible. M5b decides remaining editing/interaction details
-and performs manual hardware/UI qualification.
+The displayed position follows actual output presentation, not the producer's
+ahead-of-output acquisition. A click on another editable row requests a
+producer-owned natural-boundary jump; a same-row click changes channel only.
+The moving cursor stays on the presented editable row and the Note field.
+Skip is remembered but ignored for moving input. Undo/Redo and field clearing
+must not reposition the moving cursor. Mask indicators remain clickable,
+and Source navigation remains available.
+
+For pre-StartRow execution in a Sequence occurrence, pre-realized prefix
+rows are revealed for that exact occurrence only, with a two-DIP dashed
+separator. Re-key existing row and cell controls; do not recreate them on
+reveal. The configured StartRow is unchanged, including on the next natural
+P wrap. Manual delivery and editing of the revealed prefix are valid.
+Script orders use a four-row noneditable status projection showing actual
+root Script progress and its exact occurrence in both moving variants.
+
+Correction is an authoring-thread transaction over a bounded chain of
+eligible forward-snapped cells in the same session. Move owned Note,
+Source and Volume fields, restoring vacated values when masks differ;
+do not move effects. Stop at empty Note, a barrier, or the bounded limit.
+If no free cell is reachable, replace only the incoming target. A successful
+shift changes the performed articulation's visit association, not its time
+or pitch. No correction ownership crosses a new recording generation.
+
+### M5b shared gesture target and live traversal foundation
+
+The recording target is an immutable decision for one ingress timestamp and
+exact recording generation. Create it through `AdmitRecordingTarget`.
+The editor attempts the shared lookup immediately, without awaiting preparation
+or a PCM acknowledgement. Pending decisions enter the source's bounded producer
+FIFO and are retried on the producer at render entry and actual root visit
+begin/end/terminal boundaries, after history publication. The two single-writer
+flows publish the first conclusive result atomically into preallocated slots.
+No source-factory lock is acquired by a retry; the history, output ledger and
+admission fence were captured against the exact installed source on admission.
+A published result does not bypass generation/transport retirement.
+
+`SetRecordingTraversalAsync` changes the active generation's traversal policy
+at its next undecided boundary, preserving the existing root and channel state.
+The sequence's current exact occurrence is the repeat scope when P is
+selected. An already committed standalone repeat is not retroactively revoked.
+Neither operation mutates a pinned revision or already committed PCM.
+
+### Authored articulation and lifecycle ownership
+
+The performed onset uses the real recursive root, not an independent
+permanent Hold preview. Scheduled backing and performed articulations share
+channel state, ordinary NNA, tempo, effects, recursive ownership and output.
+In Record only, backing voices and their tails contribute zero monitoring
+gain (with a short transition ramp); performed notes remain audible.
+Shared host/master DSP receives the audible mix, not a second simulated
+shadow filter graph. Silent voices still advance their own note/voice state.
+
+If the decision is pending but exact ingress presentation evidence is
+pinned, perform promptly. Treat genuinely ambiguous same-visit replacement
+provisionally as ordinary NNA (for an Off NNA, start the release rather
+than destructively Cut). Once exact provenance and correction resolve,
+Cut only the supplanted articulation. If the producer is about to consume
+a potentially conflicting scheduled onset, it can resolve through the same
+first-conclusive decision. Never reconstruct prior PCM.
+
+`ClaimRecordingRootNote` intercepts the authored physical Data-root
+Note-column operation before recursive source displacement or instantiation.
+It claims only an exact acquired visit/channel, irrespective of whether
+the revision at the frontier contains the old Start/Off/Cut or the new
+entry. Other fields and effects, independent SCx and intentional SEy
+repeats, and later visits remain ordinary playback. A scheduled onset
+already delivered is reconciled against its actual renderer-owned
+articulation, never arbitrary pitch/channel equality.
+
+Explicit PC Note Off and Cut in moving modes use the same immediate
+performance versus quantized-score policy as Note On. They act once on
+the currently attached root articulation and their authored visit is
+claimed against duplicate delivery. They are not MIDI key releases and do
+not turn Off into a pitched supplantation Cut. Physical MIDI release and
+supported bend address the exact owned press, including displaced or
+released tails; they do not author tracker lifecycle events. Continuous
+recorded bend automation and generalized nested-source retune are excluded.
+
+A moving performance's runtime-only authored association follows the
+resolved visit and any successful one-row correction on the actual
+voice/scope. In Pause a new authored start replacing that stationary cell
+can Cut the exact previous articulation, while distinct cells use ordinary
+NNA. On a compatible catch-up visit a new-generation performance can
+supplant an earlier-generation performance of that same retained visit;
+same-session collisions still require the correction decision. No global
+same-row suppression or retained lookup of dead voices is used.
+
+An acknowledged pause or compatible terminal event parks the editor
+immediately. An admitted pending input from that generation can still
+settle against real evidence while resting; a fresh recording session waits
+only for exceptional outstanding admission. F8, unavailable ownership or a
+newer independent score edit retires unsettled inputs conservatively.
+Already committed output is immutable. Bounded pending input, reservations
+and exact press ownership do not imply retrospective sample-accurate audio
+or physical MIDI-to-speaker latency guarantees.
+
+`RequestRecordingJumpAsync` accepts a validated editable destination in the
+same recording generation, with exact Sequence occurrence and authored row
+(including before StartRow). The producer uses the automatic cursor's natural
+row park operation, without entering the editor's resting mode: row cleanup
+and the real row duration complete normally, then only the unacquired suffix
+is retired. The same shared timeline keeps existing voices and descendants.
+For a Sequence the existing root takes the chosen occurrence as its next
+order, which becomes P repeat scope; for standalone playback a new Pattern
+invocation starts at the boundary on the same context. The newest uncommitted
+request wins, and explicit pause supersedes it. If a preceding boundary has
+already been acquired, the request parks at the next committed row's end.
+Catch-up navigation uses the catch-up deadline without replaying the retained
+row. A destination visit is marked `IsNavigationDestination` to fence
+backward correction even if authored coordinates happen to be adjacent.
+The command result acknowledges acceptance; presentation is still observed
+from the real output clock and must not be advanced optimistically.

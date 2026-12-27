@@ -319,7 +319,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
-		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false)
+		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
+		IRecordingHeadTransport? recordingTransport = null)
 		: this(
 			owner,
 			workspace,
@@ -332,7 +333,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			liveAudition,
 			switchPattern,
 			initialState,
-			manualRowAudition, inputAudition, midiConnected)
+			manualRowAudition, inputAudition, midiConnected, recordingTransport)
 	{
 	}
 
@@ -349,7 +350,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Action<PatternEditorSwitchRequest>? switchPattern = null,
 		PatternEditorOpenState? initialState = null,
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
-		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false)
+		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
+		IRecordingHeadTransport? recordingTransport = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -359,7 +361,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_audition = audition;
 		_manualRowAudition = manualRowAudition;
 		_inputAudition = inputAudition;
-		_inputMode.Select(initialState?.InputMode ?? PatternInputMode.Pause);
+		_recordingTransport = recordingTransport;
+		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);
+		InitializeRecordingControls();
 		_velocity = new(midiConnected, initialState?.Velocity, initialState?.VelocityExplicit ?? false);
 		_liveAudition = liveAudition;
 		_previewRepeatKeys = new HeldPhysicalKeyRepeatFilter(
@@ -580,6 +584,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_historyDocument = workspace.Document;
 		_cursor.ChannelChanging += OnHistoryChannelChanging;
 		AddHandler(InputElement.KeyDownEvent, OnPatternHistoryKeyDown, RoutingStrategies.Tunnel);
+		// Handle recording commands at the editor boundary, including
+		// when the editor itself (rather than a child of its grid) owns
+		// focus. The title editor retains its own Escape semantics.
+		AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (!e.Handled && _editingTitlePattern is null)
+				HandleRecordingShortcut(e);
+		}, RoutingStrategies.Tunnel);
 		RefreshGrid();
 	}
 
@@ -607,6 +619,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	public void SetPlaybackPosition(PlaybackPatternPosition? position)
 	{
+		if (_recordingHandle.HasValue && !_projectingRecording)
+			return; // The moving editor has its own actual queue-position authority.
 		if (position is null)
 		{
 			_lastFollowedDisplayRow = null;
@@ -628,6 +642,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 
 		_playbackPosition = position;
+		if (position is not null)
+			RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
 		RemapPlaybackDisplayRows();
 		RefreshCursorVisuals();
 		RefreshPlaybackRowHeaders();
@@ -796,12 +812,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
-		EditorBackNavigation.Bind(this, back, _close, keyboardBack: () =>
-		{
-			InterruptPatternHistory();
-			_inputMode.Escape();
-			RefreshInputModeControls();
-		});
+		EditorBackNavigation.Bind(this, back, _close);
 
 		UpdateCurrentPatternControls();
 
@@ -866,6 +877,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			VerticalAlignment = VerticalAlignment.Center,
 		});
 		layout.Children.Add(_editMaskDisplay);
+		_editMaskDisplay.FieldClicked += ToggleInputMask;
 		layout.Children.Add(new TextBlock
 		{
 			Text = "Edit Vol",
@@ -1281,6 +1293,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_volumeFields.Clear();
 		_volumeTexts.Clear();
 		_effectStrips.Clear();
+		_scriptRecordingDisplays.Clear();
+		_realizedRows.Clear();
+		_prefixLayouts.Clear();
+		_nextHiddenRow = 0;
 
 		// Analyze displayed Sequence occurrences once per grid rebuild.
 		// Repeated Patterns can carry different inherited Sources.
@@ -1329,52 +1345,28 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (_context.IsSequence)
 			{
 				grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-				AddSegmentHeader(
-					grid,
-					segment,
-					gridRow,
-					channelCount + 1);
+				if (!AddScriptRecordingHeader(grid, segment, gridRow, channelCount + 1))
+					AddSegmentHeader(grid, segment, gridRow, channelCount + 1);
 				gridRow++;
 			}
 
-			for (int offset = 0; offset < segment.DisplayRowCount; offset++)
+			if (segment.Pattern is not null && segment.DisplayRowCount > 0
+				&& segment.StartRow > 0 && segment.SequenceEntryIndex is int order)
 			{
-				int displayRow = segment.FirstDisplayRow + offset;
-				PatternEditorRow row = _context.GetRow(displayRow);
-				grid.RowDefinitions.Add(
-					new RowDefinition(new GridLength(RowHeight)));
-
-				IBrush? rowBackground =
-					GetDisplayRowBackground(
-						displayRow,
-						row.Pattern,
-						row.PatternRow);
-				AddPlaybackRowHeader(
-					grid,
-					displayRow,
-					row.PatternRow,
-					gridRow,
-					rowBackground);
-
-				for (int channel = 0; channel < channelCount; channel++)
+				AddPrefixAndSuffix(grid, segment, order, channelCount, ref gridRow);
+			}
+			else
+			{
+				for (int offset = 0; offset < segment.DisplayRowCount; offset++)
 				{
-					Border cell =
-						channel < row.Pattern.ChannelCount
-							? BuildCell(
-								displayRow,
-								row,
-								channel,
-								rowBackground)
-							: BuildUnavailableCell(rowBackground);
-					Grid.SetRow(cell, gridRow);
-					Grid.SetColumn(cell, channel + 1);
-					grid.Children.Add(cell);
+					int displayRow = segment.FirstDisplayRow + offset;
+					AddRealizedRow(grid, gridRow++, channelCount, displayRow, _context.GetRow(displayRow));
 				}
-				gridRow++;
 			}
 		}
 
 		_scroll.Content = grid;
+		RefreshScriptRecordingDisplays();
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();
 		FocusCursorCell();
@@ -1456,11 +1448,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private Border BuildCell(
-		int displayRow,
+		RealizedRowAddress address,
 		PatternEditorRow row,
 		int channel,
 		IBrush? rowBackground)
 	{
+		int displayRow = address.DisplayRow;
 		PatternCellViewModel view =
 			PatternCellViewModel.Create(
 				_workspace.Document,
@@ -1568,7 +1561,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		ToolTip.SetTip(sourceField, view.SourceText);
 		MenuItem clearSource = new() { Header = "Clear" };
 		clearSource.Click += (_, _) =>
-			ClearSource(displayRow, channel);
+			ClearSource(address.DisplayRow, channel);
 		sourceField.ContextMenu =
 			new ContextMenu
 			{
@@ -1601,58 +1594,58 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				CellWidth - 2,
 				EffectWidth,
 				RowHeight - 2,
-				() => ExpandVisualEffects(displayRow, channel),
+				() => ExpandVisualEffects(address.DisplayRow, channel),
 				(effectIndex, field) =>
 					SelectExpandedEffect(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						field),
 				effectIndex =>
 					_ = EditNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex),
 				(effectIndex, after) =>
 					_ = InsertNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after),
 				() =>
 					_ = InsertNativeEffectAtAsync(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex: null,
 						after: false),
 				() =>
 					_ = CopyEffectStackAsync(
-						displayRow,
+						address.DisplayRow,
 						channel),
 				() =>
 					_ = PasteEffectStackAsync(
-						displayRow,
+						address.DisplayRow,
 						channel),
 				effectIndex =>
 					DeleteEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex),
 				(effectIndex, after) =>
 					InsertEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after),
 				(sourceIndex, targetIndex) =>
 					ReorderEffectByDrag(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						sourceIndex,
 						targetIndex),
 				(effectIndex, after, command) =>
 					InsertTrackerEffectAt(
-						displayRow,
+						address.DisplayRow,
 						channel,
 						effectIndex,
 						after,
@@ -1737,14 +1730,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			};
 
 		cell.LostFocus += (_, _) =>
-			CommitPendingVolumeOnFocusLoss(displayRow, channel);
+			CommitPendingVolumeOnFocusLoss(address.DisplayRow, channel);
 		cell.PointerPressed += (_, e) =>
-			OnCellPointerPressed(displayRow, channel, cell, e);
+			OnCellPointerPressed(address.DisplayRow, channel, cell, e);
 		cell.KeyDown += async (_, e) =>
-			await OnCellKeyDownAsync(displayRow, channel, e);
+			await OnCellKeyDownAsync(address.DisplayRow, channel, e);
 		cell.KeyUp += (_, e) => OnCellKeyUp(e);
 		cell.TextInput += (_, e) =>
-			OnCellTextInput(displayRow, channel, e);
+			OnCellTextInput(address.DisplayRow, channel, e);
 
 		_cellBorders[(displayRow, channel)] = cell;
 		_cellTintLayers[(displayRow, channel)] = content;
@@ -1785,6 +1778,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PointerPressedEventArgs e)
 	{
 		if (IgnoreCellInput(e)) return;
+		if (_recordingHandle.HasValue)
+		{
+			e.Handled = true;
+			_ = RequestMouseRecordingJumpAsync(row, channel);
+			return;
+		}
 
 		PatternEditorRow editorRow = _context.GetRow(row);
 		Point point = e.GetPosition(cell);
@@ -1859,6 +1858,44 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		KeyEventArgs e)
 	{
 		if (IgnoreCellInput(e)) return;
+		if (HandleRecordingShortcut(e)) return;
+		// Panic is an application-wide playback command, including while
+		// the moving Note field owns all ordinary tracker input.
+		if (e.Key == Key.F8 && e.KeyModifiers == KeyModifiers.None) return;
+		if (_recordingHandle.HasValue)
+		{
+			row = _cursor.Row;
+			channel = _cursor.Channel;
+			// Primary Up/Down changes the selected Source, not the row.
+			if (PatternSourceNavigationKeyboard.TryGetDelta(e.Key, e.KeyModifiers, out int movingSourceDelta))
+			{
+				MoveCurrentSource(movingSourceDelta);
+				e.Handled = true;
+				FocusCursorCell();
+				return;
+			}
+			if (e.Key is Key.Left or Key.Right
+				|| e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+			{
+				if (e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Alt)
+				{
+					int delta = e.Key == Key.Left || e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.Shift ? -1 : 1;
+					int next = Math.Clamp(channel + delta, 0, _context.GetRow(row).Pattern.ChannelCount - 1);
+					_cursor.SetPosition(row, next, PatternCellField.Note);
+					if (e.Key != Key.Tab && e.KeyModifiers == KeyModifiers.Shift)
+						_selection.Extend(row, channel, row, next);
+					RefreshCursorVisuals();
+					FocusCursorCell();
+				}
+				e.Handled = true;
+				return;
+			}
+			if (e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Home or Key.End)
+			{
+				e.Handled = true; // Only producer-authorized navigation can change the row.
+				return;
+			}
+		}
 		long inputTimestamp = Stopwatch.GetTimestamp();
 		// Each new key event expires any unmatched suppressed TextInput
 		// from the preceding physically handled punctuation key.
@@ -1905,11 +1942,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			else if (_expandedCell is not null)
 				CollapseVisualEffects(collapseCursor: true);
 			else
-			{
-				InterruptPatternHistory();
-				_inputMode.Escape();
-				RefreshInputModeControls();
-			}
+				return; // MainWindow's ordinary editor-back routing owns plain Escape.
 			e.Handled = true;
 			return;
 		}
@@ -2012,13 +2045,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			switch (punctuation)
 			{
 				case PatternPunctuationCommand.ToggleEditMask:
-					InterruptPatternHistory();
-					_noteInputState.EditMask =
-						PatternEditMaskEditor.Toggle(
-							_noteInputState.EditMask, _cursor.Field);
-					UpdateEditStateDisplay();
-					_message.Text =
-						$"Edit mask: {PatternEditMaskEditor.Describe(_noteInputState.EditMask)}.";
+					ToggleInputMask(_cursor.Field);
 					break;
 
 				case PatternPunctuationCommand.ClearField:
@@ -2411,6 +2438,18 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				e.Handled = true;
 				await EnterPitchedGestureAsync(new(relative, Math.Pow(2.0, relative / 12.0),
 					null, inputTimestamp), lifecyclePitchEntry);
+				return;
+			}
+			if (_recordingHandle.HasValue)
+			{
+				e.Handled = true;
+				if (PatternNoteKeyboard.TryGetTrackerCharacter(e.PhysicalKey, out char lifecycleKey)
+					&& lifecycleKey is '1' or '`' or '~')
+				{
+					_suppressHandledTrackerKeyTextInput = true;
+					await EnterMovingGestureAsync(new(0, 1, null, inputTimestamp), null,
+						lifecycleKey == '1' ? NoteDisplacementAction.Cut : NoteDisplacementAction.Off);
+				}
 				return;
 			}
 			if (_inputMode.Mode == PatternInputMode.Stop
@@ -2833,6 +2872,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	protected override void OnDetachedFromVisualTree(
 		Avalonia.VisualTreeAttachmentEventArgs e)
 	{
+		RetireRecordingEditor();
 		CommitPendingVolumeOnLeavingEditor();
 		EndHistorySession();
 		_owner.Deactivated -= OnOwnerDeactivated;
@@ -3004,7 +3044,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return;
 		}
 
-		if (_cursor.Row != row || _cursor.Channel != channel)
+		if (!_recordingHandle.HasValue && (_cursor.Row != row || _cursor.Channel != channel))
 			_cursor.SetPosition(row, channel, PatternCellField.Note);
 
 		char value = e.Text[0];
@@ -3027,7 +3067,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			CommitPendingVolumeOnFocusLoss();
 			_volumeInput.Reset();
 			RefreshVolumePreview();
-			SwitchPattern(patternDelta);
+			if (!_recordingHandle.HasValue) SwitchPattern(patternDelta);
 			e.Handled = true;
 			return;
 		}
@@ -3446,6 +3486,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				throw new ArgumentOutOfRangeException(
 					nameof(type)),
 		};
+
+	private void ToggleInputMask(PatternCellField field)
+	{
+		InterruptPatternHistory();
+		_noteInputState.EditMask = PatternEditMaskEditor.Toggle(_noteInputState.EditMask, field);
+		UpdateEditStateDisplay();
+		_message.Text = $"Edit mask: {PatternEditMaskEditor.Describe(_noteInputState.EditMask)}.";
+	}
 
 	private void UpdateEditStateDisplay()
 	{
@@ -4530,6 +4578,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// including Sequence boundaries and a zero-row Skip.</summary>
 	private void AdvanceAfterTrackerClear()
 	{
+		if (_recordingHandle.HasValue) return;
 		// Extra Down presses after the last display row are inert.
 		int available = Math.Max(0, _context.Rows.Count - 1 - _cursor.Row);
 		int steps = Math.Min(_noteInputState.SkipRows, available);
@@ -4670,7 +4719,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		list.Focus();
 	}
 
-	internal void RefreshCell(int row, int channel)
+	internal void RefreshCell(int row, int channel, bool preserveUnchangedEffects = false)
 	{
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -4715,7 +4764,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_sourceFields.TryGetValue((row, channel), out Border? sourceField))
 			ToolTip.SetTip(sourceField, view.SourceText);
 		volume.Text = view.VolumeText;
-		effects.SetEffects(view.Effects);
+		if (!preserveUnchangedEffects || !effects.HasSameEffects(view.Effects))
+			effects.SetEffects(view.Effects);
 		RefreshCellEffectState(row, channel);
 	}
 
@@ -4853,6 +4903,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_workspace.Document, _context);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
+			if (row < 0) continue;
 			if (changedCells is not null && !changedCells.Contains((row, channel)))
 			{
 				previousIndications.TryGetValue((row, channel), out var oldIndication);
@@ -5017,6 +5068,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 		foreach (((int row, int channel), Border border) in _cellBorders)
 		{
+			if (row < 0) continue;
 			bool active =
 				_context.Rows.Count > 0
 					&& row == _cursor.Row
@@ -5475,11 +5527,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Opacity = 0.25,
 		};
 
-	private static void AddSegmentHeader(
-		Grid grid,
-		PatternEditorSegment segment,
-		int row,
-		int columnSpan)
+	private static string SegmentHeaderText(PatternEditorSegment segment)
 	{
 		string order =
 			segment.SequenceEntryIndex.HasValue
@@ -5489,6 +5537,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			$"Order {order} — {segment.DisplayName} <{segment.PatternId.Value}> — start row {segment.StartRow}";
 		if (!string.IsNullOrWhiteSpace(segment.Status))
 			text += $" — {segment.Status}";
+
+		return text;
+	}
+
+	private static void AddSegmentHeader(
+		Grid grid,
+		PatternEditorSegment segment,
+		int row,
+		int columnSpan)
+	{
+		string text = SegmentHeaderText(segment);
 
 		Border border =
 			new()

@@ -44,6 +44,13 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// emissions have this identity. Recursive sound producers never
 		/// impersonate the editor's backing row onset.</summary>
 		public RootRowEmission? RootEmission { get; init; }
+
+		/// <summary>Intentional SEy repeat, not the authored initial onset.</summary>
+		public bool IsRepeatedOnset { get; init; }
+
+		/// <summary>SCx's independent tick action is not the authored
+		/// Note-column Cut and must never consume its recording claim.</summary>
+		public bool IsEffectGeneratedCut { get; init; }
 	}
 
 	public sealed record Advance(double Tick, TimeSpan Time)
@@ -206,11 +213,18 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public bool Parked { get; private set; }
 		public bool PauseAfterCurrentRow { get; private set; }
 
-		public void RequestAutomaticPause()
+		public bool TryRequestAutomaticPause()
 		{
 			if (IsManual || !_inRow || Parked || PauseAfterCurrentRow)
-				throw new InvalidOperationException("An acquired automatic row is required.");
+				return false;
 			PauseAfterCurrentRow = true;
+			return true;
+		}
+
+		public void RequestAutomaticPause()
+		{
+			if (!TryRequestAutomaticPause())
+				throw new InvalidOperationException("An acquired automatic row is required.");
 		}
 
 		public void ResumeAutomatic(double tick)
@@ -1249,7 +1263,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
 		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
-		long? RowVisitOrdinal = null);
+		long? RowVisitOrdinal = null, bool IsRepeatedOnset = false, bool IsEffectGeneratedCut = false);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1369,6 +1383,20 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		return _active.Any(c => c.Sequence == invocationId && (!c.Complete || c.Parked));
 	}
 
+	/// <summary>Exact visit lifetime for performed-onset reservations.
+	/// Active row processing and deferred wall emissions both count; no
+	/// reservation need retain a completed visit once all its work departs.</summary>
+	internal bool HasOutstandingVisit(long cursorId, long ordinal)
+	{
+		foreach (Cursor cursor in _active)
+			if (cursor.Sequence == cursorId && cursor.InRow && cursor.ActiveVisit.Ordinal == ordinal)
+				return true;
+		foreach (DeferredNote note in _delayed)
+			if (note.Owner.Sequence == cursorId && note.RowVisitOrdinal == ordinal)
+				return true;
+		return false;
+	}
+
 	/// <summary>
 	/// True while the invocation has source rows or delayed emissions
 	/// outstanding. A completed Pattern can retain a wall-clock note after
@@ -1484,6 +1512,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	internal void RequestAutomaticPause(long invocationId)
 		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RequestAutomaticPause();
+
+	internal bool TryRequestAutomaticPause(long invocationId)
+		=> _active.FirstOrDefault(c => c.Sequence == invocationId)?.TryRequestAutomaticPause() == true;
 
 	internal void ResumeAutomatic(long invocationId)
 	{
@@ -1865,6 +1896,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					InvocationId = nextWall.Owner.Sequence,
 					Revision = nextWall.Revision,
 					RowVisitOrdinal = nextWall.RowVisitOrdinal,
+					IsRepeatedOnset = nextWall.IsRepeatedOnset,
+					IsEffectGeneratedCut = nextWall.IsEffectGeneratedCut,
 				};
 				return true;
 			}
@@ -2481,20 +2514,60 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	// consulted only while moving the real clock to the next due action;
 	// looking ahead must not apply its future Tempo to SequencingState.
 	private double PredictWallSeconds(double targetTick)
+		=> PredictWallSeconds(_tick, _root.State.Tempo, _tempoRamp, targetTick);
+
+	private double PredictWallSeconds(double startTick, double tempo,
+		ActiveTempoRamp? ramp, double targetTick)
 	{
-		double remaining = Math.Max(0, targetTick - _tick);
-		if (_tempoRamp is null || remaining == 0)
+		double remaining = Math.Max(0, targetTick - startTick);
+		if (ramp is null || remaining == 0)
 			return remaining * SequencingConstants.Diachron.TotalSeconds
-				/ _root.State.Tempo / _clockRate;
-		double rampTicks = Math.Min(remaining, _tempoRamp.EndTick - _tick);
+				/ tempo / _clockRate;
+		double rampTicks = Math.Min(remaining, ramp.EndTick - startTick);
 		if (rampTicks <= 0)
 			return remaining * SequencingConstants.Diachron.TotalSeconds
-				/ _root.State.Tempo / _clockRate;
-		TrackerTimeMap integral = new(_root.State.Tempo);
-		integral.AppendTempoRamp(_tempoRamp.TempoAt(_tick + rampTicks), rampTicks);
+				/ tempo / _clockRate;
+		TrackerTimeMap integral = new(tempo);
+		integral.AppendTempoRamp(ramp.TempoAt(startTick + rampTicks), rampTicks);
 		return (integral.CurrentTimeSeconds
 			+ (remaining - rampTicks) * SequencingConstants.Diachron.TotalSeconds
-				/ _tempoRamp.EndTempo) / _clockRate;
+				/ ramp.EndTempo) / _clockRate;
+	}
+
+	/// <summary>Snapshot the projected end of the exact acquired row
+	/// after due initial work is drained, using the scheduler's captured
+	/// tick span and shared tempo trajectory. Future unacquired rows and
+	/// later live tempo changes are deliberately not predicted or applied.</summary>
+	internal TimeSpan? ProjectActiveRowEnd(long cursorId, long ordinal)
+	{
+		foreach (Cursor cursor in _active)
+		{
+			if (cursor.Sequence != cursorId || !cursor.InRow || cursor.ActiveVisit.Ordinal != ordinal)
+				continue;
+			double targetTick = cursor.RowEndTick;
+			if (_futureTempoRamps.Count == 0 || _tempoRamp is not { } current
+				|| targetTick <= current.EndTick)
+				return Elapsed + TimeSpan.FromSeconds(PredictWallSeconds(targetTick));
+
+			// SEy and overlapping Txx may already have composed a
+			// piecewise trajectory. Consult those exact planned segments,
+			// not a separately reconstructed tracker timing model.
+			TimeSpan projected = Elapsed + TimeSpan.FromSeconds(PredictWallSeconds(current.EndTick));
+			double tick = current.EndTick;
+			double tempo = current.EndTempo;
+			foreach (ActiveTempoRamp segment in _futureTempoRamps)
+			{
+				double through = Math.Min(targetTick, segment.EndTick);
+				if (through <= tick) break;
+				projected += TimeSpan.FromSeconds(PredictWallSeconds(tick,
+					segment.StartTempo, segment, through));
+				if (through == targetTick) return projected;
+				tick = through;
+				tempo = segment.EndTempo;
+			}
+			return projected + TimeSpan.FromSeconds(PredictWallSeconds(tick, tempo, null, targetTick));
+		}
+		return null;
 	}
 
 	private void MoveToTick(double targetTick)
@@ -2896,7 +2969,9 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal,
+					IsRepeatedOnset: scheduled.Kind == TickOperationKind.RepeatedDelayed,
+					IsEffectGeneratedCut: scheduled.Kind == TickOperationKind.Cut));
 				return false;
 			}
 			NoteEvent emitted = output with
@@ -2909,6 +2984,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				IsRepeatedOnset = scheduled.Kind == TickOperationKind.RepeatedDelayed,
+				IsEffectGeneratedCut = scheduled.Kind == TickOperationKind.Cut,
 			};
 			return true;
 		}
@@ -2925,6 +3002,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				IsRepeatedOnset = true,
 			};
 			return true;
 		}

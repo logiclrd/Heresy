@@ -460,6 +460,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		IAudioOutputSource output = live;
 		try
 		{
+			live.InstallRecordingTargetResolution();
 			if (request is ManualPatternPlaybackRequest { DeliverInitialRow: true } initial)
 			{
 				if (initial.InitialGesture is { } gesture)
@@ -566,6 +567,30 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return false;
 	}
 
+	internal bool TryTrackRecordingTarget(ManualPatternPlaybackRequest request, RecordingTargetDecision decision)
+	{
+		lock (_gate)
+			return _active.TryGetValue(request, out LiveRecursiveSource? live)
+				&& live.TryTrackRecordingTarget(decision);
+	}
+
+	internal RecordingPerformedNote? TryStartPerformedRecordingNote(
+		ManualPatternPlaybackRequest request, RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource, bool enableBend)
+	{
+		lock (_gate)
+			return _active.TryGetValue(request, out LiveRecursiveSource? live)
+				? live.TryStartPerformedRecordingNote(decision, channel, start, selectSource, enableBend) : null;
+	}
+
+	internal bool TryPerformRecordingLifecycle(ManualPatternPlaybackRequest request,
+		RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+	{
+		lock (_gate)
+			return _active.TryGetValue(request, out LiveRecursiveSource? live)
+				&& live.TryPerformRecordingLifecycle(decision, channel, action);
+	}
+
 	public bool TryReadManualChannelSource(ManualPatternPlaybackRequest request,
 		int channel, out ObjectId source)
 	{
@@ -637,6 +662,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_ = PreparedManualSongRevision.Require(onset.Revision);
 			}
 			if (timing?.IsCancelled == true) return;
+			if (commands.Count == 1 && commands[0] is ManualAuthoredNoteControlCommand)
+			{
+				// These gestures share the root row FIFO. They never enter
+				// the separately prepared independent Hold renderer.
+				manual.EnqueueNote(target, commands, timing);
+				return;
+			}
 			var hold = Volatile.Read(ref _hold);
 			if (hold is null)
 			{
@@ -784,6 +816,15 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			_ => null,
 		};
 		private sealed record RecordingAction(RecordingHeadCommand Command) : LiveAction;
+		private sealed record RecordingTargetAction(RecordingTargetDecision Decision) : LiveAction;
+		private sealed record PerformedStartAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedLifecycleAction(RecordingTargetDecision Decision,
+			int Channel, NoteDisplacementAction Action) : LiveAction;
+		private sealed record PerformedSupplantAction(RecordingPerformedNote Note, bool RequiresGeneration) : LiveAction;
+		private sealed record PerformedMoveAction(RecordingPerformedNote Note, RootRowVisit Destination) : LiveAction;
+		private sealed record PerformedPitchAction(RecordingPerformedNote Note) : LiveAction;
+		private sealed record PerformedReleaseAction(RecordingPerformedNote Note,
+			NoteDisplacementAction Action) : LiveAction;
 		private sealed record SynthAction(ObjectId Id, ISound Sound,
 			bool ApplyToExistingVoices) : LiveAction;
 		private readonly ConcurrentQueue<LiveAction> _commands = new();
@@ -797,6 +838,239 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		public bool TracksPresentation => manualRequest is not null;
 		internal long NextFrame => plan.Source.NextFrame;
 		internal RecordingVisitHistory? RecordingHistory => plan.Source.RecordingVisits;
+
+		// Only unresolved decisions need producer tracking. All storage
+		// belongs to the prepared manual source; a bounded admission count
+		// covers both the FIFO and the producer's pending array.
+		private const int MaximumPendingRecordingTargets = 512;
+		private readonly RecordingTargetDecision?[]? _recordingTargets = manualRequest is null
+			? null : new RecordingTargetDecision?[MaximumPendingRecordingTargets];
+		private int _recordingTargetCount, _recordingTargetsInFlight, _recordingTargetsRetired;
+
+		// Exact press tokens span the input FIFO and producer-owned active
+		// press array. The limit covers both queued and actual presses;
+		// each token can queue at most one release.
+		private const int MaximumPerformedPresses = 512;
+		private readonly RecordingPerformedNote?[]? _performedPresses = manualRequest is null
+			? null : new RecordingPerformedNote?[MaximumPerformedPresses];
+		private int _performedCount, _performedInFlight, _lifecycleInFlight;
+
+		internal RecordingPerformedNote? TryStartPerformedRecordingNote(RecordingTargetDecision decision,
+			int channel, StartNoteCommand start, bool selectSource, bool enableBend)
+		{
+			if (_performedPresses is null || Volatile.Read(ref _recordingTargetsRetired) != 0
+				|| decision.Result.Availability == RecordingTargetAvailability.Unavailable)
+				return null;
+			if (Interlocked.Increment(ref _performedInFlight) > MaximumPerformedPresses)
+			{
+				Interlocked.Decrement(ref _performedInFlight);
+				return null;
+			}
+			RecordingPerformedNote note = new(decision, channel, start, selectSource, EnqueuePerformedRelease, EnqueuePerformedSupplant, EnqueuePerformedMove, enableBend, EnqueuePerformedPitch);
+			_commands.Enqueue(new PerformedStartAction(note));
+			if (Volatile.Read(ref _recordingTargetsRetired) != 0)
+			{
+				note.SetStatus(RecordingPerformedNoteStatus.Retired);
+				return null;
+			}
+			return note;
+		}
+
+		internal bool TryPerformRecordingLifecycle(RecordingTargetDecision decision,
+			int channel, NoteDisplacementAction action)
+		{
+			if (_performedPresses is null || Volatile.Read(ref _recordingTargetsRetired) != 0
+				|| decision.Result.Availability == RecordingTargetAvailability.Unavailable)
+				return false;
+			if (Interlocked.Increment(ref _lifecycleInFlight) > MaximumPerformedPresses)
+			{
+				Interlocked.Decrement(ref _lifecycleInFlight);
+				return false;
+			}
+			_commands.Enqueue(new PerformedLifecycleAction(decision, channel, action));
+			return Volatile.Read(ref _recordingTargetsRetired) == 0;
+		}
+
+		private void EnqueuePerformedRelease(RecordingPerformedNote note, NoteDisplacementAction action)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedReleaseAction(note, action));
+		}
+
+		private void EnqueuePerformedSupplant(RecordingPerformedNote note, bool requiresGeneration)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedSupplantAction(note, requiresGeneration));
+		}
+
+		private void EnqueuePerformedMove(RecordingPerformedNote note, RootRowVisit destination)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedMoveAction(note, destination));
+		}
+
+		private void EnqueuePerformedPitch(RecordingPerformedNote note)
+		{
+			if (Volatile.Read(ref _recordingTargetsRetired) == 0)
+				_commands.Enqueue(new PerformedPitchAction(note));
+		}
+
+		private void ApplyPerformedPitch(RecordingPerformedNote note)
+		{
+			double ratio = note.ConsumePitchRatio();
+			if (note.Articulation is { } articulation)
+				plan.Source.Session.SetRootArticulationPitch(articulation, ratio);
+		}
+
+		private void ApplyPerformedSupplant(RecordingPerformedNote note, bool requiresGeneration)
+		{
+			// Unlike physical release, score replacement is valid only
+			// within the original moving recording generation.
+			if (requiresGeneration && plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation
+				&& (plan.Timeline.ActiveRecordingGeneration.HasValue
+					|| (plan.Timeline.PausedRecording?.Generation != note.Decision.Handle.Generation
+						&& plan.Timeline.LastRecordingTermination?.Generation != note.Decision.Handle.Generation)))
+				return;
+			if (note.Articulation is { } articulation)
+				plan.Source.ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
+			note.Articulation = null;
+			for (int i = 0; i < _performedCount; i++)
+				if (ReferenceEquals(_performedPresses![i], note))
+				{
+					_performedPresses[i] = _performedPresses[--_performedCount];
+					_performedPresses[_performedCount] = null;
+					note.SetStatus(RecordingPerformedNoteStatus.Released);
+					Interlocked.Decrement(ref _performedInFlight);
+					break;
+				}
+		}
+
+		private void ApplyPerformedStart(RecordingPerformedNote note)
+		{
+			try
+			{
+				if (!plan.Source.TryApplyRecordingRootStart(note.Decision, note.Channel, note.Start,
+					out var articulation, note.SelectSource, note.Authorship))
+				{
+					note.SetStatus(RecordingPerformedNoteStatus.Rejected);
+					Interlocked.Decrement(ref _performedInFlight);
+					return;
+				}
+				note.Articulation = articulation;
+				if (note.EnableBend && articulation is { } bendable)
+					plan.Source.Session.EnableRootArticulationPitch(bendable);
+				_performedPresses![_performedCount++] = note;
+				note.SetStatus(RecordingPerformedNoteStatus.Started);
+			}
+			catch
+			{
+				AbandonPerformedStart(note);
+				throw;
+			}
+		}
+
+		private void ApplyPerformedRelease(RecordingPerformedNote note, NoteDisplacementAction action)
+		{
+			for (int i = 0; i < _performedCount; i++)
+			{
+				if (!ReferenceEquals(_performedPresses![i], note)) continue;
+				if (note.Articulation is { } articulation)
+					plan.Source.ApplyRecordingArticulationAction(articulation, action);
+				// Retain the exact address on the bounded editor-owned
+				// token after Off: a later conclusive same-visit Cut may
+				// still have to address the displaced release tail.
+				if (action == NoteDisplacementAction.Cut) note.Articulation = null;
+				_performedPresses[i] = _performedPresses[--_performedCount];
+				_performedPresses[_performedCount] = null;
+				note.SetStatus(RecordingPerformedNoteStatus.Released);
+				Interlocked.Decrement(ref _performedInFlight);
+				return;
+			}
+		}
+
+		private void RetirePerformedPresses(bool cut)
+		{
+			for (int i = 0; i < _performedCount; i++)
+			{
+				RecordingPerformedNote note = _performedPresses![i]!;
+				if (cut && note.Articulation is { } articulation)
+					plan.Source.ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
+				note.Articulation = null;
+				note.SetStatus(RecordingPerformedNoteStatus.Retired);
+				_performedPresses[i] = null;
+				Interlocked.Decrement(ref _performedInFlight);
+			}
+			_performedCount = 0;
+		}
+
+		private void AbandonPerformedStart(RecordingPerformedNote note)
+		{
+			note.SetStatus(RecordingPerformedNoteStatus.Retired);
+			Interlocked.Decrement(ref _performedInFlight);
+		}
+
+		internal void InstallRecordingTargetResolution()
+		{
+			if (RecordingHistory is not null)
+			{
+				// The history was subscribed during plan preparation, so
+				// each Begin/End is published before these callbacks run.
+				// This is before the recursive scheduler emits the new row.
+				plan.Timeline.RecordingVisitBegan += ResolveRecordingTargetsAtVisit;
+				plan.Timeline.RecordingVisitEnded += ResolveRecordingTargetsAtVisitEnd;
+				plan.Timeline.RecordingHeadEnded += ResolveRecordingTargetsAtTermination;
+			}
+		}
+
+		internal bool TryTrackRecordingTarget(RecordingTargetDecision decision)
+		{
+			if (RecordingHistory is null || Volatile.Read(ref _recordingTargetsRetired) != 0)
+				return false;
+			if (Interlocked.Increment(ref _recordingTargetsInFlight) > MaximumPendingRecordingTargets)
+			{
+				Interlocked.Decrement(ref _recordingTargetsInFlight);
+				return false;
+			}
+			_commands.Enqueue(new RecordingTargetAction(decision));
+			// Retirement can race a control-thread enqueue. Never leave
+			// an admitted result pending on an abandoned render graph.
+			return Volatile.Read(ref _recordingTargetsRetired) == 0;
+		}
+
+		private void ResolveRecordingTargetsAtVisit(long generation, RootRowVisit visit) => ResolveRecordingTargets();
+		private void ResolveRecordingTargetsAtVisitEnd(long generation, RootRowVisit visit, TimeSpan time)
+			=> ResolveRecordingTargets();
+		private void ResolveRecordingTargetsAtTermination(RecordingHeadTermination termination) => ResolveRecordingTargets();
+
+		private void TrackRecordingTarget(RecordingTargetDecision decision)
+		{
+			if (decision.ResolveFromProducer().Availability == RecordingTargetAvailability.Pending)
+				_recordingTargets![_recordingTargetCount++] = decision;
+			else
+				Interlocked.Decrement(ref _recordingTargetsInFlight);
+		}
+
+		private void ResolveRecordingTargets()
+		{
+			if (_recordingTargetCount == 0) return;
+			int retained = 0;
+			for (int i = 0; i < _recordingTargetCount; i++)
+			{
+				var decision = _recordingTargets![i]!;
+				if (decision.ResolveFromProducer().Availability == RecordingTargetAvailability.Pending)
+					_recordingTargets![retained++] = decision;
+				else
+					Interlocked.Decrement(ref _recordingTargetsInFlight);
+			}
+			Array.Clear(_recordingTargets!, retained, _recordingTargetCount - retained);
+			_recordingTargetCount = retained;
+		}
+
+		private void AbandonRecordingTarget(RecordingTargetDecision decision)
+		{
+			decision.Abandon();
+			Interlocked.Decrement(ref _recordingTargetsInFlight);
+		}
 
 		public void EnqueueRecordingCommand(RecordingHeadCommand command)
 		{
@@ -853,6 +1127,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 							pause.Visit.RootInvocationId, pause));
 						break;
 					case RecordingHeadCommandKind.Invalidate:
+						RetirePerformedPresses(cut: true);
 						plan.Source.InvalidateRecording();
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation));
 						break;
@@ -861,9 +1136,22 @@ public sealed class PlaybackRequestAudioSourceFactory :
 							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
 							command.Generation));
 						break;
+					case RecordingHeadCommandKind.Traversal:
+						command.Complete(new(plan.Timeline.SetRecordingTraversal(command.Generation, command.Traversal)
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
+							command.Generation));
+						break;
+					case RecordingHeadCommandKind.Jump:
+						command.Complete(new(plan.Timeline.RequestRecordingJump(command.Generation,
+							command.PatternId, command.Row, command.SequenceEntryIndex)
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Stale,
+							command.Generation));
+						break;
 					case RecordingHeadCommandKind.PublishRevision:
 						var published = plan.Source.PublishRecordingRevision(command.Generation,
 							command.Publication, command.Revision!);
+						if (published == RecordingRevisionPublication.Incompatible)
+							RetirePerformedPresses(cut: true);
 						command.Complete(new(published == RecordingRevisionPublication.Accepted
 							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Rejected,
 							command.Generation, Revision: published));
@@ -901,14 +1189,33 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					start.SequenceEntryIndex, start.Revision);
 		}
 
-		private void AbandonPendingCommands()
+		private void AbandonPendingCommands(bool cutPerformed = false)
 		{
+			Volatile.Write(ref _recordingTargetsRetired, 1);
 			if (_pendingAction is RecordingAction pending)
 				pending.Command.Complete(default);
+			else if (_pendingAction is RecordingTargetAction pendingTarget)
+				AbandonRecordingTarget(pendingTarget.Decision);
+			else if (_pendingAction is PerformedStartAction pendingNote)
+				AbandonPerformedStart(pendingNote.Note);
+			else if (_pendingAction is PerformedLifecycleAction)
+				Interlocked.Decrement(ref _lifecycleInFlight);
 			_pendingAction = null;
 			while (_commands.TryDequeue(out LiveAction? action))
 				if (action is RecordingAction recording)
 					recording.Command.Complete(default);
+				else if (action is RecordingTargetAction target)
+					AbandonRecordingTarget(target.Decision);
+				else if (action is PerformedStartAction performed)
+					AbandonPerformedStart(performed.Note);
+				else if (action is PerformedLifecycleAction)
+					Interlocked.Decrement(ref _lifecycleInFlight);
+			RetirePerformedPresses(cutPerformed);
+			for (int i = 0; i < _recordingTargetCount; i++)
+				AbandonRecordingTarget(_recordingTargets![i]!);
+			if (_recordingTargetCount != 0)
+				Array.Clear(_recordingTargets!, 0, _recordingTargetCount);
+			_recordingTargetCount = 0;
 		}
 
 		internal void RememberHeldVolume(int channel, long frame, double volume)
@@ -1076,6 +1383,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		internal void Render(int frameCount, Span<float> destination, bool publishManualState = true,
 			LiveRecursiveSource? volumeOwner = null, long frameOffset = 0)
 		{
+			ResolveRecordingTargets();
 			RenderLiveCommands(frameCount, destination, volumeOwner, frameOffset);
 			if (publishManualState) PublishManualState();
 			// The note list is owned by this producer. Publish only the
@@ -1168,6 +1476,23 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					written += count;
 					continue;
 				}
+				var awaitingDecision = _pendingAction switch
+				{
+					PerformedStartAction awaiting => awaiting.Note.Decision,
+					PerformedLifecycleAction awaiting => awaiting.Decision,
+					_ => null,
+				};
+				if (awaitingDecision is not null
+					&& awaitingDecision.ResolveFromProducer().Availability == RecordingTargetAvailability.Pending
+					&& !awaitingDecision.HasPresentationEvidence)
+				{
+					// Keep FIFO press/release ordering while a new output
+					// observation is required. No wait or UI round trip on
+					// the PCM owner, and no wait for row/revision evidence.
+					plan.Source.Render(frameCount - written,
+						destination[(written * Format.ChannelCount)..]);
+					return;
+				}
 				LiveAction action = _pendingAction!;
 				_pendingAction = null;
 				switch (action)
@@ -1187,6 +1512,32 @@ public sealed class PlaybackRequestAudioSourceFactory :
 							_liveClock.Reset();
 						plan.Source.DeliverManualRow(row.Row, row.SelectedChannel, row.PatternId,
 							row.SequenceEntryIndex, row.Capture, row.Gesture?.Revision);
+						break;
+					case PerformedStartAction performed:
+						ApplyPerformedStart(performed.Note);
+						break;
+					case PerformedLifecycleAction lifecycle:
+						try
+						{
+							plan.Source.TryApplyRecordingRootLifecycle(lifecycle.Decision,
+								lifecycle.Channel, lifecycle.Action);
+						}
+						finally { Interlocked.Decrement(ref _lifecycleInFlight); }
+						break;
+					case PerformedReleaseAction release:
+						ApplyPerformedRelease(release.Note, release.Action);
+						break;
+					case PerformedSupplantAction supplant:
+						ApplyPerformedSupplant(supplant.Note, supplant.RequiresGeneration);
+						break;
+					case PerformedMoveAction move:
+						plan.Source.MoveRecordingReservation(move.Note.Decision, move.Note.Channel, move.Destination, move.Note.Authorship);
+						break;
+					case PerformedPitchAction pitch:
+						ApplyPerformedPitch(pitch.Note);
+						break;
+					case RecordingTargetAction target:
+						TrackRecordingTarget(target.Decision);
 						break;
 					case RecordingAction recording:
 						_liveClock.Reset();
@@ -1208,7 +1559,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			// Producer boundary; the serialized logical transport will no
 			// longer send this source input. Leave existing voices and
 			// authored sequencing intact, but drop pending live gestures.
-			AbandonPendingCommands();
+			AbandonPendingCommands(cutPerformed: true);
 			if (manualRequest is not null)
 				plan.Source.InvalidateRecording();
 			_activityObserver = null;
@@ -1219,6 +1570,12 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		public void RequestStop() => plan.Source.RequestStop();
 		public void Dispose()
 		{
+			if (RecordingHistory is not null)
+			{
+				plan.Timeline.RecordingVisitBegan -= ResolveRecordingTargetsAtVisit;
+				plan.Timeline.RecordingVisitEnded -= ResolveRecordingTargetsAtVisitEnd;
+				plan.Timeline.RecordingHeadEnded -= ResolveRecordingTargetsAtTermination;
+			}
 			try { plan.Dispose(); }
 			finally
 			{

@@ -66,6 +66,10 @@ internal sealed class FlattenedSourceVolume
 		_sampleRate = sampleRate;
 	}
 
+	// Root onset ownership remains on the instigator, not its children.
+	internal RootRowEmission? ScheduledRootOrigin { get; set; }
+	internal ManualAuthoredNote? ManualAuthorship { get; set; }
+
 	public long ScopeId { get; }
 
 	/// <summary>Author's editor-F6 callsite which instigated the entire

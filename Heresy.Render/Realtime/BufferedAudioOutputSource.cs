@@ -199,6 +199,10 @@ public sealed class BufferedAudioOutputSource : ILiveAudioOutputSource, IDisposa
 		=> Volatile.Read(ref _disposed) != 0 || RenderingFault is not null
 			? default : _presentation.Lookup(source, timestamp);
 
+	public AudioPresentationPosition LookupLatestPresentation(IAudioOutputSource source)
+		=> Volatile.Read(ref _disposed) != 0 || RenderingFault is not null
+			? default : _presentation.LookupLatest(source);
+
 	// Reservation requests for a fresh observation may arrive while the
 	// producer is already sleeping with a full, paused queue. Coordinate
 	// with disposal, without calling back into the physical device gate.

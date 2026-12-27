@@ -51,6 +51,34 @@ public sealed class RecordingVisitHistoryTests
 	}
 
 	[Test]
+	public void InitialTimingReferenceIsImmutableAndActualBoundariesStillDetermineContainment()
+	{
+		var history = new RecordingVisitHistory();
+		var visit = Visit(1, 0, 100);
+		history.Commit(7, visit);
+		history.PublishRenderedThrough(7, TimeSpan.FromTicks(140));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending));
+		history.ProjectTiming(7, visit, TimeSpan.FromTicks(160));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)),
+			Is.EqualTo(new RecordingTarget(RecordingTargetAvailability.Editable, 7, visit, false, false)));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending), "projected midpoint ties forward, actual successor not yet acquired");
+		Assert.That(history.GetSnapshot(7).EndTime, Is.Null, "not actual row completion");
+		// Later timing lengthens the actual visit. Its projected end
+		// still fixes the reference, neither containing row nor successor.
+		history.End(7, visit, TimeSpan.FromTicks(200));
+		var next = Visit(2, 1, 200);
+		history.Commit(7, next);
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)).Visit, Is.EqualTo(visit));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Visit, Is.EqualTo(next));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Forward, Is.True);
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(199)).Visit, Is.EqualTo(next));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(201)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending), "no projection or bound from a prior visit");
+	}
+
+	[Test]
 	public void AFrameIsComparedToTrueMusicalMidpointWithoutRoundingRowStarts()
 	{
 		RecordingVisitHistory history = new();
@@ -134,5 +162,38 @@ public sealed class RecordingVisitHistoryTests
 		history.Invalidate();
 		Assert.That(history.LookupTime(8, newer.StartTime).Availability,
 			Is.EqualTo(RecordingTargetAvailability.Unavailable));
+	}
+
+	[Test]
+	public void CorrectionUsesOnlyActualNaturalEditablePredecessor()
+	{
+		var history = new RecordingVisitHistory(capacity: 8);
+		var a = Visit(1, 14, 0);
+		var b = Visit(8, 15, 100); // descendant visits can consume ordinals
+		var c = Visit(9, 5, 200, occurrence: 1) with { PatternCursorId = 11, PatternId = (ObjectId)5U };
+		var jump = Visit(10, 6, 300, occurrence: 1) with
+		{
+			PatternCursorId = 11, PatternId = (ObjectId)5U, IsNavigationDestination = true,
+		};
+		var flow = jump with { Ordinal = 11, Row = 7, StartTime = TimeSpan.FromTicks(400),
+			IsNavigationDestination = false, IsAuthoredFlowDestination = true };
+		var script = Visit(12, 0, 500, editable: false, occurrence: 2);
+		var afterScript = Visit(13, 5, 600, occurrence: 3);
+		var wrap = afterScript with { Ordinal = 14, RootInvocationId = 99,
+			StartTime = TimeSpan.FromTicks(700) };
+		foreach (var visit in new[] { a, b, c, jump, flow, script, afterScript, wrap })
+		{
+			history.Commit(1, visit);
+			history.End(1, visit, visit.StartTime + TimeSpan.FromTicks(100));
+		}
+		Assert.That(history.GetNaturalPredecessor(1, a), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, b), Is.EqualTo(a));
+		Assert.That(history.GetNaturalPredecessor(1, c), Is.EqualTo(b));
+		Assert.That(history.GetNaturalPredecessor(1, jump), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, flow), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, script), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, afterScript), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(1, wrap), Is.Null);
+		Assert.That(history.GetNaturalPredecessor(2, c), Is.Null);
 	}
 }

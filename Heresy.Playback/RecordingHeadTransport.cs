@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
 namespace Heresy.Playback;
@@ -38,8 +39,25 @@ public interface IRecordingHeadTransport
 	/// Panic and ordinary transport replacement additionally retire all audio.</summary>
 	Task InvalidateRecordingAsync(RecordingHeadHandle handle);
 	Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible);
+	Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal);
+	/// <summary>Acknowledges acceptance by the producer, not presentation
+	/// of the destination. Observe its actual visit for commitment.</summary>
+	Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId, int row,
+		int? sequenceEntryIndex = null);
 	Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document);
 	RecordingHeadSnapshot GetRecordingHeadSnapshot(RecordingHeadHandle handle);
 	RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp);
+	RecordingPresentationVisit GetLatestRecordingPosition(RecordingHeadHandle handle);
+	RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination);
 	RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
+	RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp);
+	/// <summary>Queue a performed authored note on the exact existing
+	/// manual root. No preparation or audio-device open is performed.
+	/// The supplied decision must belong to the admitted physical ingress.</summary>
+	RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false);
+	/// <summary>Execute an explicit tracker Cut/Off on the real root
+	/// immediately; reserve only its exact quantized authored visit.
+	/// This is distinct from a MIDI press's owned articulation release.</summary>
+	bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action);
 }

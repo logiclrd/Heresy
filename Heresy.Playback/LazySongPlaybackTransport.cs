@@ -348,6 +348,14 @@ public sealed class LazySongPlaybackTransport
 	public Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible)
 		=> RecordingInner?.SetRecordingBackingAudibleAsync(handle, audible) ?? Task.FromResult(false);
 
+	public Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
+		=> RecordingInner?.SetRecordingTraversalAsync(handle, traversal) ?? Task.FromResult(false);
+
+	public Task<bool> RequestRecordingJumpAsync(RecordingHeadHandle handle, ObjectId patternId, int row,
+		int? sequenceEntryIndex = null)
+		=> RecordingInner?.RequestRecordingJumpAsync(handle, patternId, row, sequenceEntryIndex)
+			?? Task.FromResult(false);
+
 	public Task<RecordingRevisionPublication> PublishRecordingRevisionAsync(RecordingHeadHandle handle, SongDocument document)
 		=> RecordingInner?.PublishRecordingRevisionAsync(handle, document) ?? Task.FromResult(RecordingRevisionPublication.Stale);
 
@@ -357,9 +365,25 @@ public sealed class LazySongPlaybackTransport
 	public RecordingPresentationVisit LookupRecordingPosition(RecordingHeadHandle handle, long timestamp)
 		=> RecordingInner?.LookupRecordingPosition(handle, timestamp) ?? default;
 
+	public RecordingPresentationVisit GetLatestRecordingPosition(RecordingHeadHandle handle)
+		=> RecordingInner?.GetLatestRecordingPosition(handle) ?? default;
+
+	public RootRowVisit? GetNaturalRecordingPredecessor(RecordingHeadHandle handle, RootRowVisit destination)
+		=> RecordingInner?.GetNaturalRecordingPredecessor(handle, destination);
+
 	public RecordingTarget LookupRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
 		=> RecordingInner?.LookupRecordingTarget(handle, ingressTimestamp)
 			?? new(RecordingTargetAvailability.Unavailable, handle.Generation, null, false, false);
+
+	public RecordingTargetDecision AdmitRecordingTarget(RecordingHeadHandle handle, long ingressTimestamp)
+		=> RecordingInner?.AdmitRecordingTarget(handle, ingressTimestamp) ?? new(handle, ingressTimestamp);
+
+	public RecordingPerformedNote? StartPerformedRecordingNote(RecordingTargetDecision decision,
+		int channel, StartNoteCommand start, bool selectSource = true, bool enableBend = false)
+		=> RecordingInner?.StartPerformedRecordingNote(decision, channel, start, selectSource, enableBend);
+
+	public bool PerformRecordingLifecycle(RecordingTargetDecision decision, int channel, NoteDisplacementAction action)
+		=> RecordingInner?.PerformRecordingLifecycle(decision, channel, action) == true;
 
 	public Task PlayAdHocAsync(
 		SongDocument document,

@@ -145,7 +145,11 @@ public sealed class PatternInputPolicyTests
 			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
 
-			await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape });
+			var plainEscape = new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape };
+			await editor.OnCellKeyDownAsync(3, 0, plainEscape);
+			Assert.That(plainEscape.Handled, Is.False);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.Escape, PhysicalKey = PhysicalKey.Escape, KeyModifiers = KeyModifiers.Shift });
 			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
 			Receive(MidiEventKind.NoteOn, 3, 64, 127);
 			Assert.That(pattern.Grid[3, 0], Is.Null);
@@ -372,9 +376,9 @@ public sealed class PatternInputPolicyTests
 		await editor.HandleAsync(new PianoPreviewNoteOn(1, 0, 1, false)
 			{ MidiChannel = 0, MidiVelocity = 1 });
 		Assert.That(pattern.Grid[2, 0]!.Volume, Is.EqualTo(.75));
-		RenderLevel(.375); // existing manual voice + independent MIDI Hold
+		RenderLevel(.1875); // ordinary Cut NNA on the prior root articulation
 		await editor.StopMidiAsync();
-		RenderLevel(.1875);
+		RenderLevel(0);
 
 		editor.SelectVelocityForTesting(PatternVelocityMode.Off);
 		editor.SetInputEditMaskForTesting(PatternEditMask.Note | PatternEditMask.Source);
@@ -393,9 +397,9 @@ public sealed class PatternInputPolicyTests
 		await editor.HandleAsync(new PianoPreviewNoteOn(2, 0, 1, false)
 			{ MidiChannel = 0, MidiVelocity = 119 });
 		Assert.That(pattern.Grid[2, 0]!.Volume, Is.EqualTo(60 / 64.0));
-		RenderLevel(.421875);
+		RenderLevel(.234375);
 		await editor.StopMidiAsync();
-		RenderLevel(.1875);
+		RenderLevel(0);
 		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Note);
 		await editor.OnCellKeyDownAsync(3, 0, new KeyEventArgs { Key = Key.C, PhysicalKey = PhysicalKey.C });
 		Assert.That(pattern.Grid[3, 0]!.Volume, Is.EqualTo(60 / 64.0));

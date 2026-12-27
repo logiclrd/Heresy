@@ -34,6 +34,10 @@ public sealed class RecordingVisitHistory
 	{
 		public RootRowVisit Visit;
 		public TimeSpan? End;
+		public TimeSpan? ProjectedEnd;
+		// The last actually rendered point in this visit (not a
+		// prediction of its future end). End cannot precede this point.
+		public TimeSpan RenderedThrough;
 	}
 
 	private readonly Entry[] _entries;
@@ -85,6 +89,37 @@ public sealed class RecordingVisitHistory
 				_count++;
 			}
 		}
+		finally { EndWrite(); }
+	}
+
+	/// <summary>Publish the immutable initial timing reference for an
+	/// actual visit. It determines quantization, never row traversal.</summary>
+	internal void ProjectTiming(long generation, RootRowVisit visit, TimeSpan projectedEnd)
+	{
+		if (!_valid || _generation != generation || _count == 0)
+			return;
+		ref Entry entry = ref _entries[Index(_count - 1)];
+		if (entry.Visit.Ordinal != visit.Ordinal || entry.End.HasValue
+			|| entry.ProjectedEnd.HasValue || projectedEnd < visit.StartTime)
+			throw new InvalidOperationException("Invalid or duplicate recording timing projection.");
+		BeginWrite();
+		try { entry.ProjectedEnd = projectedEnd; }
+		finally { EndWrite(); }
+	}
+
+	/// <summary>Publish a conservative bound from a completed PCM
+	/// segment. Its final frame starts strictly before the next scheduled
+	/// event, including a fractional-frame row boundary. Future Tempo
+	/// changes cannot move the actual end before already rendered time.</summary>
+	internal void PublishRenderedThrough(long generation, TimeSpan time)
+	{
+		if (!_valid || _generation != generation || _count == 0 || _terminal.HasValue)
+			return;
+		ref Entry entry = ref _entries[Index(_count - 1)];
+		if (entry.End.HasValue || time <= entry.Visit.StartTime || time <= entry.RenderedThrough)
+			return;
+		BeginWrite();
+		try { entry.RenderedThrough = time; }
 		finally { EndWrite(); }
 	}
 
@@ -198,14 +233,30 @@ public sealed class RecordingVisitHistory
 			if (time < start)
 				continue;
 			if (current.End is not TimeSpan end)
+			{
+				// An immutable initial timing reference resolves the
+				// backward half without waiting for the real end. Still
+				// require evidence this timestamp belongs to the actual
+				// visit; projections do not advance traversal.
+				if (time <= (Int128)current.RenderedThrough.Ticks * scale
+					&& (!current.Visit.IsDataPattern
+						|| current.ProjectedEnd is TimeSpan projected
+						&& time * 2 < start + (Int128)projected.Ticks * scale))
+					return Target(generation, current.Visit, forward: false);
 				return pending;
+			}
 			Int128 endTime = (Int128)end.Ticks * scale;
 			if (time >= endTime)
 				return terminal.HasValue ? unavailable : pending;
 			if (!current.Visit.IsDataPattern)
 				return Target(generation, current.Visit, forward: false);
 
-			bool forward = time * 2 >= start + endTime;
+			// Later tempo changes can change elapsed row length, not
+			// the reference locked at acquisition. If a zero/short visit
+			// ended before any PCM segment, its actual end is all that
+			// could be established.
+			Int128 quantizationEnd = (Int128)(current.ProjectedEnd ?? end).Ticks * scale;
+			bool forward = time * 2 >= start + quantizationEnd;
 			if (!forward)
 				return Target(generation, current.Visit, forward: false);
 			if (i + 1 < count)
@@ -224,6 +275,57 @@ public sealed class RecordingVisitHistory
 			return pending;
 		}
 		return unavailable;
+	}
+
+	/// <summary>Correction may only cross an actual contiguous natural
+	/// acquisition. A missing, evicted, racing or noneditable predecessor
+	/// is a barrier, as are catch-up, flow and deliberate navigation.
+	/// The lookup never infers a visit from authored row coordinates.</summary>
+	public RootRowVisit? GetNaturalPredecessor(long generation, RootRowVisit destination)
+	{
+		if (destination.IsCatchUp || destination.IsNavigationDestination
+			|| destination.IsAuthoredFlowDestination || !destination.IsDataPattern)
+			return null;
+		for (int attempt = 0; attempt < 8; attempt++)
+		{
+			long before = Volatile.Read(ref _version);
+			if ((before & 1) != 0) continue;
+			RootRowVisit? result = null;
+			int first = _first, count = _count;
+			if (_valid && _generation == generation)
+			{
+				for (int i = count - 1; i > 0; i--)
+				{
+					var current = _entries[(first + i) % _entries.Length];
+					if (current.Visit.Ordinal != destination.Ordinal
+						|| current.Visit.PatternCursorId != destination.PatternCursorId
+						|| current.Visit.RootInvocationId != destination.RootInvocationId)
+						continue;
+					var prior = _entries[(first + i - 1) % _entries.Length];
+					if (prior.End == current.Visit.StartTime
+						&& IsNaturalCorrectionEdge(prior.Visit, current.Visit))
+						result = prior.Visit;
+					break;
+				}
+			}
+			Thread.MemoryBarrier();
+			if (Volatile.Read(ref _version) == before) return result;
+		}
+		return null;
+	}
+
+	private static bool IsNaturalCorrectionEdge(RootRowVisit prior, RootRowVisit current)
+	{
+		if (!prior.IsDataPattern || prior.RootInvocationId != current.RootInvocationId
+			|| current.IsCatchUp || current.IsNavigationDestination || current.IsAuthoredFlowDestination
+			|| prior.SequenceId != current.SequenceId)
+			return false;
+		if (prior.SequenceEntryIndex == current.SequenceEntryIndex)
+			return prior.PatternId == current.PatternId && prior.PatternCursorId == current.PatternCursorId
+				&& prior.Row + 1 == current.Row;
+		return prior.SequenceId.HasValue && prior.SequenceEntryIndex is int order
+			&& current.SequenceEntryIndex == order + 1 && prior.Row + 1 == prior.RowCount
+			&& current.Row == (current.StartRow ?? 0);
 	}
 
 	/// <summary>Coherent latest producer visit and terminal reason. This is

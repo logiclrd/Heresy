@@ -3225,7 +3225,8 @@ public sealed class MainWindow : Window
 							return source;
 						})
 					: null,
-				midiConnected: _midiPreview.InputConnected);
+				midiConnected: _midiPreview.InputConnected,
+				recordingTransport: _playbackTransport as IRecordingHeadTransport);
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(

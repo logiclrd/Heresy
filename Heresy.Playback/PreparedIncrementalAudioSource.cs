@@ -43,6 +43,21 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// flattened-source begin and delayed onset. A producer-only observer;
 	/// consumers must not dispatch to the UI or allocate at this boundary.</summary>
 	public event Action<RootRowEmission, long, NoteEvent>? RootRowEventApplied;
+	// Performed Note-column operations reserve only exact scheduler visits, never row
+	// coordinates. This bounded producer array retains reservations only
+	// while a decision or its actual scheduled visit is outstanding.
+	private const int MaximumRecordingReservations = 512;
+	private struct RecordingReservation
+	{
+		public RecordingTargetDecision? Decision;
+		public ManualAuthoredNote? Authorship;
+		public int Channel;
+		public bool Reconciled;
+		public RootRowVisit? ReassignedVisit;
+	}
+	private readonly RecordingReservation[]? _recordingReservations;
+	private int _recordingReservationCount;
+
 	private Action<long>? _editorTraceBoundary;
 	private Func<bool>? _editorTraceOriginCollectionEnabled;
 	// F6-only backpressure. The source's pending UI row is a PCM segment
@@ -64,13 +79,6 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private bool _inputStopped;
 	private bool _disposed;
 
-	// Recording backing gain is a producer-delivery property, not a
-	// sequencer or voice parameter. Independent Hold is mixed afterwards
-	// by IndependentPatternAuditionSource.
-	private bool _backingAudible = true;
-	private float _backingGain = 1f;
-	private int _backingRampRemaining;
-	private float _backingRampIncrement;
 
 	public PreparedIncrementalAudioSource(
 		IncrementalRecursiveTimeline timeline, PlaybackSession session,
@@ -99,7 +107,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			RecordingVisitHistory history = new();
 			RecordingVisits = history;
+			_recordingReservations = new RecordingReservation[MaximumRecordingReservations];
+			_timeline.ClaimRecordingRootNote = ClaimReservedRootNote;
 			_timeline.RecordingVisitBegan += history.Commit;
+			_timeline.RecordingVisitTimingProjected += history.ProjectTiming;
 			_timeline.RecordingVisitEnded += history.End;
 			_timeline.RecordingHeadEnded += history.Finish;
 		}
@@ -180,6 +191,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			return;
 		_inputStopped = true;
 		RecordingVisits?.Invalidate();
+		ClearRecordingReservations();
 		_pendingEvent = null;
 		_deferredStep = null;
 		_timeline.StopAllProducing();
@@ -208,6 +220,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			CheckCancellation();
 			FindNextEventCore(now == long.MaxValue ? now : now + 1, advanceManualClock);
+			RefreshRecordingReservations();
 			if (_pendingEvent is not { } next || next.Frame != now)
 				return;
 			ApplyPendingEvent(next, now);
@@ -333,6 +346,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	{
 		_timeline.InvalidateRecording(FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 		RecordingVisits?.Invalidate();
+		ClearRecordingReservations();
+	}
+
+	private void ClearRecordingReservations()
+	{
+		if (_recordingReservationCount == 0) return;
+		Array.Clear(_recordingReservations!, 0, _recordingReservationCount);
+		_recordingReservationCount = 0;
 	}
 
 	/// <summary>Apply an already prepared immutable catalog only to future
@@ -354,6 +375,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			_timeline.RetireIncompatibleRecording(
 				FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 			RecordingVisits?.Invalidate();
+			ClearRecordingReservations();
 		}
 		return result;
 	}
@@ -373,41 +395,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	}
 
 	private void SetBackingAudibility(bool audible, bool immediate = false)
-	{
-		if (_backingAudible == audible)
-			return;
-		_backingAudible = audible;
-		float target = audible ? 1f : 0f;
-		if (immediate || _session.NextFrame == 0 || _backingGain == target)
-		{
-			_backingGain = target;
-			_backingRampRemaining = 0;
-			return;
-		}
-		_backingRampRemaining = Math.Max(1, (int)Math.Ceiling(Format.SampleRate * .005));
-		_backingRampIncrement = (target - _backingGain) / _backingRampRemaining;
-	}
-
-	private void ApplyBackingGain(Span<float> rendered)
-	{
-		if (_backingRampRemaining == 0)
-		{
-			if (!_backingAudible) rendered.Clear();
-			return;
-		}
-		int channels = Format.ChannelCount;
-		int i = 0;
-		for (; i < rendered.Length && _backingRampRemaining > 0; i += channels)
-		{
-			for (int channel = 0; channel < channels; channel++)
-				rendered[i + channel] *= _backingGain;
-			_backingGain += _backingRampIncrement;
-			if (--_backingRampRemaining == 0)
-				_backingGain = _backingAudible ? 1f : 0f;
-		}
-		if (!_backingAudible && _backingRampRemaining == 0)
-			rendered[i..].Clear();
-	}
+		=> _session.SetRecordingBackingAudibility(audible, immediate);
 
 	/// <summary>Choose the actual producer-owned visit, before draining
 	/// the boundary into a successor. The returned identity is the
@@ -431,6 +419,16 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(commands);
+		if (commands.Count == 1 && commands[0] is ManualAuthoredNoteControlCommand control)
+		{
+			control.Note.ApplyControl(control.Action, control.PitchRatio);
+			if (_session.FindManualAuthoredArticulation(control.Note, priorCell: false) is { } owned)
+			{
+				if (control.Action is { } action) ApplyRecordingArticulationAction(owned, action);
+				if (control.PitchRatio is double ratio) _session.SetRootArticulationPitch(owned, ratio);
+			}
+			return;
+		}
 		if (commands.Count == 1 && commands[0] is StartSamplePreviewCommand
 			or UpdateSamplePreviewCommand or StartDirectPreviewCommand
 			or SetExternalPreviewPitchCommand)
@@ -445,6 +443,272 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			target, commands);
 		NoteEvent prepared = TransformEvent(raw, frame, -1, revision);
 		_session.ApplyLiveEvent(prepared.Target, prepared.Commands);
+	}
+
+	/// <summary>Admit a performed score-note onset with the shared timing
+	/// decision. A pending row decision is safe once presentation evidence
+	/// is pinned; missing queue evidence must be retried at a later PCM
+	/// observation. The caller retains the exact returned articulation for
+	/// release. False means no onset was admitted by this route.</summary>
+	public bool TryApplyRecordingRootStart(RecordingTargetDecision decision, int channel,
+		StartNoteCommand start, out PlaybackSession.RootArticulation? articulation,
+		bool selectSource = true, ManualAuthoredNote? authorship = null)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		articulation = null;
+		if (_inputStopped || _recordingReservations is null
+			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation)
+			return false;
+		RecordingTarget target = decision.ResolveFromProducer();
+		if (target.Availability is not (RecordingTargetAvailability.Editable or RecordingTargetAvailability.Pending)
+			|| !decision.HasPresentationEvidence || start.SourceId.IsNone || channel < 0)
+			return false;
+		RefreshRecordingReservations();
+		if (_recordingReservationCount == _recordingReservations.Length)
+			return false;
+		_recordingReservations[_recordingReservationCount++] = new()
+		{
+			Decision = decision,
+			Channel = channel,
+			Authorship = authorship,
+		};
+		// Install before due work is drained. A conflicting start at
+		// this frontier can consume the reservation, including when the
+		// editor has not yet observed the visit decision.
+		RefreshRecordingReservations();
+		articulation = ApplyRecordingRootStart(decision.Handle.Generation, channel, start, selectSource);
+		if (articulation is { } performed)
+		{
+			if (authorship is not null)
+			{
+				_session.MarkManualAuthorship(performed, authorship);
+				authorship.HasStarted = true;
+			}
+			return true;
+		}
+		// A root can become noneditable/terminal as due work is drained.
+		// A failed onset never leaves a claim for a later scheduled note.
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reservation = ref _recordingReservations[i];
+			if (!ReferenceEquals(reservation.Decision, decision) || reservation.Channel != channel)
+				continue;
+			Array.Copy(_recordingReservations, i + 1, _recordingReservations,
+				i, --_recordingReservationCount - i);
+			_recordingReservations[_recordingReservationCount] = default;
+			break;
+		}
+		return false;
+	}
+
+	/// <summary>Perform an explicitly entered Cut/Off now, reserving its
+	/// exact authored visit against duplicate (or stale-score) Note-column
+	/// delivery. Never turn an Off into the pitched replacement's
+	/// supplantation Cut. A silent channel is a successful no-op.</summary>
+	public bool TryApplyRecordingRootLifecycle(RecordingTargetDecision decision, int channel,
+		NoteDisplacementAction action)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (_inputStopped || _recordingReservations is null || channel < 0
+			|| _timeline.ActiveRecordingGeneration != decision.Handle.Generation)
+			return false;
+		RecordingTarget target = decision.ResolveFromProducer();
+		if (target.Availability == RecordingTargetAvailability.Unavailable || !decision.HasPresentationEvidence)
+			return false;
+		RefreshRecordingReservations();
+		if (target.Availability is RecordingTargetAvailability.Editable or RecordingTargetAvailability.Pending)
+		{
+			if (_recordingReservationCount == _recordingReservations.Length)
+				return false;
+			_recordingReservations[_recordingReservationCount++] = new()
+			{
+				Decision = decision, Channel = channel,
+				// Lifecycle responds to the currently attached note,
+				// not an additional older articulation of that visit.
+				Reconciled = true,
+			};
+		}
+		// First drain legitimate due work with the claim installed.
+		// The current articulation at the producer frontier is precisely
+		// the ordinary physical root channel's lifecycle recipient.
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		if (_session.CaptureRootArticulation(channel) is { } current)
+			ApplyRecordingArticulationAction(current, action);
+		return true;
+	}
+
+	private static bool MatchesReservedVisit(RootRowEmission emission, RootRowVisit visit)
+		=> emission.RootInvocationId == visit.RootInvocationId
+			&& emission.PatternCursorId == visit.PatternCursorId && emission.VisitOrdinal == visit.Ordinal;
+
+	private bool ClaimReservedRootNote(RootRowEmission emission, ChannelTarget target, NoteCommand command)
+	{
+		// This callback executes inside the recursive transform, before
+		// its displacement/instantiation. Resolve only; do not mutate
+		// the renderer or retire another cursor reentrantly here.
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reservation = ref _recordingReservations![i];
+			if (reservation.Channel != target.PhysicalChannel) continue;
+			RecordingTarget decision = ResolveReservation(reservation);
+			if (decision.Availability == RecordingTargetAvailability.Editable
+				&& decision.Visit is { } visit)
+			{
+				if (MatchesReservedVisit(emission, visit)) return true;
+			}
+		}
+		return false;
+	}
+
+	private static RecordingTarget ResolveReservation(RecordingReservation reservation)
+		=> reservation.ReassignedVisit is { } visit
+			? new(RecordingTargetAvailability.Editable, reservation.Decision!.Handle.Generation, visit, false, false)
+			: reservation.Decision!.ResolveFromProducer();
+
+	/// <summary>Producer-only transfer of outstanding exact-visit
+	/// suppression. Corrected score never replays or cuts that performance.</summary>
+	internal bool MoveRecordingReservation(RecordingTargetDecision decision, int channel, RootRowVisit destination,
+		ManualAuthoredNote? authorship = null)
+	{
+		if (_recordingReservations is null || RecordingVisits is null
+			|| (_timeline.ActiveRecordingGeneration != decision.Handle.Generation
+				&& (_timeline.ActiveRecordingGeneration.HasValue
+					|| (_timeline.PausedRecording?.Generation != decision.Handle.Generation
+						&& _timeline.LastRecordingTermination?.Generation != decision.Handle.Generation)))
+			|| decision.ResolveFromProducer().Visit is not { } original
+			|| RecordingVisits.GetNaturalPredecessor(decision.Handle.Generation, original) is not { } prior
+			|| prior.Ordinal != destination.Ordinal || prior.RootInvocationId != destination.RootInvocationId
+			|| prior.PatternCursorId != destination.PatternCursorId)
+			return false;
+		RefreshRecordingReservations();
+		authorship?.AssociateRecordingVisit(prior);
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			ref RecordingReservation reserved = ref _recordingReservations[i];
+			if (!ReferenceEquals(reserved.Decision, decision) || reserved.Channel != channel) continue;
+			reserved.ReassignedVisit = prior;
+			reserved.Authorship = authorship ?? reserved.Authorship;
+			reserved.Reconciled = true;
+			RefreshRecordingReservations();
+			return true;
+		}
+		if (_recordingReservationCount >= _recordingReservations.Length) return false;
+		_recordingReservations[_recordingReservationCount++] = new()
+		{
+			Decision = decision, Channel = channel, Authorship = authorship, ReassignedVisit = prior, Reconciled = true,
+		};
+		RefreshRecordingReservations();
+		return true;
+	}
+
+	private void RefreshRecordingReservations()
+	{
+		if (_recordingReservationCount == 0) return;
+		int retained = 0;
+		for (int i = 0; i < _recordingReservationCount; i++)
+		{
+			RecordingReservation reservation = _recordingReservations![i];
+			RecordingTarget target = ResolveReservation(reservation);
+			if (target.Availability == RecordingTargetAvailability.Pending)
+			{
+				_recordingReservations[retained++] = reservation;
+				continue;
+			}
+			if (target.Availability != RecordingTargetAvailability.Editable || target.Visit is not { } visit)
+				continue;
+			reservation.Authorship?.AssociateRecordingVisit(visit);
+			if (!reservation.Reconciled)
+			{
+				// The score onset may already have been delivered before
+				// the input or its decision arrived. Cut the exact old
+				// articulation, never the just-performed current voice.
+				CutScheduledRecordingArticulation(visit, reservation.Channel);
+				if (reservation.Authorship is { } authored
+					&& _session.FindEarlierRecordingArticulation(authored, visit) is { } earlier)
+					ApplyRecordingArticulationAction(earlier, NoteDisplacementAction.Cut);
+				reservation.Reconciled = true;
+			}
+			if (_timeline.HasOutstandingRecordingVisit(visit)
+				|| (_pendingEvent?.RootEmission is { } pending && MatchesReservedVisit(pending, visit))
+				|| (_deferredStep is IncrementalPatternTimelineStep.Emit { RootEmission: { } deferred }
+					&& MatchesReservedVisit(deferred, visit)))
+				_recordingReservations[retained++] = reservation;
+		}
+		Array.Clear(_recordingReservations!, retained, _recordingReservationCount - retained);
+		_recordingReservationCount = retained;
+	}
+
+	/// <summary>Producer-only performed onset in the ordinary recursive
+	/// root. Resolve any applicable scheduled-start claims before calling:
+	/// due work is applied through this PCM frontier so that a flattened
+	/// child starts at the actual current shared musical tick.</summary>
+	public PlaybackSession.RootArticulation? ApplyRecordingRootStart(
+		long generation, int channel, StartNoteCommand start, bool selectSource = true)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveRecordingGeneration != generation)
+			return null;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		long now = _session.NextFrame;
+		var previous = _session.CaptureRootArticulation(channel);
+		_applyingEvent = true;
+		try
+		{
+			var emit = _timeline.PrepareRecordingRootStart(generation, channel, start,
+				FrameTime.FrameStartTime(now, Format.SampleRate), selectSource);
+			if (emit is null)
+				return null;
+			_validateNote?.Invoke(emit.Note);
+			NoteEvent prepared = TransformEvent(emit.Note, now, emit.InvocationId, emit.Revision);
+			_session.ApplyScopedEvent(emit.InvocationId, prepared.Target,
+				prepared.Commands, prepared.PhysicalPlaybackOwner);
+			var current = _session.CaptureRootArticulation(channel);
+			return current.HasValue && !current.Equals(previous) ? current : null;
+		}
+		finally
+		{
+			_applyingEvent = false;
+			FlushRetiredScopes();
+		}
+	}
+
+	/// <summary>Apply Off or Cut to the exact performed or scheduled
+	/// articulation, not the current channel. Stop only the owned
+	/// flattened producer and discard any prefetched child emission.</summary>
+	public bool ApplyRecordingArticulationAction(PlaybackSession.RootArticulation articulation,
+		NoteDisplacementAction action)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (action is not (NoteDisplacementAction.Off or NoteDisplacementAction.Cut))
+			throw new ArgumentOutOfRangeException(nameof(action));
+		if (!_session.OwnsRootArticulation(articulation))
+			return false;
+		if (articulation.FlattenedScopeId is > 0)
+		{
+			OnFlattenedCompletionStoppedProducer(articulation.FlattenedScopeId, _session.NextFrame);
+			if (action == NoteDisplacementAction.Cut)
+				_timeline.ForgetCutRecordingRootScope(articulation.Channel, articulation.FlattenedScopeId);
+		}
+		bool applied = _session.ApplyRootArticulationAction(articulation, action);
+		// A precomputed event can contain Begin followed by Cut/Off;
+		// retire its controllers only after the complete event arrives.
+		if (!_applyingEvent && _pendingEvent is null
+			&& _deferredStep is not IncrementalPatternTimelineStep.Emit)
+			FlushRetiredScopes();
+		return applied;
+	}
+
+	/// <summary>Reconcile a score onset already delivered before a
+	/// same-visit authoring decision became conclusive. A different visit,
+	/// including another pass of the same underlying cell, is not cut.</summary>
+	public bool CutScheduledRecordingArticulation(RootRowVisit visit, int channel)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		return visit.IsDataPattern
+			&& _session.FindScheduledRootArticulation(channel, visit) is { } articulation
+			&& ApplyRecordingArticulationAction(articulation, NoteDisplacementAction.Cut);
 	}
 
 	private void OnRootPatternRowsEnded(long invocationId, TimeSpan time)
@@ -527,7 +791,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (!_timeline.Cancel(invocationId, null, canceledCursors))
 			return false;
 		if (recordingOwner)
+		{
 			RecordingVisits?.Invalidate();
+			ClearRecordingReservations();
+		}
 		foreach (long cursor in canceledCursors)
 			_session.CancelScopedVoices(cursor);
 		// PendingEvent.Owner and scoped virtual channels both refer to
@@ -655,11 +922,57 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			_validateNote?.Invoke(next.Note);
 			NoteEvent note = TransformEvent(next.Note, now, next.Owner, next.Revision);
+			ManualAuthoredNote? authored = null;
+			PlaybackSession.RootArticulation? previous = null;
+			if (note.PhysicalPlaybackOwner == 0 && note.Target.Kind == ChannelTargetKind.Physical)
+			{
+				for (int i = 0; i < note.Commands.Count && authored is null; i++)
+					authored = note.Commands[i] switch
+					{
+						StartNoteCommand start => start.ManualAuthorship,
+						BeginFlattenedSourceVolumeCommand begin => begin.ManualAuthorship,
+						_ => null,
+					};
+				if (authored is not null)
+				{
+					previous = _session.CaptureRootArticulation(authored.Channel);
+					// Only true stationary-cell replacement overrides NNA.
+					// Do not cut prior gestures when an intentional repeated
+					// onset belongs to this same capture. Recursive setup has
+					// not yet reached the renderer or committed a PCM sample.
+					if (!authored.HasStarted && _session.FindManualAuthoredArticulation(authored,
+						priorCell: true) is { } supplanted)
+						ApplyRecordingArticulationAction(supplanted, NoteDisplacementAction.Cut);
+				}
+			}
 			_session.ApplyScopedEvent(
 				next.Owner, note.Target, note.Commands,
 				note.PhysicalPlaybackOwner);
+			if (authored is not null
+				&& _session.CaptureRootArticulation(authored.Channel) is { } articulation
+				&& !articulation.Equals(previous))
+			{
+				_session.MarkManualAuthorship(articulation, authored);
+				authored.HasStarted = true;
+				if (authored.EnableBend && _session.EnableRootArticulationPitch(articulation))
+					_session.SetRootArticulationPitch(articulation, authored.PitchRatio);
+				if (authored.Release is { } release)
+					ApplyRecordingArticulationAction(articulation, release);
+			}
 			if (next.RootEmission is RootRowEmission emission)
+			{
+				// Tag only a retained physical root start after real delivery,
+				// not a suppressed onset or its recursively generated children.
+				if (RecordingVisits is not null && note.PhysicalPlaybackOwner == 0
+					&& note.Target.Kind == ChannelTargetKind.Physical)
+					for (int i = 0; i < note.Commands.Count; i++)
+						if (note.Commands[i] is StartNoteCommand or BeginFlattenedSourceVolumeCommand)
+						{
+							_session.MarkScheduledRootArticulation(note.Target.PhysicalChannel, emission);
+							break;
+						}
 				RootRowEventApplied?.Invoke(emission, now, note);
+			}
 		}
 		finally
 		{
@@ -699,6 +1012,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 					&& FrameTime.Ceiling(due, Format.SampleRate) <= now))
 					FindNextEvent(now == long.MaxValue ? now : now + 1);
 			}
+			RefreshRecordingReservations();
 			if (stopAtLogicalEnd && _complete)
 			{
 				long logicalEnd = FrameTime.Ceiling(
@@ -748,15 +1062,27 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				throw new InvalidOperationException(
 					"Incremental rendering could not advance its musical clock.");
 			int count = checked((int)(boundary - now));
+			// This is the first PCM segment of a newly acquired visit
+			// only after all its due initial work (including recursive
+			// tick-zero timing) has been processed at this frontier.
+			if (RecordingVisits is not null)
+				_timeline.PublishRecordingInitialTiming();
 			_session.Render(now, count,
 				destination.Slice(written * channels, count * channels));
 			written += count;
+			// We rendered up to (but not including) the next event's
+			// ceiling frame. The last frame start, rounded down, is
+			// therefore a real lower bound on the current visit's end.
+			// Do not use NextFrame: a fractional row boundary can lie
+			// strictly before that frame's mathematical start.
+			if (RecordingVisits is { } history && _timeline.ActiveRecordingGeneration is long generation)
+				history.PublishRenderedThrough(generation,
+					FrameTime.FrameStartTime(_session.NextFrame - 1, Format.SampleRate));
 			FlushVirtualFinalUses();
 			// Detect natural voice retirement, completion of a flattened
 			// producer, and release/fade, not just explicit Note commands.
 			_editorTraceBoundary?.Invoke(_session.NextFrame);
 		}
-		ApplyBackingGain(destination[..(written * channels)]);
 		_afterRender?.Invoke();
 		return written;
 	}
@@ -767,10 +1093,12 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (_disposed)
 			return;
 		_disposed = true;
+		ClearRecordingReservations();
 		if (RecordingVisits is { } history)
 		{
 			history.Invalidate();
 			_timeline.RecordingVisitBegan -= history.Commit;
+			_timeline.RecordingVisitTimingProjected -= history.ProjectTiming;
 			_timeline.RecordingVisitEnded -= history.End;
 			_timeline.RecordingHeadEnded -= history.Finish;
 		}
