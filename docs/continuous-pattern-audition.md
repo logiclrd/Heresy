@@ -1185,3 +1185,15 @@ specified in the current contract. Owner passed D5-B1–B5 and the native
 parametric dialog refinements. Retired recursive Q recall remains separate;
 see the revision publication log and TODO. Final exact-head CI and merge
 approval remain pending at this reconciliation commit.
+
+### M5c — stationary explicit row audition
+
+The 4/8 commands retain their existing continuous manual behavior only while
+the automatic musical head is not scheduling rows. During any moving
+ordinary or recording head, both keys are consumed before cursor advancement
+or row delivery; no independent stationary preview scheduler is introduced.
+The scheduling observation is producer-published, independent of Follow,
+presentation compatibility, backing audibility and audible voice tails.
+A paused/parked head is eligible for the existing stationary path even if
+the last acquired row is still finishing. The transport rechecks under its
+command gate to protect against a concurrent automatic start.

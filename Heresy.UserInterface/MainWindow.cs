@@ -3232,7 +3232,8 @@ public sealed class MainWindow : Window
 						})
 					: null,
 				midiConnected: _midiPreview.InputConnected,
-				recordingTransport: _playbackTransport as IRecordingHeadTransport);
+				recordingTransport: _playbackTransport as IRecordingHeadTransport,
+				isSchedulingAutomaticRows: () => _playbackTransport?.IsSchedulingAutomaticRows == true);
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(

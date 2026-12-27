@@ -27,6 +27,11 @@ public interface ISongPlaybackTransport
 	Task<bool> TryContinueSongAsync(SongDocument document) => Task.FromResult(false);
 	Task RestartSongAsync(SongDocument document) => PlaySongAsync(document);
 
+	/// <summary>Observe automatic root row scheduling, not audio activity
+	/// or the compatibility of the currently displayed editor. No audio
+	/// activation or producer command is needed to read this state.</summary>
+	bool IsSchedulingAutomaticRows => false;
+
 
 	Task PlaySequenceAsync(
 		SongDocument document,
@@ -165,6 +170,10 @@ public sealed partial class SongPlaybackTransport
 		IAudioOutputActivity
 {
 	public bool IsActive => _controller.IsActive;
+
+	public bool IsSchedulingAutomaticRows => _sourceFactory is PlaybackRequestAudioSourceFactory factory
+		&& _controller.GetAudioHealth() is { IsActive: true, Fault: null }
+		&& factory.IsSchedulingAutomaticRows;
 	public event EventHandler? IsActiveChanged
 	{
 		add => _controller.IsActiveChanged += value;
@@ -499,6 +508,8 @@ public sealed partial class SongPlaybackTransport
 		ObjectId? sequenceId, int? sequenceEntryIndex, long? inputTimestamp,
 		int? selectedChannel, DataPatternDefinition.CapturedRow? capture, LivePlaybackEvent? holdEvent)
 	{
+		if (holdEvent is null && capture is null && IsSchedulingAutomaticRows)
+			return;
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
 			sequenceId, sequenceEntryIndex, capture);
 		// Capture both row and complete view before the asynchronous gate.
@@ -516,6 +527,11 @@ public sealed partial class SongPlaybackTransport
 		{
 			if (epoch.IsCancellationRequested || admission.IsCancellationRequested
 				|| revision != document.ManualPreparationRevision)
+				return;
+			// 4/8 explicit stationary delivery must never retire the moving
+			// head. Repeat the editor's ingress check under the command gate:
+			// an automatic Start may have committed while the gesture waited.
+			if (holdEvent is null && capture is null && IsSchedulingAutomaticRows)
 				return;
 			if (holdEvent is null && capture is not null
 				&& Volatile.Read(ref _automaticOwner) is { } automatic)

@@ -512,6 +512,19 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return output;
 	}
 
+	// The factory tracks the most recently acquired source (not the
+	// composite's retiring sources). Read only its producer-published scalar.
+	internal bool IsSchedulingAutomaticRows
+	{
+		get
+		{
+			lock (_gate)
+				foreach (var source in _active.Values)
+					if (source.IsSchedulingAutomaticRows) return true;
+			return false;
+		}
+	}
+
 	// Read immutable source identity/configuration, never mutable timeline state.
 	internal bool TryGetAutomaticHead(PlaybackRequest request, out long generation, out int sampleRate)
 	{
@@ -875,6 +888,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		public bool TracksPresentation => manualRequest is not null || AutomaticHeadGeneration.HasValue;
 		internal long? AutomaticHeadGeneration { get; } = automaticHead ? plan.Timeline.ActiveAutomaticGeneration : null;
 		internal long NextFrame => plan.Source.NextFrame;
+
+		// Initialize before attachment; subsequently only the PCM owner
+		// publishes changes. Unlike completion this becomes false as soon
+		// as automatic traversal ends/parks, even with audible tails.
+		private int _schedulingAutomaticRows = plan.Timeline.ActiveAutomaticGeneration.HasValue ? 1 : 0;
+		internal bool IsSchedulingAutomaticRows => Volatile.Read(ref _schedulingAutomaticRows) != 0;
+		private void PublishRowSchedulingState()
+			=> Volatile.Write(ref _schedulingAutomaticRows, plan.Timeline.ActiveAutomaticGeneration.HasValue ? 1 : 0);
 		internal RecordingVisitHistory? RecordingHistory => plan.Source.RecordingVisits;
 
 		// Only unresolved decisions need producer tracking. All storage
@@ -1199,6 +1220,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						long root = plan.Source.StartAutomaticRootFromManual(command.Row,
 							command.PatternId, command.SequenceEntryIndex, command.Revision,
 							command.Traversal, command.Audible);
+						PublishRowSchedulingState();
 						long generation = plan.Timeline.ActiveRecordingGeneration
 							?? plan.Timeline.LastRecordingTermination?.Generation
 							?? throw new InvalidOperationException("Recording did not acquire a generation.");
@@ -1206,12 +1228,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						break;
 					case RecordingHeadCommandKind.Pause:
 						var pause = plan.Source.RequestRecordingPause();
+						PublishRowSchedulingState();
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation,
 							pause.Visit.RootInvocationId, pause));
 						break;
 					case RecordingHeadCommandKind.Invalidate:
 						RetirePerformedPresses(cut: true);
 						plan.Source.InvalidateRecording();
+						PublishRowSchedulingState();
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation));
 						break;
 					case RecordingHeadCommandKind.Audibility:
@@ -1233,6 +1257,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 					case RecordingHeadCommandKind.PublishRevision:
 						var published = plan.Source.PublishRecordingRevision(command.Generation,
 							command.Publication, command.Revision!);
+						PublishRowSchedulingState();
 						if (published == RecordingRevisionPublication.Incompatible)
 							RetirePerformedPresses(cut: true);
 						command.Complete(new(published == RecordingRevisionPublication.Accepted
@@ -1530,6 +1555,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		{
 			ResolveRecordingTargets();
 			RenderLiveCommands(frameCount, destination, volumeOwner, frameOffset);
+			PublishRowSchedulingState();
 			if (publishManualState) PublishManualState();
 			// The note list is owned by this producer. Publish only the
 			// scalar aggregate, never expose mutable PCM-owned voice objects.
@@ -1722,6 +1748,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				plan.Timeline.RecordingVisitEnded -= ResolveRecordingTargetsAtVisitEnd;
 				plan.Timeline.RecordingHeadEnded -= ResolveRecordingTargetsAtTermination;
 			}
+			Volatile.Write(ref _schedulingAutomaticRows, 0);
 			try { plan.Dispose(); }
 			finally
 			{

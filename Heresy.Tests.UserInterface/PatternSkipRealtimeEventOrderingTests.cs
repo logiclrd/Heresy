@@ -95,6 +95,56 @@ public sealed class PatternSkipRealtimeEventOrderingTests
     }
 
     [AvaloniaTest]
+    public async Task FourAndEightAreConsumedWithoutAuditionOrCursorMovementWhileScheduling()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Automatic", 8, 2);
+        bool scheduling = true;
+        int legacy = 0;
+        List<int?> channels = [];
+        var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { },
+            audition: _ => { legacy++; return Task.CompletedTask; },
+            manualRowAudition: (_, _, channel, _) =>
+            {
+                channels.Add(channel);
+                return Task.CompletedTask;
+            },
+            isSchedulingAutomaticRows: () => scheduling);
+
+        async Task Press(int row, int channel, PhysicalKey physical, Key logical, string text)
+        {
+            KeyEventArgs key = new() { Key = logical, PhysicalKey = physical };
+            await editor.OnCellKeyDownAsync(row, channel, key);
+            key.Handled.Should().BeTrue();
+            TextInputEventArgs trailing = new() { Text = text };
+            editor.OnCellTextInput(row, channel, trailing);
+            trailing.Handled.Should().BeTrue();
+        }
+
+        // No presentation or compatible editor mapping is needed. Even
+        // an event from the old cell must not relocate the edit cursor.
+        await Press(0, 0, PhysicalKey.Digit4, Key.D4, "4");
+        await Press(2, 1, PhysicalKey.Digit8, Key.D8, "8");
+        editor.CursorForTesting.Row.Should().Be(0);
+        editor.CursorForTesting.Channel.Should().Be(0);
+        channels.Should().BeEmpty();
+        legacy.Should().Be(0);
+
+        scheduling = false;
+        await Press(0, 0, PhysicalKey.Digit4, Key.D4, "4");
+        await Press(1, 0, PhysicalKey.Digit8, Key.D8, "8");
+        channels.Should().Equal(new int?[] { 0, null });
+        editor.CursorForTesting.Row.Should().Be(2);
+        legacy.Should().Be(0);
+
+        // Re-enter automatic playback with the same editor and callbacks.
+        scheduling = true;
+        await Press(2, 0, PhysicalKey.Digit4, Key.D4, "4");
+        editor.CursorForTesting.Row.Should().Be(2);
+        channels.Should().HaveCount(2);
+    }
+
+    [AvaloniaTest]
     public async Task ContinuousFourAndEightCaptureRowsAndChannelsBeforeColdAcknowledgement()
     {
         DocumentWorkspace workspace = new();

@@ -167,10 +167,16 @@ public sealed class RecordingHeadTransportTests
 		document.Add(sequence);
 		document.RootSequenceId = sequence.Id;
 		Assert.That(await transport.TryContinueSongAsync(document), Is.False);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
 		Assert.That(backend.OpenCount, Is.Zero);
 		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
 		var session = backend.Current!;
 		session.AdvanceTo(10);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		// Neither explicit row-audition variant may replace the primary.
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 7, selectedChannel: 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 7);
+		Assert.That(backend.Current, Is.SameAs(session));
 		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
 		Assert.That(backend.Current, Is.SameAs(session));
@@ -251,6 +257,10 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(PlaybackSnapshotIndicator.GetState(transport.CurrentPlaybackSnapshot, document),
 			Is.EqualTo(PlaybackSnapshotIndicatorState.IncompatibleStructure));
 		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True,
+			"an incompatible displayed document is not a stopped producer");
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		Assert.That(backend.Current, Is.SameAs(session));
 		pattern.RowCount = 64;
 		document.MarkDataPatternChanged(pattern);
 		session.AdvanceTo(1100);
@@ -259,6 +269,7 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
 		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
 		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
 		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
 		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
@@ -371,6 +382,10 @@ public sealed class RecordingHeadTransportTests
 		var session = backend.Current!;
 		var initial = transport.GetRecordingHeadSnapshot(handle);
 		Assert.That(initial.Availability, Is.EqualTo(RecordingHeadAvailability.Active));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1, sequence.Id, 0);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		Assert.That(backend.Current, Is.SameAs(session));
 		var first = initial.LatestVisit!.Value;
 		Assert.That(first.Row, Is.EqualTo(1));
 		Assert.That(first.StartRow, Is.EqualTo(5));
@@ -419,6 +434,8 @@ public sealed class RecordingHeadTransportTests
 
 		var pause = await backend.Pump(transport.PauseRecordingAsync(handle));
 		Assert.That(pause.HasValue, Is.True);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False,
+			"parking permits stationary audition although the acquired row can still be finishing");
 		Assert.That(pause!.Value.Visit, Is.EqualTo(forward.Visit),
 			"park at the actual most recently acquired row, not the lagging display");
 		Assert.That(transport.GetRecordingHeadSnapshot(handle).Termination!.Value.Reason,
@@ -429,6 +446,7 @@ public sealed class RecordingHeadTransportTests
 		var resumed = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Value.Visit.Row,
 			sequence.Id, pause.Value.Visit.SequenceEntryIndex, backingAudible: false));
 		Assert.That(resumed.HasValue, Is.True);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
 		Assert.That(resumed!.Value.ContextId, Is.EqualTo(handle.ContextId));
 		Assert.That(resumed.Value.Generation, Is.Not.EqualTo(handle.Generation));
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
@@ -706,6 +724,7 @@ public sealed class RecordingHeadTransportTests
 	public async Task LazyQueriesAndStaleCommandsDoNotInitializeAudio()
 	{
 		using var lazy = new LazySongPlaybackTransport(() => throw new InvalidOperationException("Unexpected lazy activation"));
+		Assert.That(lazy.IsSchedulingAutomaticRows, Is.False);
 		RecordingHeadHandle stale = new(10, 20, 30);
 		Assert.That(lazy.GetRecordingHeadSnapshot(stale).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
 		Assert.That(lazy.LookupRecordingPosition(stale, 1).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));

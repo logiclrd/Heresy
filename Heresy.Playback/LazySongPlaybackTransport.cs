@@ -34,6 +34,8 @@ public sealed class LazySongPlaybackTransport
 	private readonly object _activityGate = new();
 	private int _audioActive;
 	public bool IsActive => Volatile.Read(ref _audioActive) != 0;
+	public bool IsSchedulingAutomaticRows
+		=> Volatile.Read(ref _inner)?.IsSchedulingAutomaticRows == true;
 	public event EventHandler? IsActiveChanged;
 
 	private void OnInnerActivityChanged(object? sender, EventArgs args) => RefreshActivity();

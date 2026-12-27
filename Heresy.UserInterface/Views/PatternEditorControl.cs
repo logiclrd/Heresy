@@ -93,6 +93,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private readonly Action<string> _changed;
 	private readonly Func<NoteSchedule, Task>? _audition;
 	private readonly Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? _manualRowAudition;
+	private readonly Func<bool>? _isSchedulingAutomaticRows;
 	private readonly PatternLiveAuditionActions? _liveAudition;
 	private readonly Action<PatternEditorSwitchRequest>? _switchPattern;
 	private readonly HeldNotePreviewKeyState _heldPreviewKeys = new();
@@ -320,7 +321,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternEditorOpenState? initialState = null,
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
-		IRecordingHeadTransport? recordingTransport = null)
+		IRecordingHeadTransport? recordingTransport = null,
+		Func<bool>? isSchedulingAutomaticRows = null)
 		: this(
 			owner,
 			workspace,
@@ -333,7 +335,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			liveAudition,
 			switchPattern,
 			initialState,
-			manualRowAudition, inputAudition, midiConnected, recordingTransport)
+			manualRowAudition, inputAudition, midiConnected, recordingTransport, isSchedulingAutomaticRows)
 	{
 	}
 
@@ -351,7 +353,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PatternEditorOpenState? initialState = null,
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
-		IRecordingHeadTransport? recordingTransport = null)
+		IRecordingHeadTransport? recordingTransport = null,
+		Func<bool>? isSchedulingAutomaticRows = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -360,6 +363,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_changed = changed ?? throw new ArgumentNullException(nameof(changed));
 		_audition = audition;
 		_manualRowAudition = manualRowAudition;
+		_isSchedulingAutomaticRows = isSchedulingAutomaticRows;
 		_inputAudition = inputAudition;
 		_recordingTransport = recordingTransport;
 		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);
@@ -1908,6 +1912,18 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			BeginTitleEdit();
 			e.Handled = true;
+			return;
+		}
+		// Explicit row stepping is stationary-only. Consume the physical
+		// key and its TextInput before even reanchoring a stale cell event.
+		// The transport's producer state is independent of displayed position.
+		if ((_cursor.Field == PatternCellField.Note || _cursor.Row != row || _cursor.Channel != channel)
+			&& (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0
+			&& PatternAuditionKeyboard.TryGetKind(e.PhysicalKey, out _)
+			&& _isSchedulingAutomaticRows?.Invoke() == true)
+		{
+			e.Handled = true;
+			_suppressHandledTrackerKeyTextInput = true;
 			return;
 		}
 		if (_cursor.Row != row || _cursor.Channel != channel)

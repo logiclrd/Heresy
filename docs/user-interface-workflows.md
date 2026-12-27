@@ -1329,6 +1329,11 @@ writing notes. Pause authors notes with the configured Skip and auditions
 them through the musical root. Replacing a note at the same stationary
 cell cuts the earlier associated articulation; different cells use normal
 NNA. Shift+piano remains a non-authoring held preview.
+In the Note column, physical 4 (current channel) and 8 (whole row) audition
+one stationary row and advance one row. While the automatic musical head
+is scheduling rows, both commands are consumed without audition or cursor
+movement, regardless of recording admission, monitoring, Follow, or editor
+compatibility. A parked head and sounding release tails do not block them.
 
 Click Record for moving recording with silent scheduled backing; click Play
 for moving recording with audible backing (both halves selected). Performed
