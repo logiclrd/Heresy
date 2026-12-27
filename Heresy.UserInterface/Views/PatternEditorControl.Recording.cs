@@ -23,8 +23,8 @@ public sealed partial class PatternEditorControl
 	private readonly IRecordingHeadTransport? _recordingTransport;
 	private readonly Func<Task>? _startOrdinaryPlayback, _stopOrdinaryPlayback;
 	private bool? _savedOrdinaryFollow;
-	private readonly ToggleButton _patternTraversal = new() { Content = "P" };
-	private readonly ToggleButton _sequenceTraversal = new() { Content = "S" };
+	private readonly ToggleButton _patternTraversal = new() { Content = "P", Height = 24, Padding = new Avalonia.Thickness(10, 0) };
+	private readonly ToggleButton _sequenceTraversal = new() { Content = "S", Height = 24, Padding = new Avalonia.Thickness(10, 0) };
 	private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
 	private RecordingTraversal _traversal = RecordingTraversal.PatternRepeat;
 	private RecordingHeadHandle? _recordingHandle, _parkedRecordingHandle, _drainingRecordingHandle;

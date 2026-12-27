@@ -25,7 +25,7 @@ public sealed partial class PatternEditorControl
 	private readonly PatternInputModeState _inputMode = new();
 	private readonly PatternVelocityState _velocity;
 	private readonly PatternInputAuditionActions? _inputAudition;
-	private readonly RecordHeadControls _recordHead = new() { Height = 28 };
+	private readonly RecordHeadControls _recordHead = new() { Height = 40 };
 	private readonly ComboBox _velocityInput = new();
 	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
 		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
