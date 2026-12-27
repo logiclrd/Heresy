@@ -1,5 +1,14 @@
 # Continuous Pattern audition (#89)
 
+M5c update: ordinary realtime F5/F6/F7 and moving recording share the
+revision-aware automatic root. Historical frozen-ordinary-playback
+restrictions in the implementation log below do not apply to compatible
+prospective Data Pattern row publication in M5c. Offline/export and
+recursive birth pins remain frozen. While the automatic root schedules
+rows, 4/8 are no-ops including cursor movement; they resume their usual
+manual behavior when parked/stopped. See [recording-head.md](recording-head.md).
+
+
 ## Current contract (after #89 and #94)
 
 The chronological design log below retains superseded proposals for

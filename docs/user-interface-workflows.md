@@ -1335,25 +1335,41 @@ is scheduling rows, both commands are consumed without audition or cursor
 movement, regardless of recording admission, monitoring, Follow, or editor
 compatibility. A parked head and sounding release tails do not block them.
 
-Click Record for moving recording with silent scheduled backing; click Play
-for moving recording with audible backing (both halves selected). Performed
-notes are audible in both variants. Clicking Play while Record-only changes
-monitoring; clicking either active half when both are selected, or Record
-when Record-only, returns to remembered Stop/Pause. Ctrl+Space selects
-Play+Record and Ctrl+Shift+Space selects Record on Linux/Windows (Option
-instead of Ctrl on macOS). Shift+Escape returns to remembered rest or
-toggles Stop/Pause while resting. Plain Escape exits the editor; F8 stops
-all voices and invalidates the recording session.
+Click Play for ordinary PlayOnly, Record for moving recording with silent
+scheduled backing, or the captionless joined **Play + Record** Bridge
+for audible moving recording. In PlayRecord all three mode buttons are
+checked. Each button selects its exact mode, and clicking that exact mode
+again returns to remembered Stop/Pause. Selecting another mode switches
+directly. PlayOnly retains the remembered Stop/Pause editing policy:
+ordinary cursor/Skip entry is not quantized; live authored audition uses
+the actual root channel's normal NNA where compatible. F8 stops all
+voices and invalidates admission.
+
+Ctrl+Space selects PlayRecord and Ctrl+Shift+Space selects Record on
+Linux/Windows (Option instead of Ctrl on macOS). Shift+Escape returns
+to remembered rest or toggles Stop/Pause while resting. Play from rest
+uses F7; Play from either recording mode continuously disengages
+admission. F5 continues the actual head in root-song traversal when
+resolvable (Ctrl/Cmd+F5 always restarts). F6 restarts the editor Pattern
+or Sequence from its beginning; Shift+F6 restarts the cursor Pattern at
+row zero. F7 is a deliberate cursor start when not recording, or a
+seamless disarm into ordinary one-shot traversal while recording.
+Plain Escape exits: PlayRecord P continues standalone repeat, S
+continues the actual arrangement one-shot, Record-only ceases automatic
+progression without unmuting backing, PlayOnly continues unchanged.
 
 P repeats the current exact Pattern occurrence, honoring its normal
-StartRow; S follows the actual Pattern or Sequence until its execution
-ends. While moving, the highlighted/edit row follows presented playback,
-not the quantized destination. Left/Right and Tab select channels; click
-another editable row to request a jump at the next uncommitted natural
-row boundary without interrupting the beat. In P an intentional click on
-another occurrence selects that occurrence as the new repeat scope.
-Source, Velocity, chord and mask controls remain available; click Note,
-Source and Volume mask headings. Moving entry ignores Skip.
+StartRow; S follows the actual Pattern or Sequence until execution ends.
+While recording, Follow is forced checked and disabled, the highlighted/
+edit row follows presented playback, not the quantized destination, and
+Left/Right and Tab select channels. Click another editable row to request
+a jump at the next uncommitted natural row boundary without interrupting
+the beat. In P an intentional click on another occurrence selects that
+occurrence as the new repeat scope. Source, Velocity, chord and mask
+controls remain available; click Note, Source and Volume mask headings.
+Recording entry ignores Skip. On disengagement the prior ordinary Follow
+preference returns; PlayOnly follows the highlight independently of the
+edit cursor and permits ordinary cursor navigation.
 
 A note sounds immediately and is authored at the nearest actual row start;
 a midpoint tie snaps forward. On replay it sounds where authored. Explicit

@@ -368,7 +368,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// not to produce this moving take. No automatic cursor is recreated.</summary>
 	public bool TryArmRecording(long headGeneration, ObjectId arrangement,
 		long? manualRoot, RecordingTraversal traversal, out long generation, out long parkedRoot,
-		ObjectId? selectedPattern = null, int? selectedOccurrence = null)
+		ObjectId? selectedPattern = null, int? selectedOccurrence = null, bool admitRecording = true)
 	{
 		generation = 0;
 		parkedRoot = 0;
@@ -421,6 +421,13 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				? AddManualSequenceRoot(arrangement, order, run.CurrentRevision)
 				: AddManualRoot(arrangement, run.CurrentRevision);
 		run.Start = run.Start with { ManualRoot = parkedRoot };
+		if (!admitRecording)
+		{
+			// A non-recording Pause requires the same parked acquisition
+			// authority, but creates no recording ingress generation.
+			generation = run.Generation;
+			return true;
+		}
 		run.Generation = generation = checked(++_nextRecordingGeneration);
 		run.Recording = true;
 		run.Traversal = traversal;
@@ -966,6 +973,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public RecordingPause RequestRecordingPause(TimeSpan producerTime)
 		=> RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.ResumablePause);
 
+	public RecordingPause RequestOrdinaryPause(TimeSpan producerTime)
+		=> RequestRecordingPauseCore(producerTime, RecordingHeadEndReason.ResumablePause, recording: false);
+
 	public void RetireIncompatibleRecording(TimeSpan producerTime)
 		=> RetireRecording(producerTime, RecordingHeadEndReason.IncompatibleRevision);
 
@@ -985,10 +995,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	}
 
 	private RecordingPause RequestRecordingPauseCore(TimeSpan producerTime,
-		RecordingHeadEndReason reason)
+		RecordingHeadEndReason reason, bool recording = true)
 	{
-		AutomaticRun run = _automaticRun is { Recording: true } recording ? recording
-			: throw new InvalidOperationException("No active recording head.");
+		AutomaticRun run = _automaticRun is { } active && active.Recording == recording
+			? active : throw new InvalidOperationException("No matching active automatic head.");
 		RootRowVisit visit = run.LastVisit
 			?? throw new InvalidOperationException("No committed recording visit.");
 		if (producerTime < Elapsed || producerTime < visit.StartTime)

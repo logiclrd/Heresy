@@ -13,13 +13,13 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 
 namespace Heresy.Render.Realtime;
 
-public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal, Jump, PublishAutomaticRevision, RetargetOrdinaryRoot, OrdinaryEntries, OrdinaryAuthoredControl, ArmRecording, DisarmRecording }
+public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal, Jump, PublishAutomaticRevision, RetargetOrdinaryRoot, OrdinaryEntries, OrdinaryAuthoredControl, ArmRecording, DisarmRecording, PauseOrdinary }
 public enum RecordingHeadCommandStatus { Unavailable, Accepted, Stale, Rejected }
 
 public readonly record struct RecordingHeadCommandResult(
 	RecordingHeadCommandStatus Status, long Generation = 0, long RootInvocationId = 0,
 	RecordingPause? Pause = null, RecordingRevisionPublication? Revision = null,
-	Exception? Error = null, RootRowVisit? Visit = null);
+	Exception? Error = null, RootRowVisit? Visit = null, long SourceFrame = 0);
 
 /// <summary>One control-owned command, transferred to the exact committed
 /// PCM source by the serialized controller. The producer publishes a
@@ -47,7 +47,7 @@ public sealed class RecordingHeadCommand(RecordingHeadCommandKind kind,
 	public ChannelTarget ControlTarget { get; init; }
 	public bool IsOrdinaryCommand => Kind is RecordingHeadCommandKind.PublishAutomaticRevision
 		or RecordingHeadCommandKind.RetargetOrdinaryRoot or RecordingHeadCommandKind.OrdinaryEntries
-		or RecordingHeadCommandKind.OrdinaryAuthoredControl or RecordingHeadCommandKind.ArmRecording;
+		or RecordingHeadCommandKind.OrdinaryAuthoredControl or RecordingHeadCommandKind.ArmRecording or RecordingHeadCommandKind.PauseOrdinary;
 
 	private RecordingHeadCommandResult _result;
 	private int _completed;

@@ -1257,10 +1257,27 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, armed,
 							plan.Timeline.ActiveAutomaticRootInvocation!.Value, Visit: plan.Timeline.ActiveAutomaticVisit));
 						break;
+					case RecordingHeadCommandKind.PauseOrdinary:
+						var parked = plan.Source.TryPauseOrdinary(command.Generation, command.ArrangementId,
+							command.PatternId, command.SequenceEntryIndex);
+						if (parked is not { } ordinaryPause)
+						{
+							command.Complete(new(RecordingHeadCommandStatus.Rejected));
+							break;
+						}
+						Volatile.Write(ref _manualArrangement, command.ArrangementId.Value);
+						Volatile.Write(ref _canCompleteNaturally, 0);
+						PublishRowSchedulingState();
+						if (positions is not null) positions.PublishOrdinaryRows = false;
+						if (positions?.EditorCallsiteSession is long pauseTrace)
+							positions.DisableEditorCallsiteTracing(pauseTrace);
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, ordinaryPause.Generation,
+							ordinaryPause.Visit.RootInvocationId, ordinaryPause));
+						break;
 					case RecordingHeadCommandKind.DisarmRecording:
 						if (!plan.Source.DisarmRecording(command.Generation, command.Traversal,
-							command.StandaloneCurrentPattern ? plan.Timeline.ActiveAutomaticVisit?.PatternId
-								: command.ArrangementId.IsNone ? null : command.ArrangementId, command.SequenceEntryIndex))
+							command.ArrangementId.IsNone ? null : command.ArrangementId,
+							command.SequenceEntryIndex, command.StandaloneCurrentPattern))
 						{
 							command.Complete(new(RecordingHeadCommandStatus.Rejected));
 							break;
@@ -1277,7 +1294,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 								new PlaybackPatternPosition(disarmed.PatternId, disarmed.Row, disarmed.SequenceId, disarmed.SequenceEntryIndex)
 								{ ScriptRowCount = disarmed.IsDataPattern ? null : disarmed.RowCount }));
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, AutomaticHeadGeneration ?? 0,
-							plan.Timeline.ActiveAutomaticRootInvocation!.Value, Visit: plan.Timeline.ActiveAutomaticVisit));
+							plan.Timeline.ActiveAutomaticRootInvocation!.Value, Visit: plan.Timeline.ActiveAutomaticVisit,
+							SourceFrame: plan.Source.NextFrame));
 						break;
 					case RecordingHeadCommandKind.RetargetOrdinaryRoot:
 						if (!plan.Source.TryRetargetOrdinaryRoot(command.Generation, command.ArrangementId,

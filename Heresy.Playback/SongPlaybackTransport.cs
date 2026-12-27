@@ -235,6 +235,7 @@ public sealed partial class SongPlaybackTransport
 		=> Interlocked.Exchange(ref _liveInputEpoch, new CancellationTokenSource()).Cancel();
 	private readonly object _positionGate = new();
 	private readonly Stopwatch _positionStopwatch = new();
+	private TimeSpan _positionOffset;
 	private PlaybackSnapshotInfo _currentPlaybackSnapshot = new(0, null, 0);
 	private long _lastAudioSessionId = -1;
 	private long _lastAudioUnderruns;
@@ -1227,17 +1228,18 @@ public sealed partial class SongPlaybackTransport
 	}
 
 	private void StartPositionTracking(
-		PlaybackPositionTimeline timeline)
+		PlaybackPositionTimeline timeline, TimeSpan offset = default)
 	{
 		ArgumentNullException.ThrowIfNull(timeline);
 
 		lock (_positionGate)
 		{
 			_positionTimeline = timeline;
+			_positionOffset = offset;
 			_positionStopwatch.Restart();
 			SetCurrentPlaybackPositionLocked(
 				Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true
-						? null : timeline.GetPositionAt(TimeSpan.Zero));
+						? null : timeline.GetPositionAt(offset));
 			_positionTimer.Change(
 				dueTime: 5,
 				period: 5);
@@ -1361,7 +1363,7 @@ public sealed partial class SongPlaybackTransport
 			if (timeline is null)
 				return;
 
-			TimeSpan elapsed = _positionStopwatch.Elapsed;
+			TimeSpan elapsed = _positionStopwatch.Elapsed + _positionOffset;
 			if (_diagnosticRequest is { } request && Volatile.Read(ref _automaticOwner) is not null)
 			{
 				if (ReferenceEquals(_controller.LastCompletedRequest, request))

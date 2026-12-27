@@ -4,7 +4,11 @@ Status: D0–D5 implementation and owner desktop qualification complete.
 PR #99 remains draft; final exact-head CI and explicit merge approval
 are required. The chronological log below records implementation slices
 and superseded proposals. See playback-snapshots.md and
-continuous-pattern-audition.md for the current contract.
+continuous-pattern-audition.md for the current contract. M5c supersedes
+this historical arc's restriction on ordinary realtime F6/Sequence
+publication: ordinary automatic roots and recording now acquire future
+rows from the latest eligible complete compatible prepared catalog.
+Offline/export and transitive birth revision pins remain frozen.
 
 ## Reproduction and acceptance objective
 

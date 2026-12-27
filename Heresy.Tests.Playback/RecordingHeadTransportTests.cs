@@ -222,8 +222,7 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(acquired.Value.SequenceEntryIndex, Is.EqualTo(1));
 		Assert.That(acquired.Value.Row, Is.LessThan(2), "adoption preserves actual prefix row, not selected row");
 		Assert.That(backend.Current, Is.SameAs(session));
-		Assert.That(await backend.Pump(transport.DisarmRecordingAsync(take,
-			RecordingTraversal.SequenceOneShot, sequence.Id)), Is.True);
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
 		var second = await backend.Pump(transport.StartRecordingAsync(document, other.Id, 5,
 			sequence.Id, 0, RecordingTraversal.PatternRepeat));
@@ -237,6 +236,30 @@ public sealed class RecordingHeadTransportTests
 		Assert.That(backend.Current, Is.SameAs(session));
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
 		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+	}
+
+	[Test]
+	public async Task OrdinaryPauseParksActualRowWithoutNewAdmissionAndCanResumeRecording()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "A") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		var pause = await backend.Pump(transport.PauseOrdinaryAsync(document, pattern.Id));
+		Assert.That(pause.HasValue, Is.True);
+		Assert.That(pause!.Value.Visit.Row, Is.Zero);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(backend.Current, Is.SameAs(session));
+		session.AdvanceTo(130);
+		var resumed = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Value.Visit.Row));
+		Assert.That(resumed.HasValue, Is.True);
+		Assert.That(transport.GetRecordingHeadSnapshot(resumed!.Value).LatestVisit!.Value.IsCatchUp, Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(backend.Current, Is.SameAs(session));
 	}
 
 	[Test]

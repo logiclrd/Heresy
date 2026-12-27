@@ -429,12 +429,20 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// Do not clear valid forward claims or exact performed press ownership;
 	/// the same row and its natural successor still belong to this head.</summary>
 	internal bool DisarmRecording(long generation, RecordingTraversal traversal,
-		ObjectId? arrangement = null, int? occurrence = null)
+		ObjectId? arrangement = null, int? occurrence = null, bool standaloneCurrentPattern = false)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
-		if (_inputStopped || !_timeline.DisarmRecording(generation, traversal, arrangement, occurrence))
+		if (_inputStopped) return false;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		if (standaloneCurrentPattern)
+		{
+			if (_timeline.ActiveAutomaticVisit is not { } actual) return false;
+			arrangement = actual.PatternId;
+		}
+		if (!_timeline.DisarmRecording(generation, traversal, arrangement, occurrence))
 			return false;
 		_manualRoot = null;
+		_editorTraceBoundary?.Invoke(_session.NextFrame);
 		SetBackingAudibility(true);
 		return true;
 	}
@@ -462,6 +470,24 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_manualRoot = parkedRoot;
 		SetBackingAudibility(backingAudible);
 		return true;
+	}
+
+	/// <summary>Park the ordinary head in a compatible editor without
+	/// temporarily enabling recording ingress. The acquired row still
+	/// runs to its endpoint and supports the same catch-up on later Record.</summary>
+	internal RecordingPause? TryPauseOrdinary(long headGeneration, ObjectId arrangement,
+		ObjectId selectedPattern, int? occurrence)
+	{
+		if (_inputStopped || _complete || !_producerBoundAcquisition) return null;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		RefreshRecordingReservations();
+		if (!_timeline.TryArmRecording(headGeneration, arrangement, _manualRoot,
+			RecordingTraversal.SequenceOneShot, out _, out long parked,
+			selectedPattern, occurrence, admitRecording: false))
+			return null;
+		_manualRoot = parked;
+		return _timeline.RequestOrdinaryPause(
+			FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate));
 	}
 
 	/// <summary>Switch the backing contribution at this producer boundary,

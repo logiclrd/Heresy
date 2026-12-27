@@ -201,7 +201,16 @@ public sealed partial class PatternEditorControl
 			{
 				if (_stopOrdinaryPlayback is not null)
 				{
-					await _stopOrdinaryPlayback();
+					RecordingPause? pause = null;
+					if (mode == PatternInputMode.Pause && _context.Rows.Count != 0)
+					{
+						var cursor = GetPlaybackCursor();
+						pause = await _recordingTransport.PauseOrdinaryAsync(_workspace.Document,
+							cursor.PatternId, cursor.SequenceId, cursor.SequenceEntryIndex);
+					}
+					if (epoch != _recordingEpoch || _historyEnded) return;
+					if (pause is { } parked) FocusRecordingVisit(parked.Visit);
+					else await _stopOrdinaryPlayback();
 					if (epoch == _recordingEpoch && !_historyEnded) _inputMode.Select(mode);
 				}
 			}
@@ -448,13 +457,14 @@ public sealed partial class PatternEditorControl
 	internal async Task PrepareForRecordingEditorExitAsync()
 	{
 		if (_recordingHandle is not { } handle || _recordingTransport is null) return;
-		_recordingEpoch++;
+		long epoch = ++_recordingEpoch;
 		_recordingTransition = true;
 		try
 		{
 			bool continued = _inputMode.Mode == PatternInputMode.PlayRecord
 				&& await _recordingTransport.DisarmRecordingAsync(handle, _traversal,
 					standaloneCurrentPattern: _traversal == RecordingTraversal.PatternRepeat);
+			if (epoch != _recordingEpoch || _historyEnded) return;
 			if (continued)
 			{
 				AcceptOrdinaryRecordingHandoff();
@@ -465,19 +475,27 @@ public sealed partial class PatternEditorControl
 			else
 			{
 				await _recordingTransport.PauseRecordingAsync(handle);
+				if (epoch != _recordingEpoch || _historyEnded) return;
 				DrainMovingGestures();
 				EndMovingSession(_inputMode.RestingMode, preserveAdmitted: true);
 				if (_pendingRecordingDrain is { } drain) await drain.Task;
+				// FIFO release before invalidation preserves the held note's
+				// ordinary release rather than the invalidation Cut.
+				foreach (var press in _recordingMidiPresses) press.Note.Release();
 				await _recordingTransport.InvalidateRecordingAsync(handle);
 			}
+			if (epoch != _recordingEpoch || _historyEnded) return;
 			foreach (var press in _recordingMidiPresses) press.Note.Release();
 			_recordingMidiPresses.Clear();
 			_parkedRecordingHandle = null;
 		}
 		finally
 		{
-			_recordingTransition = false;
-			RefreshInputModeControls();
+			if (epoch == _recordingEpoch)
+			{
+				_recordingTransition = false;
+				RefreshInputModeControls();
+			}
 		}
 	}
 

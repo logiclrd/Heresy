@@ -249,17 +249,71 @@ public sealed partial class SongPlaybackTransport
 		finally { _commandGate.Release(); }
 	}
 
+	public async Task<RecordingPause?> PauseOrdinaryAsync(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null)
+	{
+		if (Volatile.Read(ref _automaticOwner) is not { } ordinary
+			|| !ReferenceEquals(ordinary.Document, document)) return null;
+		var revision = document.CaptureManualSongRevision();
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!ReferenceEquals(_automaticOwner, ordinary) || ordinary.Epoch.IsCancellationRequested
+				|| !ordinary.Ready || ordinary.State == AutomaticRevisionState.Incompatible
+				|| !CompatibleAutomaticGeometry(ordinary.Initial, revision)
+				|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory) return null;
+			var prepared = factory.PrepareManualRevision(ordinary.Request, revision, ordinary.LastPrepared);
+			var published = await _controller.SendRecordingCommandAsync(ordinary.Request,
+				new(RecordingHeadCommandKind.PublishAutomaticRevision, ordinary.Epoch)
+				{
+					Generation = ordinary.Generation, Publication = Interlocked.Increment(ref _recordingPublication),
+					Revision = revision,
+				}).ConfigureAwait(false);
+			if (published.Status != RecordingHeadCommandStatus.Accepted || ordinary.Epoch.IsCancellationRequested)
+				return null;
+			var result = await _controller.SendRecordingCommandAsync(ordinary.Request,
+				new(RecordingHeadCommandKind.PauseOrdinary, ordinary.Epoch)
+				{
+					Generation = ordinary.Generation, PatternId = patternId,
+					ArrangementId = sequenceId ?? patternId, SequenceEntryIndex = sequenceEntryIndex,
+				}).ConfigureAwait(false);
+			if (result.Error is { } error) throw error;
+			if (result.Pause is not { } pause || ordinary.Epoch.IsCancellationRequested) return null;
+			var owner = _manualAudition is { } retained && ReferenceEquals(retained.Request, ordinary.Request)
+				? retained : new ManualAuditionOwner(document, ordinary.Request,
+					CancellationTokenSource.CreateLinkedTokenSource(ordinary.Epoch));
+			owner.PatternId = patternId;
+			owner.SequenceId = sequenceId;
+			owner.LastPrepared = prepared;
+			owner.ManualAvailable = true;
+			Volatile.Write(ref _manualAudition, owner);
+			ResetAutomaticOwner(ordinary.Request);
+			StopPositionTracking(keepAudioMonitoring: true);
+			return pause;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public async Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
 		ObjectId? arrangement = null, bool standaloneCurrentPattern = false, int? occurrence = null)
 	{
 		long cutoff = Stopwatch.GetTimestamp();
-		if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+		if (!TryGetRecordingOwner(handle, out var owner, out var admission)
+			|| owner.InitialRevision is not { } initial) return false;
 		admission.Close(cutoff);
+		// Subscribe and capture on the initiating authoring thread, before
+		// awaiting either preparation or PCM. Edits during the handoff are
+		// coalesced while the ordinary owner is not yet ready.
+		var ordinary = new AutomaticOwner(this, owner.Document, owner.Request, initial, owner.Input.Token);
+		owner.Document.Changed += ordinary.Changed;
+		CaptureAutomaticChange(ordinary, owner.Document.AudioRevision);
+		bool installed = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated
-				|| !owner.ManualAvailable || owner.InitialRevision is not { } initial
+				|| !owner.ManualAvailable
+				|| ordinary.State == AutomaticRevisionState.Incompatible
 				|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
 				return false;
 			var result = await _controller.SendRecordingCommandAsync(owner.Request,
@@ -273,22 +327,21 @@ public sealed partial class SongPlaybackTransport
 			if (!StillOwnsRecording(owner, admission) || result.Status != RecordingHeadCommandStatus.Accepted)
 				return false;
 			owner.ManualAvailable = false;
-			var ordinary = new AutomaticOwner(this, owner.Document, owner.Request,
-				initial, owner.Input.Token)
-			{
-				UsesPresentationClock = _controller.HasPresentationClock(owner.Request),
-			};
-			owner.Document.Changed += ordinary.Changed;
+			ordinary.UsesPresentationClock = _controller.HasPresentationClock(owner.Request);
 			Volatile.Write(ref _automaticOwner, ordinary);
+			installed = true;
 			ActivateAutomaticOwner(ordinary);
-			if (factory.GetActivePositionTimeline(owner.Request) is { } timeline)
-				StartPositionTracking(timeline);
-			// Capture current document after subscription. This includes any
-			// edits since the earlier admission/candidate publication.
-			CaptureAutomaticChange(ordinary, owner.Document.AudioRevision);
+			if (ordinary.State != AutomaticRevisionState.Incompatible
+				&& factory.GetActivePositionTimeline(owner.Request) is { } timeline)
+				StartPositionTracking(timeline, ordinary.SampleRate > 0
+					? TimeSpan.FromSeconds(result.SourceFrame / (double)ordinary.SampleRate) : TimeSpan.Zero);
 			return true;
 		}
-		finally { _commandGate.Release(); }
+		finally
+		{
+			if (!installed) RetireAutomaticOwner(ordinary);
+			_commandGate.Release();
+		}
 	}
 
 	public async Task InvalidateRecordingAsync(RecordingHeadHandle handle)
