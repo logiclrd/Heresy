@@ -683,8 +683,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ManualAuthoredNote? authorship = null)
 	{
 		if (_recordingReservations is null || RecordingVisits is null
-			|| (_timeline.ActiveRecordingGeneration != decision.Handle.Generation
-				&& (_timeline.ActiveRecordingGeneration.HasValue
+			|| (_timeline.ActiveAutomaticVisitGeneration != decision.Handle.Generation
+				&& (_timeline.ActiveAutomaticVisitGeneration.HasValue
 					|| (_timeline.PausedRecording?.Generation != decision.Handle.Generation
 						&& _timeline.LastRecordingTermination?.Generation != decision.Handle.Generation)))
 			|| decision.ResolveFromProducer().Visit is not { } original

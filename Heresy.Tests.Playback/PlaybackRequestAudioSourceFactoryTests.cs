@@ -1573,6 +1573,88 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void AdoptionUsesActualNoneditableScriptOccurrenceInProjectedSequence()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Script")
+		{
+			RowCount = 3, ChannelCount = 1,
+			Source = $"Note(0, 0, _O({sample.Value}));",
+		};
+		document.Add(script);
+		var data = new DataPatternDefinition(document.AllocateObjectId(), "Data") { RowCount = 3, ChannelCount = 1 };
+		document.Add(data);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(script.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(data.Id, 0));
+		document.Add(sequence);
+		var revision = document.CaptureManualSongRevision();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate * 2).ToArray())));
+		using var expected = factory.CreateRevisionAwareAutomatic(revision, sequence.Id);
+		using var actual = factory.CreateRevisionAwareAutomatic(revision, sequence.Id);
+		float[] referencePcm = new float[500], pcm = new float[500];
+		expected.Source.Render(500, referencePcm);
+		actual.Source.Render(40, pcm.AsSpan(0, 40));
+		var visit = actual.Timeline.ActiveAutomaticVisit!.Value;
+		long head = actual.Timeline.ActiveAutomaticGeneration!.Value;
+		actual.Source.TryArmRecording(head, sequence.Id, RecordingTraversal.SequenceOneShot,
+			backingAudible: true, out long take, data.Id, 1).Should().BeTrue();
+		actual.Source.RecordingVisits!.GetSnapshot(take).LatestVisit.Should().Be(visit);
+		visit.IsDataPattern.Should().BeFalse();
+		visit.SequenceEntryIndex.Should().Be(0);
+		var decision = actual.Source.RecordingVisits.LookupPresentation(take,
+			new(AudioPresentationAvailability.Available, 30), rate);
+		decision.Availability.Should().Be(RecordingTargetAvailability.NonEditable);
+		actual.Source.Render(40, pcm.AsSpan(40, 40));
+		actual.Source.DisarmRecording(take, RecordingTraversal.SequenceOneShot, sequence.Id).Should().BeTrue();
+		actual.Source.Render(420, pcm.AsSpan(80));
+		pcm.Should().Equal(referencePcm);
+	}
+
+	[Test]
+	public void DisarmKeepsAlreadyAdmittedCorrectionOwnershipUntilFreshTake()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Record")
+			{ RowCount = 4, ChannelCount = 1 };
+		document.Add(pattern);
+		var revision = document.CaptureManualSongRevision();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate * 2).ToArray())));
+		using var plan = factory.CreateRevisionAware(revision, pattern.Id);
+		long root = plan.Source.StartAutomaticRootFromManual(0, revision: revision,
+			traversal: RecordingTraversal.PatternRepeat);
+		plan.Source.Render(80, new float[80]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		var first = plan.Timeline.ActiveAutomaticVisit!.Value;
+		var decision = new RecordingTargetDecision(new(1, generation, root), 1,
+			() => new(AudioPresentationAvailability.Available, 60),
+			p => plan.Source.RecordingVisits!.LookupPresentation(generation, p, rate), () => true);
+		var authored = new ManualAuthoredNote(ObjectId.None, -1, 0, sample, false, generation);
+		plan.Source.TryApplyRecordingRootStart(decision, 0, new StartNoteCommand(sample),
+			out var performed, authorship: authored).Should().BeTrue();
+		plan.Source.DisarmRecording(generation, RecordingTraversal.PatternRepeat).Should().BeTrue();
+		plan.Source.Render(70, new float[70]);
+		authored.Row.Should().Be(1);
+		plan.Source.MoveRecordingReservation(decision, 0, first, authored).Should().BeTrue();
+		authored.Row.Should().Be(0);
+		plan.Session.FindManualAuthoredArticulation(authored, priorCell: false).Should().Be(performed);
+		long head = plan.Timeline.ActiveAutomaticGeneration!.Value;
+		plan.Source.TryArmRecording(head, pattern.Id, RecordingTraversal.PatternRepeat,
+			backingAudible: true, out long next).Should().BeTrue();
+		next.Should().NotBe(generation);
+		plan.Source.MoveRecordingReservation(decision, 0, first, authored).Should().BeFalse();
+		plan.Source.ApplyRecordingArticulationAction(performed!.Value, NoteDisplacementAction.Cut).Should().BeTrue();
+	}
+
+	[Test]
 	public void OrdinaryStandalonePromotionPreservesAcquisitionAndDelayedRootEmission()
 	{
 		const int rate = 1000;

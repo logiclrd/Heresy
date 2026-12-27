@@ -1052,10 +1052,11 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		private void ApplyPerformedSupplant(RecordingPerformedNote note, bool requiresGeneration)
 		{
-			// Unlike physical release, score replacement is valid only
-			// within the original moving recording generation.
-			if (requiresGeneration && plan.Timeline.ActiveRecordingGeneration != note.Decision.Handle.Generation
-				&& (plan.Timeline.ActiveRecordingGeneration.HasValue
+			// Unlike physical release, score replacement requires the
+			// original admission's retained visit history. Disarming
+			// alone does not retire already admitted correction rights.
+			if (requiresGeneration && plan.Timeline.ActiveAutomaticVisitGeneration != note.Decision.Handle.Generation
+				&& (plan.Timeline.ActiveAutomaticVisitGeneration.HasValue
 					|| (plan.Timeline.PausedRecording?.Generation != note.Decision.Handle.Generation
 						&& plan.Timeline.LastRecordingTermination?.Generation != note.Decision.Handle.Generation)))
 				return;
