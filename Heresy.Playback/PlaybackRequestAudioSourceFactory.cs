@@ -395,7 +395,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				};
 				plan.Timeline.RowBegan += (id, row, sequence, order, at) =>
 				{
-					if (id != patternTrace.PatternId)
+					if (id != patternTrace.PatternId && positions.EditorCallsiteTracingEnabled)
 						return;
 					QueuePosition(new QueuedEditorPatternPosition(
 						at, id, row, sequence, order, null));
@@ -1101,7 +1101,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public void EnqueueRecordingCommand(RecordingHeadCommand command)
 		{
-			if ((command.Kind == RecordingHeadCommandKind.PublishAutomaticRevision
+			if ((command.Kind is RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot
 				? !AutomaticHeadGeneration.HasValue : manualRequest is not { InitialGesture: not null })
 				|| command.Cancellation.IsCancellationRequested)
 			{
@@ -1125,7 +1125,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				command.Complete(default);
 				return;
 			}
-			if (command.Kind != RecordingHeadCommandKind.PublishAutomaticRevision
+			if (command.Kind is not (RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot)
 				&& (command.Kind != RecordingHeadCommandKind.Start
 				&& plan.Timeline.ActiveRecordingGeneration != command.Generation
 					&& !(command.Kind == RecordingHeadCommandKind.Invalidate
@@ -1142,6 +1142,23 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			{
 				switch (command.Kind)
 				{
+					case RecordingHeadCommandKind.RetargetOrdinaryRoot:
+						if (!plan.Source.TryRetargetOrdinaryRoot(command.Generation, command.ArrangementId,
+							command.SequenceEntryIndex, command.Traversal, out var associated))
+						{
+							command.Complete(new(RecordingHeadCommandStatus.Rejected));
+							break;
+						}
+						Volatile.Write(ref _canCompleteNaturally, command.Traversal == RecordingTraversal.SequenceOneShot ? 1 : 0);
+						if (positions?.EditorCallsiteSession is long trace)
+							positions.DisableEditorCallsiteTracing(trace);
+						positions?.Append(new PlaybackPositionTimelineEntry(
+							FrameTime.FrameStartTime(plan.Source.NextFrame, plan.Source.Format.SampleRate),
+							new PlaybackPatternPosition(associated.PatternId, associated.Row,
+								associated.SequenceId, associated.SequenceEntryIndex)));
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation,
+							plan.Timeline.ActiveAutomaticRootInvocation!.Value));
+						break;
 					case RecordingHeadCommandKind.PublishAutomaticRevision:
 						var automaticPublished = plan.Source.PublishAutomaticRevision(command.Generation,
 							command.Publication, command.Revision!);
@@ -1282,7 +1299,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			_renderQuiescent = quiescent;
 			_activityObserver?.RenderActivityChanged(this, quiescent);
 		}
-		public bool CanCompleteNaturally => canCompleteNaturally;
+		private int _canCompleteNaturally = canCompleteNaturally ? 1 : 0;
+		public bool CanCompleteNaturally => Volatile.Read(ref _canCompleteNaturally) != 0;
 		public bool IsPlaybackComplete => Volatile.Read(ref _playbackComplete) != 0;
 		public int OlderAudioVoiceCount => Volatile.Read(ref _olderAudioVoiceCount);
 		public SequencingDiagnostic[] DrainRuntimeDiagnostics()
@@ -1434,7 +1452,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				_warnings.Enqueue(message);
 			if (plan.Source.IsComplete && positions is not null)
 				positions.Finish(plan.Source.LogicalDuration);
-			if (canCompleteNaturally && plan.Source.IsComplete
+			if (CanCompleteNaturally && plan.Source.IsComplete
 				&& plan.Source.NextFrame >= FrameTime.Ceiling(plan.Source.LogicalDuration, Format.SampleRate)
 				&& plan.Source.Session.IsAudioQuiescent)
 				Volatile.Write(ref _playbackComplete, 1);
@@ -1577,7 +1595,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						TrackRecordingTarget(target.Decision);
 						break;
 					case RecordingAction recording:
-						if (recording.Command.Kind != RecordingHeadCommandKind.PublishAutomaticRevision)
+						if (recording.Command.Kind is not (RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot))
 							_liveClock.Reset();
 						ApplyRecordingCommand(recording.Command);
 						break;

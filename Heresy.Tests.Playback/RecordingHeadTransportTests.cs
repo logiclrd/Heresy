@@ -154,6 +154,41 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task OrdinarySongContinuationKeepsActualOutputAndExplicitRestartReopens()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Song");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 0));
+		document.Add(sequence);
+		document.RootSequenceId = sequence.Id;
+		Assert.That(await transport.TryContinueSongAsync(document), Is.False);
+		Assert.That(backend.OpenCount, Is.Zero);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(backend.Current, Is.SameAs(session));
+		session.AdvanceTo(130);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition is
+			{ PatternRow: 1, SequenceEntryIndex: 1 } p && p.SequenceId == sequence.Id, TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+
+		await transport.RestartSongAsync(document).WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(backend.OpenCount, Is.EqualTo(2));
+		var restarted = backend.Current!;
+		restarted.AdvanceTo(10);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition is
+			{ PatternRow: 2, SequenceEntryIndex: 0 }, TimeSpan.FromSeconds(5)), Is.True);
+	}
+
+	[Test]
 	public async Task OrdinaryHeadPublishesCompletedEditsAndFencesIncompatibleGeometry()
 	{
 		var backend = new Backend(capacity: 32);

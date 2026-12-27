@@ -405,6 +405,26 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		return _timeline.PublishAutomaticRevision(generation, publication, revision, sameGeometry);
 	}
 
+	/// <summary>Use actual due producer work to resolve the continuation
+	/// boundary, then change traversal without replacing this PCM source.</summary>
+	internal bool TryRetargetOrdinaryRoot(long headGeneration, ObjectId arrangement, int? occurrence,
+		RecordingTraversal traversal, out RootRowVisit associated)
+	{
+		associated = default;
+		if (_inputStopped || _complete || _timeline.ActiveAutomaticGeneration != headGeneration
+			|| _timeline.ActiveRecordingGeneration.HasValue)
+			return false;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		if (!_timeline.TryRetargetOrdinaryRoot(headGeneration, arrangement, occurrence, traversal)
+			|| _timeline.ActiveAutomaticVisit is not { } visit)
+			return false;
+		associated = visit;
+		// Flush prior due editor metadata before the command's own
+		// presentation association is appended by the source wrapper.
+		_editorTraceBoundary?.Invoke(_session.NextFrame);
+		return true;
+	}
+
 	/// <summary>Continuous disengagement within the current arrangement.
 	/// Do not clear valid forward claims or exact performed press ownership;
 	/// the same row and its natural successor still belong to this head.</summary>

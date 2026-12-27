@@ -772,6 +772,12 @@ public sealed class MainWindow : Window
 			InputGesture = new KeyGesture(Key.F5, KeyModifiers.None),
 		};
 		play.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5);
+		MenuItem restart = new()
+		{
+			Header = "_Restart song",
+			InputGesture = ApplicationShortcutKeys.Gesture(Key.F5),
+		};
+		restart.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5, forceRestart: true);
 		MenuItem stop = new()
 		{
 			Header = "_Stop all",
@@ -789,7 +795,7 @@ public sealed class MainWindow : Window
 		var playback = new MenuItem
 		{
 			Header = dot,
-			ItemsSource = new object[] { play, stop },
+			ItemsSource = new object[] { play, restart, stop },
 		};
 		void ResizeDot() => dot.Width = dot.Height = playback.FontSize / 2.0;
 		ResizeDot();
@@ -4289,6 +4295,19 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		if (ApplicationShortcutKeys.Matches(e, Key.F5))
+		{
+			e.Handled = true;
+			_ = HandlePlaybackKeyAsync(Key.F5, forceRestart: true);
+			return;
+		}
+		if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.Shift
+			&& _mainContent.Content is PatternEditorControl)
+		{
+			e.Handled = true;
+			_ = HandlePlaybackKeyAsync(Key.F6, standalonePattern: true);
+			return;
+		}
 		if (e.KeyModifiers == KeyModifiers.None
 			&& e.Key is
 				Key.F5
@@ -4343,8 +4362,10 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private long _playbackKeyIntent;
+
 	private async Task HandlePlaybackKeyAsync(
-		Key key)
+		Key key, bool forceRestart = false, bool standalonePattern = false)
 	{
 		if (_playbackTransport is null)
 		{
@@ -4353,8 +4374,25 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		long intent = ++_playbackKeyIntent;
 		try
 		{
+			if (key == Key.F5 && !forceRestart)
+			{
+				var document = _workspace.Document;
+				bool continued = await _playbackTransport.TryContinueSongAsync(document);
+				// A subsequent panic, restart or document replacement
+				// supersedes the pending continuation and its cold fallback.
+				if (intent != _playbackKeyIntent || !ReferenceEquals(document, _workspace.Document))
+					return;
+				if (continued)
+				{
+					if (_mainContent.Content is PatternEditorControl existingFollow)
+						existingFollow.CancelInitialPlaybackFollow();
+					SetStatus("Continuing playback in the root sequence.");
+					return;
+				}
+			}
 			if (key is Key.F5 or Key.F6 or Key.F7 or Key.F8)
 				_midiPreview.InvalidateTransport();
 			if (key is Key.F5 or Key.F6 or Key.F7)
@@ -4365,13 +4403,13 @@ public sealed class MainWindow : Window
 			switch (key)
 			{
 				case Key.F5:
-					await _playbackTransport.PlaySongAsync(
+					await _playbackTransport.RestartSongAsync(
 						_workspace.Document);
 					SetStatus("Playing song from the root sequence.");
 					break;
 
 				case Key.F6:
-					await PlayCurrentPatternAsync();
+					await PlayCurrentPatternAsync(standalonePattern);
 					break;
 
 				case Key.F7:
@@ -4391,7 +4429,7 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private async Task PlayCurrentPatternAsync()
+	private async Task PlayCurrentPatternAsync(bool standalonePattern = false)
 	{
 		if (_playbackTransport is null)
 			return;
@@ -4472,6 +4510,12 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		if (!standalonePattern && editor.PlaybackSequenceId is ObjectId editedSequence)
+		{
+			await _playbackTransport.PlaySequenceAsync(_workspace.Document, editedSequence);
+			SetStatus("Playing the edited sequence from the beginning.");
+			return;
+		}
 		PatternEditorPlaybackCursor cursor =
 			editor.GetPlaybackCursor();
 

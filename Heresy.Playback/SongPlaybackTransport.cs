@@ -22,6 +22,12 @@ public interface ISongPlaybackTransport
 	Task PlaySongAsync(
 		SongDocument document);
 
+	// Older/test transports can retain their explicit restart semantics;
+	// querying continuation must never open a lazy audio backend.
+	Task<bool> TryContinueSongAsync(SongDocument document) => Task.FromResult(false);
+	Task RestartSongAsync(SongDocument document) => PlaySongAsync(document);
+
+
 	Task PlaySequenceAsync(
 		SongDocument document,
 		ObjectId sequenceId,
@@ -318,7 +324,15 @@ public sealed partial class SongPlaybackTransport
 			return _positionTimeline?.DisableEditorCallsiteTracing(session) == true;
 	}
 
-	public Task PlaySongAsync(
+	public async Task PlaySongAsync(SongDocument document)
+	{
+		var intentEpoch = Volatile.Read(ref _liveInputEpoch);
+		if (!await TryContinueSongAsync(document).ConfigureAwait(false)
+			&& !intentEpoch.IsCancellationRequested)
+			await RestartSongAsync(document).ConfigureAwait(false);
+	}
+
+	public Task RestartSongAsync(
 		SongDocument document)
 	{
 		ArgumentNullException.ThrowIfNull(document);

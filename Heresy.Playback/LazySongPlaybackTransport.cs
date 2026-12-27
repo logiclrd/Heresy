@@ -228,6 +228,17 @@ public sealed class LazySongPlaybackTransport
 		SongDocument document)
 		=> GetInner().PlaySongAsync(document);
 
+	public Task<bool> TryContinueSongAsync(SongDocument document)
+	{
+		lock (_gate)
+		{
+			ThrowIfDisposed();
+			return _inner?.TryContinueSongAsync(document) ?? Task.FromResult(false);
+		}
+	}
+	public Task RestartSongAsync(SongDocument document) => GetInner().RestartSongAsync(document);
+
+
 	public Task PlaySequenceAsync(
 		SongDocument document,
 		ObjectId sequenceId,

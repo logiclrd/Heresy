@@ -5344,6 +5344,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_scroll.Offset = new Vector(_scroll.Offset.X, desired);
 	}
 
+	internal ObjectId? PlaybackSequenceId => _context.SequenceId;
+
 	internal PatternEditorPlaybackCursor GetPlaybackCursor()
 	{
 		if (_context.Rows.Count == 0)

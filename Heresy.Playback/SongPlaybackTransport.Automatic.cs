@@ -17,6 +17,44 @@ public sealed partial class SongPlaybackTransport
 {
 	private AutomaticOwner? _automaticOwner;
 
+	/// <summary>Continue only an exact, compatible ordinary request. The
+	/// producer, not the editor's presentation position, resolves F5.</summary>
+	public async Task<bool> TryContinueSongAsync(SongDocument document)
+	{
+		ArgumentNullException.ThrowIfNull(document);
+		if (document.RootSequenceId.IsNone || Volatile.Read(ref _automaticOwner) is not { } owner
+			|| !ReferenceEquals(document, owner.Document))
+			return false;
+		ObjectId arrangement = document.RootSequenceId;
+		try
+		{
+			await _commandGate.WaitAsync(owner.Epoch).ConfigureAwait(false);
+			try
+			{
+				CancellationToken cancellation;
+				lock (owner.Gate)
+				{
+					if (!owner.Ready || owner.Retired || owner.Epoch.IsCancellationRequested
+						|| owner.State == AutomaticRevisionState.Incompatible
+						|| !ReferenceEquals(Volatile.Read(ref _automaticOwner), owner))
+						return false;
+					cancellation = owner.PublicationCancellation.Token;
+				}
+				var result = await _controller.SendRecordingCommandAsync(owner.Request,
+					new(RecordingHeadCommandKind.RetargetOrdinaryRoot, cancellation)
+					{
+						Generation = owner.Generation, ArrangementId = arrangement,
+						Traversal = RecordingTraversal.SequenceOneShot,
+					}).ConfigureAwait(false);
+				return result.Status == RecordingHeadCommandStatus.Accepted
+					&& !cancellation.IsCancellationRequested;
+			}
+			finally { _commandGate.Release(); }
+		}
+		catch (OperationCanceledException) when (owner.Epoch.IsCancellationRequested) { return false; }
+	}
+
+
 	private sealed record AutomaticCandidate(ManualCatalog Revision, uint AudioRevision, long Publication);
 
 	/// <summary>One ordinary head's exact authoring subscription. At most one

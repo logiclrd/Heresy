@@ -80,6 +80,41 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     [AvaloniaTest]
+    public async Task F6InProjectedTrackerRestartsSequenceAndShiftF6RepeatsCursorPattern()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport);
+        DocumentWorkspace workspace = window._workspace;
+        window.Show();
+        try
+        {
+            var first = PatternDocumentEditor.CreateDataPattern(workspace, "First", 8, 1);
+            var second = PatternDocumentEditor.CreateDataPattern(workspace, "Second", 8, 1);
+            var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Edited arrangement");
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, first.Id);
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, second.Id);
+            var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 1);
+            window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
+            editor.SetCursorPositionForTesting(10, 0, PatternCellField.Note);
+            Assert.That(Press(editor, Key.F6).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { });
+            Assert.That(transport.PlaySequenceId, Is.EqualTo(sequence.Id));
+            Assert.That(transport.PlaySequencePosition, Is.Null);
+            Assert.That(Press(editor, Key.F6, KeyModifiers.Shift).Handled, Is.True);
+            await Dispatcher.UIThread.InvokeAsync(() => { });
+            Assert.That(transport.PlayPatternId, Is.EqualTo(second.Id));
+            Assert.That(transport.PlayPatternStartRow, Is.Zero);
+            Assert.That(transport.PlayPatternRepeat, Is.True);
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
     public void PlaybackHighlightTracksActualSequenceOccurrenceAndRebuilds()
     {
         DocumentWorkspace workspace = new();
@@ -504,6 +539,8 @@ public sealed class DataSequencePlaybackShortcutsTests
         public ObjectId? PlaySequenceId { get; private set; }
         public SequencePlaybackPosition? PlaySequencePosition { get; private set; }
         public ObjectId? PlayPatternId { get; private set; }
+        public int PlayPatternStartRow { get; private set; }
+        public bool PlayPatternRepeat { get; private set; }
         public PlaybackPatternPosition? CurrentPlaybackPosition { get; private set; }
         public event EventHandler<PlaybackPositionChangedEventArgs>? PlaybackPositionChanged;
 
@@ -530,6 +567,8 @@ public sealed class DataSequencePlaybackShortcutsTests
             int startRow = 0, bool repeat = false)
         {
             PlayPatternId = patternId;
+            PlayPatternStartRow = startRow;
+            PlayPatternRepeat = repeat;
             return Task.CompletedTask;
         }
 

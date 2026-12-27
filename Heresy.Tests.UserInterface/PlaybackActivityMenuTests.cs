@@ -59,16 +59,20 @@ public sealed class PlaybackActivityMenuTests
 			Dispatcher.UIThread.RunJobs();
 			Assert.That(((ISolidColorBrush)dot.Fill!).Color, Is.EqualTo(Color.FromRgb(128, 128, 128)));
 			var commands = playback.Items.OfType<MenuItem>().ToArray();
-			Assert.That(commands, Has.Length.EqualTo(2));
+			Assert.That(commands, Has.Length.EqualTo(3));
 			Assert.That(commands[0].Header, Is.EqualTo("_Play song"));
-			Assert.That(commands[1].Header, Is.EqualTo("_Stop all"));
+			Assert.That(commands[1].Header, Is.EqualTo("_Restart song"));
+			Assert.That(commands[2].Header, Is.EqualTo("_Stop all"));
 			Assert.That(commands[0].InputGesture, Is.EqualTo(new KeyGesture(Key.F5)));
-			Assert.That(commands[1].InputGesture, Is.EqualTo(new KeyGesture(Key.F8)));
+			Assert.That(commands[1].InputGesture, Is.EqualTo(Heresy.UserInterface.Keyboard.ApplicationShortcutKeys.Gesture(Key.F5)));
+			Assert.That(commands[2].InputGesture, Is.EqualTo(new KeyGesture(Key.F8)));
 			Assert.That(commands[0].HotKey, Is.Null);
 			Assert.That(commands[1].HotKey, Is.Null);
+			Assert.That(commands[2].HotKey, Is.Null);
 			commands[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 			commands[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-			Assert.That(transport.Plays, Is.EqualTo(1));
+			commands[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+			Assert.That(transport.Plays, Is.EqualTo(2));
 			Assert.That(transport.Stops, Is.EqualTo(1));
 		}
 		finally { window.Close(); }
