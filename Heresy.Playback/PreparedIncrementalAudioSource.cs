@@ -428,10 +428,11 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// <summary>Continuous disengagement within the current arrangement.
 	/// Do not clear valid forward claims or exact performed press ownership;
 	/// the same row and its natural successor still belong to this head.</summary>
-	internal bool DisarmRecording(long generation, RecordingTraversal traversal)
+	internal bool DisarmRecording(long generation, RecordingTraversal traversal,
+		ObjectId? arrangement = null, int? occurrence = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
-		if (_inputStopped || !_timeline.DisarmRecording(generation, traversal))
+		if (_inputStopped || !_timeline.DisarmRecording(generation, traversal, arrangement, occurrence))
 			return false;
 		_manualRoot = null;
 		SetBackingAudibility(true);
@@ -443,7 +444,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	/// are untouched. A missing exact context returns false for explicit
 	/// fallback by the caller; this is not a restart hidden as adoption.</summary>
 	internal bool TryArmRecording(long headGeneration, ObjectId arrangement,
-		RecordingTraversal traversal, bool backingAudible, out long generation)
+		RecordingTraversal traversal, bool backingAudible, out long generation,
+		ObjectId? selectedPattern = null, int? selectedOccurrence = null)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		generation = 0;
@@ -452,9 +454,10 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		// Preserve any exact still-outstanding old claim before the visit
 		// history generation advances. The caller must first settle or
 		// retire any genuinely unresolved old authoring admission.
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
 		RefreshRecordingReservations();
 		if (!_timeline.TryArmRecording(headGeneration, arrangement, _manualRoot,
-			traversal, out generation, out long parkedRoot))
+			traversal, out generation, out long parkedRoot, selectedPattern, selectedOccurrence))
 			return false;
 		_manualRoot = parkedRoot;
 		SetBackingAudibility(backingAudible);

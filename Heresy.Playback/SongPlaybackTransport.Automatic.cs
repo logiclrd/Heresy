@@ -23,6 +23,11 @@ public sealed partial class SongPlaybackTransport
 	public async Task<bool> TryContinueSongAsync(SongDocument document)
 	{
 		ArgumentNullException.ThrowIfNull(document);
+		if (!document.RootSequenceId.IsNone && _manualAudition is { ManualAvailable: true } manual
+			&& ReferenceEquals(manual.Document, document)
+			&& Volatile.Read(ref manual.Recording) is { } admission)
+			return await DisarmRecordingAsync(admission.Handle, RecordingTraversal.SequenceOneShot,
+				document.RootSequenceId).ConfigureAwait(false);
 		if (document.RootSequenceId.IsNone || Volatile.Read(ref _automaticOwner) is not { } owner
 			|| !ReferenceEquals(document, owner.Document))
 			return false;
@@ -155,7 +160,7 @@ public sealed partial class SongPlaybackTransport
 			CancellationTokenSource.CreateLinkedTokenSource(epoch);
 		public AutomaticCandidate? Pending;
 		public PreparedManualSongRevision? LastPrepared;
-		public long Publication, Generation;
+		public long Generation;
 		public int SampleRate;
 		public bool Ready, Retired, WorkerRunning;
 		public bool UsesPresentationClock;
@@ -191,6 +196,9 @@ public sealed partial class SongPlaybackTransport
 	}
 
 	private void CaptureAutomaticChange(AutomaticOwner owner, SongDocumentChangedEventArgs change)
+		=> CaptureAutomaticChange(owner, change.AudioRevision);
+
+	private void CaptureAutomaticChange(AutomaticOwner owner, uint audioRevision)
 	{
 		lock (owner.Gate)
 		{
@@ -209,7 +217,7 @@ public sealed partial class SongPlaybackTransport
 					|| owner.Pending is null && ReferenceEquals(revision, owner.LastPrepared?.Revision)
 					&& owner.State == AutomaticRevisionState.Current)
 					return;
-				owner.Pending = new(revision, change.AudioRevision, ++owner.Publication);
+				owner.Pending = new(revision, audioRevision, Interlocked.Increment(ref _recordingPublication));
 				owner.State = AutomaticRevisionState.Preparing;
 			}
 			catch (Exception)

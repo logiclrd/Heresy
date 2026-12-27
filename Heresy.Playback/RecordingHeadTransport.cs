@@ -35,6 +35,9 @@ public interface IRecordingHeadTransport
 		ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 		RecordingTraversal traversal = RecordingTraversal.PatternRepeat, bool backingAudible = true);
 	Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle);
+	/// <summary>Close admission and continue the already installed musical head.</summary>
+	Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
+		ObjectId? arrangement = null, bool standaloneCurrentPattern = false) => Task.FromResult(false);
 	/// <summary>Retire this exact active or paused generation (editor exit).
 	/// Panic and ordinary transport replacement additionally retire all audio.</summary>
 	Task InvalidateRecordingAsync(RecordingHeadHandle handle);

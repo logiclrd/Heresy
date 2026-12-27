@@ -198,8 +198,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// when it is the actual existing arrangement.</summary>
 	public bool TryRetargetOrdinaryRoot(long headGeneration, ObjectId arrangement,
 		int? occurrence, RecordingTraversal traversal)
+		=> TryRetargetRoot(headGeneration, arrangement, occurrence, traversal, recording: false);
+
+	private bool TryRetargetRoot(long headGeneration, ObjectId arrangement,
+		int? occurrence, RecordingTraversal traversal, bool recording)
 	{
-		if (_automaticRun is not { Recording: false } run || run.HeadGeneration != headGeneration
+		if (_automaticRun is not { } run || run.Recording != recording || run.HeadGeneration != headGeneration
 			|| run.LastVisit is not { } visit || _pause is not null
 			|| run.PendingJump.HasValue || run.RepeatPending
 			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long frameId)
@@ -323,23 +327,32 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// and reservations. The transport must close the admission cutoff
 	/// before sending this producer command. This primitive handles the
 	/// unchanged arrangement context; cross-context promotion is separate.</summary>
-	public bool DisarmRecording(long generation, RecordingTraversal traversal)
+	public bool DisarmRecording(long generation, RecordingTraversal traversal,
+		ObjectId? arrangement = null, int? occurrence = null)
 	{
 		if (_automaticRun is not { Recording: true } run || run.Generation != generation
 			|| _pause is not null
 			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot)
 			|| !_frames.TryGetValue(run.Root, out Invocation? root)
-			|| (root.IsSequence && traversal == RecordingTraversal.PatternRepeat))
+			|| (arrangement is null && root.IsSequence && traversal == RecordingTraversal.PatternRepeat))
 			return false;
 		// The dormant manual acquisition lane is not an audible tail.
 		// It must not keep the now finite ordinary head alive forever;
 		// preserve all its already committed delayed/recursive work.
+		long? parkedCursor = null;
 		if (run.Start.ManualRoot is long manualRoot)
 		{
 			if (!_frames.TryGetValue(manualRoot, out Invocation? manual)
 				|| manual.PatternId is not long cursor || !_timeline.IsAwaitingManualRow(cursor))
 				return false;
-			_timeline.RetireParkedManual(cursor);
+			parkedCursor = cursor;
+		}
+		if (arrangement is { } target
+			&& !TryRetargetRoot(run.HeadGeneration, target, occurrence, traversal, recording: true))
+			return false;
+		if (parkedCursor is long retire)
+		{
+			_timeline.RetireParkedManual(retire);
 			run.Start = run.Start with { ManualRoot = null };
 		}
 		run.Recording = false;
@@ -354,16 +367,43 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	/// A parked manual root is only needed for subsequent Pause/editing,
 	/// not to produce this moving take. No automatic cursor is recreated.</summary>
 	public bool TryArmRecording(long headGeneration, ObjectId arrangement,
-		long? manualRoot, RecordingTraversal traversal, out long generation, out long parkedRoot)
+		long? manualRoot, RecordingTraversal traversal, out long generation, out long parkedRoot,
+		ObjectId? selectedPattern = null, int? selectedOccurrence = null)
 	{
 		generation = 0;
 		parkedRoot = 0;
 		if (_automaticRun is not { Recording: false } run || run.HeadGeneration != headGeneration
-			|| run.LastVisit is not { IsDataPattern: true } visit
-			|| (visit.SequenceId ?? visit.PatternId) != arrangement
-			|| !HasAutomaticDataRootChannel(headGeneration, 0)
+			|| run.LastVisit is not { } visit
 			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot)
-			|| run.PendingJump.HasValue)
+			|| run.PendingJump.HasValue || run.RepeatPending || _pause is not null
+			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long frameId)
+			|| !_frames.TryGetValue(frameId, out var frame)
+			|| frame.ActiveRootVisit is not { } acquired || acquired.Ordinal != visit.Ordinal)
+			return false;
+		bool sameArrangement = (visit.SequenceId ?? visit.PatternId) == arrangement;
+		if (!sameArrangement && (selectedPattern != visit.PatternId || manualRoot.HasValue))
+			return false;
+		if (!_resolver.TryResolve(arrangement, out var source))
+			return false;
+		int? parkOrder = null;
+		if (source is DataSequenceDefinition sequence)
+		{
+			int preferred = (sameArrangement ? visit.SequenceEntryIndex : selectedOccurrence) ?? -1;
+			if ((uint)preferred < (uint)sequence.Entries.Count
+				&& _resolver.TryResolve(sequence.Entries[preferred].PatternId, out var preferredSource)
+				&& preferredSource is DataPatternDefinition)
+				parkOrder = preferred;
+			else
+				for (int i = 0; i < sequence.Entries.Count; i++)
+					if (_resolver.TryResolve(sequence.Entries[i].PatternId, out var candidate)
+						&& candidate is DataPatternDefinition)
+					{
+						parkOrder = i;
+						break;
+					}
+			if (!parkOrder.HasValue) return false;
+		}
+		else if (source is not DataPatternDefinition || arrangement != visit.PatternId)
 			return false;
 		if (manualRoot is long existing)
 		{
@@ -372,19 +412,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				return false;
 			parkedRoot = existing;
 		}
-		else
-		{
-			// Resolve from the already prepared immutable base, never by
-			// cloning a document or evaluating a Script Sequence to guess.
-			if (visit.SequenceEntryIndex is int order)
-			{
-				if (!_resolver.TryResolve(arrangement, out SongObject? source)
-					|| source is not DataSequenceDefinition)
-					return false;
-				parkedRoot = AddManualSequenceRoot(arrangement, order, run.CurrentRevision);
-			}
-			else parkedRoot = AddManualRoot(arrangement, run.CurrentRevision);
-		}
+		if (!sameArrangement && (!TryRetargetOrdinaryRoot(headGeneration, arrangement,
+			selectedOccurrence, RecordingTraversal.SequenceOneShot) || run.LastVisit is not { }))
+			return false;
+		visit = run.LastVisit!.Value;
+		if (!manualRoot.HasValue)
+			parkedRoot = parkOrder is int order
+				? AddManualSequenceRoot(arrangement, order, run.CurrentRevision)
+				: AddManualRoot(arrangement, run.CurrentRevision);
 		run.Start = run.Start with { ManualRoot = parkedRoot };
 		run.Generation = generation = checked(++_nextRecordingGeneration);
 		run.Recording = true;

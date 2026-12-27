@@ -355,6 +355,11 @@ public sealed class LazySongPlaybackTransport
 	public Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle)
 		=> RecordingInner?.PauseRecordingAsync(handle) ?? Task.FromResult<RecordingPause?>(null);
 
+	public Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
+		ObjectId? arrangement = null, bool standaloneCurrentPattern = false)
+		=> RecordingInner?.DisarmRecordingAsync(handle, traversal, arrangement, standaloneCurrentPattern)
+			?? Task.FromResult(false);
+
 	public Task InvalidateRecordingAsync(RecordingHeadHandle handle)
 		=> RecordingInner?.InvalidateRecordingAsync(handle) ?? Task.CompletedTask;
 

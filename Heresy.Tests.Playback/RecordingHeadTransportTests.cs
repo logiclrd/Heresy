@@ -195,6 +195,51 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task OrdinaryRecordingAdmissionAndDisengagementRetainTheActualOutput()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "A") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		var other = new DataPatternDefinition(document.AllocateObjectId(), "B") { RowCount = 8, ChannelCount = 1 };
+		document.Add(other);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Song");
+		sequence.Entries.Add(new SequenceEntry(other.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2));
+		document.Add(sequence);
+		document.RootSequenceId = sequence.Id;
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		var first = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 5,
+			sequence.Id, 1, RecordingTraversal.PatternRepeat));
+		Assert.That(first.HasValue, Is.True);
+		var take = first!.Value;
+		var acquired = transport.GetRecordingHeadSnapshot(take).LatestVisit;
+		Assert.That(acquired.HasValue, Is.True);
+		Assert.That(acquired!.Value.PatternId, Is.EqualTo(pattern.Id));
+		Assert.That(acquired.Value.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(acquired.Value.Row, Is.LessThan(2), "adoption preserves actual prefix row, not selected row");
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(await backend.Pump(transport.DisarmRecordingAsync(take,
+			RecordingTraversal.SequenceOneShot, sequence.Id)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		var second = await backend.Pump(transport.StartRecordingAsync(document, other.Id, 5,
+			sequence.Id, 0, RecordingTraversal.PatternRepeat));
+		Assert.That(second.HasValue, Is.True);
+		Assert.That(second!.Value.ContextId, Is.EqualTo(take.ContextId));
+		Assert.That(second.Value.Generation, Is.Not.EqualTo(take.Generation));
+		Assert.That(transport.GetRecordingHeadSnapshot(second.Value).LatestVisit!.Value.SequenceEntryIndex,
+			Is.EqualTo(1), "actual represented occurrence wins over editor cursor");
+		Assert.That(await backend.Pump(transport.DisarmRecordingAsync(second.Value,
+			RecordingTraversal.PatternRepeat, standaloneCurrentPattern: true)), Is.True);
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+	}
+
+	[Test]
 	public async Task OrdinaryHeadPublishesCompletedEditsAndFencesIncompatibleGeometry()
 	{
 		var backend = new Backend(capacity: 32);

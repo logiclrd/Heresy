@@ -34,7 +34,7 @@ public sealed class BackgroundPlaybackController
 		: Command(Completion);
 
 	private sealed record ManualRowCommand(
-		ManualPatternPlaybackRequest Request, int Row, LiveEventTiming? Timing,
+		PlaybackRequest Request, int Row, LiveEventTiming? Timing,
 		int? SelectedChannel, ObjectId? PatternId, int? SequenceEntryIndex,
 		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion,
 		ManualPatternRowCapture? Gesture = null) : Command(Completion);
@@ -192,7 +192,7 @@ public sealed class BackgroundPlaybackController
 
 	/// <summary>Send a prepared captured row and revision to the exact
 	/// installed request. Superseded requests and canceled input are ignored.</summary>
-	public Task SendManualRowAsync(ManualPatternPlaybackRequest request,
+	public Task SendManualRowAsync(PlaybackRequest request,
 		ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
 	{
 		ArgumentNullException.ThrowIfNull(request);

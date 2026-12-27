@@ -87,16 +87,60 @@ public sealed partial class SongPlaybackTransport
 			if (_sourceFactory is not PlaybackRequestAudioSourceFactory factory)
 				throw new NotSupportedException("The playback source factory does not expose recording visits.");
 			var health = _controller.GetAudioHealth();
+			if (_automaticOwner is { } ordinary && ReferenceEquals(ordinary.Document, document)
+				&& health.IsActive && health.Fault is null
+				&& ordinary.Ready && ordinary.State != AutomaticRevisionState.Incompatible
+				&& CompatibleAutomaticGeometry(ordinary.Initial, revision))
+			{
+				// Publish the latest complete compatible catalog before
+				// enabling admission. No ordinary worker can race this gate.
+				var prepared = factory.PrepareManualRevision(ordinary.Request, revision, ordinary.LastPrepared);
+				var published = await _controller.SendRecordingCommandAsync(ordinary.Request,
+					new(RecordingHeadCommandKind.PublishAutomaticRevision, ordinary.Epoch)
+					{
+						Generation = ordinary.Generation, Publication = Interlocked.Increment(ref _recordingPublication),
+						Revision = revision,
+					}).ConfigureAwait(false);
+				if (published.Status == RecordingHeadCommandStatus.Accepted
+					&& !epoch.IsCancellationRequested
+					&& revision.Metadata.ManualPreparationRevision == document.ManualPreparationRevision)
+				{
+					var armed = await _controller.SendRecordingCommandAsync(ordinary.Request,
+						new(RecordingHeadCommandKind.ArmRecording, ordinary.Epoch)
+						{
+							Generation = ordinary.Generation, ArrangementId = sequenceId ?? patternId,
+							PatternId = patternId, SequenceEntryIndex = sequenceEntryIndex,
+							Traversal = traversal, Audible = backingAudible,
+						}).ConfigureAwait(false);
+					if (armed.Error is { } armError) throw armError;
+					if (armed.Status == RecordingHeadCommandStatus.Accepted && !epoch.IsCancellationRequested)
+					{
+						var adopted = _manualAudition is { } retained && ReferenceEquals(retained.Request, ordinary.Request)
+							? retained : new ManualAuditionOwner(document, ordinary.Request,
+								CancellationTokenSource.CreateLinkedTokenSource(epoch));
+						adopted.PatternId = patternId;
+						adopted.SequenceId = sequenceId;
+						adopted.LastPrepared = prepared;
+						adopted.ManualAvailable = true;
+						var adoptedHandle = new RecordingHeadHandle(adopted.ContextId, armed.Generation, armed.RootInvocationId);
+						Volatile.Write(ref adopted.Recording, new RecordingAdmission(adoptedHandle, intent));
+						Volatile.Write(ref _manualAudition, adopted);
+						ResetAutomaticOwner(ordinary.Request);
+						StopPositionTracking(keepAudioMonitoring: true);
+						return adoptedHandle;
+					}
+				}
+			}
 			ManualAuditionOwner? compatible = null;
-			if (_manualAudition is { } existing && ReferenceEquals(existing.Document, document)
-				&& existing.Request.SequenceId == sequenceId
-				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
-				&& ReferenceEquals(existing.Request.InitialGesture?.Revision.Metadata, revision.Metadata)
-				&& existing.Request.IndependentHold && !existing.Input.IsCancellationRequested
+			if (_manualAudition is { ManualAvailable: true } existing && ReferenceEquals(existing.Document, document)
+				&& existing.SequenceId == sequenceId
+				&& (sequenceId.HasValue || existing.PatternId == patternId)
+				&& ReferenceEquals(existing.InitialRevision.Metadata, revision.Metadata)
+				&& existing.IndependentHold && !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
 				await PrepareRecordingRevisionAsync(existing, revision, factory).ConfigureAwait(false);
-				if (PreparedManualSongRevision.Require(existing.Request.InitialGesture!.Revision)
+				if (PreparedManualSongRevision.Require(existing.InitialRevision!)
 					.HasSameRecordingGeometry(PreparedManualSongRevision.Require(revision)))
 					compatible = existing;
 			}
@@ -205,6 +249,48 @@ public sealed partial class SongPlaybackTransport
 		finally { _commandGate.Release(); }
 	}
 
+	public async Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
+		ObjectId? arrangement = null, bool standaloneCurrentPattern = false)
+	{
+		long cutoff = Stopwatch.GetTimestamp();
+		if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
+		admission.Close(cutoff);
+		await _commandGate.WaitAsync().ConfigureAwait(false);
+		try
+		{
+			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated
+				|| !owner.ManualAvailable || owner.InitialRevision is not { } initial
+				|| _sourceFactory is not PlaybackRequestAudioSourceFactory factory)
+				return false;
+			var result = await _controller.SendRecordingCommandAsync(owner.Request,
+				new(RecordingHeadCommandKind.DisarmRecording, owner.Input.Token)
+				{
+					Generation = handle.Generation, Traversal = traversal,
+					ArrangementId = arrangement ?? ObjectId.None,
+					StandaloneCurrentPattern = standaloneCurrentPattern,
+				}).ConfigureAwait(false);
+			if (result.Error is { } error) throw error;
+			if (!StillOwnsRecording(owner, admission) || result.Status != RecordingHeadCommandStatus.Accepted)
+				return false;
+			owner.ManualAvailable = false;
+			var ordinary = new AutomaticOwner(this, owner.Document, owner.Request,
+				initial, owner.Input.Token)
+			{
+				UsesPresentationClock = _controller.HasPresentationClock(owner.Request),
+			};
+			owner.Document.Changed += ordinary.Changed;
+			Volatile.Write(ref _automaticOwner, ordinary);
+			ActivateAutomaticOwner(ordinary);
+			if (factory.GetActivePositionTimeline(owner.Request) is { } timeline)
+				StartPositionTracking(timeline);
+			// Capture current document after subscription. This includes any
+			// edits since the earlier admission/candidate publication.
+			CaptureAutomaticChange(ordinary, owner.Document.AudioRevision);
+			return true;
+		}
+		finally { _commandGate.Release(); }
+	}
+
 	public async Task InvalidateRecordingAsync(RecordingHeadHandle handle)
 	{
 		if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return;
@@ -283,7 +369,7 @@ public sealed partial class SongPlaybackTransport
 		try
 		{
 			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated) return RecordingRevisionPublication.Stale;
-			if (!ReferenceEquals(owner.Request.InitialGesture?.Revision.Metadata, revision.Metadata))
+			if (!ReferenceEquals(owner.InitialRevision.Metadata, revision.Metadata))
 			{
 				admission.Close(long.MinValue);
 				var retired = await _controller.SendRecordingCommandAsync(owner.Request,
