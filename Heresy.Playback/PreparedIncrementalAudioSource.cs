@@ -26,7 +26,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 {
 	private const int MaximumStepsPerRender = 1_000_000;
 	internal sealed record PendingEvent(long Frame, long Owner, NoteEvent Note,
-		ManualCatalog? Revision, RootRowEmission? RootEmission);
+		ManualCatalog? Revision, RootRowEmission? RootEmission, ObjectId? ArrangementRootSource = null);
 
 	private readonly IncrementalRecursiveTimeline _timeline;
 	private readonly SequencingCancellation? _cancellation;
@@ -36,6 +36,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Action? _repeatRoot;
 	private readonly Func<NoteEvent, long, long, NoteEvent>? _transform;
 	private readonly Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? _revisionTransform;
+	private readonly Func<NoteEvent, long, long, ManualCatalog?, ObjectId?, NoteEvent>? _acquiredTransform;
 	private readonly Action? _afterRender;
 	private long? _manualRoot;
 	private readonly bool _producerBoundAcquisition;
@@ -92,17 +93,20 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		SequencingCancellation? cancellation = null,
 		long? manualRoot = null,
 		Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? prepareRevisionEvent = null,
-		bool automaticHead = false)
+		bool automaticHead = false,
+		Func<NoteEvent, long, long, ManualCatalog?, ObjectId?, NoteEvent>? prepareAcquiredEvent = null)
 	{
 		_timeline = timeline ?? throw new ArgumentNullException(nameof(timeline));
 		_session = session ?? throw new ArgumentNullException(nameof(session));
 		_validateNote = validatePreparedNote;
 		_endInputAtNaturalCompletion = endInputAtNaturalCompletion;
 		_repeatRoot = repeatRoot;
-		if (prepareEvent is not null && prepareRevisionEvent is not null)
+		if (prepareEvent is not null && (prepareRevisionEvent is not null || prepareAcquiredEvent is not null)
+			|| prepareRevisionEvent is not null && prepareAcquiredEvent is not null)
 			throw new ArgumentException("Specify only one event transformation callback.", nameof(prepareRevisionEvent));
 		_transform = prepareEvent;
 		_revisionTransform = prepareRevisionEvent;
+		_acquiredTransform = prepareAcquiredEvent;
 		_afterRender = afterRender;
 		_cancellation = cancellation;
 		_manualRoot = manualRoot;
@@ -409,6 +413,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		if (_inputStopped || !_timeline.DisarmRecording(generation, traversal))
 			return false;
+		_manualRoot = null;
 		SetBackingAudibility(true);
 		return true;
 	}
@@ -741,7 +746,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			if (emit is null)
 				return null;
 			_validateNote?.Invoke(emit.Note);
-			NoteEvent prepared = TransformEvent(emit.Note, now, emit.InvocationId, emit.Revision);
+			NoteEvent prepared = TransformEvent(emit.Note, now, emit.InvocationId, emit.Revision, emit.ArrangementRootSource);
 			_session.ApplyScopedEvent(emit.InvocationId, prepared.Target,
 				prepared.Commands, prepared.PhysicalPlaybackOwner);
 			var current = _session.CaptureRootArticulation(channel);
@@ -983,7 +988,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 						"The recursive event fell behind the PCM render head.");
 				_lastEventFrame = frame;
 				_pendingEvent = new PendingEvent(
-					frame, emit.InvocationId, emit.Note, emit.Revision, emit.RootEmission);
+					frame, emit.InvocationId, emit.Note, emit.Revision, emit.RootEmission, emit.ArrangementRootSource);
 				return;
 			}
 			// An Emit can contain both Begin and Cut, and the timeline
@@ -1007,10 +1012,13 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 
 	// Revision-aware consumers receive the pin stored with the event.
 	// A legacy callback retains its original signature and behavior.
-	private NoteEvent TransformEvent(NoteEvent note, long frame, long owner, ManualCatalog? revision)
-		=> _revisionTransform is not null
-			? _revisionTransform(note, frame, owner, revision)
-			: _transform?.Invoke(note, frame, owner) ?? note;
+	private NoteEvent TransformEvent(NoteEvent note, long frame, long owner, ManualCatalog? revision,
+		ObjectId? arrangementRootSource = null)
+		=> _acquiredTransform is not null
+			? _acquiredTransform(note, frame, owner, revision, arrangementRootSource)
+			: _revisionTransform is not null
+				? _revisionTransform(note, frame, owner, revision)
+				: _transform?.Invoke(note, frame, owner) ?? note;
 
 	private void ApplyPendingEvent(PendingEvent next, long now)
 	{
@@ -1019,7 +1027,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		try
 		{
 			_validateNote?.Invoke(next.Note);
-			NoteEvent note = TransformEvent(next.Note, now, next.Owner, next.Revision);
+			NoteEvent note = TransformEvent(next.Note, now, next.Owner, next.Revision, next.ArrangementRootSource);
 			ManualAuthoredNote? authored = null;
 			PlaybackSession.RootArticulation? previous = null;
 			if (note.PhysicalPlaybackOwner == 0 && note.Target.Kind == ChannelTargetKind.Physical)

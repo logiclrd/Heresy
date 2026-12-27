@@ -82,13 +82,33 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private const int MaximumCooperationPerStep = 8192;
 	private const int MaximumDepth = 128;
 
+	// An invocation itself serves as its immutable acquisition ancestry.
+	// Only a retargeted root needs a new path node; already started
+	// descendants and delayed root events retain their previous path.
+	private abstract class CyclePath
+	{
+		public abstract ObjectId CycleObjectId { get; }
+		public abstract CyclePath? CycleParent { get; }
+	}
+
+	private sealed class RetargetedCyclePath(ObjectId source, CyclePath? parent) : CyclePath
+	{
+		public override ObjectId CycleObjectId => source;
+		public override CyclePath? CycleParent => parent;
+	}
+
 	private sealed class Invocation(
-		long id, ObjectId sourceId, SequencingContext context, long? parentId)
+		long id, ObjectId sourceId, SequencingContext context, long? parentId) : CyclePath
 	{
 		public long Id { get; } = id;
 		public ObjectId SourceId { get; } = sourceId;
 		public SequencingContext Context { get; } = context;
-		public long? ParentId { get; } = parentId;
+		public long? ParentId { get; set; } = parentId;
+		public CyclePath? AcquisitionParent { get; init; }
+		public override ObjectId CycleObjectId => SourceId;
+		public override CyclePath? CycleParent => AcquisitionParent;
+		public CyclePath? RetargetedPath { get; set; }
+		public CyclePath CurrentCyclePath => RetargetedPath ?? this;
 		public ManualCatalog? Revision { get; init; }
 		public bool RevisionAwareManual { get; init; }
 		public bool IsManualRoot { get; init; }
@@ -169,6 +189,122 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public long? ActiveAutomaticGeneration => _automaticRun?.HeadGeneration;
 	public long? ActiveAutomaticVisitGeneration => _automaticRun?.Generation;
 	public long? ActiveAutomaticRootInvocation => _automaticRun?.Root;
+	public RootRowVisit? ActiveAutomaticVisit => _automaticRun?.LastVisit;
+
+	/// <summary>Change the traversal association of the actual acquired
+	/// root cursor. The visit, cursor, voices, clocks, and pending emissions
+	/// are not recreated. Data Sequence selection is explicit or the first
+	/// eligible declared occurrence; a Script Sequence is only continuable
+	/// when it is the actual existing arrangement.</summary>
+	public bool TryRetargetOrdinaryRoot(long headGeneration, ObjectId arrangement,
+		int? occurrence, RecordingTraversal traversal)
+	{
+		if (_automaticRun is not { Recording: false } run || run.HeadGeneration != headGeneration
+			|| run.LastVisit is not { } visit || _pause is not null
+			|| run.PendingJump.HasValue || run.RepeatPending
+			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long frameId)
+			|| !_frames.TryGetValue(frameId, out Invocation? pattern)
+			|| pattern.ActiveRootVisit is not { } acquired || acquired.Ordinal != visit.Ordinal
+			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot))
+			return false;
+
+		Invocation? oldSequence = pattern.ParentId is long oldParent ? _frames[oldParent] : null;
+		if (!_resolver.TryResolve(arrangement, out SongObject? target))
+			return false;
+		SequenceEntry? selected = null;
+		int order = 0;
+		if (target is SequenceDefinition)
+		{
+			if (traversal != RecordingTraversal.SequenceOneShot)
+				return false;
+			if (oldSequence is { } exact && exact.SourceId == arrangement
+				&& (!occurrence.HasValue || occurrence.Value == exact.Order))
+			{
+				// Exact actual occurrence wins, even before StartRow
+				// after authored flow or deliberate navigation.
+				run.Traversal = traversal;
+				run.RepeatRow = 0;
+				return true;
+			}
+			if (target is not DataSequenceDefinition data)
+				return false; // never evaluate generated orders speculatively
+			if (occurrence is int requested)
+			{
+				if ((uint)requested >= (uint)data.Entries.Count
+					|| data.Entries[requested].PatternId != visit.PatternId)
+					return false;
+				order = requested;
+				selected = data.Entries[order];
+			}
+			else
+			{
+				for (int index = 0; index < data.Entries.Count; index++)
+				{
+					SequenceEntry entry = data.Entries[index];
+					if (entry.PatternId == visit.PatternId && entry.StartRow <= visit.Row)
+					{
+						order = index;
+						selected = entry;
+						break;
+					}
+				}
+				if (selected is null) return false;
+			}
+		}
+		else if (target is not PatternDefinition || arrangement != visit.PatternId || occurrence.HasValue)
+			return false;
+
+		Invocation? newSequence = null;
+		if (selected is not null)
+		{
+			newSequence = oldSequence is { } existing && existing.SourceId == arrangement ? existing
+				: _frames[AddRoot(arrangement, startOrder: order, revision: run.CurrentRevision)];
+			newSequence.Order = order;
+			newSequence.ActiveEntry = selected;
+			newSequence.StartRowOverride = null;
+			newSequence.PreviousSequenceIndex = order;
+			newSequence.AbsoluteIndex = Math.Max(1, newSequence.AbsoluteIndex);
+			newSequence.OrdersEnded = false;
+			newSequence.OrderFrameId = pattern.Id;
+		}
+		if (!ReferenceEquals(oldSequence, newSequence))
+		{
+			if (oldSequence is not null)
+			{
+				// Its other completed-order producers and their delayed
+				// descendants remain alive, but it may not enter more orders.
+				oldSequence.Children.Remove(pattern.Id);
+				oldSequence.OrderFrameId = null;
+				oldSequence.OrdersEnded = true;
+			}
+			if (newSequence is not null)
+				newSequence.Children.Add(pattern.Id);
+			pattern.ParentId = newSequence?.Id;
+			SetInvocationDepth(pattern, newSequence is null ? 0 : newSequence.Depth + 1);
+			pattern.RetargetedPath = new RetargetedCyclePath(pattern.SourceId, newSequence?.CurrentCyclePath);
+		}
+
+		run.Root = newSequence?.Id ?? pattern.Id;
+		run.Start = run.Start with { Source = arrangement, Order = order, Row = visit.Row };
+		run.Traversal = traversal;
+		run.RepeatRow = 0;
+		// The authoring association changes, not the original acquisition
+		// identity. Exact claims and delayed emissions still name that visit.
+		run.LastVisit = visit with
+		{
+			SequenceId = newSequence?.SourceId,
+			SequenceEntryIndex = newSequence is null ? null : order,
+			StartRow = selected?.StartRow,
+		};
+		return true;
+	}
+
+	private void SetInvocationDepth(Invocation invocation, int depth)
+	{
+		invocation.Depth = depth;
+		foreach (long id in invocation.Children)
+			SetInvocationDepth(_frames[id], depth + 1);
+	}
 
 	/// <summary>Change only the next undecided traversal boundary of the
 	/// active exact generation. The current occurrence is already the P
@@ -195,6 +331,17 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			|| !_frames.TryGetValue(run.Root, out Invocation? root)
 			|| (root.IsSequence && traversal == RecordingTraversal.PatternRepeat))
 			return false;
+		// The dormant manual acquisition lane is not an audible tail.
+		// It must not keep the now finite ordinary head alive forever;
+		// preserve all its already committed delayed/recursive work.
+		if (run.Start.ManualRoot is long manualRoot)
+		{
+			if (!_frames.TryGetValue(manualRoot, out Invocation? manual)
+				|| manual.PatternId is not long cursor || !_timeline.IsAwaitingManualRow(cursor))
+				return false;
+			_timeline.RetireParkedManual(cursor);
+			run.Start = run.Start with { ManualRoot = null };
+		}
 		run.Recording = false;
 		run.Traversal = traversal;
 		run.RepeatRow = 0;
@@ -461,6 +608,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (order is int index)
 				startRow = manualSequence.Entries[index].StartRow;
 		}
+		_timeline.SetRootRowOrigin(visit.CursorId, visit.Ordinal, root, frame.CurrentCyclePath);
 		RootRowVisit rootVisit = new(root, visit.CursorId, visit.Ordinal,
 			patternSource, sequenceId, order, visit.Row, visit.RowCount,
 			startRow, frame.IsDataPattern, visit.StartTime,
@@ -504,7 +652,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			pause.EndTime = time;
 			pause.Flow = flow;
 			RecordingVisitEnded?.Invoke(pause.OriginalRun.Generation, rootVisit, time);
-			if (_automaticRun is { } resumed && resumed.Root == rootVisit.RootInvocationId)
+			if (_automaticRun is { } resumed && resumed.LastVisit?.Ordinal == rootVisit.Ordinal)
 				resumed.LastFlow = flow;
 			// A catch-up stopped before the original duration became known
 			// can now resolve previously admitted timestamps. Newer history
@@ -518,10 +666,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			if (pause.DiscardOnEnd)
 				DiscardRecordingPause();
 		}
-		else if (_automaticRun is { } run && run.Root == rootVisit.RootInvocationId)
+		else if (_automaticRun is { } run && run.LastVisit is { } associated && associated.Ordinal == rootVisit.Ordinal)
 		{
 			run.LastFlow = flow;
-			RecordingVisitEnded?.Invoke(run.Generation, rootVisit, time);
+			RecordingVisitEnded?.Invoke(run.Generation, associated, time);
 			if (run.PendingJump.HasValue && run.JumpArmed)
 				run.JumpReady = true;
 		}
@@ -889,7 +1037,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			return;
 		if (_automaticRun is not null || !pause.EndTime.HasValue)
 			throw new InvalidOperationException("Finish or explicitly invalidate the pending recording pause first.");
-		if (_frames.TryGetValue(pause.Original.RootInvocationId, out Invocation? frame)
+		if (_frames.TryGetValue(pause.OriginalRun.Root, out Invocation? frame)
 			&& frame.IsSequence)
 		{
 			frame.OrdersEnded = true;
@@ -1188,23 +1336,27 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		int startOrder = 0, int? startRow = null,
 		Func<SequenceOrderJumpEncounter, bool>? followJump = null,
 		bool manualRoot = false, DataSequenceDefinition? manualSequence = null,
-		ManualCatalog? revision = null)
+		ManualCatalog? revision = null, CyclePath? acquisitionParent = null)
 	{
 		// A flattened start passes the emitting row's exact revision.
 		// Sequence order acquisition inherits the Sequence frame's pin.
+		int physicalDepth = 0;
 		if (parentId is long owner)
-			revision ??= _frames[owner].Revision;
-		int depth = 0;
-		for (long? id = parentId; id.HasValue;)
 		{
-			Invocation ancestor = _frames[id.Value];
-			if (ancestor.SourceId == source.Id
-				|| (ancestor.ManualSequence is not null && ancestor.PatternId is long cursor
+			Invocation parentInvocation = _frames[owner];
+			revision ??= parentInvocation.Revision;
+			acquisitionParent ??= parentInvocation.CurrentCyclePath;
+			physicalDepth = parentInvocation.Depth + 1;
+		}
+		int depth = 0;
+		for (CyclePath? ancestor = acquisitionParent; ancestor is not null; ancestor = ancestor.CycleParent)
+		{
+			if (ancestor.CycleObjectId == source.Id
+				|| (ancestor is Invocation { ManualSequence: not null, PatternId: long cursor }
 					&& _timeline.GetManualOccurrence(cursor)?.PatternId == source.Id))
 				throw new InvalidOperationException(
 					$"Flattened sound source cycle includes object {source.Id.Value}.");
 			depth++;
-			id = ancestor.ParentId;
 		}
 		if (depth >= MaximumDepth)
 			throw new InvalidOperationException(
@@ -1212,7 +1364,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 		Invocation frame = new(_nextFrameId++, manualSequence?.Id ?? source.Id, context, parentId)
 		{
-			Depth = depth,
+			Depth = physicalDepth,
+			AcquisitionParent = acquisitionParent,
 			FollowJump = followJump,
 			ManualSequence = manualSequence,
 			Revision = manualRoot ? null : revision,
@@ -1791,7 +1944,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			});
 			try
 			{
-				AddInvocation(source, child, frame.Id, revision: eventRevision);
+				AddInvocation(source, child, frame.Id, revision: eventRevision,
+					acquisitionParent: emit.RootCyclePath as CyclePath);
 			}
 			catch
 			{
@@ -1801,8 +1955,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		}
 		if (retained.Count == 0)
 			return null;
+		CyclePath arrangementPath = emit.RootCyclePath as CyclePath ?? frame.CurrentCyclePath;
+		while (arrangementPath.CycleParent is { } parentPath)
+			arrangementPath = parentPath;
 		return emit with
 		{
+			ArrangementRootSource = arrangementPath.CycleObjectId,
 			Revision = eventRevision,
 			RootEmission = rootEmission,
 			Note = emit.Note with
@@ -1863,17 +2021,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 								authoredRow,
 								emit.Time, callsite);
 						RootRowEmission? rootEmission = null;
-						if (emit.RowVisitOrdinal is long ordinal)
+						if (emit.RowVisitOrdinal is long ordinal && emit.RootOriginId is long rootId)
 						{
-							long? rootOwner = frame.ParentId is null ? frame.Id
-								: _frames.TryGetValue(frame.ParentId.Value, out Invocation? parentFrame)
-									&& parentFrame.IsSequence && parentFrame.ParentId is null
-									? parentFrame.Id : null;
-							if (rootOwner is long rootId)
-							{
-								rootEmission = new(rootId, emit.InvocationId, ordinal, emit.Note.EmissionOrder);
-								RootRowEventEmitting?.Invoke(rootEmission.Value, emit.Note);
-							}
+							rootEmission = new(rootId, emit.InvocationId, ordinal, emit.Note.EmissionOrder);
+							RootRowEventEmitting?.Invoke(rootEmission.Value, emit.Note);
 						}
 						result = PrepareEmission(frame, emit, rootEmission);
 						if (result is null)

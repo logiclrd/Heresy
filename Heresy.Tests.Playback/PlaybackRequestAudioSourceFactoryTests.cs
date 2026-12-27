@@ -1573,6 +1573,141 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 	}
 
 	[Test]
+	public void OrdinaryStandalonePromotionPreservesAcquisitionAndDelayedRootEmission()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sample");
+		ObjectId child = AddPatternWithNote(document, sample);
+		var script = new ScriptPatternDefinition(document.AllocateObjectId(), "Delayed")
+		{
+			RowCount = 3, ChannelCount = 3,
+			Source = $"Note(0, 0, _O({sample.Value})); Note(0, 1, _O({sample.Value}), timeOffsetSeconds: 0.16); Note(0, 2, _O({child.Value})); Note(1, 0, _O({sample.Value}));",
+		};
+		document.Add(script);
+		var next = new DataPatternDefinition(document.AllocateObjectId(), "Next") { RowCount = 2, ChannelCount = 3 };
+		for (int channel = 0; channel < 3; channel++)
+			next.Grid.GetOrCreateCell(0, channel).Note = new PatternNoteCut();
+		document.Add(next);
+		var root = new DataSequenceDefinition(document.AllocateObjectId(), "Song");
+		root.Entries.Add(new SequenceEntry(script.Id, 1)); // skips actual row 0
+		root.Entries.Add(new SequenceEntry(script.Id, 0));
+		root.Entries.Add(new SequenceEntry(next.Id, 0));
+		document.Add(root);
+		var revision = document.CaptureManualSongRevision();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Range(0, rate * 2).Select(i => (i % 97) / 400f).ToArray())));
+		using var reference = factory.CreateRevisionAwareAutomatic(revision, root.Id, startOrder: 1);
+		using var actual = factory.CreateRevisionAwareAutomatic(revision, script.Id, repeatPattern: true);
+		List<RootRowVisit> visits = [];
+		List<(RootRowEmission Origin, long Frame)> starts = [];
+		actual.Timeline.RootRowVisitBegan += visits.Add;
+		actual.Source.RootRowEventApplied += (origin, frame, note) =>
+		{
+			if (note.Commands.Any(c => c is StartNoteCommand))
+				starts.Add((origin, frame));
+		};
+		float[] expected = new float[650], pcm = new float[650];
+		reference.Source.Render(expected.Length, expected);
+		actual.Source.Render(40, pcm.AsSpan(0, 40));
+		var originalVisit = visits.Single();
+		long head = actual.Timeline.ActiveAutomaticGeneration!.Value;
+		var originalVoice = actual.Session.GetChannelState(0).CurrentVoice;
+		actual.Timeline.TryRetargetOrdinaryRoot(head, root.Id, null,
+			RecordingTraversal.SequenceOneShot).Should().BeTrue();
+		actual.Source.NextFrame.Should().Be(40);
+		actual.Session.GetChannelState(0).CurrentVoice.Should().BeSameAs(originalVoice);
+		actual.Timeline.ActiveAutomaticGeneration.Should().Be(head);
+		var adopted = actual.Timeline.ActiveAutomaticVisit!.Value;
+		adopted.Ordinal.Should().Be(originalVisit.Ordinal);
+		adopted.PatternCursorId.Should().Be(originalVisit.PatternCursorId);
+		adopted.RootInvocationId.Should().Be(originalVisit.RootInvocationId);
+		adopted.SequenceEntryIndex.Should().Be(1);
+		actual.Source.Render(610, pcm.AsSpan(40));
+		pcm.Should().Equal(expected);
+		visits.Select(v => (v.PatternId, v.SequenceEntryIndex, v.Row)).Should().Equal(
+			(script.Id, (int?)null, 0), (script.Id, (int?)1, 1), (script.Id, (int?)1, 2),
+			(next.Id, (int?)2, 0), (next.Id, (int?)2, 1));
+		var delayed = starts.Single(e => e.Frame == 160);
+		delayed.Origin.RootInvocationId.Should().Be(originalVisit.RootInvocationId);
+		delayed.Origin.VisitOrdinal.Should().Be(originalVisit.Ordinal);
+		starts.Single(e => e.Frame == 120).Origin.RootInvocationId.Should().Be(visits[1].RootInvocationId);
+		actual.Source.IsComplete.Should().BeTrue();
+	}
+
+	[Test]
+	public void DemotingSequenceOrderContinuesActualRowAndWrapsStandaloneAtZero()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Sample");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated") { RowCount = 4, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Arrangement");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 3));
+		document.Add(sequence);
+		// In the old arrangement row 0 is skipped. After demotion it
+		// can legitimately start the old Sequence as a private source:
+		// the new root path is the Pattern, not the retired arrangement.
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sequence.Id, mixdown: true);
+		document.MarkPatternNoteFieldsChanged(pattern, 0, 0);
+		var revision = document.CaptureManualSongRevision();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1, Enumerable.Repeat(.25f, rate * 2).ToArray())));
+		using var plan = factory.CreateRevisionAwareAutomatic(revision, sequence.Id);
+		List<RootRowVisit> visits = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.Render(40, new float[40]);
+		var voice = plan.Session.GetChannelState(0).CurrentVoice;
+		long head = plan.Timeline.ActiveAutomaticGeneration!.Value;
+		plan.Timeline.TryRetargetOrdinaryRoot(head, pattern.Id, null, RecordingTraversal.PatternRepeat).Should().BeTrue();
+		plan.Timeline.ActiveAutomaticGeneration.Should().Be(head);
+		plan.Source.NextFrame.Should().Be(40);
+		plan.Session.GetChannelState(0).CurrentVoice.Should().BeSameAs(voice);
+		plan.Source.Render(400, new float[400]);
+		visits.Select(v => (v.SequenceEntryIndex, v.Row)).Should().Equal(
+			((int?)0, 2), ((int?)null, 3), ((int?)null, 0), ((int?)null, 1));
+		visits.Select(v => v.StartTime.TotalMilliseconds).Should().Equal(0, 120, 240, 360);
+	}
+
+	[Test]
+	public void OrdinaryOneShotCompletesAfterRetargetArmAndDisarm()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Data") { RowCount = 3, ChannelCount = 1 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Sequence");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2)); // all occurrences skip actual row 0
+		document.Add(sequence);
+		var revision = document.CaptureManualSongRevision();
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate));
+		using var plan = factory.CreateRevisionAwareAutomatic(revision, pattern.Id);
+		plan.Source.Render(40, new float[40]);
+		long head = plan.Timeline.ActiveAutomaticGeneration!.Value;
+		plan.Timeline.TryRetargetOrdinaryRoot(head, sequence.Id, null,
+			RecordingTraversal.SequenceOneShot).Should().BeFalse();
+		// Explicit adoption of a selected compatible alias can retain
+		// an actual local row below that occurrence's configured StartRow.
+		plan.Timeline.TryRetargetOrdinaryRoot(head, sequence.Id, 0,
+			RecordingTraversal.SequenceOneShot).Should().BeTrue();
+		plan.Timeline.TryRetargetOrdinaryRoot(head, sequence.Id, null,
+			RecordingTraversal.SequenceOneShot).Should().BeTrue("the exact acquired occurrence is now known");
+		plan.Source.TryArmRecording(head, sequence.Id, RecordingTraversal.SequenceOneShot,
+			backingAudible: true, out long take).Should().BeTrue();
+		plan.Source.RecordingVisits!.GetSnapshot(take).LatestVisit!.Value.Row.Should().Be(0);
+		plan.Source.RecordingVisits.GetSnapshot(take).LatestVisit!.Value.SequenceEntryIndex.Should().Be(0);
+		plan.Source.DisarmRecording(take, RecordingTraversal.SequenceOneShot).Should().BeTrue();
+		plan.Source.Render(340, new float[340]);
+		plan.Timeline.ActiveAutomaticGeneration.Should().BeNull();
+		plan.Source.IsComplete.Should().BeTrue("the parked manual lane is retired without cancelling the active row");
+		plan.Source.LogicalDuration.Should().Be(TimeSpan.FromMilliseconds(360));
+	}
+
+	[Test]
 	public void DisarmingRecordingInPlacePreservesExactForwardClaimAndLaterOrdinaryVisit()
 	{
 		const int rate = 1000;
