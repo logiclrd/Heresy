@@ -34,6 +34,8 @@ public sealed class LazySongPlaybackTransport
 	private readonly object _activityGate = new();
 	private int _audioActive;
 	public bool IsActive => Volatile.Read(ref _audioActive) != 0;
+	public bool IsSchedulingAutomaticRows
+		=> Volatile.Read(ref _inner)?.IsSchedulingAutomaticRows == true;
 	public event EventHandler? IsActiveChanged;
 
 	private void OnInnerActivityChanged(object? sender, EventArgs args) => RefreshActivity();
@@ -228,6 +230,17 @@ public sealed class LazySongPlaybackTransport
 		SongDocument document)
 		=> GetInner().PlaySongAsync(document);
 
+	public Task<bool> TryContinueSongAsync(SongDocument document)
+	{
+		lock (_gate)
+		{
+			ThrowIfDisposed();
+			return _inner?.TryContinueSongAsync(document) ?? Task.FromResult(false);
+		}
+	}
+	public Task RestartSongAsync(SongDocument document) => GetInner().RestartSongAsync(document);
+
+
 	public Task PlaySequenceAsync(
 		SongDocument document,
 		ObjectId sequenceId,
@@ -341,6 +354,16 @@ public sealed class LazySongPlaybackTransport
 
 	public Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle)
 		=> RecordingInner?.PauseRecordingAsync(handle) ?? Task.FromResult<RecordingPause?>(null);
+
+	public Task<RecordingPause?> PauseOrdinaryAsync(SongDocument document, ObjectId patternId,
+		ObjectId? sequenceId = null, int? sequenceEntryIndex = null)
+		=> RecordingInner?.PauseOrdinaryAsync(document, patternId, sequenceId, sequenceEntryIndex)
+			?? Task.FromResult<RecordingPause?>(null);
+
+	public Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
+		ObjectId? arrangement = null, bool standaloneCurrentPattern = false, int? occurrence = null)
+		=> RecordingInner?.DisarmRecordingAsync(handle, traversal, arrangement, standaloneCurrentPattern, occurrence)
+			?? Task.FromResult(false);
 
 	public Task InvalidateRecordingAsync(RecordingHeadHandle handle)
 		=> RecordingInner?.InvalidateRecordingAsync(handle) ?? Task.CompletedTask;

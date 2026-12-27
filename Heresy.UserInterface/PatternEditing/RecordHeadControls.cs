@@ -31,6 +31,8 @@ public class RecordHeadControls : UserControl
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(RecordClick), RoutingStrategies.Bubble);
 	public static readonly RoutedEvent<RoutedEventArgs> PlayClickEvent =
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(PlayClick), RoutingStrategies.Bubble);
+	public static readonly RoutedEvent<RoutedEventArgs> BridgeClickEvent =
+		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(BridgeClick), RoutingStrategies.Bubble);
 
 	/// <summary>Resting controls remain available without a recording transport.</summary>
 	public bool MovingEnabled
@@ -38,7 +40,7 @@ public class RecordHeadControls : UserControl
 		get => tbRecord.IsEnabled;
 		set
 		{
-			tbRecord.IsEnabled = tbPlay.IsEnabled = value;
+			tbRecord.IsEnabled = tbPlay.IsEnabled = tbBridge.IsEnabled = value;
 			UpdateButtonColours();
 		}
 	}
@@ -73,6 +75,12 @@ public class RecordHeadControls : UserControl
 		remove => RemoveHandler(PlayClickEvent, value);
 	}
 
+	public event EventHandler<RoutedEventArgs> BridgeClick
+	{
+		add => AddHandler(BridgeClickEvent, value);
+		remove => RemoveHandler(BridgeClickEvent, value);
+	}
+
 	Grid grdLayout;
 
 	Viewbox vbStop;
@@ -86,19 +94,18 @@ public class RecordHeadControls : UserControl
 
 	ManualToggleSetButton tbRecord;
 	ManualToggleSetButton tbPlay;
+	ManualToggleSetButton tbBridge;
 
 	Stop imgStop;
 	Pause imgPause;
 	Record imgRecord;
 	Play imgPlay;
 
-	static IBrush s_lightThemeEnabled = Brushes.Black;
 	static IBrush s_lightThemeRed = new SolidColorBrush(Color.FromRgb(0x80, 0x00, 0x00));
 	static IBrush s_lightThemeGreen = new SolidColorBrush(Color.FromRgb(0x00, 0x80, 0x00));
 	static IBrush s_lightThemeRedActive = new SolidColorBrush(Color.FromRgb(0xD0, 0x00, 0x00));
 	static IBrush s_lightThemeGreenActive = new SolidColorBrush(Color.FromRgb(0x00, 0xD0, 0x00));
 
-	static IBrush s_darkThemeEnabled = new SolidColorBrush(Color.FromRgb(0xC0, 0xC0, 0xC0));
 	static IBrush s_darkThemeRed = new SolidColorBrush(Color.FromRgb(0xC0, 0x00, 0x00));
 	static IBrush s_darkThemeGreen = new SolidColorBrush(Color.FromRgb(0x00, 0xC0, 0x00));
 	static IBrush s_darkThemeRedActive = new SolidColorBrush(Color.FromRgb(0xF0, 0x00, 0x00));
@@ -173,12 +180,12 @@ public class RecordHeadControls : UserControl
 		}
 	}
 
-	class SpacerConverter : IValueConverter
+	class HeightRatioConverter(double ratio) : IValueConverter
 	{
 		public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
 		{
 				if (value is double height)
-					return height * 0.2;
+					return height * ratio;
 
 				return 2;
 		}
@@ -196,6 +203,7 @@ public class RecordHeadControls : UserControl
 	[MemberNotNull(nameof(tbPause))]
 	[MemberNotNull(nameof(tbRecord))]
 	[MemberNotNull(nameof(tbPlay))]
+	[MemberNotNull(nameof(tbBridge))]
 	[MemberNotNull(nameof(imgStop))]
 	[MemberNotNull(nameof(imgPause))]
 	[MemberNotNull(nameof(imgRecord))]
@@ -211,12 +219,13 @@ public class RecordHeadControls : UserControl
 		tbPause = new ManualToggleSetButton();
 		tbRecord = new ManualToggleSetButton();
 		tbPlay = new ManualToggleSetButton();
+		tbBridge = new ManualToggleSetButton();
 		imgStop = new Stop();
 		imgPause = new Pause();
 		imgRecord = new Record();
 		imgPlay = new Play();
 
-		var spacerConverter = new SpacerConverter();
+		var spacerConverter = new HeightRatioConverter(.2);
 
 		Control spacer1 = new Control();
 		Control spacer2 = new Control();
@@ -253,11 +262,30 @@ public class RecordHeadControls : UserControl
 
 		// tbPlay
 		tbPlay.Content = imgPlay;
-		AutomationProperties.SetName(tbPlay, "Play + Record");
-		ToolTip.SetTip(tbPlay, "Play + Record");
+		AutomationProperties.SetName(tbPlay, "Play");
+		ToolTip.SetTip(tbPlay, "Play");
 		tbPlay.RoundTopLeftCorner = false;
 		tbPlay.RoundBottomLeftCorner = false;
 		tbPlay.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PlayClickEvent, this));
+
+		// The bridge has its own lower row, below the full-size icon
+		// buttons. It owns the joined hit region and has no visible caption.
+		AutomationProperties.SetName(tbBridge, "Play + Record");
+		ToolTip.SetTip(tbBridge, "Play + Record");
+		tbBridge.RoundTopLeftCorner = tbBridge.RoundTopRightCorner = false;
+		tbBridge.Padding = new Thickness(0);
+		tbBridge.MinHeight = tbBridge.MinWidth = 0;
+		tbBridge.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
+		tbBridge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+		tbBridge.Click += (_, _) => RaiseEvent(new RoutedEventArgs(BridgeClickEvent, this));
+		var bridgeRegion = new Border
+		{
+			Child = tbBridge,
+			ClipToBounds = true,
+		};
+		Grid.SetColumn(bridgeRegion, 4);
+		Grid.SetColumnSpan(bridgeRegion, 2);
+		Grid.SetRow(bridgeRegion, 2);
 
 		// vbStop
 		vbStop.Child = tbStop;
@@ -266,6 +294,7 @@ public class RecordHeadControls : UserControl
 		vbStop.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbStop, 0);
+		Grid.SetRow(vbStop, 1);
 
 		// vbPause
 		vbPause.Child = tbPause;
@@ -274,6 +303,7 @@ public class RecordHeadControls : UserControl
 		vbPause.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbPause, 2);
+		Grid.SetRow(vbPause, 1);
 
 		// vbRecord
 		vbRecord.Child = tbRecord;
@@ -282,6 +312,7 @@ public class RecordHeadControls : UserControl
 		vbRecord.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbRecord, 4);
+		Grid.SetRow(vbRecord, 1);
 
 		// vbPlay
 		vbPlay.Child = tbPlay;
@@ -290,9 +321,13 @@ public class RecordHeadControls : UserControl
 		vbPlay.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbPlay, 5);
+		Grid.SetRow(vbPlay, 1);
 
-		// grdLayout
-		grdLayout.RowDefinitions.Add(new RowDefinition());
+		// grdLayout — all four Viewboxes occupy the same full first
+		// row, with their identical theme padding and icon dimensions.
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.35, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(1, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.35, GridUnitType.Star)));
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
@@ -307,10 +342,11 @@ public class RecordHeadControls : UserControl
 		grdLayout.Children.Add(spacer2);
 		grdLayout.Children.Add(vbRecord);
 		grdLayout.Children.Add(vbPlay);
+		grdLayout.Children.Add(bridgeRegion);
 
 		// this
 		this.Content = grdLayout;
-		this.Height = 20;
+		this.Height = 25;
 
 		ActualThemeVariantChanged += (_, _) => UpdateButtonColours();;
 	}
@@ -351,8 +387,14 @@ public class RecordHeadControls : UserControl
 
 			bool isLight = (ActualThemeVariant == ThemeVariant.Light);
 
-			imgStop.Foreground = isLight ? s_lightThemeEnabled : s_darkThemeEnabled;
-			imgPause.Foreground = isLight ? s_lightThemeEnabled : s_darkThemeEnabled;
+			IBrush enabledForeground = isLight ? Brushes.Black : Brushes.White;
+
+			if (this.TryFindResource("SystemControlForegroundBaseHighBrush", this.ActualThemeVariant, out var foregroundResource)
+			 && (foregroundResource is IBrush foregroundBrush))
+				enabledForeground = foregroundBrush;
+
+			imgStop.Foreground = enabledForeground;
+			imgPause.Foreground = enabledForeground;
 
 			imgRecord.Foreground = tbRecord.IsChecked is true
 				? (isLight ? s_lightThemeRedActive : s_darkThemeRedActive)
@@ -373,7 +415,8 @@ public class RecordHeadControls : UserControl
 		tbStop.IsChecked = (state == PatternInputMode.Stop);
 		tbPause.IsChecked = (state == PatternInputMode.Pause);
 		tbRecord.IsChecked = (state == PatternInputMode.Record) || (state == PatternInputMode.PlayRecord);
-		tbPlay.IsChecked = (state == PatternInputMode.PlayRecord);
+		tbPlay.IsChecked = state is PatternInputMode.PlayOnly or PatternInputMode.PlayRecord;
+		tbBridge.IsChecked = state == PatternInputMode.PlayRecord;
 
 		UpdateButtonColours();
 	}

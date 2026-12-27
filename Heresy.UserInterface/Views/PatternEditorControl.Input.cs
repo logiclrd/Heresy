@@ -25,7 +25,7 @@ public sealed partial class PatternEditorControl
 	private readonly PatternInputModeState _inputMode = new();
 	private readonly PatternVelocityState _velocity;
 	private readonly PatternInputAuditionActions? _inputAudition;
-	private readonly RecordHeadControls _recordHead = new() { Height = 28 };
+	private readonly RecordHeadControls _recordHead = new() { Height = 40 };
 	private readonly ComboBox _velocityInput = new();
 	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
 		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
@@ -46,7 +46,7 @@ public sealed partial class PatternEditorControl
 		_velocityInput.ItemsSource = _velocityChoices;
 		layout.Children.Add(_velocityInput);
 		RefreshInputModeControls();
-		_recordHead.StopClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Stop);
+		_recordHead.StopClick += async (_, _) => await StopFromControlAsync();
 		_recordHead.PauseClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Pause);
 		// SelectionChanged cannot observe deliberate re-selection of the
 		// current Channel item (the initial automatic choice).
@@ -68,6 +68,28 @@ public sealed partial class PatternEditorControl
 			InterruptPatternHistory();
 			_velocity.Select(mode);
 		};
+	}
+
+	// Only the explicit Stop button includes global panic. Shift-Escape
+	// and ordinary rest selection remain non-panic editing operations.
+	private async Task StopFromControlAsync()
+	{
+		if (_historyEnded) return;
+		FocusCursorCell();
+		if (_panicPlayback is null)
+		{
+			await SelectInputModeAsync(PatternInputMode.Stop);
+			return;
+		}
+
+		// Remember Stop before F8 invalidates the exact active/parked
+		// admission and every held input. This also works when already
+		// resting in Pause or Stop, or when a transition is pending.
+		InterruptPatternHistory();
+		_inputMode.Select(PatternInputMode.Stop);
+		RefreshInputModeControls();
+		try { await _panicPlayback(); }
+		catch (Exception error) { _message.Text = $"Playback failed: {error.Message}"; }
 	}
 
 	private void SelectInputModeFromControl(PatternInputMode mode)
@@ -112,14 +134,14 @@ public sealed partial class PatternEditorControl
 	{
 		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document) || _historyReplaying)
 			return Task.CompletedTask;
-		if (!_inputMode.IsResting)
+		if (_inputMode.IsRecording)
 			return EnterMovingGestureAsync(gesture, midi);
 		if ((uint)_cursor.Row >= (uint)_context.Rows.Count)
 		{
 			// A zero-row Pattern has no manual row context to prepare.
 			// Stop remains a selected-Source audition, with ordinary
 			// ad-hoc Hold and the normal initial channel volume.
-			if (_inputMode.Mode == PatternInputMode.Stop && midi is not null
+			if (_inputMode.EditingMode == PatternInputMode.Stop && midi is not null
 				&& SelectedSourceStart(gesture.PitchMultiplier) is { } emptySource)
 				return StartPatternVoiceAsync(true, midi.PressId, midi.MidiChannel, null,
 					emptySource with { Volume = _velocity.Resolve(1, gesture.MidiVelocity).Audition },
@@ -135,7 +157,7 @@ public sealed partial class PatternEditorControl
 		double volume = _inputAudition?.ReadChannelVolume(playbackCursor, channel) ?? 1.0;
 		PatternGestureVolume level = _velocity.Resolve(volume, gesture.MidiVelocity);
 
-		if (_inputMode.Mode == PatternInputMode.Stop)
+		if (_inputMode.EditingMode == PatternInputMode.Stop)
 		{
 			if (SelectedSourceStart(gesture.PitchMultiplier) is { } selected)
 			{
@@ -148,7 +170,7 @@ public sealed partial class PatternEditorControl
 			}
 			return Task.CompletedTask;
 		}
-		if (_inputMode.Mode != PatternInputMode.Pause)
+		if (_inputMode.EditingMode != PatternInputMode.Pause)
 			return Task.CompletedTask;
 		int count = _chordInputState.IsActive
 			? Math.Min(row.Pattern.ChannelCount - channel, _chordInputState.EnabledTones.Count(enabled => enabled))
@@ -437,6 +459,21 @@ public sealed partial class PatternEditorControl
 		var voices = _inputVoices.Where(v => v.Midi == midi).ToArray();
 		_inputVoices.RemoveAll(v => v.Midi == midi);
 		return Task.WhenAll(voices.Select(v => SendHoldAsync(v, new NoteCutCommand(), null)));
+	}
+
+	// Normal editor departure releases owned articulations, not scheduled
+	// backing voices. Remove these owners before the router clears its
+	// physical bindings; its generic StopMidi cannot then cut their tails.
+	internal void ReleaseMidiForEditorExit()
+	{
+		foreach (var press in _recordingMidiPresses) press.Note.Release();
+		_recordingMidiPresses.Clear();
+		foreach (var voice in _inputVoices.Where(v => v.Midi && !v.Released))
+		{
+			voice.Released = true;
+			_ = SendHoldAsync(voice, new NoteOffCommand(), null);
+		}
+		_inputVoices.RemoveAll(v => v.Midi);
 	}
 
 	public Task StopMidiAsync()

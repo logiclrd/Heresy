@@ -1,5 +1,14 @@
 # Continuous Pattern audition (#89)
 
+M5c update: ordinary realtime F5/F6/F7 and moving recording share the
+revision-aware automatic root. Historical frozen-ordinary-playback
+restrictions in the implementation log below do not apply to compatible
+prospective Data Pattern row publication in M5c. Offline/export and
+recursive birth pins remain frozen. While the automatic root schedules
+rows, 4/8 are no-ops including cursor movement; they resume their usual
+manual behavior when parked/stopped. See [recording-head.md](recording-head.md).
+
+
 ## Current contract (after #89 and #94)
 
 The chronological design log below retains superseded proposals for
@@ -1185,3 +1194,17 @@ specified in the current contract. Owner passed D5-B1–B5 and the native
 parametric dialog refinements. Retired recursive Q recall remains separate;
 see the revision publication log and TODO. Final exact-head CI and merge
 approval remain pending at this reconciliation commit.
+
+### M5c — stationary explicit row audition
+
+The 4/8 commands retain their existing continuous manual behavior only while
+the automatic musical head is not scheduling rows. During any moving
+ordinary or recording head, both keys are consumed before cursor advancement
+or row delivery; no independent stationary preview scheduler is introduced.
+The scheduling observation is producer-published, independent of Follow,
+presentation compatibility, backing audibility and audible voice tails.
+It is read for the controller's exact currently attached playback request,
+not a prepared or detached source retained by a persistent audio device.
+A paused/parked head is eligible for the existing stationary path even if
+the last acquired row is still finishing. The transport rechecks under its
+command gate to protect against a concurrent automatic start.

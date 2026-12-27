@@ -34,16 +34,16 @@ public sealed class BackgroundPlaybackController
 		: Command(Completion);
 
 	private sealed record ManualRowCommand(
-		ManualPatternPlaybackRequest Request, int Row, LiveEventTiming? Timing,
+		PlaybackRequest Request, int Row, LiveEventTiming? Timing,
 		int? SelectedChannel, ObjectId? PatternId, int? SequenceEntryIndex,
 		DataPatternDefinition.CapturedRow? Capture, TaskCompletionSource Completion,
 		ManualPatternRowCapture? Gesture = null) : Command(Completion);
 
-	private sealed record PatternHoldCommand(ManualPatternPlaybackRequest Request,
+	private sealed record PatternHoldCommand(PlaybackRequest Request,
 		ChannelTarget Target, IReadOnlyList<NoteCommand> Commands, LiveEventTiming Timing,
 		ManualPatternRowCapture? Onset, int? PatternEntryChannel, TaskCompletionSource Completion) : Command(Completion);
 
-	private sealed record RecordingCommand(ManualPatternPlaybackRequest Request,
+	private sealed record RecordingCommand(PlaybackRequest Request,
 		RecordingHeadCommand Input, TaskCompletionSource Completion) : Command(Completion);
 
 	private sealed record PublishSynthCommand(
@@ -139,6 +139,10 @@ public sealed class BackgroundPlaybackController
 		=> (Volatile.Read(ref _audioSession).Session as IElasticAudioOutputSession)
 			?.ReserveBuffer(milliseconds);
 
+	/// <summary>The currently committed musical attachment. A persistent
+	/// device may remain open and retiring sources may still render tails
+	/// after this identity has been withdrawn.</summary>
+	public PlaybackRequest? ActiveRequest => Volatile.Read(ref _activeRequest);
 	public PlaybackRequest? LastCompletedRequest => Volatile.Read(ref _lastCompletedRequest);
 
 	public Task PlayAsync(PlaybackRequest request)
@@ -192,7 +196,7 @@ public sealed class BackgroundPlaybackController
 
 	/// <summary>Send a prepared captured row and revision to the exact
 	/// installed request. Superseded requests and canceled input are ignored.</summary>
-	public Task SendManualRowAsync(ManualPatternPlaybackRequest request,
+	public Task SendManualRowAsync(PlaybackRequest request,
 		ManualPatternRowCapture gesture, LiveEventTiming? timing = null)
 	{
 		ArgumentNullException.ThrowIfNull(request);
@@ -206,7 +210,7 @@ public sealed class BackgroundPlaybackController
 
 	/// <summary>Deliver to the exact installed interactive source's Hold
 	/// renderer, never to the manual row renderer or a replacement session.</summary>
-	public Task SendPatternHoldAsync(ManualPatternPlaybackRequest request,
+	public Task SendPatternHoldAsync(PlaybackRequest request,
 		ChannelTarget target, IReadOnlyList<NoteCommand> commands,
 		LiveEventTiming timing, ManualPatternRowCapture? onset = null, int? patternEntryChannel = null)
 	{
@@ -220,7 +224,7 @@ public sealed class BackgroundPlaybackController
 	/// may defer acquisition; cancellation or replacement ends the wait.
 	/// No completion continuation is scheduled by the PCM producer.</summary>
 	public async Task<RecordingHeadCommandResult> SendRecordingCommandAsync(
-		ManualPatternPlaybackRequest request, RecordingHeadCommand input)
+		PlaybackRequest request, RecordingHeadCommand input)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		ArgumentNullException.ThrowIfNull(input);
@@ -239,13 +243,19 @@ public sealed class BackgroundPlaybackController
 		return result;
 	}
 
-	public AudioPresentationPosition LookupPresentation(ManualPatternPlaybackRequest request, long timestamp)
+	public AudioPresentationPosition LookupPresentation(PlaybackRequest request, long timestamp)
 		=> LookupPresentationCore(request, timestamp);
 
-	public AudioPresentationPosition LookupLatestPresentation(ManualPatternPlaybackRequest request)
+	/// <summary>Distinguish a backend without presentation tracking from a
+	/// tracked source whose observations are temporarily unavailable.</summary>
+	public bool HasPresentationClock(PlaybackRequest request)
+		=> ReferenceEquals(Volatile.Read(ref _activeRequest), request)
+			&& Volatile.Read(ref _audioSession).Session is IAudioPresentationClockSession;
+
+	public AudioPresentationPosition LookupLatestPresentation(PlaybackRequest request)
 		=> LookupPresentationCore(request, null);
 
-	private AudioPresentationPosition LookupPresentationCore(ManualPatternPlaybackRequest request, long? timestamp)
+	private AudioPresentationPosition LookupPresentationCore(PlaybackRequest request, long? timestamp)
 	{
 		AudioSession session = Volatile.Read(ref _audioSession);
 		IAudioOutputSource? source = Volatile.Read(ref _source);

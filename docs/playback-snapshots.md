@@ -1,12 +1,16 @@
 # Playback snapshot freshness and authoring feedback
 
-Heresy's ordinary realtime playback consumes an immutable
-`SongDocumentSnapshot` captured when each Sequence, Pattern, song or
-ad-hoc request is created. A completed request starts a new musical source
-on the dedicated PCM worker (or reuses live audition where safe); authoring
-cannot mutate the frozen snapshot. Manual Data Pattern/Sequence row
-audition additionally captures compatible logical song revisions as
-described below. The physical device has its own independent lifecycle.
+Heresy's realtime playback prepares a detached compatible base from the
+authoring document. Ordinary automatic Pattern/Sequence playback and
+interactive recording (M5c) share the revision-aware musical head.
+Compatible Data Pattern rows can publish after completed authoring
+operations; each acquisition sees a complete prepared immutable catalog.
+Already acquired rows, pending events and existing recursively pinned
+invocations remain immutable. Structural changes keep the ordinary head
+on the old compatible base and prevent false editor mapping until an
+explicit restart. Offline/export and legacy non-revision-aware requests
+retain their frozen snapshot behavior. The device has an independent
+lifecycle.
 
 ## Separate document and audio revisions
 
@@ -32,8 +36,9 @@ the new document's display.
 `CurrentPlaybackSnapshot` and `PlaybackSnapshotChanged`; the snapshot
 contains a monotonically increasing transport generation, the **original
 authoring `SongDocument` reference**, and the
-`PlaybackRequest.Snapshot.AudioRevision` actually frozen at request
-creation. `SongPlaybackTransport` publishes this snapshot only after
+audio revision of the installed base or last accepted compatible
+automatic catalog, with explicit preparing/incompatible/preparation-failed
+status for automatic playback. `SongPlaybackTransport` publishes this snapshot only after
 a successful background session start, clears it on Stop/failure,
 and replaces it on a subsequent successful Play. Events are isolated
 from faulty subscribers and are never invoked inside audio callbacks.
@@ -61,8 +66,9 @@ channel mask, occurrence identity and exact logical song revision before
 the asynchronous command gate. Compatible Data Pattern edits publish
 detached immutable contents in a complete catalog view, sharing unchanged
 rows and definitions. Other definition types remain supplied by a shared
-frozen compatible base. Ordinary F6 and export retain their existing
-snapshot contract.
+frozen compatible base. M5c ordinary realtime F6/F5/F7 uses these same
+compatible catalogs, captured on completed document mutations rather than
+a stationary-row request. Export remains frozen.
 
 The persistent manual root adopts the captured revision at the accepted
 row boundary, preserving musical/effect state. Ordinary recursive

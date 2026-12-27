@@ -1,8 +1,60 @@
-# Musical-time recording head (M5a)
+# Unified realtime musical head (M5a–M5c)
 
-This is the engine/transport foundation of the MIDI keyboard input and live
-recording arc (issue #145). M5a does not install Record controls, mutate song
-notes from input, or implement the M5b collision/supplantation policy.
+This describes the engine/transport foundation of the MIDI keyboard input
+and live recording arc (issue #145). M5a established the recording head,
+M5b added interactive correction and P/S controls, and M5c extends the
+same automatic scheduler to ordinary realtime playback. The M5c section
+below supersedes older mode and transport-ownership descriptions.
+
+## M5c — ordinary playback and recording on the same head
+
+Revision-aware Pattern and Sequence requests use the same actual automatic
+root scheduler, output attachment, presentation ledger and acquired visit
+history as recording. Immutable prepared catalog publication is prospective:
+the producer acquires rows of compatible new revisions at its legitimate
+frontier; already-acquired work and recursive invocations pinned at birth
+do not change. Structural incompatibility fences ordinary publication and
+the editor's presentation mapping while retaining the old valid playback.
+Recording additionally fences admission and invalidates incompatible takes.
+Offline/export and legacy frozen plans still use their original contract.
+
+There are separately identified head and recording admission generations.
+On compatible adoption the actual represented occurrence takes precedence
+over the editor cursor; otherwise a selected matching Pattern may migrate
+to its explicitly selected alias even before StartRow. A parked manual
+lane is allocated when needed for manual audition or Pause, not as an
+automatic second head. A new recording generation reuses the same
+acquired row, cursor, clock, voices, pending effects and descendant
+invocations. A generated arrangement is never speculatively executed to
+guess a mapping. A failed mapping requires the explicit fresh-start policy.
+
+Disengagement stops admission at the ingress cutoff; accepted pending
+gestures may settle in the old bounded history until its ownership is
+retired. Exact claimed visits and performed press controls survive valid
+handoffs. Ordinary prospective revisions and recording revisions share
+one monotonically increasing publication sequence. Independent nonauthoring
+Hold continues in its separate, lazily prepared audition lane and does
+not overwrite ordinary root channel selection or volume.
+
+F5 continues in the root song where the actual occurrence is known or
+a first eligible declared occurrence includes the current row; otherwise
+it deliberately restarts from the top. F7 while recording disarms into
+ordinary one-shot traversal without replay. F6, Shift+F6 and Ctrl/Cmd+F5
+are explicit restarts. Leaving PlayRecord P promotes the current Pattern
+to standalone repeat (subsequent wraps from row zero); leaving S continues
+its actual arrangement one-shot, including a non-root Sequence. Record-only
+exit parks/retires without enabling audible backing. Ordinary Pause can park
+a compatible actual root without enabling admission; the qualified catch-up
+rules remain available on a subsequent compatible Record.
+
+PlayOnly uses remembered Stop/Pause note-entry policy, not quantization:
+authored entries change the selected editor cell and immediately perform
+ordinary NNA on an eligible actual live root channel. The subsequent score
+visit is not claimed and can play normally. Exact MIDI Off and supported
+bend address their owned press even across mode boundaries; neither may
+affect a later unrelated channel onset. Explicit 4/8 do nothing, including
+no cursor motion, while automatic rows are being scheduled. Normal
+stationary 4/8 and independent nonauthoring Hold are unchanged.
 
 ## One producer and one musical clock
 
@@ -45,7 +97,7 @@ to ordinary audible audition. Independent Hold can remain sounding.
 `IRecordingHeadTransport` is exposed by the real and lazy song transport.
 Only Start requires lazy initialization. Start, pause, gain, invalidation
 and publication use the serialized transport/control path, the exact
-committed `ManualPatternPlaybackRequest`, and a producer mailbox with a
+committed revision-aware `PlaybackRequest`, and a producer mailbox with a
 value acknowledgement. The PCM owner never executes an asynchronous
 continuation. A `RecordingHeadHandle` contains unique installed-context
 and producer-generation IDs plus the initial root invocation ID (the root
@@ -74,9 +126,9 @@ traversal policy. Repeated pause during catch-up refers to the same
 original row, not a fictional new note onset. A different deliberate
 record/manual row waits for the interrupted row's real endpoint and
 discards the latch. Merely navigating away and back does not issue such a
-command. F8 and regular playback replace/invalidate the manual context;
-editor exit can use generation-checked `InvalidateRecordingAsync` to
-discard the latch and timestamp history even after normal pause.
+command. F8 and explicit restart replace/invalidate the context; editor exit from
+a parked recording can use generation-checked `InvalidateRecordingAsync`
+to discard the latch and timestamp history even after normal pause.
 
 ## Producer state, presentation and note assignment
 

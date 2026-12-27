@@ -1329,26 +1329,62 @@ writing notes. Pause authors notes with the configured Skip and auditions
 them through the musical root. Replacing a note at the same stationary
 cell cuts the earlier associated articulation; different cells use normal
 NNA. Shift+piano remains a non-authoring held preview.
+In the Note column, physical 4 (current channel) and 8 (whole row) audition
+one stationary row and advance one row. While the automatic musical head
+is scheduling rows, both commands are consumed without audition or cursor
+movement, regardless of recording admission, monitoring, Follow, or editor
+compatibility. A parked head and sounding release tails do not block them.
 
-Click Record for moving recording with silent scheduled backing; click Play
-for moving recording with audible backing (both halves selected). Performed
-notes are audible in both variants. Clicking Play while Record-only changes
-monitoring; clicking either active half when both are selected, or Record
-when Record-only, returns to remembered Stop/Pause. Ctrl+Space selects
-Play+Record and Ctrl+Shift+Space selects Record on Linux/Windows (Option
-instead of Ctrl on macOS). Shift+Escape returns to remembered rest or
-toggles Stop/Pause while resting. Plain Escape exits the editor; F8 stops
-all voices and invalidates the recording session.
+Click Play for ordinary PlayOnly, Record for moving recording with silent
+scheduled backing, or the captionless joined **Play + Record** Bridge
+for audible moving recording. In PlayRecord all three mode buttons are
+checked. Play independently toggles scheduled backing playback, and Record
+independently toggles recording admission: either half can be added to or
+removed from the combined state. Turning off the sole active half returns
+to remembered Stop/Pause. The Bridge selects both halves, or returns to
+remembered rest if both are already active. All four icon buttons occupy
+the same full-height central row, balanced by equal-height top and bottom
+rows; the Bridge occupies only the bottom row under Record and Play,
+with the theme's intrinsic button borders providing separation.
+While a mode change is awaiting
+the producer, the controls retain their last acknowledged checked state
+and normal appearance; competing mode/traversal commands are ignored
+except explicit Stop/panic.
+PlayOnly retains the remembered Stop/Pause editing policy:
+ordinary cursor/Skip entry is not quantized; live authored audition uses
+the actual root channel's normal NNA where compatible. F8 stops all
+voices and invalidates admission. The editor remains in remembered rest
+when panic detaches the musical request, including while the persistent
+output device is still open or retiring old sources. Clicking the Stop
+button explicitly selects Stop and invokes the same global panic, even
+from Pause or Stop. Shift+Escape's resting-mode toggle does not panic.
+
+Ctrl+Space selects PlayRecord and Ctrl+Shift+Space selects Record on
+Linux/Windows (Option instead of Ctrl on macOS). Shift+Escape returns
+to remembered rest or toggles Stop/Pause while resting. Play from rest
+uses F7; Record from PlayRecord continuously disengages admission while
+retaining audible playback. Play from PlayRecord silences backing while
+retaining recording. F5 continues the actual head in root-song traversal when
+resolvable (Ctrl/Cmd+F5 always restarts). F6 restarts the editor Pattern
+or Sequence from its beginning; Shift+F6 restarts the cursor Pattern at
+row zero. F7 is a deliberate cursor start when not recording, or a
+seamless disarm into ordinary one-shot traversal while recording.
+Plain Escape exits: PlayRecord P continues standalone repeat, S
+continues the actual arrangement one-shot, Record-only ceases automatic
+progression without unmuting backing, PlayOnly continues unchanged.
 
 P repeats the current exact Pattern occurrence, honoring its normal
-StartRow; S follows the actual Pattern or Sequence until its execution
-ends. While moving, the highlighted/edit row follows presented playback,
-not the quantized destination. Left/Right and Tab select channels; click
-another editable row to request a jump at the next uncommitted natural
-row boundary without interrupting the beat. In P an intentional click on
-another occurrence selects that occurrence as the new repeat scope.
-Source, Velocity, chord and mask controls remain available; click Note,
-Source and Volume mask headings. Moving entry ignores Skip.
+StartRow; S follows the actual Pattern or Sequence until execution ends.
+While recording, Follow is forced checked and disabled, the highlighted/
+edit row follows presented playback, not the quantized destination, and
+Left/Right and Tab select channels. Click another editable row to request
+a jump at the next uncommitted natural row boundary without interrupting
+the beat. In P an intentional click on another occurrence selects that
+occurrence as the new repeat scope. Source, Velocity, chord and mask
+controls remain available; click Note, Source and Volume mask headings.
+Recording entry ignores Skip. On disengagement the prior ordinary Follow
+preference returns; PlayOnly follows the highlight independently of the
+edit cursor and permits ordinary cursor navigation.
 
 A note sounds immediately and is authored at the nearest actual row start;
 a midpoint tie snaps forward. On replay it sounds where authored. Explicit
@@ -1364,7 +1400,11 @@ Sequence rows before an occurrence's configured StartRow are revealed
 when execution deliberately reaches them; the configured start is still
 marked by a dashed separator. Repeated references reveal independently.
 A Script Pattern has a noneditable progress display during moving modes;
-input over a noneditable target is audition-only, not a fabricated row.
+the exact currently presented Script occurrence's identity row (second
+of four rows) uses the same playback highlight as Data Pattern grid rows.
+Progress and highlight follow actual occurrence identity in ordinary or
+recording playback and clear on departure. Input over a noneditable
+target is audition-only, not a fabricated row.
 
 ## Gxx tone portamento and GFF snap
 

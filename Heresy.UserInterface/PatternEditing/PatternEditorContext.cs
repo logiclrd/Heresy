@@ -85,6 +85,7 @@ public sealed class PatternEditorContext
 	}
 
 	public bool IsSequence => _sequence is not null;
+	public ObjectId? SequenceId => _sequence?.Id;
 
 	public string DisplayName =>
 		_sequence?.Name

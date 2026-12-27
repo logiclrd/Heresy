@@ -11,6 +11,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -21,6 +22,8 @@ using Heresy.Core.Samples;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Playback;
+using Heresy.Render.Realtime;
+using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
@@ -35,7 +38,7 @@ public sealed class PatternMovingRecordingTests
 {
 	// Admission/transport here is deliberately deterministic. The actual
 	// renderer and buffered queue contract have separate production tests.
-	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport
+	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport, ISongPlaybackTransport
 	{
 		internal readonly List<string> Commands = [];
 		internal readonly List<RecordingPerformedNote> Performed = [];
@@ -44,18 +47,65 @@ public sealed class PatternMovingRecordingTests
 		internal RootRowVisit Visit(int row) => new(8, 9, row + 1, pattern,
 			null, null, row, 8, null, true, TimeSpan.FromTicks(row * 100), null);
 		internal int Presented, Acquired, Target;
-		internal bool Forward, Active, PendingTarget;
+		internal bool Forward, Active, PendingTarget, Ordinary;
 		internal RootRowVisit? PresentedOverride;
+		internal TaskCompletionSource? StopAcknowledgement;
+		internal TaskCompletionSource<bool>? BackingAcknowledgement;
 
 		public Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
 			ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
 			RecordingTraversal traversal = RecordingTraversal.PatternRepeat, bool backingAudible = true)
 		{
 			Commands.Add($"start:{row}:{traversal}:{backingAudible}");
+			pattern = patternId;
 			Active = true;
+			Ordinary = false;
 			Presented = Acquired = row;
 			return Task.FromResult<RecordingHeadHandle?>(Handle);
 		}
+
+		public bool IsSchedulingAutomaticRows => Active || Ordinary
+			|| StopAcknowledgement is { Task.IsCompleted: false };
+
+		public Task PlaySongAsync(SongDocument document)
+		{
+			Commands.Add("restart-song");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task<bool> TryContinueSongAsync(SongDocument document)
+		{
+			Commands.Add("continue-song");
+			if (!Active && !Ordinary) return Task.FromResult(false);
+			Active = false;
+			Ordinary = true;
+			return Task.FromResult(true);
+		}
+		public Task PlayPatternAsync(SongDocument document, ObjectId patternId, int startRow = 0, bool repeat = false)
+		{
+			Commands.Add($"play-pattern:{startRow}:{repeat}");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task PlaySequenceAsync(SongDocument document, ObjectId sequenceId, SequencePlaybackPosition? startPosition = null)
+		{
+			Commands.Add("play-sequence");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task PlayAdHocAsync(SongDocument document, NoteSchedule schedule) => Task.CompletedTask;
+		public Task SendLiveEventAsync(SongDocument document, ChannelTarget target, IReadOnlyList<NoteCommand> commands)
+			=> Task.CompletedTask;
+		public async Task StopAsync()
+		{
+			Commands.Add("stop");
+			if (StopAcknowledgement is { } pending) await pending.Task;
+			Active = Ordinary = false;
+		}
+		public void Dispose() { }
 
 		public Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle)
 		{
@@ -63,6 +113,15 @@ public sealed class PatternMovingRecordingTests
 			Active = false;
 			return Task.FromResult<RecordingPause?>(new(Handle.Generation, Visit(Acquired),
 				TimeSpan.Zero, null));
+		}
+
+		public Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
+			ObjectId? arrangement = null, bool standaloneCurrentPattern = false, int? occurrence = null)
+		{
+			Commands.Add($"disarm:{traversal}");
+			Active = false;
+			Ordinary = true;
+			return Task.FromResult(true);
 		}
 
 		public Task InvalidateRecordingAsync(RecordingHeadHandle handle)
@@ -75,7 +134,7 @@ public sealed class PatternMovingRecordingTests
 		public Task<bool> SetRecordingBackingAudibleAsync(RecordingHeadHandle handle, bool audible)
 		{
 			Commands.Add($"audible:{audible}");
-			return Task.FromResult(true);
+			return BackingAcknowledgement?.Task ?? Task.FromResult(true);
 		}
 
 		public Task<bool> SetRecordingTraversalAsync(RecordingHeadHandle handle, RecordingTraversal traversal)
@@ -195,6 +254,7 @@ public sealed class PatternMovingRecordingTests
 				Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
 				Assert.That(Button("Record").IsChecked, Is.True);
 				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(mode == PatternInputMode.PlayRecord));
+				Assert.That(Button("Play").IsChecked, Is.EqualTo(mode == PatternInputMode.PlayRecord));
 				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
 				((InputElement)window.FocusManager!.GetFocusedElement()!).RaiseEvent(new KeyEventArgs
 				{
@@ -208,6 +268,294 @@ public sealed class PatternMovingRecordingTests
 			Assert.That(transport.Commands.FindAll(c => c == "invalidate").Count, Is.EqualTo(2));
 		}
 		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task IndependentPlayRecordBridgeControlsAndFollowPreference()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 2);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { },
+			recordingTransport: transport, isSchedulingAutomaticRows: () => transport.Active || transport.Ordinary,
+			startOrdinaryPlayback: () => { transport.Ordinary = true; return Task.CompletedTask; },
+			stopOrdinaryPlayback: () => { transport.Ordinary = false; return Task.CompletedTask; });
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			var head = editor.GetVisualDescendants().OfType<RecordHeadControls>().Single();
+			ToggleButton Button(string name) => head.GetVisualDescendants().OfType<ToggleButton>()
+				.Single(b => AutomationProperties.GetName(b) == name);
+			async Task Click(string name, PatternInputMode expected, bool record, bool play, bool bridge)
+			{
+				var button = Button(name);
+				window.UpdateLayout();
+				var point = button.TranslatePoint(new Point(button.Bounds.Width / 2,
+					button.Bounds.Height / 2), window)!.Value;
+				window.MouseMove(point);
+				window.MouseDown(point, MouseButton.Left);
+				window.MouseUp(point, MouseButton.Left);
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				Assert.That(head.ButtonState, Is.EqualTo(expected));
+				Assert.That(Button("Record").IsChecked, Is.EqualTo(record));
+				Assert.That(Button("Play").IsChecked, Is.EqualTo(play));
+				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(bridge));
+			}
+			// No part of the four equally sized icon buttons is used for
+			// the bridge. Owner-tuned symmetric spacer/Bridge rows
+			// vertically center the identical full-size icon cells.
+			var layout = (Grid)head.Content!;
+			Assert.That(layout.RowDefinitions.Count, Is.EqualTo(3));
+			Assert.That(layout.RowDefinitions[0].Height.Value, Is.EqualTo(.35));
+			Assert.That(layout.RowDefinitions[1].Height.Value, Is.EqualTo(1));
+			Assert.That(layout.RowDefinitions[2].Height.Value, Is.EqualTo(.35));
+			var upper = new[] { "Stop", "Pause", "Record", "Play" }
+				.Select(name => Button(name).GetVisualAncestors().OfType<Viewbox>().First()).ToArray();
+			var bridgeRegion = Button("Play + Record").GetVisualAncestors().OfType<Border>()
+				.First(b => b.ClipToBounds);
+			Assert.That(bridgeRegion.Child, Is.SameAs(Button("Play + Record")));
+			Assert.That(bridgeRegion.Margin, Is.EqualTo(new Thickness(0)));
+			Assert.That(Grid.GetRow(bridgeRegion), Is.EqualTo(2));
+			Assert.That(Grid.GetRowSpan(bridgeRegion), Is.EqualTo(1));
+			foreach (var icon in upper)
+			{
+				Assert.That(icon.GetVisualParent(), Is.SameAs(layout));
+				Assert.That(Grid.GetRow(icon), Is.EqualTo(1));
+				Assert.That(Grid.GetRowSpan(icon), Is.EqualTo(1));
+				Assert.That(icon.Bounds.Height, Is.EqualTo(upper[0].Bounds.Height).Within(1));
+				Assert.That(icon.Bounds.Width, Is.EqualTo(upper[0].Bounds.Width).Within(1));
+				Assert.That(icon.Bounds.Bottom, Is.LessThanOrEqualTo(bridgeRegion.Bounds.Top + .01));
+			}
+			editor._followCheckbox.IsChecked = false;
+			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
+			Assert.That(editor._followCheckbox.IsEnabled, Is.True);
+			await Click("Record", PatternInputMode.PlayRecord, true, true, true);
+			Assert.That(editor._followCheckbox.IsChecked, Is.True);
+			Assert.That(editor._followCheckbox.IsEnabled, Is.False);
+			editor._followCheckbox.IsChecked = false;
+			Assert.That(editor._followCheckbox.IsChecked, Is.True);
+			await Click("Play", PatternInputMode.Record, true, false, false);
+			Assert.That(transport.Commands, Does.Contain("audible:False"));
+			await Click("Play", PatternInputMode.PlayRecord, true, true, true);
+			Assert.That(transport.Commands, Does.Contain("audible:True"));
+			await Click("Record", PatternInputMode.PlayOnly, false, true, false);
+			Assert.That(transport.Commands, Does.Contain("disarm:SequenceOneShot"));
+			Assert.That(editor._followCheckbox.IsEnabled, Is.True);
+			Assert.That(editor._followCheckbox.IsChecked, Is.False);
+			await Click("Play + Record", PatternInputMode.PlayRecord, true, true, true);
+			await Click("Play + Record", PatternInputMode.Pause, false, false, false);
+			await Click("Record", PatternInputMode.Record, true, false, false);
+			await Click("Record", PatternInputMode.Pause, false, false, false);
+			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
+			await Click("Play", PatternInputMode.Pause, false, false, false);
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task PendingModeTransitionKeepsButtonsEnabledAndRejectsCompetingCommands()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 2);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			var head = editor.GetVisualDescendants().OfType<RecordHeadControls>().Single();
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			var backingAcknowledgement = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			transport.BackingAcknowledgement = backingAcknowledgement;
+			var transition = editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			Assert.That(transition.IsCompleted, Is.False);
+			Assert.That(head.IsEffectivelyEnabled, Is.True);
+			Assert.That(head.GetVisualDescendants().OfType<ToggleButton>().All(b => b.IsEffectivelyEnabled), Is.True);
+			Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.PlayRecord),
+				"checked state stays committed until the producer acknowledges");
+
+			// Clicking a different mode while a command is outstanding
+			// is ignored even though the visual is not grayed out.
+			var recordButton = head.GetVisualDescendants().OfType<ToggleButton>()
+				.Single(b => AutomationProperties.GetName(b) == "Record");
+			recordButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, recordButton));
+			await editor.SelectRecordingTraversalForTestingAsync(RecordingTraversal.SequenceOneShot);
+			Assert.That(transport.Commands, Is.EqualTo(new[] { "audible:False" }));
+			Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.PlayRecord));
+
+			backingAcknowledgement.SetResult(true);
+			await transition;
+			Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.Record));
+			Assert.That(head.IsEffectivelyEnabled, Is.True);
+		}
+		finally { window.Close(); }
+	}
+
+
+	[AvaloniaTest]
+	public async Task ExplicitStopButtonPanicsButShiftEscapeOnlyChangesEditingMode()
+	{
+		var transport = new Transport(ObjectId.None);
+		var window = new MainWindow(transport) { Width = 1800, Height = 800 };
+		var workspace = window._workspace;
+		window.Show();
+		try
+		{
+			var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 2);
+			window.ShowPatternEditor(PatternEditorContext.ForPattern(workspace.Document, pattern),
+				() => { }, "Back", "Testing", null, null);
+			var editor = (PatternEditorControl)window._mainContent.Content!;
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var head = editor.GetVisualDescendants().OfType<RecordHeadControls>().Single();
+			var stop = head.GetVisualDescendants().OfType<ToggleButton>()
+				.Single(b => AutomationProperties.GetName(b) == "Stop");
+			async Task ShiftEscape()
+			{
+				var cursor = editor.CursorForTesting;
+				var cell = editor.CellBordersForTesting[(cursor.Row, cursor.Channel)];
+				cell.Focus();
+				cell.RaiseEvent(new KeyEventArgs
+				{
+					RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape,
+					PhysicalKey = PhysicalKey.Escape, KeyModifiers = KeyModifiers.Shift,
+				});
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			async Task ClickStop()
+			{
+				stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, stop));
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.Stop));
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
+			}
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			transport.Commands.Clear();
+			await ShiftEscape();
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Stop));
+			await ShiftEscape();
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			Assert.That(transport.Commands, Is.Empty, "rest toggle must not panic");
+
+			await ClickStop(); // Pause -> Stop, even with no moving head
+			await ClickStop(); // Stop -> Stop must still silence held previews
+			Assert.That(transport.Commands, Is.EqualTo(new[] { "stop", "stop" }));
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await ClickStop();
+			Assert.That(transport.Commands, Does.Contain("invalidate"));
+			Assert.That(transport.Commands, Does.Contain("stop"));
+			Assert.That(transport.Commands, Does.Not.Contain("pause"));
+			Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		}
+		finally
+		{
+			workspace.New();
+			window.Close();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task GlobalPlaybackCommandsBubbleFromFocusedMovingNoteCell()
+	{
+		var transport = new Transport(ObjectId.None);
+		var window = new MainWindow(transport) { Width = 1800, Height = 800 };
+		var workspace = window._workspace;
+		window.Show();
+		try
+		{
+			var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 2);
+			var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Root");
+			SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+			SequenceDocumentEditor.SetRootSequence(workspace, sequence);
+			var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+			window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+			var editor = (PatternEditorControl)window._mainContent.Content!;
+			async Task Press(Key key, PhysicalKey physicalKey, KeyModifiers modifiers = KeyModifiers.None)
+			{
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				var cursor = editor.CursorForTesting;
+				var cell = editor.CellBordersForTesting[(cursor.Row, cursor.Channel)];
+				cell.Focus();
+				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
+				Assert.That(window.FocusManager!.GetFocusedElement(), Is.SameAs(cell));
+				var args = new KeyEventArgs
+				{
+					RoutedEvent = InputElement.KeyDownEvent, Key = key,
+					PhysicalKey = physicalKey, KeyModifiers = modifiers,
+				};
+				((InputElement)window.FocusManager!.GetFocusedElement()!).RaiseEvent(args);
+				Assert.That(args.Handled, Is.True);
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			foreach (var mode in new[] { PatternInputMode.Record, PatternInputMode.PlayRecord })
+			{
+				await editor.SelectRecordingModeForTestingAsync(mode);
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
+				transport.Commands.Clear();
+				await Press(Key.F7, PhysicalKey.F7);
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayOnly));
+				Assert.That(transport.Commands, Is.EqualTo(new[] { "disarm:SequenceOneShot" }));
+				Assert.That(transport.Active, Is.False);
+				Assert.That(transport.Ordinary, Is.True);
+			}
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await Press(Key.F5, PhysicalKey.F5);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayOnly));
+			Assert.That(transport.Commands, Is.EqualTo(new[] { "continue-song" }));
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await Press(Key.F6, PhysicalKey.F6);
+			Assert.That(transport.Commands, Does.Contain("play-sequence"));
+			Assert.That(transport.Active, Is.False);
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.Commands.Clear();
+			await Press(Key.F6, PhysicalKey.F6, KeyModifiers.Shift);
+			Assert.That(transport.Commands, Does.Contain("play-pattern:0:True"));
+			Assert.That(transport.Active, Is.False);
+
+			// Panic retires the recording admission immediately, while the
+			// actual scheduler may still be attached until Stop acknowledges.
+			// Position/snapshot reconciliation during that interval must
+			// not reselect PlayOnly or admit another mode change.
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			var stopAcknowledgement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			transport.StopAcknowledgement = stopAcknowledgement;
+			transport.Commands.Clear();
+			await Press(Key.F8, PhysicalKey.F8);
+			Assert.That(transport.Commands, Does.Contain("stop"));
+			Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			editor.SetPlaybackPosition(null);
+			editor.SynchronizeOrdinaryPlayback();
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			stopAcknowledgement.SetResult();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.Pause));
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayRecord),
+				"the stop fence must be released after acknowledgement");
+		}
+		finally
+		{
+			workspace.New();
+			window.Close();
+		}
 	}
 
 	[AvaloniaTest]
@@ -445,30 +793,79 @@ public sealed class PatternMovingRecordingTests
 		sequence.Entries.Add(new SequenceEntry(data.Id));
 		sequence.Entries.Add(new SequenceEntry(script.Id));
 		sequence.Entries.Add(new SequenceEntry(script.Id));
+		sequence.Entries.Add(new SequenceEntry(data.Id));
 		workspace.Document.Add(sequence);
 		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
 		var transport = new Transport(data.Id);
 		Window window = new() { Width = 1800, Height = 800 };
+		var configuration = new UserInterfaceConfiguration();
 		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
-			recordingTransport: transport);
+			configuration: configuration, recordingTransport: transport,
+			isSchedulingAutomaticRows: () => transport.IsSchedulingAutomaticRows,
+			startOrdinaryPlayback: () => { transport.Ordinary = true; return Task.CompletedTask; });
 		window.Content = editor;
 		window.Show();
 		try
 		{
+			void AssertIdentityHighlight(int order, bool active)
+			{
+				var row = editor.ScriptIdentityRowForTesting(order);
+				Assert.That(Grid.GetRow(row), Is.EqualTo(1), "second placeholder row, containing identity");
+				Assert.That(((ISolidColorBrush)row.Background!).Color, Is.EqualTo(active
+					? configuration.PatternPlaybackRowHighlight : Colors.Transparent));
+			}
+			void AssertDataHighlight(int order, int row, bool active)
+			{
+				int displayRow = context.FindPlaybackDisplayRows(data.Id, row, sequence.Id, order).Single();
+				var background = (editor.RowHeadersForTesting[displayRow].Background as ISolidColorBrush)?.Color;
+				Assert.That(background == configuration.PatternPlaybackRowHighlight, Is.EqualTo(active));
+			}
+
 			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, false);
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
 			transport.PresentedOverride = new RootRowVisit(8, 42, 100, script.Id,
 				sequence.Id, 1, 4, 17, 0, false, TimeSpan.Zero, null);
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.EqualTo("Row: 5 / 17"));
 			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
+			AssertIdentityHighlight(1, true);
+			AssertIdentityHighlight(2, false);
 			transport.PresentedOverride = transport.PresentedOverride.Value with
 				{ SequenceEntryIndex = 2, PatternCursorId = 43, Ordinal = 101, Row = 0 };
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.Empty);
 			Assert.That(editor.ScriptProgressForTesting(2), Is.EqualTo("Row: 1 / 17"));
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, true);
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Pause);
 			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
+			AssertIdentityHighlight(2, false);
+
+			// Ordinary playback crosses both repeated Script occurrences
+			// and then returns to Data row highlighting. Only the exact
+			// represented occurrence receives the common background.
+			transport.Ordinary = true;
+			editor.SetPlaybackPosition(new(data.Id, 3, sequence.Id, 0));
+			AssertDataHighlight(0, 3, true);
+			AssertIdentityHighlight(1, false);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 4, sequence.Id, 1) { ScriptRowCount = 17 });
+			AssertDataHighlight(0, 3, false);
+			AssertIdentityHighlight(1, true);
+			AssertIdentityHighlight(2, false);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 0, sequence.Id, 2) { ScriptRowCount = 17 });
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, true);
+			editor.SetPlaybackPosition(new PlaybackPatternPosition(script.Id, 0, (ObjectId)12345U, 2) { ScriptRowCount = 17 });
+			AssertIdentityHighlight(2, false);
+			editor.SetPlaybackPosition(new(data.Id, 1, sequence.Id, 3));
+			AssertDataHighlight(3, 1, true);
+			AssertIdentityHighlight(1, false);
+			AssertIdentityHighlight(2, false);
+			transport.Ordinary = false;
+			editor.SetPlaybackPosition(null);
+			AssertDataHighlight(3, 1, false);
 		}
 		finally { window.Close(); }
 	}

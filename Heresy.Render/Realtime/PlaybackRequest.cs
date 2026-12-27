@@ -6,6 +6,10 @@ using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Render.Realtime;
 
 public readonly record struct SequencePlaybackPosition
@@ -28,7 +32,12 @@ public readonly record struct SequencePlaybackPosition
 }
 
 public abstract record PlaybackRequest(
-	SongDocumentSnapshot Snapshot);
+	SongDocumentSnapshot Snapshot)
+{
+	/// <summary>Exact authoring catalog for a realtime automatic root. Frozen
+	/// reference requests and ad-hoc previews do not opt in.</summary>
+	public ManualCatalog? AutomaticRevision { get; init; }
+}
 
 /// <summary>One process-wide, positive identifier per editor-F6 playback.
 /// No ID survives application restart or is stored in a song. Atomically

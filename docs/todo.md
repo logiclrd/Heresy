@@ -144,6 +144,20 @@ Do not reintroduce completed-task checklists here.
 
 ## Script objects and editor UX
 
+- [ ] **Admit safe C# array collection expressions in Script policy.**
+  Owner found while preparing M5c Script acceptance that
+  `int[] whiteKeys = new[] { 0, 2, 4, 5, 7, 9, 11 };` is accepted,
+  but the equivalent `int[] whiteKeys = [ 0, 2, 4, 5, 7, 9, 11 ];`
+  is rejected. Investigate the existing operation verifier
+  (`ICollectionExpressionOperation` in `ScriptRuntimeOperationVerifier`)
+  and permit the statically typed array case when it has the same
+  allocation/element and execution policy as an already-allowed array
+  initializer. Preserve all sandbox, bounded-execution and applicable
+  allocation restrictions; separately qualify spread elements, non-array
+  targets, builder/conversion invocation and generated IL before allowing
+  broader syntax. Add positive and negative compiler/policy tests.
+  No change to Script admission in M5c.
+
 - [ ] **Revisit Instrument model, common tone editor, and procedural
   Script Instrument authoring (exploratory design; no implementation yet).**
   Currently `InstrumentDefinition` (Data Instrument) and
@@ -246,6 +260,30 @@ Do not reintroduce completed-task checklists here.
   must not be reopened solely for this known issue.**
 
 ## Pattern editor and recursive playback
+
+- [ ] **Add a Playback Mark (Ctrl/Cmd+F7) for ordinary F7 playback.**
+  With no mark, F7 starts from the selected row as today; with a mark,
+  F7 starts at that exact marked location. Ctrl/Cmd+F7 clears a mark
+  when the cursor is on it, otherwise replaces it with the cursor location.
+  In a projected Sequence tracker, capture the exact Sequence occurrence
+  and local row (including repeated references to the same Pattern).
+  In a standalone Pattern editor, search the song root for the first
+  occurrence of that Pattern/row; if none exists, mark the standalone row
+  and play to the end of the Pattern once. In a Sequence editor, show the
+  mark only when that exact occurrence is represented. In a standalone
+  Pattern editor, show it whenever the marked occurrence refers to that
+  Pattern and row; toggling off here clears even a non-first occurrence,
+  but toggling on again resolves using the first-occurrence rule.
+  Render the marked row blue, matching the existing green playback-row
+  highlight style, with a more intense top border (lighter in Dark,
+  darker in Light); coincident playback and mark combine to cyan.
+  Define mark identity and invalidation when structure changes or a
+  document is replaced, handling StartRow/prefix and actual generated
+  occurrences without speculative Script execution. Preserve continuous
+  F7 disarm of an active recording; decide mark interaction with that
+  command explicitly before implementation. Qualify exact aliases,
+  no-root fallback, set/move/clear, ordinary F7, both themes and modifiers.
+  This is future work, not part of M5c.
 
 - [ ] **Extend Qxy last-note recall to retired recursive sources.**
   Owner observed during #94 D5-B3 that a playing private mixdown

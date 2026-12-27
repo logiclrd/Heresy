@@ -107,6 +107,11 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 		return new(this, row, null, included);
 	}
 
+	/// <summary>A captured Note-column gesture, not a delivery of the authored row.
+	/// SourceId=None on a start means inherit from the actual live channel.</summary>
+	public readonly record struct OrdinaryNoteEntry(int Channel, StartNoteCommand? Start,
+		NoteDisplacementAction? Lifecycle);
+
 	public sealed class CapturedRow
 	{
 		private readonly PatternCell?[] _cells;
@@ -235,6 +240,38 @@ public sealed partial class DataPatternDefinition : PatternDefinition, IDeferred
 				}
 			}
 			return result;
+		}
+
+		/// <summary>Extract only the entered Note columns on the authoring
+		/// thread. Do not execute effects or use the stationary fallback
+		/// Source from the captured editor row as live channel memory.</summary>
+		public OrdinaryNoteEntry[] CaptureOrdinaryNoteEntries()
+		{
+			List<OrdinaryNoteEntry> entries = [];
+			for (int i = 0; i < _cells.Length; i++)
+			{
+				int channel = i + (SelectedChannel ?? 0);
+				if (_included is not null && !_included.Contains(channel)) continue;
+				if (_cells[i] is not { } cell) continue;
+				switch (cell.Note)
+				{
+					case StartPatternNote note:
+						ManualAuthoredNote? authored = null;
+						if (_manualAuthorship is not null)
+							foreach (var gesture in _manualAuthorship)
+								if (gesture.Channel == channel) { authored = gesture; break; }
+						entries.Add(new(channel, TranslateStartNote(note, cell.EffectiveSourceSelectionId,
+							(_auditionCells ?? _cells)[i]?.Volume) with { ManualAuthorship = authored }, null));
+						break;
+					case PatternNoteOff:
+						entries.Add(new(channel, null, NoteDisplacementAction.Off));
+						break;
+					case PatternNoteCut:
+						entries.Add(new(channel, null, NoteDisplacementAction.Cut));
+						break;
+				}
+			}
+			return [.. entries];
 		}
 
 		/// <summary>Translate only when delivered, with the producer's

@@ -13,10 +13,13 @@ public readonly record struct PlaybackSnapshotInfo(
 	long Generation,
 	SongDocument? SourceDocument,
 	uint AudioRevision,
-	int OlderAudioVoiceCount = 0)
+	int OlderAudioVoiceCount = 0,
+	AutomaticRevisionState AutomaticRevision = AutomaticRevisionState.Current)
 {
 	public bool IsActive => SourceDocument is not null;
 }
+
+public enum AutomaticRevisionState { Current, Preparing, PreparationFailed, Incompatible }
 
 public enum PlaybackSnapshotIndicatorState
 {
@@ -24,6 +27,8 @@ public enum PlaybackSnapshotIndicatorState
 	Current,
 	OlderAudio,
 	DifferentDocument,
+	IncompatibleStructure,
+	RevisionPreparationFailed,
 }
 
 /// <summary>Warn only about active notes that definitively missed an applicable edit.
@@ -39,6 +44,10 @@ public static class PlaybackSnapshotIndicator
 			return PlaybackSnapshotIndicatorState.Inactive;
 		if (!ReferenceEquals(snapshot.SourceDocument, currentDocument))
 			return PlaybackSnapshotIndicatorState.DifferentDocument;
+		if (snapshot.AutomaticRevision == AutomaticRevisionState.Incompatible)
+			return PlaybackSnapshotIndicatorState.IncompatibleStructure;
+		if (snapshot.AutomaticRevision == AutomaticRevisionState.PreparationFailed)
+			return PlaybackSnapshotIndicatorState.RevisionPreparationFailed;
 		return snapshot.OlderAudioVoiceCount > 0
 			? PlaybackSnapshotIndicatorState.OlderAudio
 			: PlaybackSnapshotIndicatorState.Current;

@@ -171,6 +171,8 @@ public sealed class MainWindow : Window
 	private bool _closeApproved;
 	private bool _closePromptInProgress;
 	private bool _scriptSourcePromptInProgress;
+	private bool _recordingExitPending;
+	private Action? _recordingExitContinuation;
 	private CancellationTokenSource? _exportCancellation;
 	private bool _renderAudioPending;
 	private bool _renamePromptInProgress;
@@ -772,6 +774,12 @@ public sealed class MainWindow : Window
 			InputGesture = new KeyGesture(Key.F5, KeyModifiers.None),
 		};
 		play.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5);
+		MenuItem restart = new()
+		{
+			Header = "_Restart song",
+			InputGesture = ApplicationShortcutKeys.Gesture(Key.F5),
+		};
+		restart.Click += async (_, _) => await HandlePlaybackKeyAsync(Key.F5, forceRestart: true);
 		MenuItem stop = new()
 		{
 			Header = "_Stop all",
@@ -789,7 +797,7 @@ public sealed class MainWindow : Window
 		var playback = new MenuItem
 		{
 			Header = dot,
-			ItemsSource = new object[] { play, stop },
+			ItemsSource = new object[] { play, restart, stop },
 		};
 		void ResizeDot() => dot.Width = dot.Height = playback.FontSize / 2.0;
 		ResizeDot();
@@ -1313,10 +1321,7 @@ public sealed class MainWindow : Window
 			// fully stops the old session before the new configuration
 			// becomes visible to the next playback request.
 			if (_playbackTransport is not null)
-			{
-				_midiPreview.InvalidateTransport();
-				await _playbackTransport.StopAsync();
-			}
+				await StopPlaybackAndInvalidateInputAsync();
 			_audioOutputSettings.Set(configuration);
 			SetStatus($"Audio output: {configuration.SampleRate:N0} Hz, "
 				+ $"{configuration.OutputChannelCount} speaker feeds. "
@@ -1438,6 +1443,25 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private async Task CompleteRecordingEditorExitAsync(PatternEditorControl departing)
+	{
+		try
+		{
+			await departing.PrepareForRecordingEditorExitAsync();
+			var continuation = _recordingExitContinuation;
+			_recordingExitPending = false;
+			_recordingExitContinuation = null;
+			if (!_windowClosed && ReferenceEquals(_mainContent.Content, departing))
+				continuation?.Invoke();
+		}
+		catch (Exception error)
+		{
+			_recordingExitPending = false;
+			_recordingExitContinuation = null;
+			SetStatus($"Could not leave recording editor: {error.Message}");
+		}
+	}
+
 	internal bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
 		// Invalidate any deferred Pattern open when navigation intervenes.
@@ -1473,6 +1497,27 @@ public sealed class MainWindow : Window
 			if (!TryCommitPendingEnvelopeFields() || !TryLeaveSynthEditor())
 				return false;
 		}
+		if (!replacedDocument && !ReferenceEquals(_mainContent.Content, editor)
+			&& _mainContent.Content is PatternEditorControl recordingEditor
+			&& (recordingEditor.HasMovingRecording || _recordingExitPending))
+		{
+			// Keep the authoring/history context alive until the producer
+			// acknowledges admission cutoff and admitted gestures settle.
+			_recordingExitContinuation = retry ?? (() =>
+			{
+				if (!TrySetEditorContent(editor)) return;
+				if (editor is PatternEditorControl next)
+					next.SetPlaybackPosition(CurrentCompatiblePlaybackPosition());
+				UpdateWindowTitle();
+				SetStatus("Editor opened.");
+			});
+			if (!_recordingExitPending)
+			{
+				_recordingExitPending = true;
+				_ = CompleteRecordingEditorExitAsync(recordingEditor);
+			}
+			return false;
+		}
 		// Leaving the editor does not stop its audible F6 audition.
 		// It only revokes its transient source-call provenance; ordinary
 		// row tracking and the same music continue in another view.
@@ -1504,7 +1549,10 @@ public sealed class MainWindow : Window
 			if (_mainContent.Content is FmSynthEditorControl departingSynth)
 				departingSynth.EndHistorySession();
 			if (_mainContent.Content is PatternEditorControl departingPattern)
+			{
+				if (!replacedDocument) departingPattern.ReleaseMidiForEditorExit();
 				departingPattern.EndHistorySession();
+			}
 			if (_mainContent.Content is ScriptEditorControl departingScript)
 				departingScript.EndHistorySession();
 			if (_mainContent.Content is ScriptEnvelopeEditorControl departingEnvelopeScript)
@@ -2947,7 +2995,7 @@ public sealed class MainWindow : Window
 		if (!TrySetEditorContent(editor))
 			return;
 		editor.SetPlaybackPosition(
-			_playbackPositionTransport?.CurrentPlaybackPosition);
+			CurrentCompatiblePlaybackPosition());
 		editor.FocusHistoryTarget();
 		UpdateWindowTitle();
 		SetStatus($"Editing sequence {sequence.Name}");
@@ -3226,12 +3274,15 @@ public sealed class MainWindow : Window
 						})
 					: null,
 				midiConnected: _midiPreview.InputConnected,
-				recordingTransport: _playbackTransport as IRecordingHeadTransport);
+				recordingTransport: _playbackTransport as IRecordingHeadTransport,
+				isSchedulingAutomaticRows: () => _playbackTransport?.IsSchedulingAutomaticRows == true,
+				startOrdinaryPlayback: _playbackTransport is null ? null : PlayFromCurrentRowAsync,
+				stopOrdinaryPlayback: _playbackTransport is null ? null : () => _playbackTransport.StopAsync(),
+				panicPlayback: _playbackTransport is null ? null : () => HandlePlaybackKeyAsync(Key.F8));
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(
-			_playbackPositionTransport
-				?.CurrentPlaybackPosition);
+			CurrentCompatiblePlaybackPosition());
 		UpdateWindowTitle();
 		SetStatus(status);
 		return true;
@@ -4290,6 +4341,19 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		if (ApplicationShortcutKeys.Matches(e, Key.F5))
+		{
+			e.Handled = true;
+			_ = HandlePlaybackKeyAsync(Key.F5, forceRestart: true);
+			return;
+		}
+		if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.Shift
+			&& _mainContent.Content is PatternEditorControl)
+		{
+			e.Handled = true;
+			_ = HandlePlaybackKeyAsync(Key.F6, standalonePattern: true);
+			return;
+		}
 		if (e.KeyModifiers == KeyModifiers.None
 			&& e.Key is
 				Key.F5
@@ -4344,8 +4408,10 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private long _playbackKeyIntent;
+
 	private async Task HandlePlaybackKeyAsync(
-		Key key)
+		Key key, bool forceRestart = false, bool standalonePattern = false)
 	{
 		if (_playbackTransport is null)
 		{
@@ -4354,25 +4420,56 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		long intent = ++_playbackKeyIntent;
 		try
 		{
-			if (key is Key.F5 or Key.F6 or Key.F7 or Key.F8)
+			if (key == Key.F5 && !forceRestart)
+			{
+				var document = _workspace.Document;
+				bool continued = await _playbackTransport.TryContinueSongAsync(document);
+				// A subsequent panic, restart or document replacement
+				// supersedes the pending continuation and its cold fallback.
+				if (intent != _playbackKeyIntent || !ReferenceEquals(document, _workspace.Document))
+					return;
+				if (continued)
+				{
+					if (_mainContent.Content is PatternEditorControl existingFollow)
+					{
+						existingFollow.AcceptOrdinaryRecordingHandoff();
+						existingFollow.CancelInitialPlaybackFollow();
+					}
+					SetStatus("Continuing playback in the root sequence.");
+					return;
+				}
+			}
+			if (key == Key.F7 && _mainContent.Content is PatternEditorControl recording
+				&& recording.HasMovingRecording)
+			{
+				bool continued = await recording.TryContinueRecordingForF7Async();
+				if (intent != _playbackKeyIntent) return;
+				if (continued)
+				{
+					SetStatus("Continuing playback from the actual recording position.");
+					return;
+				}
+			}
+			if (key is Key.F5 or Key.F6 or Key.F7)
 				_midiPreview.InvalidateTransport();
 			if (key is Key.F5 or Key.F6 or Key.F7)
 				_compilationWarmup.Cancel();
-			if ((key is Key.F5 or Key.F6 or Key.F8)
+			if ((key is Key.F5 or Key.F6)
 				&& _mainContent.Content is PatternEditorControl following)
 				following.CancelInitialPlaybackFollow();
 			switch (key)
 			{
 				case Key.F5:
-					await _playbackTransport.PlaySongAsync(
+					await _playbackTransport.RestartSongAsync(
 						_workspace.Document);
 					SetStatus("Playing song from the root sequence.");
 					break;
 
 				case Key.F6:
-					await PlayCurrentPatternAsync();
+					await PlayCurrentPatternAsync(standalonePattern);
 					break;
 
 				case Key.F7:
@@ -4380,8 +4477,8 @@ public sealed class MainWindow : Window
 					break;
 
 				case Key.F8:
-					await _playbackTransport.StopAsync();
-					SetStatus("Playback stopped.");
+					await StopPlaybackAndInvalidateInputAsync();
+					if (intent == _playbackKeyIntent) SetStatus("Playback stopped.");
 					break;
 			}
 		}
@@ -4392,7 +4489,29 @@ public sealed class MainWindow : Window
 		}
 	}
 
-	private async Task PlayCurrentPatternAsync()
+	// Invalidate input immediately, but suppress adoption of a still-
+	// attached automatic head until the stop has been acknowledged.
+	private async Task StopPlaybackAndInvalidateInputAsync()
+	{
+		if (_playbackTransport is null) return;
+		var stoppingEditor = _mainContent.Content as PatternEditorControl;
+		stoppingEditor?.BeginGlobalPlaybackStop();
+		try
+		{
+			_midiPreview.InvalidateTransport();
+			stoppingEditor?.CancelInitialPlaybackFollow();
+			await _playbackTransport.StopAsync();
+		}
+		finally
+		{
+			stoppingEditor?.EndGlobalPlaybackStop();
+			if (_mainContent.Content is PatternEditorControl current
+				&& !ReferenceEquals(current, stoppingEditor))
+				current.SynchronizeOrdinaryPlayback();
+		}
+	}
+
+	private async Task PlayCurrentPatternAsync(bool standalonePattern = false)
 	{
 		if (_playbackTransport is null)
 			return;
@@ -4429,7 +4548,7 @@ public sealed class MainWindow : Window
 						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
 							?.DeactivateEditorCallsiteTrace(session);
 					script.SetPlaybackPosition(
-						_playbackPositionTransport?.CurrentPlaybackPosition);
+						CurrentCompatiblePlaybackPosition());
 				}
 				else
 				{
@@ -4453,7 +4572,7 @@ public sealed class MainWindow : Window
 						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
 							?.DeactivateEditorCallsiteTrace(session);
 					script.SetPlaybackPosition(
-						_playbackPositionTransport?.CurrentPlaybackPosition);
+						CurrentCompatiblePlaybackPosition());
 				}
 				else
 				{
@@ -4473,6 +4592,12 @@ public sealed class MainWindow : Window
 			return;
 		}
 
+		if (!standalonePattern && editor.PlaybackSequenceId is ObjectId editedSequence)
+		{
+			await _playbackTransport.PlaySequenceAsync(_workspace.Document, editedSequence);
+			SetStatus("Playing the edited sequence from the beginning.");
+			return;
+		}
 		PatternEditorPlaybackCursor cursor =
 			editor.GetPlaybackCursor();
 
@@ -4564,6 +4689,16 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private bool CanPresentPlaybackPosition()
+	{
+		var snapshot = _playbackSnapshotTransport?.CurrentPlaybackSnapshot ?? _playbackSnapshot;
+		return !snapshot.IsActive || ReferenceEquals(snapshot.SourceDocument, _workspace.Document)
+			&& snapshot.AutomaticRevision != AutomaticRevisionState.Incompatible;
+	}
+
+	private PlaybackPatternPosition? CurrentCompatiblePlaybackPosition()
+		=> CanPresentPlaybackPosition() ? _playbackPositionTransport?.CurrentPlaybackPosition : null;
+
 	private void OnPlaybackPositionChanged(
 		object? sender,
 		PlaybackPositionChangedEventArgs e)
@@ -4574,6 +4709,8 @@ public sealed class MainWindow : Window
 		Dispatcher.UIThread.Post(
 			() =>
 			{
+				if (!CanPresentPlaybackPosition())
+					position = null;
 				if (_mainContent.Content is PatternEditorControl editor)
 					editor.SetPlaybackPosition(position);
 				else if (_mainContent.Content is SequenceEditorControl sequence)
@@ -4719,6 +4856,11 @@ public sealed class MainWindow : Window
 			_lastPlaybackSnapshotGeneration = snapshot.Generation;
 			_playbackSnapshot = snapshot;
 			UpdatePlaybackSnapshotIndicator();
+			if (_mainContent.Content is PatternEditorControl editor)
+			{
+				editor.SynchronizeOrdinaryPlayback();
+				if (!CanPresentPlaybackPosition()) editor.SetPlaybackPosition(null);
+			}
 		});
 	}
 
@@ -4734,13 +4876,19 @@ public sealed class MainWindow : Window
 				_playbackSnapshot, _workspace.Document);
 		_playbackSnapshotIndicator.IsVisible =
 			state is PlaybackSnapshotIndicatorState.OlderAudio
-				or PlaybackSnapshotIndicatorState.DifferentDocument;
+				or PlaybackSnapshotIndicatorState.DifferentDocument
+				or PlaybackSnapshotIndicatorState.IncompatibleStructure
+				or PlaybackSnapshotIndicatorState.RevisionPreparationFailed;
 		_playbackSnapshotIndicator.Text = state switch
 		{
 			PlaybackSnapshotIndicatorState.OlderAudio =>
 				"Playback uses older audio",
 			PlaybackSnapshotIndicatorState.DifferentDocument =>
 				"Playback uses another song",
+			PlaybackSnapshotIndicatorState.IncompatibleStructure =>
+				"Playback uses older song structure",
+			PlaybackSnapshotIndicatorState.RevisionPreparationFailed =>
+				"Playback revision preparation failed",
 			_ => string.Empty,
 		};
 		ToolTip.SetTip(_playbackSnapshotIndicator, state switch
@@ -4750,6 +4898,10 @@ public sealed class MainWindow : Window
 				+ "edit. Compatible edits may still update that note; new notes "
 				+ "may use newly prepared audio. The warning disappears when "
 				+ "the last affected note ends.",
+			PlaybackSnapshotIndicatorState.IncompatibleStructure =>
+				"Playback retains the last compatible song structure. Restart playback to use current layout, arrangement or resources.",
+			PlaybackSnapshotIndicatorState.RevisionPreparationFailed =>
+				"A newer Data Pattern revision could not be prepared. Playback retains the last valid catalog.",
 			PlaybackSnapshotIndicatorState.DifferentDocument =>
 				"Playback was started from another song document. Stop or "
 				+ "restart playback to use this song.",

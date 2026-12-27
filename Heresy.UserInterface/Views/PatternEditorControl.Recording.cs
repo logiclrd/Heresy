@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Threading;
 
 using Heresy.Core.Objects;
@@ -21,8 +22,10 @@ namespace Heresy.UserInterface.Views;
 public sealed partial class PatternEditorControl
 {
 	private readonly IRecordingHeadTransport? _recordingTransport;
-	private readonly ToggleButton _patternTraversal = new() { Content = "P" };
-	private readonly ToggleButton _sequenceTraversal = new() { Content = "S" };
+	private readonly Func<Task>? _startOrdinaryPlayback, _stopOrdinaryPlayback, _panicPlayback;
+	private bool? _savedOrdinaryFollow;
+	private readonly ToggleButton _patternTraversal = new() { Content = "P", Height = 24, Padding = new Avalonia.Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center };
+	private readonly ToggleButton _sequenceTraversal = new() { Content = "S", Height = 24, Padding = new Avalonia.Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center };
 	private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
 	private RecordingTraversal _traversal = RecordingTraversal.PatternRepeat;
 	private RecordingHeadHandle? _recordingHandle, _parkedRecordingHandle, _drainingRecordingHandle;
@@ -31,6 +34,8 @@ public sealed partial class PatternEditorControl
 	private RecordingCorrectionSession? _correction;
 	private long _recordingEpoch;
 	private bool _recordingTransition, _publishingRecordingRevision, _recordingRevisionDirty;
+	private int _globalPlaybackStopsInFlight;
+	private bool TransportTransitionPending => _recordingTransition || _globalPlaybackStopsInFlight != 0;
 	private bool _projectingRecording, _applyingRecordingGesture;
 	private readonly Queue<MovingGesture> _movingGestures = [];
 	private sealed record MovingMidiPress(uint Press, int? MidiChannel, double OnsetBend, RecordingPerformedNote Note)
@@ -61,10 +66,12 @@ public sealed partial class PatternEditorControl
 	private void InitializeRecordingControls()
 	{
 		_recordingTimer.Tick += (_, _) => ObserveRecording();
-		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(
-			_inputMode.Mode == PatternInputMode.PlayRecord ? _inputMode.RestingMode : PatternInputMode.PlayRecord);
-		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(
-			_inputMode.IsResting ? PatternInputMode.Record : _inputMode.RestingMode);
+		// Mode changes are acknowledged asynchronously. Gate commands in
+		// the editor rather than temporarily graying the whole control.
+		_recordHead.IsEnabled = true;
+		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(_inputMode.PlayClickMode);
+		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(_inputMode.RecordClickMode);
+		_recordHead.BridgeClick += (_, _) => SelectInputModeFromControl(_inputMode.BridgeClickMode);
 		_patternTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.PatternRepeat);
 		_sequenceTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.SequenceOneShot);
 	}
@@ -74,20 +81,108 @@ public sealed partial class PatternEditorControl
 		_patternTraversal.IsChecked = _traversal == RecordingTraversal.PatternRepeat;
 		_sequenceTraversal.IsChecked = _traversal == RecordingTraversal.SequenceOneShot;
 		_recordHead.MovingEnabled = _recordingTransport is not null;
-		_recordHead.IsEnabled = !_recordingTransition;
+		if (_inputMode.IsRecording)
+		{
+			_savedOrdinaryFollow ??= _followPlayback;
+			_followCheckbox.IsEnabled = false;
+			SetEffectiveFollowPlayback(true);
+		}
+		else
+		{
+			_followCheckbox.IsEnabled = true;
+			if (_savedOrdinaryFollow is bool saved)
+			{
+				_savedOrdinaryFollow = null;
+				SetEffectiveFollowPlayback(saved);
+			}
+		}
 		RefreshScriptRecordingDisplays();
+	}
+
+	// Called on the UI dispatcher at ordinary position/snapshot changes.
+	// An incompatible document may have no visible row but still be playing.
+	internal void SynchronizeOrdinaryPlayback()
+	{
+		if (_startOrdinaryPlayback is null || TransportTransitionPending || _historyEnded || _recordingHandle.HasValue) return;
+		bool playing = _isSchedulingAutomaticRows?.Invoke() == true;
+		if (playing && _inputMode.IsResting)
+		{
+			_inputMode.Select(PatternInputMode.PlayOnly);
+			RefreshInputModeControls();
+		}
+		else if (!playing && _inputMode.Mode == PatternInputMode.PlayOnly)
+		{
+			_inputMode.Select(_inputMode.RestingMode);
+			RefreshInputModeControls();
+		}
+	}
+
+	// MainWindow brackets panic's input invalidation and actual producer
+	// stop. Queued position/snapshot observations must not promote the
+	// remembered rest state from an attachment which is still stopping.
+	internal void BeginGlobalPlaybackStop() => _globalPlaybackStopsInFlight++;
+	internal void EndGlobalPlaybackStop()
+	{
+		_globalPlaybackStopsInFlight--;
+		// A persistent output device need not issue another position
+		// notification after detach. Explicitly reconcile on acknowledgement.
+		SynchronizeOrdinaryPlayback();
+	}
+
+	internal bool HasMovingRecording => _recordingHandle.HasValue;
+
+	// F5 has already completed its producer-side cutoff and handoff.
+	internal void AcceptOrdinaryRecordingHandoff()
+	{
+		if (_recordingHandle.HasValue)
+		{
+			_parkedRecordingHandle = null;
+			EndMovingSession(PatternInputMode.PlayOnly, preserveAdmitted: true);
+			DrainMovingGestures();
+		}
+		else SynchronizeOrdinaryPlayback();
+	}
+
+	private async Task<bool> ContinueRecordingAsOrdinaryAsync(RecordingHeadHandle handle)
+	{
+		if (_recordingTransport is null) return false;
+		// In a projected sequence the producer preserves the actual
+		// occurrence; in standalone scope F7's parent search is independent
+		// of selected row. Explicit parent order can adopt a prefix row.
+		ObjectId? arrangement = _context.SequenceId;
+		int? occurrence = null;
+		if (!arrangement.HasValue)
+		{
+			var cursor = GetPlaybackCursor();
+			if (PlaybackStartResolver.ResolveFromPattern(_workspace.Document, cursor.PatternId, cursor.PatternRow)
+				is SequencePlaybackStartLocation sequence)
+			{
+				arrangement = sequence.SequenceId;
+				occurrence = sequence.Order;
+			}
+		}
+		return await _recordingTransport.DisarmRecordingAsync(handle, RecordingTraversal.SequenceOneShot,
+			arrangement, occurrence: occurrence);
+	}
+
+	internal async Task<bool> TryContinueRecordingForF7Async()
+	{
+		if (_recordingHandle is null) return false;
+		await SelectInputModeAsync(PatternInputMode.PlayOnly);
+		return _inputMode.Mode == PatternInputMode.PlayOnly;
 	}
 
 	private async Task SelectInputModeAsync(PatternInputMode mode)
 	{
-		if (_historyEnded || _recordingTransition || mode == _inputMode.Mode)
+		if (_historyEnded || TransportTransitionPending || mode == _inputMode.Mode)
 		{
 			RefreshInputModeControls();
 			return;
 		}
 		InterruptPatternHistory();
 		bool wantsMoving = mode is PatternInputMode.Record or PatternInputMode.PlayRecord;
-		if (!wantsMoving && _recordingHandle is null)
+		if (!wantsMoving && _recordingHandle is null
+			&& mode != PatternInputMode.PlayOnly && _inputMode.Mode != PatternInputMode.PlayOnly)
 		{
 			_inputMode.Select(mode);
 			RefreshInputModeControls();
@@ -100,7 +195,40 @@ public sealed partial class PatternEditorControl
 		RefreshInputModeControls();
 		try
 		{
-			if (!wantsMoving && _recordingHandle is { } active)
+			if (mode == PatternInputMode.PlayOnly)
+			{
+				if (_recordingHandle is { } recording)
+				{
+					bool accepted = await ContinueRecordingAsOrdinaryAsync(recording);
+					if (epoch != _recordingEpoch || _historyEnded) return;
+					if (accepted) AcceptOrdinaryRecordingHandoff();
+					else _message.Text = "Could not continue the current recording as ordinary playback.";
+				}
+				else if (_startOrdinaryPlayback is not null)
+				{
+					await _startOrdinaryPlayback();
+					if (epoch == _recordingEpoch && !_historyEnded && _isSchedulingAutomaticRows?.Invoke() == true)
+						_inputMode.Select(PatternInputMode.PlayOnly);
+				}
+			}
+			else if (!wantsMoving && _recordingHandle is null && _inputMode.Mode == PatternInputMode.PlayOnly)
+			{
+				if (_stopOrdinaryPlayback is not null)
+				{
+					RecordingPause? pause = null;
+					if (mode == PatternInputMode.Pause && _context.Rows.Count != 0)
+					{
+						var cursor = GetPlaybackCursor();
+						pause = await _recordingTransport.PauseOrdinaryAsync(_workspace.Document,
+							cursor.PatternId, cursor.SequenceId, cursor.SequenceEntryIndex);
+					}
+					if (epoch != _recordingEpoch || _historyEnded) return;
+					if (pause is { } parked) FocusRecordingVisit(parked.Visit);
+					else await _stopOrdinaryPlayback();
+					if (epoch == _recordingEpoch && !_historyEnded) _inputMode.Select(mode);
+				}
+			}
+			else if (!wantsMoving && _recordingHandle is { } active)
 			{
 				var pause = await _recordingTransport.PauseRecordingAsync(active);
 				if (epoch != _recordingEpoch || _historyEnded) return;
@@ -162,6 +290,7 @@ public sealed partial class PatternEditorControl
 			if (epoch == _recordingEpoch)
 			{
 				_recordingTransition = false;
+				SynchronizeOrdinaryPlayback();
 				RefreshInputModeControls();
 			}
 		}
@@ -169,6 +298,11 @@ public sealed partial class PatternEditorControl
 
 	private async Task SelectTraversalAsync(RecordingTraversal traversal)
 	{
+		if (_historyEnded || TransportTransitionPending)
+		{
+			RefreshMovingControls();
+			return;
+		}
 		if (_recordingHandle is { } handle && _recordingTransport is not null)
 		{
 			try
@@ -339,15 +473,62 @@ public sealed partial class PatternEditorControl
 		if (_drainingRecordingHandle.HasValue) CompletePendingRecordingDrain(discard: true);
 	}
 
+	internal async Task PrepareForRecordingEditorExitAsync()
+	{
+		if (_recordingHandle is not { } handle || _recordingTransport is null) return;
+		long epoch = ++_recordingEpoch;
+		_recordingTransition = true;
+		try
+		{
+			bool continued = _inputMode.Mode == PatternInputMode.PlayRecord
+				&& await _recordingTransport.DisarmRecordingAsync(handle, _traversal,
+					standaloneCurrentPattern: _traversal == RecordingTraversal.PatternRepeat);
+			if (epoch != _recordingEpoch || _historyEnded) return;
+			if (continued)
+			{
+				AcceptOrdinaryRecordingHandoff();
+				// Actual admitted input may still resolve to the next visit.
+				// Wait before destroying the editor's correction/history.
+				if (_pendingRecordingDrain is { } drain) await drain.Task;
+			}
+			else
+			{
+				await _recordingTransport.PauseRecordingAsync(handle);
+				if (epoch != _recordingEpoch || _historyEnded) return;
+				DrainMovingGestures();
+				EndMovingSession(_inputMode.RestingMode, preserveAdmitted: true);
+				if (_pendingRecordingDrain is { } drain) await drain.Task;
+				// FIFO release before invalidation preserves the held note's
+				// ordinary release rather than the invalidation Cut.
+				foreach (var press in _recordingMidiPresses) press.Note.Release();
+				await _recordingTransport.InvalidateRecordingAsync(handle);
+			}
+			if (epoch != _recordingEpoch || _historyEnded) return;
+			foreach (var press in _recordingMidiPresses) press.Note.Release();
+			_recordingMidiPresses.Clear();
+			_parkedRecordingHandle = null;
+		}
+		finally
+		{
+			if (epoch == _recordingEpoch)
+			{
+				_recordingTransition = false;
+				RefreshInputModeControls();
+			}
+		}
+	}
+
 	private void RetireRecordingEditor()
 	{
 		_recordingEpoch++;
-		_recordingTransition = false;
+		_recordingTransition = true;
 		var handle = _recordingHandle ?? _drainingRecordingHandle ?? _parkedRecordingHandle;
 		_parkedRecordingHandle = null;
 		foreach (var press in _recordingMidiPresses) press.Note.CutOwnedArticulation();
 		_recordingMidiPresses.Clear();
 		EndMovingSession(_inputMode.RestingMode);
+		_recordingTransition = false;
+		RefreshInputModeControls();
 		if (handle is { } owned && _recordingTransport is not null)
 			_ = _recordingTransport.InvalidateRecordingAsync(owned);
 	}

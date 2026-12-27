@@ -15,7 +15,11 @@ namespace Heresy.Core.Patterns;
 
 internal readonly record struct PatternRowVisit(
 	long CursorId, long Ordinal, int Row, int RowCount, TimeSpan StartTime,
-	ManualCatalog? Revision, (ObjectId PatternId, int? Order)? ManualOccurrence);
+	ManualCatalog? Revision, (ObjectId PatternId, int? Order)? ManualOccurrence)
+{
+	internal long? RootOriginId { get; init; }
+	internal object? RootCyclePath { get; init; }
+}
 
 /// <summary>
 /// A single chronological observation from the experimental shared-tick
@@ -39,6 +43,15 @@ public abstract record IncrementalPatternTimelineStep(double Tick, TimeSpan Time
 		/// delayed operation keeps the original visit, not the row later
 		/// occupying the cursor when its wall deadline is reached.</summary>
 		public long? RowVisitOrdinal { get; init; }
+
+		// Set by the recursive owner at acquisition, not by looking up
+		// the cursor's current arrangement when a deferred event is due.
+		internal long? RootOriginId { get; init; }
+		internal object? RootCyclePath { get; init; }
+
+		/// <summary>The actual arrangement source of this acquired event,
+		/// even when its cursor or descendants have since been retargeted.</summary>
+		public ObjectId? ArrangementRootSource { get; init; }
 
 		/// <summary>Only direct root Pattern / root Sequence-order
 		/// emissions have this identity. Recursive sound producers never
@@ -140,6 +153,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		private IIncrementalRawPatternNoteGenerator _generator;
 		private Func<ManualCatalog?>? _recordingRevisionProvider;
 		private readonly DataPatternDefinition? _manualPattern;
+		private bool _manualRetired;
 		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, ManualCatalog? Revision)? _nextManualRow;
 		private double? _earlyEndTick;
 		private (DataPatternDefinition Pattern, int Row, int? SelectedChannel, int? Order, DataPatternDefinition.CapturedRow? Capture, TimeSpan After, TimeSpan Through, ManualCatalog? Revision)? _boundaryOffer;
@@ -209,7 +223,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		public int Row { get; private set; }
 		public double DueTick { get; private set; }
 		public long Sequence { get; }
-		public bool Complete => _manualPattern is null && Row >= RowCount;
+		public bool Complete => _manualRetired || _manualPattern is null && Row >= RowCount;
 		public bool Parked { get; private set; }
 		public bool PauseAfterCurrentRow { get; private set; }
 
@@ -243,6 +257,20 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			_deferredLoopCleanup.Clear();
 			_wrapCleanup.Clear();
 		}
+		// Disarm does not cancel the playback scope or deferred events.
+		// Once the manual cursor is parked, retire only its ability to
+		// acquire another row. It can be pruned as normal work finishes.
+		public void RetireParkedManual(double tick)
+		{
+			if (!IsManual || !Parked || InRow)
+				throw new InvalidOperationException("Only a parked manual cursor can be retired.");
+			_manualRetired = true;
+			Parked = false;
+			DueTick = tick;
+			_boundaryOffer = null;
+			_nextManualRow = null;
+		}
+
 		public bool IsManual => _manualPattern is not null;
 		public ManualCatalog? RowRevision { get; private set; }
 		public bool InRow => _inRow;
@@ -1263,7 +1291,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	private sealed record DeferredNote(
 		Cursor Owner, NoteEvent Raw, TimeSpan Deadline, long Order,
 		bool IsResolved = false, double? RowEndTick = null, ManualCatalog? Revision = null,
-		long? RowVisitOrdinal = null, bool IsRepeatedOnset = false, bool IsEffectGeneratedCut = false);
+		long? RowVisitOrdinal = null, long? RootOriginId = null, object? RootCyclePath = null, bool IsRepeatedOnset = false, bool IsEffectGeneratedCut = false);
 
 	/// <summary>
 	/// A tracker Tempo ramp is linear in musical tick position, never wall
@@ -1381,6 +1409,19 @@ public sealed class IncrementalPatternTimeline : IDisposable
 		if (_disposed)
 			throw new ObjectDisposedException(nameof(IncrementalPatternTimeline));
 		return _active.Any(c => c.Sequence == invocationId && (!c.Complete || c.Parked));
+	}
+
+	/// <summary>Attach the acquisition's recursive arrangement identity
+	/// to this exact visit, before its first event or wall deadline.</summary>
+	internal void SetRootRowOrigin(long cursorId, long ordinal, long rootId, object cyclePath)
+	{
+		foreach (Cursor cursor in _active)
+			if (cursor.Sequence == cursorId && cursor.InRow && cursor.ActiveVisit.Ordinal == ordinal)
+			{
+				cursor.ActiveVisit = cursor.ActiveVisit with { RootOriginId = rootId, RootCyclePath = cyclePath };
+				return;
+			}
+		throw new InvalidOperationException("Root row origin does not match the active acquisition.");
 	}
 
 	/// <summary>Exact visit lifetime for performed-onset reservations.
@@ -1530,6 +1571,10 @@ public sealed class IncrementalPatternTimeline : IDisposable
 	internal void DiscardParkedAutomatic(long invocationId)
 		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
 			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).DiscardAutomaticSuffix(_tick);
+
+	internal void RetireParkedManual(long invocationId)
+		=> (_active.FirstOrDefault(c => c.Sequence == invocationId)
+			?? throw new ArgumentOutOfRangeException(nameof(invocationId))).RetireParkedManual(_tick);
 
 	public bool OfferManualRowAtBoundary(long invocationId, int row,
 		TimeSpan after, TimeSpan through)
@@ -1896,6 +1941,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					InvocationId = nextWall.Owner.Sequence,
 					Revision = nextWall.Revision,
 					RowVisitOrdinal = nextWall.RowVisitOrdinal,
+					RootOriginId = nextWall.RootOriginId,
+					RootCyclePath = nextWall.RootCyclePath,
 					IsRepeatedOnset = nextWall.IsRepeatedOnset,
 					IsEffectGeneratedCut = nextWall.IsEffectGeneratedCut,
 				};
@@ -2737,6 +2784,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				RootOriginId = current.ActiveVisit.RootOriginId,
+				RootCyclePath = current.ActiveVisit.RootCyclePath,
 			};
 			return true;
 		}
@@ -2809,7 +2858,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 			{
 				_delayed.Add(new DeferredNote(current,
 					raw with { Offset = MusicalTime.Zero },
-					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal));
+					Elapsed + raw.Offset.TimeOffset, _nextDeferredOrder++, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal, RootOriginId: current.ActiveVisit.RootOriginId, RootCyclePath: current.ActiveVisit.RootCyclePath));
 				current.ConsumeEvent();
 				return false;
 			}
@@ -2875,6 +2924,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				RootOriginId = current.ActiveVisit.RootOriginId,
+				RootCyclePath = current.ActiveVisit.RootCyclePath,
 			};
 			return true;
 		}
@@ -2969,7 +3020,7 @@ public sealed class IncrementalPatternTimeline : IDisposable
 					output with { Offset = MusicalTime.Zero },
 					Elapsed + output.Offset.TimeOffset,
 					_nextDeferredOrder++, IsResolved: true,
-					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal,
+					RowEndTick: current.RowEndTick, Revision: current.RowRevision, RowVisitOrdinal: current.ActiveVisit.Ordinal, RootOriginId: current.ActiveVisit.RootOriginId, RootCyclePath: current.ActiveVisit.RootCyclePath,
 					IsRepeatedOnset: scheduled.Kind == TickOperationKind.RepeatedDelayed,
 					IsEffectGeneratedCut: scheduled.Kind == TickOperationKind.Cut));
 				return false;
@@ -2984,6 +3035,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				RootOriginId = current.ActiveVisit.RootOriginId,
+				RootCyclePath = current.ActiveVisit.RootCyclePath,
 				IsRepeatedOnset = scheduled.Kind == TickOperationKind.RepeatedDelayed,
 				IsEffectGeneratedCut = scheduled.Kind == TickOperationKind.Cut,
 			};
@@ -3002,6 +3055,8 @@ public sealed class IncrementalPatternTimeline : IDisposable
 				InvocationId = current.Sequence,
 				Revision = current.RowRevision,
 				RowVisitOrdinal = current.ActiveVisit.Ordinal,
+				RootOriginId = current.ActiveVisit.RootOriginId,
+				RootCyclePath = current.ActiveVisit.RootCyclePath,
 				IsRepeatedOnset = true,
 			};
 			return true;

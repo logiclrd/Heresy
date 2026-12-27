@@ -14,6 +14,10 @@ using Heresy.Core.Samples;
 using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
+using ManualCatalog = Heresy.Core.Objects.SongRevision<
+	Heresy.Core.Patterns.DataPatternDefinition.FrozenContent,
+	Heresy.Core.Objects.ManualSongRevisionBase>;
+
 namespace Heresy.Playback;
 
 public interface ISongPlaybackTransport
@@ -21,6 +25,17 @@ public interface ISongPlaybackTransport
 {
 	Task PlaySongAsync(
 		SongDocument document);
+
+	// Older/test transports can retain their explicit restart semantics;
+	// querying continuation must never open a lazy audio backend.
+	Task<bool> TryContinueSongAsync(SongDocument document) => Task.FromResult(false);
+	Task RestartSongAsync(SongDocument document) => PlaySongAsync(document);
+
+	/// <summary>Observe automatic root row scheduling, not audio activity
+	/// or the compatibility of the currently displayed editor. No audio
+	/// activation or producer command is needed to read this state.</summary>
+	bool IsSchedulingAutomaticRows => false;
+
 
 	Task PlaySequenceAsync(
 		SongDocument document,
@@ -159,6 +174,12 @@ public sealed partial class SongPlaybackTransport
 		IAudioOutputActivity
 {
 	public bool IsActive => _controller.IsActive;
+
+	public bool IsSchedulingAutomaticRows => _sourceFactory is PlaybackRequestAudioSourceFactory factory
+		&& _controller.ActiveRequest is { } request
+		&& _controller.GetAudioHealth() is { IsActive: true, Fault: null }
+		&& factory.IsSchedulingAutomaticRows(request)
+		&& ReferenceEquals(request, _controller.ActiveRequest);
 	public event EventHandler? IsActiveChanged
 	{
 		add => _controller.IsActiveChanged += value;
@@ -216,6 +237,7 @@ public sealed partial class SongPlaybackTransport
 		=> Interlocked.Exchange(ref _liveInputEpoch, new CancellationTokenSource()).Cancel();
 	private readonly object _positionGate = new();
 	private readonly Stopwatch _positionStopwatch = new();
+	private TimeSpan _positionOffset;
 	private PlaybackSnapshotInfo _currentPlaybackSnapshot = new(0, null, 0);
 	private long _lastAudioSessionId = -1;
 	private long _lastAudioUnderruns;
@@ -228,9 +250,19 @@ public sealed partial class SongPlaybackTransport
 	// Owned by the serialized command gate. The linked input token
 	// also observes Stop/explicit playback invalidation before the gate
 	// becomes available, including during cold source preparation.
-	private sealed record ManualAuditionOwner(SongDocument Document,
-		ManualPatternPlaybackRequest Request, CancellationTokenSource Input)
+	private sealed class ManualAuditionOwner(SongDocument document,
+		PlaybackRequest request, CancellationTokenSource input)
 	{
+		public SongDocument Document { get; } = document;
+		public PlaybackRequest Request { get; } = request;
+		public CancellationTokenSource Input { get; } = input;
+		public ManualCatalog? InitialRevision { get; } = request.AutomaticRevision
+			?? (request as ManualPatternPlaybackRequest)?.InitialGesture?.Revision;
+		public ObjectId PatternId = (request as ManualPatternPlaybackRequest)?.PatternId ?? ObjectId.None;
+		public ObjectId? SequenceId = (request as ManualPatternPlaybackRequest)?.SequenceId;
+		public bool IndependentHold { get; } = request.AutomaticRevision is not null
+			|| request is ManualPatternPlaybackRequest { IndependentHold: true };
+		public volatile bool ManualAvailable = true;
 		public PreparedManualSongRevision? LastPrepared { get; set; }
 		public long ContextId { get; } = Interlocked.Increment(ref _nextRecordingContext);
 		public RecordingAdmission? Recording;
@@ -239,6 +271,7 @@ public sealed partial class SongPlaybackTransport
 
 	private void ResetManualAudition()
 	{
+		ResetAutomaticOwner();
 		if (_manualAudition is not { } owner)
 			return;
 		Volatile.Write(ref _manualAudition, null);
@@ -317,7 +350,15 @@ public sealed partial class SongPlaybackTransport
 			return _positionTimeline?.DisableEditorCallsiteTracing(session) == true;
 	}
 
-	public Task PlaySongAsync(
+	public async Task PlaySongAsync(SongDocument document)
+	{
+		var intentEpoch = Volatile.Read(ref _liveInputEpoch);
+		if (!await TryContinueSongAsync(document).ConfigureAwait(false)
+			&& !intentEpoch.IsCancellationRequested)
+			await RestartSongAsync(document).ConfigureAwait(false);
+	}
+
+	public Task RestartSongAsync(
 		SongDocument document)
 	{
 		ArgumentNullException.ThrowIfNull(document);
@@ -392,34 +433,32 @@ public sealed partial class SongPlaybackTransport
 		ObjectId? sequenceId, int channel, out double volume)
 	{
 		var owner = Volatile.Read(ref _manualAudition);
-		if (owner is not null && ReferenceEquals(owner.Document, document)
-			&& owner.Request.SequenceId == sequenceId
-			&& (sequenceId.HasValue || owner.Request.PatternId == patternId)
+		if (owner is { ManualAvailable: true } && ReferenceEquals(owner.Document, document)
+			&& owner.SequenceId == sequenceId
+			&& (sequenceId.HasValue || owner.PatternId == patternId)
 			&& !owner.Input.IsCancellationRequested
 			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory
 			&& factory.TryReadManualChannelVolume(owner.Request, channel, out volume)
 			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
 			&& !owner.Input.IsCancellationRequested)
 			return true;
-		volume = 1.0;
-		return false;
+		return TryReadOrdinaryChannel(document, patternId, sequenceId, channel, out volume, out _);
 	}
 
 	public bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
 		ObjectId? sequenceId, int channel, out ObjectId source)
 	{
 		var owner = Volatile.Read(ref _manualAudition);
-		if (owner is not null && ReferenceEquals(owner.Document, document)
-			&& owner.Request.SequenceId == sequenceId
-			&& (sequenceId.HasValue || owner.Request.PatternId == patternId)
+		if (owner is { ManualAvailable: true } && ReferenceEquals(owner.Document, document)
+			&& owner.SequenceId == sequenceId
+			&& (sequenceId.HasValue || owner.PatternId == patternId)
 			&& !owner.Input.IsCancellationRequested
 			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory
 			&& factory.TryReadManualChannelSource(owner.Request, channel, out source)
 			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
 			&& !owner.Input.IsCancellationRequested)
 			return true;
-		source = ObjectId.None;
-		return false;
+		return TryReadOrdinaryChannel(document, patternId, sequenceId, channel, out _, out source);
 	}
 
 	/// <summary>Keep one snapshot and musical source for arbitrary
@@ -457,11 +496,47 @@ public sealed partial class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			if (!timing.IsCancelled && Volatile.Read(ref _automaticOwner) is { } automatic
+				&& ReferenceEquals(automatic.Document, document)
+				&& evt.Commands is { Count: 1 } controls && controls[0] is ManualAuthoredNoteControlCommand)
+			{
+				// Release/bend is exact-token control, not a new editor
+				// mapping. Allow release even after structural invalidation.
+				using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(automatic.Epoch, evt.AdmissionCancellation);
+				await _controller.SendRecordingCommandAsync(automatic.Request,
+					new(RecordingHeadCommandKind.OrdinaryAuthoredControl, cancellation.Token)
+					{
+						Generation = automatic.Generation, AuthoredControl = controls, ControlTarget = evt.Target,
+					}).ConfigureAwait(false);
+				return;
+			}
+			if (!timing.IsCancelled && Volatile.Read(ref _automaticOwner) is { } ordinary
+				&& ReferenceEquals(ordinary.Document, document))
+			{
+				// Release/retune addresses only the previously installed
+				// independent Hold lane; no latest-row mapping or preparation.
+				await _controller.SendPatternHoldAsync(ordinary.Request, evt.Target,
+					evt.Commands, timing).ConfigureAwait(false);
+				return;
+			}
+			if (!timing.IsCancelled && _manualAudition is { } active
+				&& ReferenceEquals(active.Document, document)
+				&& evt.Commands is { Count: 1 } ownedControls && ownedControls[0] is ManualAuthoredNoteControlCommand
+				&& _sourceFactory is PlaybackRequestAudioSourceFactory controlFactory
+				&& controlFactory.TryGetAutomaticHead(active.Request, out long head, out _))
+			{
+				await _controller.SendRecordingCommandAsync(active.Request,
+					new(RecordingHeadCommandKind.OrdinaryAuthoredControl, active.Input.Token)
+					{
+						Generation = head, AuthoredControl = ownedControls, ControlTarget = evt.Target,
+					}).ConfigureAwait(false);
+				return;
+			}
 			if (!timing.IsCancelled && _manualAudition is { } owner
-				&& owner.Request.IndependentHold && !owner.Input.IsCancellationRequested
+				&& owner.IndependentHold && !owner.Input.IsCancellationRequested
 				&& ReferenceEquals(owner.Document, document)
-				&& owner.Request.SequenceId == sequenceId
-				&& (sequenceId.HasValue || owner.Request.PatternId == patternId))
+				&& owner.SequenceId == sequenceId
+				&& (sequenceId.HasValue || owner.PatternId == patternId))
 				await _controller.SendPatternHoldAsync(owner.Request, evt.Target, evt.Commands, timing)
 					.ConfigureAwait(false);
 		}
@@ -472,6 +547,8 @@ public sealed partial class SongPlaybackTransport
 		ObjectId? sequenceId, int? sequenceEntryIndex, long? inputTimestamp,
 		int? selectedChannel, DataPatternDefinition.CapturedRow? capture, LivePlaybackEvent? holdEvent)
 	{
+		if (holdEvent is null && capture is null && IsSchedulingAutomaticRows)
+			return;
 		ManualPatternPlaybackRequest.ValidateDelivery(document, patternId, row, selectedChannel,
 			sequenceId, sequenceEntryIndex, capture);
 		// Capture both row and complete view before the asynchronous gate.
@@ -483,21 +560,41 @@ public sealed partial class SongPlaybackTransport
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
 		CancellationToken admission = holdEvent?.AdmissionCancellation ?? gesture.Row.AuthoredAdmissionCancellation;
 		bool retainManualOnHoldFailure = false;
+		bool retainOrdinaryOnEntryFailure = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			if (epoch.IsCancellationRequested || admission.IsCancellationRequested
 				|| revision != document.ManualPreparationRevision)
 				return;
+			// 4/8 explicit stationary delivery must never retire the moving
+			// head. Repeat the editor's ingress check under the command gate:
+			// an automatic Start may have committed while the gesture waited.
+			if (holdEvent is null && capture is null && IsSchedulingAutomaticRows)
+				return;
+			if (holdEvent is not null && Volatile.Read(ref _automaticOwner) is { } holdOwner)
+			{
+				retainOrdinaryOnEntryFailure = true;
+				await AuditionOrdinaryHoldAsync(holdOwner, document, gesture, holdEvent, timestamp,
+					admission).ConfigureAwait(false);
+				return;
+			}
+			if (holdEvent is null && capture is not null
+				&& Volatile.Read(ref _automaticOwner) is { } automatic)
+			{
+				retainOrdinaryOnEntryFailure = true;
+				await AuditionOrdinaryEntriesAsync(automatic, document, gesture, admission).ConfigureAwait(false);
+				return;
+			}
 			var health = _controller.GetAudioHealth();
-			if (_manualAudition is { } existing
+			if (_manualAudition is { ManualAvailable: true } existing
 				&& ReferenceEquals(existing.Document, document)
-				&& existing.Request.SequenceId == sequenceId
-				&& (sequenceId.HasValue || existing.Request.PatternId == patternId)
+				&& existing.SequenceId == sequenceId
+				&& (sequenceId.HasValue || existing.PatternId == patternId)
 				&& existing.Request.Snapshot.ManualPreparationRevision == revision
-				&& ReferenceEquals(existing.Request.InitialGesture?.Revision.Metadata, gesture.Revision.Metadata)
+				&& ReferenceEquals(existing.InitialRevision?.Metadata, gesture.Revision.Metadata)
 				&& !existing.Input.IsCancellationRequested
-				&& (holdEvent is null || existing.Request.IndependentHold)
+				&& (holdEvent is null || existing.IndependentHold)
 				&& health.IsActive && health.Fault is null)
 			{
 				retainManualOnHoldFailure = holdEvent is not null;
@@ -507,7 +604,7 @@ public sealed partial class SongPlaybackTransport
 				if (prepared is null)
 				{
 					var previous = existing.LastPrepared
-						?? existing.Request.InitialGesture?.Revision.GetPreparedResource<PreparedManualSongRevision>();
+						?? existing.InitialRevision.GetPreparedResource<PreparedManualSongRevision>();
 					await PrepareAsync(document, existing.Request.Snapshot, async () =>
 					{
 						prepared = await Task.Run(() => _sourceFactory is PlaybackRequestAudioSourceFactory factory
@@ -582,7 +679,7 @@ public sealed partial class SongPlaybackTransport
 		}
 		catch
 		{
-			if (retainManualOnHoldFailure)
+			if (retainManualOnHoldFailure || retainOrdinaryOnEntryFailure)
 				throw; // the independent lane must not retire a healthy manual context
 			// A rejected delivery is not necessarily a controller/device
 			// fault. Retiring just the request would leave its audio source
@@ -860,11 +957,13 @@ public sealed partial class SongPlaybackTransport
 		ArgumentNullException.ThrowIfNull(request);
 		InvalidateLiveInput();
 		InvalidatePreparation();
+		var automatic = CaptureAutomaticOwner(ref request, sourceDocument);
 
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			ResetManualAudition();
+			Volatile.Write(ref _automaticOwner, automatic);
 			_liveAuditionActive = false;
 			_liveAuditionDocument = null;
 			_preparedSynthRevisions.Clear();
@@ -872,6 +971,8 @@ public sealed partial class SongPlaybackTransport
 			await PrepareAsync(sourceDocument, request.Snapshot,
 				() => _controller.PlayAsync(request)).ConfigureAwait(false);
 			PublishPlaybackSnapshot(sourceDocument, request.Snapshot.AudioRevision);
+			if (automatic is not null)
+				automatic.UsesPresentationClock = _controller.HasPresentationClock(request);
 			PollAudioHealth();
 
 			lock (_positionGate)
@@ -888,9 +989,12 @@ public sealed partial class SongPlaybackTransport
 			}
 			else
 				_positionTimer.Change(dueTime: 5, period: 20);
+			if (automatic is not null) ActivateAutomaticOwner(automatic);
 		}
 		catch
 		{
+			ResetAutomaticOwner(request);
+			if (automatic is not null) RetireAutomaticOwner(automatic);
 			StopPositionTracking();
 			PublishPlaybackSnapshot(null, 0);
 			throw;
@@ -1126,16 +1230,18 @@ public sealed partial class SongPlaybackTransport
 	}
 
 	private void StartPositionTracking(
-		PlaybackPositionTimeline timeline)
+		PlaybackPositionTimeline timeline, TimeSpan offset = default)
 	{
 		ArgumentNullException.ThrowIfNull(timeline);
 
 		lock (_positionGate)
 		{
 			_positionTimeline = timeline;
+			_positionOffset = offset;
 			_positionStopwatch.Restart();
 			SetCurrentPlaybackPositionLocked(
-				timeline.GetPositionAt(TimeSpan.Zero));
+				Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true
+						? null : timeline.GetPositionAt(offset));
 			_positionTimer.Change(
 				dueTime: 5,
 				period: 5);
@@ -1239,6 +1345,14 @@ public sealed partial class SongPlaybackTransport
 			_currentPlaybackSnapshot = state;
 			_positionTimer.Change(Timeout.Infinite, Timeout.Infinite);
 		}
+		ResetAutomaticOwner(completed);
+		if (Volatile.Read(ref _manualAudition) is { ManualAvailable: false } manual
+			&& ReferenceEquals(manual.Request, completed)
+			&& ReferenceEquals(Interlocked.CompareExchange(ref _manualAudition, null, manual), manual))
+		{
+			manual.Input.Cancel();
+			manual.Input.Dispose();
+		}
 		NotifyPlaybackSnapshotChanged(state);
 	}
 
@@ -1251,8 +1365,29 @@ public sealed partial class SongPlaybackTransport
 			if (timeline is null)
 				return;
 
-			TimeSpan elapsed =
-				_positionStopwatch.Elapsed;
+			TimeSpan elapsed = _positionStopwatch.Elapsed + _positionOffset;
+			if (_diagnosticRequest is { } request && Volatile.Read(ref _automaticOwner) is not null)
+			{
+				if (ReferenceEquals(_controller.LastCompletedRequest, request))
+				{
+					_positionTimeline = null;
+					_positionStopwatch.Stop();
+					SetCurrentPlaybackPositionLocked(null);
+					return;
+				}
+				if (Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true)
+				{
+					var presentation = _controller.LookupLatestPresentation(request);
+					int rate = Volatile.Read(ref _automaticOwner)?.SampleRate ?? 0;
+					if (presentation.Availability != AudioPresentationAvailability.Available || rate <= 0)
+					{
+						SetCurrentPlaybackPositionLocked(null);
+						return;
+					}
+					elapsed = TimeSpan.FromSeconds((presentation.SourceFrame
+						+ presentation.FractionNumerator / (double)presentation.FractionDenominator) / rate);
+				}
+			}
 			SetCurrentPlaybackPositionLocked(
 				timeline.GetPositionAt(elapsed));
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Numerics;
@@ -153,6 +154,362 @@ public sealed class RecordingHeadTransportTests
 		}
 	}
 
+	// Like SDL, the device survives detach and owns old sources until
+	// their tails can be drained. Deliberately defer retirement so a
+	// disposed-source check alone cannot accidentally pass this test.
+	private sealed class RetainingBackend : IAudioOutputBackend
+	{
+		internal RetainingSession? Current { get; private set; }
+		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
+			=> Current = new RetainingSession(format, source);
+		public void Dispose() { }
+	}
+
+	private sealed class RetainingSession(AudioOutputFormat format, IAudioOutputSource source)
+		: IReplaceableAudioOutputSession, IPlaybackSourceRetirementSession
+	{
+		private IAudioOutputSource? _attached = source;
+		private readonly List<IAudioOutputSource> _retired = [];
+		internal int RetainedCount => _retired.Count;
+		public AudioOutputFormat Format => format;
+		public bool IsRunning { get; private set; }
+		public Exception? Fault => null;
+		public bool OwnsPlaybackSources => true;
+		public void Start() => IsRunning = true;
+		public void Stop() => IsRunning = false;
+		public void ReplaceSource(IAudioOutputSource? next, bool preserveBufferedAudio = false)
+		{
+			if (_attached is { } old) _retired.Add(old);
+			_attached = next;
+		}
+		public void DrainRetiredSources() { } // intentionally still held by output
+		public void Dispose()
+		{
+			(_attached as IDisposable)?.Dispose();
+			foreach (var old in _retired) (old as IDisposable)?.Dispose();
+			_retired.Clear();
+			_attached = null;
+		}
+	}
+
+	[Test]
+	public async Task DetachedSourceCannotReportAutomaticSchedulingDuringDeferredRetirement()
+	{
+		var backend = new RetainingBackend();
+		using var transport = new SongPlaybackTransport(backend,
+			new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeat") { RowCount = 8 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(session.IsRunning, Is.True, "the persistent device stays open");
+		Assert.That(session.RetainedCount, Is.EqualTo(1), "the old scheduler has not been disposed");
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False, "detached playback has no scheduling authority");
+
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True, "observe the new attachment");
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(session.RetainedCount, Is.EqualTo(2));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+	}
+
+
+	[Test]
+	public async Task OrdinarySongContinuationKeepsActualOutputAndExplicitRestartReopens()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeated") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Song");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 0));
+		document.Add(sequence);
+		document.RootSequenceId = sequence.Id;
+		Assert.That(await transport.TryContinueSongAsync(document), Is.False);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(backend.OpenCount, Is.Zero);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		// Neither explicit row-audition variant may replace the primary.
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 7, selectedChannel: 0);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 7);
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(backend.Current, Is.SameAs(session));
+		session.AdvanceTo(130);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition is
+			{ PatternRow: 1, SequenceEntryIndex: 1 } p && p.SequenceId == sequence.Id, TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+
+		await transport.RestartSongAsync(document).WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(backend.OpenCount, Is.EqualTo(2));
+		var restarted = backend.Current!;
+		restarted.AdvanceTo(10);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition is
+			{ PatternRow: 2, SequenceEntryIndex: 0 }, TimeSpan.FromSeconds(5)), Is.True);
+	}
+
+	[Test]
+	public async Task OrdinaryRecordingAdmissionAndDisengagementRetainTheActualOutput()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "A") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		var other = new DataPatternDefinition(document.AllocateObjectId(), "B") { RowCount = 8, ChannelCount = 1 };
+		document.Add(other);
+		var sequence = new DataSequenceDefinition(document.AllocateObjectId(), "Song");
+		sequence.Entries.Add(new SequenceEntry(other.Id, 0));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, 2));
+		document.Add(sequence);
+		document.RootSequenceId = sequence.Id;
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		var first = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, 5,
+			sequence.Id, 1, RecordingTraversal.PatternRepeat));
+		Assert.That(first.HasValue, Is.True);
+		var take = first!.Value;
+		var acquired = transport.GetRecordingHeadSnapshot(take).LatestVisit;
+		Assert.That(acquired.HasValue, Is.True);
+		Assert.That(acquired!.Value.PatternId, Is.EqualTo(pattern.Id));
+		Assert.That(acquired.Value.SequenceEntryIndex, Is.EqualTo(1));
+		Assert.That(acquired.Value.Row, Is.LessThan(2), "adoption preserves actual prefix row, not selected row");
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(await backend.Pump(transport.TryContinueSongAsync(document)), Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		var second = await backend.Pump(transport.StartRecordingAsync(document, other.Id, 5,
+			sequence.Id, 0, RecordingTraversal.PatternRepeat));
+		Assert.That(second.HasValue, Is.True);
+		Assert.That(second!.Value.ContextId, Is.EqualTo(take.ContextId));
+		Assert.That(second.Value.Generation, Is.Not.EqualTo(take.Generation));
+		Assert.That(transport.GetRecordingHeadSnapshot(second.Value).LatestVisit!.Value.SequenceEntryIndex,
+			Is.EqualTo(1), "actual represented occurrence wins over editor cursor");
+		Assert.That(await backend.Pump(transport.DisarmRecordingAsync(second.Value,
+			RecordingTraversal.PatternRepeat, standaloneCurrentPattern: true)), Is.True);
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+	}
+
+	[Test]
+	public async Task OrdinaryPauseParksActualRowWithoutNewAdmissionAndCanResumeRecording()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "A") { RowCount = 8, ChannelCount = 1 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		var pause = await backend.Pump(transport.PauseOrdinaryAsync(document, pattern.Id));
+		Assert.That(pause.HasValue, Is.True);
+		Assert.That(pause!.Value.Visit.Row, Is.Zero);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(backend.Current, Is.SameAs(session));
+		session.AdvanceTo(130);
+		var resumed = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Value.Visit.Row));
+		Assert.That(resumed.HasValue, Is.True);
+		Assert.That(transport.GetRecordingHeadSnapshot(resumed!.Value).LatestVisit!.Value.IsCatchUp, Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(backend.Current, Is.SameAs(session));
+	}
+
+	[Test]
+	public async Task OrdinaryHeadPublishesCompletedEditsAndFencesIncompatibleGeometry()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		ObjectId sample = document.AllocateObjectId();
+		using MemoryStream stream = new();
+		using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+		{
+			const int frames = Rate * 2;
+			writer.Write("RIFF"u8);
+			writer.Write(36 + frames * 2);
+			writer.Write("WAVEfmt "u8);
+			writer.Write(16);
+			writer.Write((short)1);
+			writer.Write((short)1);
+			writer.Write(Rate);
+			writer.Write(Rate * 2);
+			writer.Write((short)2);
+			writer.Write((short)16);
+			writer.Write("data"u8);
+			writer.Write(frames * 2);
+			for (int i = 0; i < frames; i++) writer.Write((short)8192);
+		}
+		document.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", stream.ToArray()));
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Ordinary")
+			{ RowCount = 64, ChannelCount = 1 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition?.PatternRow == 0,
+			TimeSpan.FromSeconds(5)), Is.True);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(0f).Within(1e-6f));
+
+		// This is ordinary completed-transaction publication, with no
+		// Pattern Editor, explicit row delivery or recording admission.
+		var cell = pattern.Grid.GetOrCreateCell(8, 0);
+		cell.Note = new StartPatternNote(sample);
+		cell.Volume = .5;
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		uint edited = document.AudioRevision;
+		var pending = Task.Run(() => SpinWait.SpinUntil(() =>
+			transport.CurrentPlaybackSnapshot.AudioRevision == edited
+				&& transport.CurrentPlaybackSnapshot.AutomaticRevision == AutomaticRevisionState.Current,
+			TimeSpan.FromSeconds(5)));
+		Assert.That(await backend.Pump(pending), Is.True);
+		Assert.That(session.Consumed, Is.LessThan(900));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		session.AdvanceTo(970);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(SpinWait.SpinUntil(() => transport.CurrentPlaybackPosition?.PatternRow == 8,
+			TimeSpan.FromSeconds(5)), Is.True);
+
+		// Shape migration and even an immediate undo cannot restore
+		// compatibility by equal IDs. The old audio does not stop.
+		pattern.RowCount = 65;
+		document.MarkDataPatternChanged(pattern);
+		Assert.That(transport.CurrentPlaybackSnapshot.AutomaticRevision, Is.EqualTo(AutomaticRevisionState.Incompatible));
+		Assert.That(PlaybackSnapshotIndicator.GetState(transport.CurrentPlaybackSnapshot, document),
+			Is.EqualTo(PlaybackSnapshotIndicatorState.IncompatibleStructure));
+		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True,
+			"an incompatible displayed document is not a stopped producer");
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 0);
+		Assert.That(backend.Current, Is.SameAs(session));
+		pattern.RowCount = 64;
+		document.MarkDataPatternChanged(pattern);
+		session.AdvanceTo(1100);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(transport.CurrentPlaybackSnapshot.AudioRevision, Is.EqualTo(edited));
+		Assert.That(transport.CurrentPlaybackPosition, Is.Null);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.False);
+	}
+
+	[Test]
+	public async Task OrdinaryAuthoredEntryUsesLiveSourceAndExactTokenWithoutSuppressingScore()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		ObjectId sample = document.AllocateObjectId();
+		using MemoryStream stream = new();
+		using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+		{
+			const int frames = Rate * 3;
+			writer.Write("RIFF"u8);
+			writer.Write(36 + frames * 2);
+			writer.Write("WAVEfmt "u8);
+			writer.Write(16);
+			writer.Write((short)1);
+			writer.Write((short)1);
+			writer.Write(Rate);
+			writer.Write(Rate * 2);
+			writer.Write((short)2);
+			writer.Write((short)16);
+			writer.Write("data"u8);
+			writer.Write(frames * 2);
+			for (int i = 0; i < frames; i++) writer.Write((short)8192);
+		}
+		document.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", stream.ToArray()));
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Ordinary")
+			{ RowCount = 64, ChannelCount = 1 };
+		var unrelated = new DataPatternDefinition(document.AllocateObjectId(), "Other")
+			{ RowCount = 64, ChannelCount = 2 };
+		document.Add(pattern);
+		document.Add(unrelated);
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Volume = .25;
+		first.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Cut));
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(transport.TryReadManualChannelSource(document, pattern.Id, null, 0, out var source), Is.True);
+		Assert.That(source, Is.EqualTo(sample));
+		Assert.That(transport.TryReadManualChannelVolume(document, pattern.Id, null, 0, out var level), Is.True);
+		Assert.That(level, Is.EqualTo(.25));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.0625f).Within(1e-6f));
+
+		var edited = pattern.Grid.GetOrCreateCell(8, 0);
+		edited.Note = new StartPatternNote(); // only actual live Source memory can resolve it
+		edited.Volume = .5;
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		var token = new ManualAuthoredNote(pattern.Id, 8, 0, ObjectId.None, true);
+		var captured = pattern.CaptureRow(8, 0).WithAuditionNoteVolume(.75).WithManualAuthorship([token]);
+		async Task<bool> Run(Task task) { await task; return true; }
+		await backend.Pump(Run(transport.AuditionPatternRowAsync(document, pattern.Id, 8,
+			selectedChannel: 0, capture: captured)));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(token.HasStarted, Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.1875f).Within(1e-6f));
+		uint revision = document.AudioRevision;
+		Assert.That(await backend.Pump(Task.Run(() => SpinWait.SpinUntil(() =>
+			transport.CurrentPlaybackSnapshot.AudioRevision == revision
+				&& transport.CurrentPlaybackSnapshot.AutomaticRevision == AutomaticRevisionState.Current,
+			TimeSpan.FromSeconds(5)))), Is.True);
+		Assert.That(session.Consumed, Is.LessThan(900));
+		session.AdvanceTo(980);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, pattern.Id, 8,
+			null, null, new LivePlaybackEvent(ChannelTarget.Virtual(1),
+				[new ManualAuthoredNoteControlCommand(token, NoteDisplacementAction.Cut)]))));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(backend.Current, Is.SameAs(session));
+
+		// Non-authoring Hold in another editor scope can coexist with
+		// the actual advancing root, without changing its channel memory.
+		var hold = ChannelTarget.Virtual(0x60000001);
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, unrelated.Id, 0,
+			null, null, new LivePlaybackEvent(hold,
+				[new StartNoteCommand(sample, Volume: .5)]) { PatternEntryChannel = 1 })));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.25f).Within(1e-6f));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		Assert.That(transport.TryReadManualChannelVolume(document, pattern.Id, null, 0, out level), Is.True);
+		Assert.That(level, Is.EqualTo(.5));
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, unrelated.Id, 0,
+			null, null, new LivePlaybackEvent(hold, [new NoteCutCommand()]))));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(backend.Current, Is.SameAs(session));
+
+		// An incompatible cursor can author its own score but cannot
+		// accidentally audition a different physical channel or reset playback.
+		unrelated.Grid.GetOrCreateCell(8, 1).Note = new StartPatternNote(sample);
+		document.MarkPatternNoteFieldsChanged(unrelated, 8, 1);
+		var invalid = unrelated.CaptureRow(8, 1);
+		Assert.ThrowsAsync<InvalidOperationException>(async () =>
+			await backend.Pump(Run(transport.AuditionPatternRowAsync(document, unrelated.Id, 8,
+				selectedChannel: 1, capture: invalid))));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.True);
+	}
+
 	[Test]
 	public async Task QueuePresentationQuantizationAndProducerAcknowledgedPauseResumeUseSameContext()
 	{
@@ -175,6 +532,10 @@ public sealed class RecordingHeadTransportTests
 		var session = backend.Current!;
 		var initial = transport.GetRecordingHeadSnapshot(handle);
 		Assert.That(initial.Availability, Is.EqualTo(RecordingHeadAvailability.Active));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		await transport.AuditionPatternRowAsync(document, pattern.Id, 1, sequence.Id, 0);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		Assert.That(backend.Current, Is.SameAs(session));
 		var first = initial.LatestVisit!.Value;
 		Assert.That(first.Row, Is.EqualTo(1));
 		Assert.That(first.StartRow, Is.EqualTo(5));
@@ -223,6 +584,8 @@ public sealed class RecordingHeadTransportTests
 
 		var pause = await backend.Pump(transport.PauseRecordingAsync(handle));
 		Assert.That(pause.HasValue, Is.True);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False,
+			"parking permits stationary audition although the acquired row can still be finishing");
 		Assert.That(pause!.Value.Visit, Is.EqualTo(forward.Visit),
 			"park at the actual most recently acquired row, not the lagging display");
 		Assert.That(transport.GetRecordingHeadSnapshot(handle).Termination!.Value.Reason,
@@ -233,6 +596,7 @@ public sealed class RecordingHeadTransportTests
 		var resumed = await backend.Pump(transport.StartRecordingAsync(document, pattern.Id, pause.Value.Visit.Row,
 			sequence.Id, pause.Value.Visit.SequenceEntryIndex, backingAudible: false));
 		Assert.That(resumed.HasValue, Is.True);
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
 		Assert.That(resumed!.Value.ContextId, Is.EqualTo(handle.ContextId));
 		Assert.That(resumed.Value.Generation, Is.Not.EqualTo(handle.Generation));
 		Assert.That(backend.OpenCount, Is.EqualTo(1));
@@ -510,6 +874,7 @@ public sealed class RecordingHeadTransportTests
 	public async Task LazyQueriesAndStaleCommandsDoNotInitializeAudio()
 	{
 		using var lazy = new LazySongPlaybackTransport(() => throw new InvalidOperationException("Unexpected lazy activation"));
+		Assert.That(lazy.IsSchedulingAutomaticRows, Is.False);
 		RecordingHeadHandle stale = new(10, 20, 30);
 		Assert.That(lazy.GetRecordingHeadSnapshot(stale).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));
 		Assert.That(lazy.LookupRecordingPosition(stale, 1).Availability, Is.EqualTo(RecordingHeadAvailability.Unavailable));

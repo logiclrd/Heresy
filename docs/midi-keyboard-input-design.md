@@ -205,6 +205,31 @@ non-authoring auditions remain independent. See [recording-head.md](recording-he
 for exact runtime association, retirement, pending decisions and the
 limits of timing/voice coordination.
 
+### M5c unified realtime playback and recording
+
+The five editor states are Stop, Pause, PlayOnly, Record and PlayRecord.
+Play and Record independently toggle playback and recording; switching
+off the last active half returns to remembered rest. The joined Play +
+Record Bridge selects both, or returns to remembered rest when both are
+already selected. Explicit Stop-button click remembers Stop and invokes
+global F8 panic, whereas Shift+Escape's resting-mode toggle does not.
+PlayOnly keeps that resting editing policy. Ordinary
+MIDI/PC authored entry writes the selected cell and performs once on the actual compatible root channel using
+ordinary NNA, not quantized recording claims. Nonauthoring previews
+continue in independent Hold. Exact press release/bend remains independent
+of later channel onsets and recording disengagement.
+
+A compatible move into recording adopts the actual root occurrence or
+explicit matching alias, retaining the source and musical clock with a
+new recording admission generation. Backing monitoring and traversal
+are distinct from admission. Follow is forced during recording only,
+then restores its remembered preference. F5/F7, Record toggled off
+from PlayRecord, and normal editor exit can disengage without replacing
+the renderer; explicit restart commands remain genuine restarts. The [unified musical head](recording-head.md)
+and [editor workflows](user-interface-workflows.md#interactive-pattern-recording)
+define the superseding current semantics; earlier mode descriptions in
+this design log describe the historical M5b implementation.
+
 ### M4 implementation boundary
 
 Stop and Pause are the only exposed transport modes; the pure transition
