@@ -43,7 +43,12 @@ public sealed class PatternInputPolicyTests
 		state.ClickRecord();
 		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Record));
 		state.ClickPlay();
+		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.PlayOnly));
+		Assert.That(state.EditingMode, Is.EqualTo(PatternInputMode.Stop));
+		state.ClickBridge();
 		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.PlayRecord));
+		state.ClickRecord();
+		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Record));
 		state.ClickRecord();
 		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Stop));
 		state.ClickPlay();

@@ -135,7 +135,7 @@ public sealed partial class SongPlaybackTransport
 			if (_manualAudition is { ManualAvailable: true } existing && ReferenceEquals(existing.Document, document)
 				&& existing.SequenceId == sequenceId
 				&& (sequenceId.HasValue || existing.PatternId == patternId)
-				&& ReferenceEquals(existing.InitialRevision.Metadata, revision.Metadata)
+				&& ReferenceEquals(existing.InitialRevision?.Metadata, revision.Metadata)
 				&& existing.IndependentHold && !existing.Input.IsCancellationRequested
 				&& health.IsActive && health.Fault is null)
 			{
@@ -250,7 +250,7 @@ public sealed partial class SongPlaybackTransport
 	}
 
 	public async Task<bool> DisarmRecordingAsync(RecordingHeadHandle handle, RecordingTraversal traversal,
-		ObjectId? arrangement = null, bool standaloneCurrentPattern = false)
+		ObjectId? arrangement = null, bool standaloneCurrentPattern = false, int? occurrence = null)
 	{
 		long cutoff = Stopwatch.GetTimestamp();
 		if (!TryGetRecordingOwner(handle, out var owner, out var admission)) return false;
@@ -267,7 +267,7 @@ public sealed partial class SongPlaybackTransport
 				{
 					Generation = handle.Generation, Traversal = traversal,
 					ArrangementId = arrangement ?? ObjectId.None,
-					StandaloneCurrentPattern = standaloneCurrentPattern,
+					StandaloneCurrentPattern = standaloneCurrentPattern, SequenceEntryIndex = occurrence,
 				}).ConfigureAwait(false);
 			if (result.Error is { } error) throw error;
 			if (!StillOwnsRecording(owner, admission) || result.Status != RecordingHeadCommandStatus.Accepted)
@@ -369,7 +369,7 @@ public sealed partial class SongPlaybackTransport
 		try
 		{
 			if (!StillOwnsRecording(owner, admission) || admission.IsInvalidated) return RecordingRevisionPublication.Stale;
-			if (!ReferenceEquals(owner.InitialRevision.Metadata, revision.Metadata))
+			if (!ReferenceEquals(owner.InitialRevision?.Metadata, revision.Metadata))
 			{
 				admission.Close(long.MinValue);
 				var retired = await _controller.SendRecordingCommandAsync(owner.Request,

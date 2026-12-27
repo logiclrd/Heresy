@@ -44,16 +44,16 @@ public sealed partial class PatternEditorControl
 			Control = new Border { BorderBrush = Brushes.Gray,
 				BorderThickness = new Thickness(0, 1, 0, 1), Padding = new Thickness(6, 0),
 				Height = 4 * RowHeight, ClipToBounds = true, Child = content };
-			Update(false, null);
+			Update(false, null, null);
 		}
 
-		public void Update(bool moving, RootRowVisit? visit)
+		public void Update(bool moving, int? row, int? count)
 		{
-			_icon.Data = !moving ? StopShape : visit.HasValue ? PlayShape : PauseShape;
-			_icon.Fill = moving && visit.HasValue ? Brushes.Green : Brushes.Black;
+			_icon.Data = !moving ? StopShape : row.HasValue ? PlayShape : PauseShape;
+			_icon.Fill = moving && row.HasValue ? Brushes.Green : Brushes.Black;
 			Progress.Foreground = Brushes.Green;
-			Progress.Text = moving && visit is { } playing
-				? $"Row: {playing.Row + 1} / {playing.RowCount}" : "";
+			Progress.Text = moving && row is int playing
+				? $"Row: {playing + 1} / {count}" : "";
 		}
 	}
 
@@ -78,7 +78,11 @@ public sealed partial class PatternEditorControl
 		{
 			RootRowVisit? current = _presentedRecordingVisit is { IsDataPattern: false } visit
 				&& visit.SequenceEntryIndex == order ? visit : null;
-			display.Update(!_inputMode.IsResting, current);
+			if (_inputMode.Mode == PatternInputMode.PlayOnly
+				&& _playbackPosition is { ScriptRowCount: int count } ordinary
+				&& ordinary.SequenceId == _context.SequenceId && ordinary.SequenceEntryIndex == order)
+				display.Update(true, ordinary.PatternRow, count);
+			else display.Update(!_inputMode.IsResting, current?.Row, current?.RowCount);
 		}
 	}
 

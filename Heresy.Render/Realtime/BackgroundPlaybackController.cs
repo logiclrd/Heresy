@@ -239,7 +239,7 @@ public sealed class BackgroundPlaybackController
 		return result;
 	}
 
-	public AudioPresentationPosition LookupPresentation(ManualPatternPlaybackRequest request, long timestamp)
+	public AudioPresentationPosition LookupPresentation(PlaybackRequest request, long timestamp)
 		=> LookupPresentationCore(request, timestamp);
 
 	/// <summary>Distinguish a backend without presentation tracking from a

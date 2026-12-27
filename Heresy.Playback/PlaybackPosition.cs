@@ -46,6 +46,7 @@ public sealed record PlaybackPatternPosition
 	public int PatternRow { get; }
 	public ObjectId? SequenceId { get; }
 	public int? SequenceEntryIndex { get; }
+	public int? ScriptRowCount { get; init; }
 
 	/// <summary>Optional editor-F6 provenance. The ID distinguishes playback
 	/// sessions even if the same source is recompiled or edited in place.</summary>
@@ -80,6 +81,7 @@ public sealed class PlaybackPositionTimeline
 	private readonly List<PlaybackPositionTimelineEntry>? _streamEntries;
 	private TimeSpan _streamEnd = TimeSpan.MaxValue;
 	private int _editorPendingPositionPeak;
+	internal bool PublishOrdinaryRows { get; set; } = true;
 	private readonly long? _editorCallsiteSession;
 	private int _editorCallsiteTracingEnabled;
 

@@ -2,7 +2,7 @@ using System;
 
 namespace Heresy.UserInterface.PatternEditing;
 
-public enum PatternInputMode { Stop, Pause, Record, PlayRecord }
+public enum PatternInputMode { Stop, Pause, Record, PlayRecord, PlayOnly }
 public enum PatternVelocityMode { Off, Channel, MIDI }
 
 /// <summary>Transport selection only; no record clock or recording UI.</summary>
@@ -11,6 +11,8 @@ public sealed class PatternInputModeState
 	public PatternInputMode Mode { get; private set; } = PatternInputMode.Pause;
 	public PatternInputMode RestingMode { get; private set; } = PatternInputMode.Pause;
 	public bool IsResting => Mode is PatternInputMode.Stop or PatternInputMode.Pause;
+	public bool IsRecording => Mode is PatternInputMode.Record or PatternInputMode.PlayRecord;
+	public PatternInputMode EditingMode => Mode == PatternInputMode.PlayOnly ? RestingMode : Mode;
 
 	public void Select(PatternInputMode mode)
 	{
@@ -21,10 +23,10 @@ public sealed class PatternInputModeState
 			RestingMode = mode;
 	}
 
-	public void ClickPlay() => Select(Mode == PatternInputMode.PlayRecord
-		? RestingMode : PatternInputMode.PlayRecord);
-
-	public void ClickRecord() => Select(IsResting ? PatternInputMode.Record : RestingMode);
+	public void ClickPlay() => Click(PatternInputMode.PlayOnly);
+	public void ClickRecord() => Click(PatternInputMode.Record);
+	public void ClickBridge() => Click(PatternInputMode.PlayRecord);
+	private void Click(PatternInputMode target) => Select(Mode == target ? RestingMode : target);
 
 	public void Escape() => Select(IsResting
 		? Mode == PatternInputMode.Pause ? PatternInputMode.Stop : PatternInputMode.Pause

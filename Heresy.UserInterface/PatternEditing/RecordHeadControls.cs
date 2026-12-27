@@ -31,6 +31,8 @@ public class RecordHeadControls : UserControl
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(RecordClick), RoutingStrategies.Bubble);
 	public static readonly RoutedEvent<RoutedEventArgs> PlayClickEvent =
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(PlayClick), RoutingStrategies.Bubble);
+	public static readonly RoutedEvent<RoutedEventArgs> BridgeClickEvent =
+		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(BridgeClick), RoutingStrategies.Bubble);
 
 	/// <summary>Resting controls remain available without a recording transport.</summary>
 	public bool MovingEnabled
@@ -38,7 +40,7 @@ public class RecordHeadControls : UserControl
 		get => tbRecord.IsEnabled;
 		set
 		{
-			tbRecord.IsEnabled = tbPlay.IsEnabled = value;
+			tbRecord.IsEnabled = tbPlay.IsEnabled = tbBridge.IsEnabled = value;
 			UpdateButtonColours();
 		}
 	}
@@ -73,6 +75,12 @@ public class RecordHeadControls : UserControl
 		remove => RemoveHandler(PlayClickEvent, value);
 	}
 
+	public event EventHandler<RoutedEventArgs> BridgeClick
+	{
+		add => AddHandler(BridgeClickEvent, value);
+		remove => RemoveHandler(BridgeClickEvent, value);
+	}
+
 	Grid grdLayout;
 
 	Viewbox vbStop;
@@ -86,6 +94,7 @@ public class RecordHeadControls : UserControl
 
 	ManualToggleSetButton tbRecord;
 	ManualToggleSetButton tbPlay;
+	ManualToggleSetButton tbBridge;
 
 	Stop imgStop;
 	Pause imgPause;
@@ -196,6 +205,7 @@ public class RecordHeadControls : UserControl
 	[MemberNotNull(nameof(tbPause))]
 	[MemberNotNull(nameof(tbRecord))]
 	[MemberNotNull(nameof(tbPlay))]
+	[MemberNotNull(nameof(tbBridge))]
 	[MemberNotNull(nameof(imgStop))]
 	[MemberNotNull(nameof(imgPause))]
 	[MemberNotNull(nameof(imgRecord))]
@@ -211,6 +221,7 @@ public class RecordHeadControls : UserControl
 		tbPause = new ManualToggleSetButton();
 		tbRecord = new ManualToggleSetButton();
 		tbPlay = new ManualToggleSetButton();
+		tbBridge = new ManualToggleSetButton();
 		imgStop = new Stop();
 		imgPause = new Pause();
 		imgRecord = new Record();
@@ -249,15 +260,34 @@ public class RecordHeadControls : UserControl
 		ToolTip.SetTip(tbRecord, "Record");
 		tbRecord.RoundTopRightCorner = false;
 		tbRecord.RoundBottomRightCorner = false;
+		tbRecord.RoundBottomLeftCorner = false;
+		tbRecord.Padding = new Thickness(5, 1, 5, 0);
 		tbRecord.Click += (_, _) => RaiseEvent(new RoutedEventArgs(RecordClickEvent, this));
 
 		// tbPlay
 		tbPlay.Content = imgPlay;
-		AutomationProperties.SetName(tbPlay, "Play + Record");
-		ToolTip.SetTip(tbPlay, "Play + Record");
+		AutomationProperties.SetName(tbPlay, "Play");
+		ToolTip.SetTip(tbPlay, "Play");
 		tbPlay.RoundTopLeftCorner = false;
 		tbPlay.RoundBottomLeftCorner = false;
+		tbPlay.RoundBottomRightCorner = false;
+		tbPlay.Padding = new Thickness(5, 1, 5, 0);
 		tbPlay.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PlayClickEvent, this));
+
+		// The bridge overlaps only the foot of the nominal icon cells,
+		// owns the entire joined hit region and has no visible caption.
+		AutomationProperties.SetName(tbBridge, "Play + Record");
+		ToolTip.SetTip(tbBridge, "Play + Record");
+		tbBridge.RoundTopLeftCorner = tbBridge.RoundTopRightCorner = false;
+		tbBridge.Padding = new Thickness(0);
+		tbBridge.MinHeight = tbBridge.MinWidth = 0;
+		tbBridge.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
+		tbBridge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+		tbBridge.Click += (_, _) => RaiseEvent(new RoutedEventArgs(BridgeClickEvent, this));
+		Grid.SetColumn(tbBridge, 4);
+		Grid.SetColumnSpan(tbBridge, 2);
+		Grid.SetRow(tbBridge, 1);
+		Grid.SetRowSpan(tbBridge, 2);
 
 		// vbStop
 		vbStop.Child = tbStop;
@@ -266,6 +296,7 @@ public class RecordHeadControls : UserControl
 		vbStop.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbStop, 0);
+		Grid.SetRowSpan(vbStop, 2);
 
 		// vbPause
 		vbPause.Child = tbPause;
@@ -274,6 +305,7 @@ public class RecordHeadControls : UserControl
 		vbPause.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbPause, 2);
+		Grid.SetRowSpan(vbPause, 2);
 
 		// vbRecord
 		vbRecord.Child = tbRecord;
@@ -282,6 +314,7 @@ public class RecordHeadControls : UserControl
 		vbRecord.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbRecord, 4);
+		Grid.SetRowSpan(vbRecord, 2);
 
 		// vbPlay
 		vbPlay.Child = tbPlay;
@@ -290,9 +323,12 @@ public class RecordHeadControls : UserControl
 		vbPlay.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbPlay, 5);
+		Grid.SetRowSpan(vbPlay, 2);
 
 		// grdLayout
-		grdLayout.RowDefinitions.Add(new RowDefinition());
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.75, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.25, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.25, GridUnitType.Star)));
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
@@ -307,10 +343,11 @@ public class RecordHeadControls : UserControl
 		grdLayout.Children.Add(spacer2);
 		grdLayout.Children.Add(vbRecord);
 		grdLayout.Children.Add(vbPlay);
+		grdLayout.Children.Add(tbBridge);
 
 		// this
 		this.Content = grdLayout;
-		this.Height = 20;
+		this.Height = 25;
 
 		ActualThemeVariantChanged += (_, _) => UpdateButtonColours();;
 	}
@@ -373,7 +410,8 @@ public class RecordHeadControls : UserControl
 		tbStop.IsChecked = (state == PatternInputMode.Stop);
 		tbPause.IsChecked = (state == PatternInputMode.Pause);
 		tbRecord.IsChecked = (state == PatternInputMode.Record) || (state == PatternInputMode.PlayRecord);
-		tbPlay.IsChecked = (state == PatternInputMode.PlayRecord);
+		tbPlay.IsChecked = state is PatternInputMode.PlayOnly or PatternInputMode.PlayRecord;
+		tbBridge.IsChecked = state == PatternInputMode.PlayRecord;
 
 		UpdateButtonColours();
 	}

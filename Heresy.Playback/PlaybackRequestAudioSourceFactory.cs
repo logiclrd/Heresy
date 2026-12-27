@@ -230,6 +230,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				SequencePlaybackRequest sequence => sequence.EditorCallsiteSession,
 				_ => null,
 			});
+		if (positions is not null && request is ManualPatternPlaybackRequest)
+			positions.PublishOrdinaryRows = false;
 		// Only editor-traced Script Patterns install this callback. Row
 		// boundaries and scheduled actions must inherit the latest *actual*
 		// voice snapshot rather than temporarily clearing the blue overlay.
@@ -247,6 +249,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						positions.Append(new PlaybackPositionTimelineEntry(at,
 							new PlaybackPatternPosition(id, row, sequence, order)
 							{
+								ScriptRowCount = plan.Timeline.ActiveAutomaticVisit is { IsDataPattern: false } scriptVisit
+									? scriptVisit.RowCount : null,
 								EditorCallsiteSession =
 									positions.EditorCallsiteTracingEnabled ? session : null,
 								EditorPlayCallsite =
@@ -406,6 +410,16 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						return;
 					QueuePosition(new QueuedEditorPatternPosition(
 						at, id, row, null, null, callsite));
+				};
+			}
+			else if (request.AutomaticRevision is not null || request is ManualPatternPlaybackRequest)
+			{
+				plan.Timeline.RootRowVisitBegan += visit =>
+				{
+					if (positions.PublishOrdinaryRows)
+						positions.Append(new PlaybackPositionTimelineEntry(visit.StartTime,
+							new PlaybackPatternPosition(visit.PatternId, visit.Row, visit.SequenceId, visit.SequenceEntryIndex)
+							{ ScriptRowCount = visit.IsDataPattern ? null : visit.RowCount }));
 				};
 			}
 			else
@@ -1254,12 +1268,14 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						Volatile.Write(ref _manualArrangement, 0);
 						Volatile.Write(ref _canCompleteNaturally, command.Traversal == RecordingTraversal.SequenceOneShot ? 1 : 0);
 						PublishRowSchedulingState();
+						if (positions is not null) positions.PublishOrdinaryRows = true;
 						if (positions?.EditorCallsiteSession is long disarmTrace)
 							positions.DisableEditorCallsiteTracing(disarmTrace);
 						if (plan.Timeline.ActiveAutomaticVisit is { } disarmed)
 							positions?.Append(new PlaybackPositionTimelineEntry(
 								FrameTime.FrameStartTime(plan.Source.NextFrame, plan.Source.Format.SampleRate),
-								new PlaybackPatternPosition(disarmed.PatternId, disarmed.Row, disarmed.SequenceId, disarmed.SequenceEntryIndex)));
+								new PlaybackPatternPosition(disarmed.PatternId, disarmed.Row, disarmed.SequenceId, disarmed.SequenceEntryIndex)
+								{ ScriptRowCount = disarmed.IsDataPattern ? null : disarmed.RowCount }));
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, AutomaticHeadGeneration ?? 0,
 							plan.Timeline.ActiveAutomaticRootInvocation!.Value, Visit: plan.Timeline.ActiveAutomaticVisit));
 						break;
@@ -1276,7 +1292,8 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						positions?.Append(new PlaybackPositionTimelineEntry(
 							FrameTime.FrameStartTime(plan.Source.NextFrame, plan.Source.Format.SampleRate),
 							new PlaybackPatternPosition(associated.PatternId, associated.Row,
-								associated.SequenceId, associated.SequenceEntryIndex)));
+								associated.SequenceId, associated.SequenceEntryIndex)
+								{ ScriptRowCount = associated.IsDataPattern ? null : associated.RowCount }));
 						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation,
 							plan.Timeline.ActiveAutomaticRootInvocation!.Value));
 						break;

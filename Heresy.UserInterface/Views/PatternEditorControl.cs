@@ -322,7 +322,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
 		IRecordingHeadTransport? recordingTransport = null,
-		Func<bool>? isSchedulingAutomaticRows = null)
+		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
+		Func<Task>? stopOrdinaryPlayback = null)
 		: this(
 			owner,
 			workspace,
@@ -335,7 +336,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			liveAudition,
 			switchPattern,
 			initialState,
-			manualRowAudition, inputAudition, midiConnected, recordingTransport, isSchedulingAutomaticRows)
+			manualRowAudition, inputAudition, midiConnected, recordingTransport, isSchedulingAutomaticRows, startOrdinaryPlayback, stopOrdinaryPlayback)
 	{
 	}
 
@@ -354,7 +355,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
 		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
 		IRecordingHeadTransport? recordingTransport = null,
-		Func<bool>? isSchedulingAutomaticRows = null)
+		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
+		Func<Task>? stopOrdinaryPlayback = null)
 	{
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
@@ -364,6 +366,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_audition = audition;
 		_manualRowAudition = manualRowAudition;
 		_isSchedulingAutomaticRows = isSchedulingAutomaticRows;
+		_startOrdinaryPlayback = startOrdinaryPlayback;
+		_stopOrdinaryPlayback = stopOrdinaryPlayback;
 		_inputAudition = inputAudition;
 		_recordingTransport = recordingTransport;
 		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);
@@ -623,6 +627,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	public void SetPlaybackPosition(PlaybackPatternPosition? position)
 	{
+		SynchronizeOrdinaryPlayback();
 		if (_recordingHandle.HasValue && !_projectingRecording)
 			return; // The moving editor has its own actual queue-position authority.
 		if (position is null)
@@ -646,6 +651,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 
 		_playbackPosition = position;
+		RefreshScriptRecordingDisplays();
 		if (position is not null)
 			RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
 		RemapPlaybackDisplayRows();
@@ -666,6 +672,16 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	private void SetFollowPlayback(bool enabled)
+	{
+		if (_inputMode.IsRecording)
+		{
+			if (_followCheckbox.IsChecked != true) _followCheckbox.IsChecked = true;
+			return;
+		}
+		SetEffectiveFollowPlayback(enabled);
+	}
+
+	private void SetEffectiveFollowPlayback(bool enabled)
 	{
 		if (_followPlayback == enabled) return;
 		InterruptPatternHistory();
@@ -2022,7 +2038,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			}
 		}
 
-		bool stopPiano = _inputMode.Mode == PatternInputMode.Stop
+		bool stopPiano = _inputMode.EditingMode == PatternInputMode.Stop
 			&& PatternNoteKeyboard.TryGetSemitoneOffset(e.PhysicalKey, out _)
 			&& (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0;
 		if ((_cursor.Field == PatternCellField.Note || lifecyclePitchEntry)
@@ -2468,7 +2484,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				}
 				return;
 			}
-			if (_inputMode.Mode == PatternInputMode.Stop
+			if (_inputMode.EditingMode == PatternInputMode.Stop
 				&& PatternNoteKeyboard.TryGetTrackerCharacter(e.PhysicalKey, out char trackerKey)
 				&& trackerKey is '1' or '`' or '~')
 			{
@@ -2980,7 +2996,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			try
 			{
-				if (_inputMode.Mode == PatternInputMode.Stop)
+				if (_inputMode.EditingMode == PatternInputMode.Stop)
 				{
 					await EnterPitchedGestureAsync(new(
 						(_noteInputState.BaseOctave - 4) * 12 + preview.VoiceId,
@@ -3004,7 +3020,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 		try
 		{
-			var liveEvent = _inputMode.Mode == PatternInputMode.Stop
+			var liveEvent = _inputMode.EditingMode == PatternInputMode.Stop
 				? SelectedSourceStart(preview.PitchMultiplier) is { } selected
 					? new LivePlaybackEvent(ChannelTarget.Virtual((uint)preview.VoiceId), [selected])
 					: null
@@ -3249,7 +3265,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.Mode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
 		return true;
 	}
 
@@ -3321,7 +3337,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.Mode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
 	}
 
 	private void HandleChordCommand(

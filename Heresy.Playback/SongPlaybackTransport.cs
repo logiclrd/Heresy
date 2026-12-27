@@ -589,7 +589,7 @@ public sealed partial class SongPlaybackTransport
 				&& existing.SequenceId == sequenceId
 				&& (sequenceId.HasValue || existing.PatternId == patternId)
 				&& existing.Request.Snapshot.ManualPreparationRevision == revision
-				&& ReferenceEquals(existing.InitialRevision.Metadata, gesture.Revision.Metadata)
+				&& ReferenceEquals(existing.InitialRevision?.Metadata, gesture.Revision.Metadata)
 				&& !existing.Input.IsCancellationRequested
 				&& (holdEvent is null || existing.IndependentHold)
 				&& health.IsActive && health.Fault is null)

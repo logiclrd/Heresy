@@ -171,6 +171,8 @@ public sealed class MainWindow : Window
 	private bool _closeApproved;
 	private bool _closePromptInProgress;
 	private bool _scriptSourcePromptInProgress;
+	private bool _recordingExitPending;
+	private Action? _recordingExitContinuation;
 	private CancellationTokenSource? _exportCancellation;
 	private bool _renderAudioPending;
 	private bool _renamePromptInProgress;
@@ -1444,6 +1446,25 @@ public sealed class MainWindow : Window
 		}
 	}
 
+	private async Task CompleteRecordingEditorExitAsync(PatternEditorControl departing)
+	{
+		try
+		{
+			await departing.PrepareForRecordingEditorExitAsync();
+			var continuation = _recordingExitContinuation;
+			_recordingExitPending = false;
+			_recordingExitContinuation = null;
+			if (!_windowClosed && ReferenceEquals(_mainContent.Content, departing))
+				continuation?.Invoke();
+		}
+		catch (Exception error)
+		{
+			_recordingExitPending = false;
+			_recordingExitContinuation = null;
+			SetStatus($"Could not leave recording editor: {error.Message}");
+		}
+	}
+
 	internal bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
 		// Invalidate any deferred Pattern open when navigation intervenes.
@@ -1479,6 +1500,27 @@ public sealed class MainWindow : Window
 			if (!TryCommitPendingEnvelopeFields() || !TryLeaveSynthEditor())
 				return false;
 		}
+		if (!replacedDocument && !ReferenceEquals(_mainContent.Content, editor)
+			&& _mainContent.Content is PatternEditorControl recordingEditor
+			&& (recordingEditor.HasMovingRecording || _recordingExitPending))
+		{
+			// Keep the authoring/history context alive until the producer
+			// acknowledges admission cutoff and admitted gestures settle.
+			_recordingExitContinuation = retry ?? (() =>
+			{
+				if (!TrySetEditorContent(editor)) return;
+				if (editor is PatternEditorControl next)
+					next.SetPlaybackPosition(CurrentCompatiblePlaybackPosition());
+				UpdateWindowTitle();
+				SetStatus("Editor opened.");
+			});
+			if (!_recordingExitPending)
+			{
+				_recordingExitPending = true;
+				_ = CompleteRecordingEditorExitAsync(recordingEditor);
+			}
+			return false;
+		}
 		// Leaving the editor does not stop its audible F6 audition.
 		// It only revokes its transient source-call provenance; ordinary
 		// row tracking and the same music continue in another view.
@@ -1510,7 +1552,10 @@ public sealed class MainWindow : Window
 			if (_mainContent.Content is FmSynthEditorControl departingSynth)
 				departingSynth.EndHistorySession();
 			if (_mainContent.Content is PatternEditorControl departingPattern)
+			{
+				if (!replacedDocument) departingPattern.ReleaseMidiForEditorExit();
 				departingPattern.EndHistorySession();
+			}
 			if (_mainContent.Content is ScriptEditorControl departingScript)
 				departingScript.EndHistorySession();
 			if (_mainContent.Content is ScriptEnvelopeEditorControl departingEnvelopeScript)
@@ -3233,7 +3278,9 @@ public sealed class MainWindow : Window
 					: null,
 				midiConnected: _midiPreview.InputConnected,
 				recordingTransport: _playbackTransport as IRecordingHeadTransport,
-				isSchedulingAutomaticRows: () => _playbackTransport?.IsSchedulingAutomaticRows == true);
+				isSchedulingAutomaticRows: () => _playbackTransport?.IsSchedulingAutomaticRows == true,
+				startOrdinaryPlayback: _playbackTransport is null ? null : PlayFromCurrentRowAsync,
+				stopOrdinaryPlayback: _playbackTransport is null ? null : () => _playbackTransport.StopAsync());
 		if (!TrySetEditorContent(editor))
 			return false;
 		editor.SetPlaybackPosition(
@@ -4389,8 +4436,22 @@ public sealed class MainWindow : Window
 				if (continued)
 				{
 					if (_mainContent.Content is PatternEditorControl existingFollow)
+					{
+						existingFollow.AcceptOrdinaryRecordingHandoff();
 						existingFollow.CancelInitialPlaybackFollow();
+					}
 					SetStatus("Continuing playback in the root sequence.");
+					return;
+				}
+			}
+			if (key == Key.F7 && _mainContent.Content is PatternEditorControl recording
+				&& recording.HasMovingRecording)
+			{
+				bool continued = await recording.TryContinueRecordingForF7Async();
+				if (intent != _playbackKeyIntent) return;
+				if (continued)
+				{
+					SetStatus("Continuing playback from the actual recording position.");
 					return;
 				}
 			}
@@ -4775,6 +4836,11 @@ public sealed class MainWindow : Window
 			_lastPlaybackSnapshotGeneration = snapshot.Generation;
 			_playbackSnapshot = snapshot;
 			UpdatePlaybackSnapshotIndicator();
+			if (_mainContent.Content is PatternEditorControl editor)
+			{
+				editor.SynchronizeOrdinaryPlayback();
+				if (!CanPresentPlaybackPosition()) editor.SetPlaybackPosition(null);
+			}
 		});
 	}
 
