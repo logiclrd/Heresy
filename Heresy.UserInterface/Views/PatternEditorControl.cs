@@ -1859,6 +1859,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	{
 		if (IgnoreCellInput(e)) return;
 		if (HandleRecordingShortcut(e)) return;
+		// Panic is an application-wide playback command, including while
+		// the moving Note field owns all ordinary tracker input.
+		if (e.Key == Key.F8 && e.KeyModifiers == KeyModifiers.None) return;
 		if (_recordingHandle.HasValue)
 		{
 			row = _cursor.Row;

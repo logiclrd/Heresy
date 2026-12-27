@@ -4,6 +4,7 @@ using System.Globalization;
 
 using Avalonia;
 
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
@@ -30,6 +31,17 @@ public class RecordHeadControls : UserControl
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(RecordClick), RoutingStrategies.Bubble);
 	public static readonly RoutedEvent<RoutedEventArgs> PlayClickEvent =
 		RoutedEvent.Register<RecordHeadControls, RoutedEventArgs>(nameof(PlayClick), RoutingStrategies.Bubble);
+
+	/// <summary>Resting controls remain available without a recording transport.</summary>
+	public bool MovingEnabled
+	{
+		get => tbRecord.IsEnabled;
+		set
+		{
+			tbRecord.IsEnabled = tbPlay.IsEnabled = value;
+			UpdateButtonColours();
+		}
+	}
 
 	public PatternInputMode ButtonState
 	{
@@ -97,6 +109,7 @@ public class RecordHeadControls : UserControl
 		InitializeControl();
 
 		IsEnabled = false;
+		UpdateButtonStates();
 	}
 
 	class ManualToggleSetButton : ToggleButton
@@ -220,20 +233,28 @@ public class RecordHeadControls : UserControl
 
 		// tbStop
 		tbStop.Content = imgStop;
+		AutomationProperties.SetName(tbStop, "Stop");
+		ToolTip.SetTip(tbStop, "Stop");
 		tbStop.Click += (_, _) => RaiseEvent(new RoutedEventArgs(StopClickEvent, this));
 
 		// tbPause
 		tbPause.Content = imgPause;
+		AutomationProperties.SetName(tbPause, "Pause");
+		ToolTip.SetTip(tbPause, "Pause");
 		tbPause.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PauseClickEvent, this));
 
 		// tbRecord
 		tbRecord.Content = imgRecord;
+		AutomationProperties.SetName(tbRecord, "Record");
+		ToolTip.SetTip(tbRecord, "Record");
 		tbRecord.RoundTopRightCorner = false;
 		tbRecord.RoundBottomRightCorner = false;
 		tbRecord.Click += (_, _) => RaiseEvent(new RoutedEventArgs(RecordClickEvent, this));
 
 		// tbPlay
 		tbPlay.Content = imgPlay;
+		AutomationProperties.SetName(tbPlay, "Play + Record");
+		ToolTip.SetTip(tbPlay, "Play + Record");
 		tbPlay.RoundTopLeftCorner = false;
 		tbPlay.RoundBottomLeftCorner = false;
 		tbPlay.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PlayClickEvent, this));
@@ -340,6 +361,8 @@ public class RecordHeadControls : UserControl
 			imgPlay.Foreground = tbPlay.IsChecked is true
 				? (isLight ? s_lightThemeGreenActive : s_darkThemeGreenActive)
 				: (isLight ? s_lightThemeGreen : s_darkThemeGreen);
+			if (!MovingEnabled)
+				imgRecord.Foreground = imgPlay.Foreground = Brushes.Gray;
 		}
 	}
 

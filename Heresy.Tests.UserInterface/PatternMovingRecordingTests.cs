@@ -1,10 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Heresy.Core.Assets;
 using Heresy.Core.Objects;
@@ -128,6 +136,78 @@ public sealed class PatternMovingRecordingTests
 			return true;
 		}
 
+	}
+
+	[AvaloniaTest]
+	public async Task GraphicalRecordHeadTransfersFocusAndDoesNotConsumeGlobalPanic()
+	{
+		var workspace = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 2);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, pattern, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			var head = editor.GetVisualDescendants().OfType<RecordHeadControls>().Single();
+			Assert.That(head.ButtonState, Is.EqualTo(PatternInputMode.Pause));
+			ToggleButton Button(string name) => head.GetVisualDescendants().OfType<ToggleButton>()
+				.Single(b => AutomationProperties.GetName(b) == name);
+			async Task Click(string name)
+			{
+				var button = Button(name);
+				button.BringIntoView();
+				window.UpdateLayout();
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+				var point = button.TranslatePoint(new Point(button.Bounds.Width / 2,
+					button.Bounds.Height / 2), window)!.Value;
+				Assert.That(new Rect(window.ClientSize).Contains(point), Is.True);
+				window.MouseMove(point);
+				window.MouseDown(point, MouseButton.Left);
+				window.MouseUp(point, MouseButton.Left);
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			int panicCount = 0;
+			window.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+			{
+				if (e.Key != Key.F8 || e.Handled) return;
+				panicCount++;
+				// The MainWindow routes this through MidiPreviewRouter's
+				// transport invalidation before stopping the audio controller.
+				editor.Invalidate();
+				e.Handled = true;
+			}, RoutingStrategies.Bubble);
+			foreach (var (rest, mode, control) in new[]
+			{
+				(PatternInputMode.Pause, PatternInputMode.Record, "Record"),
+				(PatternInputMode.Stop, PatternInputMode.PlayRecord, "Play + Record"),
+			})
+			{
+				await Click(rest.ToString());
+				Assert.That(head.ButtonState, Is.EqualTo(rest));
+				Assert.That(Button(rest.ToString()).IsChecked, Is.True);
+				await Click(control);
+				Assert.That(head.ButtonState, Is.EqualTo(mode));
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
+				Assert.That(Button("Record").IsChecked, Is.True);
+				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(mode == PatternInputMode.PlayRecord));
+				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
+				((InputElement)window.FocusManager!.GetFocusedElement()!).RaiseEvent(new KeyEventArgs
+				{
+					RoutedEvent = InputElement.KeyDownEvent, Key = Key.F8, PhysicalKey = PhysicalKey.F8,
+				});
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(rest));
+				Assert.That(head.ButtonState, Is.EqualTo(rest));
+				Assert.That(transport.Active, Is.False);
+			}
+			Assert.That(panicCount, Is.EqualTo(2));
+			Assert.That(transport.Commands.FindAll(c => c == "invalidate").Count, Is.EqualTo(2));
+		}
+		finally { window.Close(); }
 	}
 
 	[AvaloniaTest]

@@ -21,8 +21,6 @@ namespace Heresy.UserInterface.Views;
 public sealed partial class PatternEditorControl
 {
 	private readonly IRecordingHeadTransport? _recordingTransport;
-	private readonly ToggleButton _playInput = new() { Content = "Play" };
-	private readonly ToggleButton _recordInput = new() { Content = "Record" };
 	private readonly ToggleButton _patternTraversal = new() { Content = "P" };
 	private readonly ToggleButton _sequenceTraversal = new() { Content = "S" };
 	private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
@@ -63,9 +61,9 @@ public sealed partial class PatternEditorControl
 	private void InitializeRecordingControls()
 	{
 		_recordingTimer.Tick += (_, _) => ObserveRecording();
-		_playInput.Click += (_, _) => _ = SelectInputModeAsync(
+		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(
 			_inputMode.Mode == PatternInputMode.PlayRecord ? _inputMode.RestingMode : PatternInputMode.PlayRecord);
-		_recordInput.Click += (_, _) => _ = SelectInputModeAsync(
+		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(
 			_inputMode.IsResting ? PatternInputMode.Record : _inputMode.RestingMode);
 		_patternTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.PatternRepeat);
 		_sequenceTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.SequenceOneShot);
@@ -73,13 +71,10 @@ public sealed partial class PatternEditorControl
 
 	private void RefreshMovingControls()
 	{
-		_playInput.IsChecked = _inputMode.Mode == PatternInputMode.PlayRecord;
-		_recordInput.IsChecked = !_inputMode.IsResting;
 		_patternTraversal.IsChecked = _traversal == RecordingTraversal.PatternRepeat;
 		_sequenceTraversal.IsChecked = _traversal == RecordingTraversal.SequenceOneShot;
-		_playInput.IsEnabled = _recordingTransport is not null && !_recordingTransition;
-		_recordInput.IsEnabled = _recordingTransport is not null && !_recordingTransition;
-		_stopInput.IsEnabled = _pauseInput.IsEnabled = !_recordingTransition;
+		_recordHead.MovingEnabled = _recordingTransport is not null;
+		_recordHead.IsEnabled = !_recordingTransition;
 		RefreshScriptRecordingDisplays();
 	}
 

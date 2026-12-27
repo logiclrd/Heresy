@@ -25,8 +25,7 @@ public sealed partial class PatternEditorControl
 	private readonly PatternInputModeState _inputMode = new();
 	private readonly PatternVelocityState _velocity;
 	private readonly PatternInputAuditionActions? _inputAudition;
-	private readonly ToggleButton _stopInput = new() { Content = "Stop" };
-	private readonly ToggleButton _pauseInput = new() { Content = "Pause" };
+	private readonly RecordHeadControls _recordHead = new() { Height = 28 };
 	private readonly ComboBox _velocityInput = new();
 	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
 		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
@@ -38,12 +37,7 @@ public sealed partial class PatternEditorControl
 
 	private void AddInputModeControls(StackPanel layout)
 	{
-		layout.Children.Add(_stopInput);
-		layout.Children.Add(_pauseInput);
-		StackPanel moving = new() { Orientation = Orientation.Horizontal };
-		moving.Children.Add(_playInput);
-		moving.Children.Add(_recordInput);
-		layout.Children.Add(moving);
+		layout.Children.Add(_recordHead);
 		StackPanel traversal = new() { Orientation = Orientation.Horizontal };
 		traversal.Children.Add(_patternTraversal);
 		traversal.Children.Add(_sequenceTraversal);
@@ -52,8 +46,8 @@ public sealed partial class PatternEditorControl
 		_velocityInput.ItemsSource = _velocityChoices;
 		layout.Children.Add(_velocityInput);
 		RefreshInputModeControls();
-		_stopInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Stop);
-		_pauseInput.Click += (_, _) => SelectRestingInputMode(PatternInputMode.Pause);
+		_recordHead.StopClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Stop);
+		_recordHead.PauseClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Pause);
 		// SelectionChanged cannot observe deliberate re-selection of the
 		// current Channel item (the initial automatic choice).
 		foreach (var item in _velocityChoices)
@@ -76,8 +70,12 @@ public sealed partial class PatternEditorControl
 		};
 	}
 
-	private void SelectRestingInputMode(PatternInputMode mode)
+	private void SelectInputModeFromControl(PatternInputMode mode)
 	{
+		// Return keyboard ownership before any asynchronous transport
+		// transition. The presented visit will keep focus on the grid;
+		// do not steal it back if the user leaves while awaiting the ack.
+		FocusCursorCell();
 		_ = SelectInputModeAsync(mode);
 	}
 
@@ -86,8 +84,7 @@ public sealed partial class PatternEditorControl
 		_refreshingInputControls = true;
 		try
 		{
-			_stopInput.IsChecked = _inputMode.Mode == PatternInputMode.Stop;
-			_pauseInput.IsChecked = _inputMode.Mode == PatternInputMode.Pause;
+			_recordHead.ButtonState = _inputMode.Mode;
 			RefreshMovingControls();
 			_velocityInput.SelectedItem = _velocityChoices.First(item => Equals(item.Tag, _velocity.Mode));
 		}
