@@ -63,12 +63,9 @@ public sealed partial class PatternEditorControl
 	private void InitializeRecordingControls()
 	{
 		_recordingTimer.Tick += (_, _) => ObserveRecording();
-		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(
-			_inputMode.Mode == PatternInputMode.PlayOnly ? _inputMode.RestingMode : PatternInputMode.PlayOnly);
-		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(
-			_inputMode.Mode == PatternInputMode.Record ? _inputMode.RestingMode : PatternInputMode.Record);
-		_recordHead.BridgeClick += (_, _) => SelectInputModeFromControl(
-			_inputMode.Mode == PatternInputMode.PlayRecord ? _inputMode.RestingMode : PatternInputMode.PlayRecord);
+		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(_inputMode.PlayClickMode);
+		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(_inputMode.RecordClickMode);
+		_recordHead.BridgeClick += (_, _) => SelectInputModeFromControl(_inputMode.BridgeClickMode);
 		_patternTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.PatternRepeat);
 		_sequenceTraversal.Click += (_, _) => _ = SelectTraversalAsync(RecordingTraversal.SequenceOneShot);
 	}

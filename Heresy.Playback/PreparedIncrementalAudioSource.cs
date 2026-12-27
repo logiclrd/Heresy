@@ -468,6 +468,14 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			traversal, out generation, out long parkedRoot, selectedPattern, selectedOccurrence))
 			return false;
 		_manualRoot = parkedRoot;
+		// Adoption seeds a fresh history generation with the exact
+		// current visit and its projection. Restore evidence of the PCM
+		// already rendered in that visit as well, without treating a
+		// not-yet-rendered boundary frame as committed. History ignores
+		// a frame preceding (or at the start of) the newly adopted visit.
+		if (_session.NextFrame > 0)
+			RecordingVisits?.PublishRenderedThrough(generation,
+				FrameTime.FrameStartTime(_session.NextFrame - 1, Format.SampleRate));
 		SetBackingAudibility(backingAudible);
 		return true;
 	}

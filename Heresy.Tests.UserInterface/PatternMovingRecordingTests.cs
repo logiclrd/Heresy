@@ -21,6 +21,8 @@ using Heresy.Core.Samples;
 using Heresy.Core.Sequences;
 using Heresy.Core.Sequencing;
 using Heresy.Playback;
+using Heresy.Render.Realtime;
+using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
@@ -35,7 +37,7 @@ public sealed class PatternMovingRecordingTests
 {
 	// Admission/transport here is deliberately deterministic. The actual
 	// renderer and buffered queue contract have separate production tests.
-	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport
+	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport, ISongPlaybackTransport
 	{
 		internal readonly List<string> Commands = [];
 		internal readonly List<RecordingPerformedNote> Performed = [];
@@ -52,11 +54,54 @@ public sealed class PatternMovingRecordingTests
 			RecordingTraversal traversal = RecordingTraversal.PatternRepeat, bool backingAudible = true)
 		{
 			Commands.Add($"start:{row}:{traversal}:{backingAudible}");
+			pattern = patternId;
 			Active = true;
 			Ordinary = false;
 			Presented = Acquired = row;
 			return Task.FromResult<RecordingHeadHandle?>(Handle);
 		}
+
+		public bool IsSchedulingAutomaticRows => Active || Ordinary;
+
+		public Task PlaySongAsync(SongDocument document)
+		{
+			Commands.Add("restart-song");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task<bool> TryContinueSongAsync(SongDocument document)
+		{
+			Commands.Add("continue-song");
+			if (!Active && !Ordinary) return Task.FromResult(false);
+			Active = false;
+			Ordinary = true;
+			return Task.FromResult(true);
+		}
+		public Task PlayPatternAsync(SongDocument document, ObjectId patternId, int startRow = 0, bool repeat = false)
+		{
+			Commands.Add($"play-pattern:{startRow}:{repeat}");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task PlaySequenceAsync(SongDocument document, ObjectId sequenceId, SequencePlaybackPosition? startPosition = null)
+		{
+			Commands.Add("play-sequence");
+			Active = false;
+			Ordinary = true;
+			return Task.CompletedTask;
+		}
+		public Task PlayAdHocAsync(SongDocument document, NoteSchedule schedule) => Task.CompletedTask;
+		public Task SendLiveEventAsync(SongDocument document, ChannelTarget target, IReadOnlyList<NoteCommand> commands)
+			=> Task.CompletedTask;
+		public Task StopAsync()
+		{
+			Commands.Add("stop");
+			Active = Ordinary = false;
+			return Task.CompletedTask;
+		}
+		public void Dispose() { }
 
 		public Task<RecordingPause?> PauseRecordingAsync(RecordingHeadHandle handle)
 		{
@@ -255,23 +300,113 @@ public sealed class PatternMovingRecordingTests
 				Assert.That(Button("Play").IsChecked, Is.EqualTo(play));
 				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(bridge));
 			}
+			// The full-size icon cells are clipped to the first row, and
+			// the lower hit region is separated by a neutral one-DIP gap.
+			var recordRegion = Button("Record").GetVisualAncestors().OfType<Border>()
+				.First(b => b.ClipToBounds);
+			var playRegion = Button("Play").GetVisualAncestors().OfType<Border>()
+				.First(b => b.ClipToBounds);
+			var bridgeRegion = Button("Play + Record").GetVisualAncestors().OfType<Border>()
+				.First(b => b.ClipToBounds);
+			Assert.That(recordRegion.Child, Is.TypeOf<Viewbox>());
+			Assert.That(playRegion.Child, Is.TypeOf<Viewbox>());
+			Assert.That(bridgeRegion.Child, Is.SameAs(Button("Play + Record")));
+			Assert.That(bridgeRegion.Margin, Is.EqualTo(new Thickness(0, 1, 0, 0)));
+			Assert.That(recordRegion.Bounds.Bottom, Is.LessThan(bridgeRegion.Bounds.Top));
+			Assert.That(playRegion.Bounds.Bottom, Is.LessThan(bridgeRegion.Bounds.Top));
+			var layout = (Grid)head.Content!;
+			Assert.That(layout.RowDefinitions[0].Height.Value, Is.EqualTo(.8));
+			Assert.That(layout.RowDefinitions[1].Height.Value, Is.EqualTo(.2));
+
 			editor._followCheckbox.IsChecked = false;
 			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
 			Assert.That(editor._followCheckbox.IsEnabled, Is.True);
-			await Click("Record", PatternInputMode.Record, true, false, false);
+			await Click("Record", PatternInputMode.PlayRecord, true, true, true);
 			Assert.That(editor._followCheckbox.IsChecked, Is.True);
 			Assert.That(editor._followCheckbox.IsEnabled, Is.False);
 			editor._followCheckbox.IsChecked = false;
 			Assert.That(editor._followCheckbox.IsChecked, Is.True);
-			await Click("Play + Record", PatternInputMode.PlayRecord, true, true, true);
-			await Click("Record", PatternInputMode.Record, true, false, false);
-			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
+			await Click("Play", PatternInputMode.Record, true, false, false);
+			Assert.That(transport.Commands, Does.Contain("audible:False"));
+			await Click("Play", PatternInputMode.PlayRecord, true, true, true);
+			Assert.That(transport.Commands, Does.Contain("audible:True"));
+			await Click("Record", PatternInputMode.PlayOnly, false, true, false);
 			Assert.That(transport.Commands, Does.Contain("disarm:SequenceOneShot"));
 			Assert.That(editor._followCheckbox.IsEnabled, Is.True);
 			Assert.That(editor._followCheckbox.IsChecked, Is.False);
+			await Click("Play + Record", PatternInputMode.PlayRecord, true, true, true);
+			await Click("Play + Record", PatternInputMode.Pause, false, false, false);
+			await Click("Record", PatternInputMode.Record, true, false, false);
+			await Click("Record", PatternInputMode.Pause, false, false, false);
+			await Click("Play", PatternInputMode.PlayOnly, false, true, false);
 			await Click("Play", PatternInputMode.Pause, false, false, false);
 		}
 		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task GlobalPlaybackCommandsBubbleFromFocusedMovingNoteCell()
+	{
+		var transport = new Transport(ObjectId.None);
+		var window = new MainWindow(transport);
+		var workspace = window._workspace;
+		window.Show();
+		try
+		{
+			var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 2);
+			var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Root");
+			SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+			SequenceDocumentEditor.SetRootSequence(workspace, sequence);
+			var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+			window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
+			var editor = (PatternEditorControl)window._mainContent.Content!;
+			async Task Press(Key key, PhysicalKey physicalKey, KeyModifiers modifiers = KeyModifiers.None)
+			{
+				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
+				var args = new KeyEventArgs
+				{
+					RoutedEvent = InputElement.KeyDownEvent, Key = key,
+					PhysicalKey = physicalKey, KeyModifiers = modifiers,
+				};
+				((InputElement)window.FocusManager!.GetFocusedElement()!).RaiseEvent(args);
+				Assert.That(args.Handled, Is.True);
+				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			}
+			foreach (var mode in new[] { PatternInputMode.Record, PatternInputMode.PlayRecord })
+			{
+				await editor.SelectRecordingModeForTestingAsync(mode);
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
+				transport.Commands.Clear();
+				await Press(Key.F7, PhysicalKey.F7);
+				Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayOnly));
+				Assert.That(transport.Commands, Is.EqualTo(new[] { "disarm:SequenceOneShot" }));
+				Assert.That(transport.Active, Is.False);
+				Assert.That(transport.Ordinary, Is.True);
+			}
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await Press(Key.F5, PhysicalKey.F5);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayOnly));
+			Assert.That(transport.Commands, Is.EqualTo(new[] { "continue-song" }));
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			await Press(Key.F6, PhysicalKey.F6);
+			Assert.That(transport.Commands, Does.Contain("play-sequence"));
+			Assert.That(transport.Active, Is.False);
+
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.Commands.Clear();
+			await Press(Key.F6, PhysicalKey.F6, KeyModifiers.Shift);
+			Assert.That(transport.Commands, Does.Contain("play-pattern:0:True"));
+			Assert.That(transport.Active, Is.False);
+		}
+		finally
+		{
+			workspace.New();
+			window.Close();
+		}
 	}
 
 	[AvaloniaTest]

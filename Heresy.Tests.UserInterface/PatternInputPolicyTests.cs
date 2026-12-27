@@ -40,26 +40,40 @@ public sealed class PatternInputPolicyTests
 		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Pause));
 		state.Escape();
 		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Stop));
-		state.ClickRecord();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Record));
-		state.ClickPlay();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.PlayOnly));
-		Assert.That(state.EditingMode, Is.EqualTo(PatternInputMode.Stop));
-		state.ClickBridge();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.PlayRecord));
-		state.ClickRecord();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Record));
-		state.ClickRecord();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Stop));
-		state.ClickPlay();
-		state.Select(PatternInputMode.Record);
-		state.Select(PatternInputMode.PlayRecord);
-		state.Escape();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Stop));
-		state.Select(PatternInputMode.Pause);
-		state.ClickPlay();
-		state.ClickPlay();
-		Assert.That(state.Mode, Is.EqualTo(PatternInputMode.Pause));
+
+		foreach (var rest in new[] { PatternInputMode.Stop, PatternInputMode.Pause })
+		{
+			var cases = new[]
+			{
+				(rest, PatternInputMode.PlayOnly, PatternInputMode.Record, PatternInputMode.PlayRecord),
+				(PatternInputMode.PlayOnly, rest, PatternInputMode.PlayRecord, PatternInputMode.PlayRecord),
+				(PatternInputMode.Record, PatternInputMode.PlayRecord, rest, PatternInputMode.PlayRecord),
+				(PatternInputMode.PlayRecord, PatternInputMode.Record, PatternInputMode.PlayOnly, rest),
+			};
+			foreach (var (mode, play, record, bridge) in cases)
+			{
+				state.Select(rest);
+				state.Select(mode);
+				Assert.That(state.PlayClickMode, Is.EqualTo(play));
+				Assert.That(state.RecordClickMode, Is.EqualTo(record));
+				Assert.That(state.BridgeClickMode, Is.EqualTo(bridge));
+				Assert.That(state.Mode, Is.EqualTo(mode), "destination lookup cannot commit a transition");
+				state.ClickPlay();
+				Assert.That(state.Mode, Is.EqualTo(play));
+				state.Select(mode);
+				state.ClickRecord();
+				Assert.That(state.Mode, Is.EqualTo(record));
+				state.Select(mode);
+				state.ClickBridge();
+				Assert.That(state.Mode, Is.EqualTo(bridge));
+				Assert.That(state.RestingMode, Is.EqualTo(rest));
+			}
+			state.Select(PatternInputMode.PlayOnly);
+			Assert.That(state.EditingMode, Is.EqualTo(rest));
+			state.Select(PatternInputMode.PlayRecord);
+			state.Escape();
+			Assert.That(state.Mode, Is.EqualTo(rest));
+		}
 	}
 
 	[Test]

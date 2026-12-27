@@ -23,10 +23,30 @@ public sealed class PatternInputModeState
 			RestingMode = mode;
 	}
 
-	public void ClickPlay() => Click(PatternInputMode.PlayOnly);
-	public void ClickRecord() => Click(PatternInputMode.Record);
-	public void ClickBridge() => Click(PatternInputMode.PlayRecord);
-	private void Click(PatternInputMode target) => Select(Mode == target ? RestingMode : target);
+	// Play and Record independently toggle their own dimension. The Bridge
+	// explicitly selects both, or returns to the remembered rest if both
+	// are already selected. Compute destinations without changing state:
+	// the editor commits the transition only after producer acknowledgement.
+	public PatternInputMode PlayClickMode => Mode switch
+	{
+		PatternInputMode.Record => PatternInputMode.PlayRecord,
+		PatternInputMode.PlayRecord => PatternInputMode.Record,
+		PatternInputMode.PlayOnly => RestingMode,
+		_ => PatternInputMode.PlayOnly,
+	};
+	public PatternInputMode RecordClickMode => Mode switch
+	{
+		PatternInputMode.PlayOnly => PatternInputMode.PlayRecord,
+		PatternInputMode.PlayRecord => PatternInputMode.PlayOnly,
+		PatternInputMode.Record => RestingMode,
+		_ => PatternInputMode.Record,
+	};
+	public PatternInputMode BridgeClickMode => Mode == PatternInputMode.PlayRecord
+		? RestingMode : PatternInputMode.PlayRecord;
+
+	public void ClickPlay() => Select(PlayClickMode);
+	public void ClickRecord() => Select(RecordClickMode);
+	public void ClickBridge() => Select(BridgeClickMode);
 
 	public void Escape() => Select(IsResting
 		? Mode == PatternInputMode.Pause ? PatternInputMode.Stop : PatternInputMode.Pause

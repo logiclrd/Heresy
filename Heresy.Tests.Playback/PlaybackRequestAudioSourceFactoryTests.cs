@@ -1609,6 +1609,10 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		var decision = actual.Source.RecordingVisits.LookupPresentation(take,
 			new(AudioPresentationAvailability.Available, 30), rate);
 		decision.Availability.Should().Be(RecordingTargetAvailability.NonEditable);
+		actual.Source.RecordingVisits.LookupPresentation(take,
+			new(AudioPresentationAvailability.Available, 40), rate).Availability
+			.Should().Be(RecordingTargetAvailability.Pending,
+				"the next frame has not yet been rendered");
 		actual.Source.Render(40, pcm.AsSpan(40, 40));
 		actual.Source.DisarmRecording(take, RecordingTraversal.SequenceOneShot, sequence.Id).Should().BeTrue();
 		actual.Source.Render(420, pcm.AsSpan(80));

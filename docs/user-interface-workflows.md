@@ -1338,9 +1338,14 @@ compatibility. A parked head and sounding release tails do not block them.
 Click Play for ordinary PlayOnly, Record for moving recording with silent
 scheduled backing, or the captionless joined **Play + Record** Bridge
 for audible moving recording. In PlayRecord all three mode buttons are
-checked. Each button selects its exact mode, and clicking that exact mode
-again returns to remembered Stop/Pause. Selecting another mode switches
-directly. PlayOnly retains the remembered Stop/Pause editing policy:
+checked. Play independently toggles scheduled backing playback, and Record
+independently toggles recording admission: either half can be added to or
+removed from the combined state. Turning off the sole active half returns
+to remembered Stop/Pause. The Bridge selects both halves, or returns to
+remembered rest if both are already active. Its upper button cells are
+clipped at the 80% division of their nominal height; the separate lower
+Bridge has a one-DIP neutral gap to avoid compositing button backgrounds.
+PlayOnly retains the remembered Stop/Pause editing policy:
 ordinary cursor/Skip entry is not quantized; live authored audition uses
 the actual root channel's normal NNA where compatible. F8 stops all
 voices and invalidates admission.
@@ -1348,8 +1353,9 @@ voices and invalidates admission.
 Ctrl+Space selects PlayRecord and Ctrl+Shift+Space selects Record on
 Linux/Windows (Option instead of Ctrl on macOS). Shift+Escape returns
 to remembered rest or toggles Stop/Pause while resting. Play from rest
-uses F7; Play from either recording mode continuously disengages
-admission. F5 continues the actual head in root-song traversal when
+uses F7; Record from PlayRecord continuously disengages admission while
+retaining audible playback. Play from PlayRecord silences backing while
+retaining recording. F5 continues the actual head in root-song traversal when
 resolvable (Ctrl/Cmd+F5 always restarts). F6 restarts the editor Pattern
 or Sequence from its beginning; Shift+F6 restarts the cursor Pattern at
 row zero. F7 is a deliberate cursor start when not recording, or a

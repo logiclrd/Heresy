@@ -182,12 +182,12 @@ public class RecordHeadControls : UserControl
 		}
 	}
 
-	class SpacerConverter : IValueConverter
+	class HeightRatioConverter(double ratio) : IValueConverter
 	{
 		public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
 		{
 				if (value is double height)
-					return height * 0.2;
+					return height * ratio;
 
 				return 2;
 		}
@@ -227,7 +227,7 @@ public class RecordHeadControls : UserControl
 		imgRecord = new Record();
 		imgPlay = new Play();
 
-		var spacerConverter = new SpacerConverter();
+		var spacerConverter = new HeightRatioConverter(.2);
 
 		Control spacer1 = new Control();
 		Control spacer2 = new Control();
@@ -274,7 +274,7 @@ public class RecordHeadControls : UserControl
 		tbPlay.Padding = new Thickness(5, 1, 5, 0);
 		tbPlay.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PlayClickEvent, this));
 
-		// The bridge overlaps only the foot of the nominal icon cells,
+		// The bridge replaces the foot of the nominal icon cells,
 		// owns the entire joined hit region and has no visible caption.
 		AutomationProperties.SetName(tbBridge, "Play + Record");
 		ToolTip.SetTip(tbBridge, "Play + Record");
@@ -284,10 +284,16 @@ public class RecordHeadControls : UserControl
 		tbBridge.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
 		tbBridge.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
 		tbBridge.Click += (_, _) => RaiseEvent(new RoutedEventArgs(BridgeClickEvent, this));
-		Grid.SetColumn(tbBridge, 4);
-		Grid.SetColumnSpan(tbBridge, 2);
-		Grid.SetRow(tbBridge, 1);
-		Grid.SetRowSpan(tbBridge, 2);
+		var bridgeRegion = new Border
+		{
+			Child = tbBridge,
+			ClipToBounds = true,
+			Margin = new Thickness(0, 1, 0, 0),
+		};
+		Grid.SetColumn(bridgeRegion, 4);
+		Grid.SetColumnSpan(bridgeRegion, 2);
+		Grid.SetRow(bridgeRegion, 1);
+		Grid.SetRowSpan(bridgeRegion, 2);
 
 		// vbStop
 		vbStop.Child = tbStop;
@@ -313,8 +319,7 @@ public class RecordHeadControls : UserControl
 		vbRecord.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
 		vbRecord.Stretch = Avalonia.Media.Stretch.Uniform;
 
-		Grid.SetColumn(vbRecord, 4);
-		Grid.SetRowSpan(vbRecord, 2);
+		var recordRegion = ClipIconCell(vbRecord, 4);
 
 		// vbPlay
 		vbPlay.Child = tbPlay;
@@ -322,12 +327,27 @@ public class RecordHeadControls : UserControl
 		vbPlay.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
 		vbPlay.Stretch = Avalonia.Media.Stretch.Uniform;
 
-		Grid.SetColumn(vbPlay, 5);
-		Grid.SetRowSpan(vbPlay, 2);
+		var playRegion = ClipIconCell(vbPlay, 5);
+
+		// The nominal icon cell occupies the first two rows (1 / 1.25
+		// of the control height), as for Stop/Pause. Clip its bottom
+		// rather than shrinking the Viewbox and its icon to the first row.
+		// The third row retains its original extra bridge height.
+		Border ClipIconCell(Viewbox viewbox, int column)
+		{
+			viewbox.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
+			viewbox.Bind(HeightProperty, new Binding
+			{
+				Source = this, Path = nameof(Height), Converter = new HeightRatioConverter(1 / 1.25),
+			});
+			var region = new Border { Child = viewbox, ClipToBounds = true };
+			Grid.SetColumn(region, column);
+			return region;
+		}
 
 		// grdLayout
-		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.75, GridUnitType.Star)));
-		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.25, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.8, GridUnitType.Star)));
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.2, GridUnitType.Star)));
 		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.25, GridUnitType.Star)));
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
@@ -341,9 +361,9 @@ public class RecordHeadControls : UserControl
 		grdLayout.Children.Add(spacer1);
 		grdLayout.Children.Add(vbPause);
 		grdLayout.Children.Add(spacer2);
-		grdLayout.Children.Add(vbRecord);
-		grdLayout.Children.Add(vbPlay);
-		grdLayout.Children.Add(tbBridge);
+		grdLayout.Children.Add(recordRegion);
+		grdLayout.Children.Add(playRegion);
+		grdLayout.Children.Add(bridgeRegion);
 
 		// this
 		this.Content = grdLayout;
