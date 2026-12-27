@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Threading;
 
 using Heresy.Core.Objects;
@@ -23,8 +24,8 @@ public sealed partial class PatternEditorControl
 	private readonly IRecordingHeadTransport? _recordingTransport;
 	private readonly Func<Task>? _startOrdinaryPlayback, _stopOrdinaryPlayback, _panicPlayback;
 	private bool? _savedOrdinaryFollow;
-	private readonly ToggleButton _patternTraversal = new() { Content = "P", Height = 24, Padding = new Avalonia.Thickness(10, 0) };
-	private readonly ToggleButton _sequenceTraversal = new() { Content = "S", Height = 24, Padding = new Avalonia.Thickness(10, 0) };
+	private readonly ToggleButton _patternTraversal = new() { Content = "P", Height = 24, Padding = new Avalonia.Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center };
+	private readonly ToggleButton _sequenceTraversal = new() { Content = "S", Height = 24, Padding = new Avalonia.Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center };
 	private readonly DispatcherTimer _recordingTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
 	private RecordingTraversal _traversal = RecordingTraversal.PatternRepeat;
 	private RecordingHeadHandle? _recordingHandle, _parkedRecordingHandle, _drainingRecordingHandle;
