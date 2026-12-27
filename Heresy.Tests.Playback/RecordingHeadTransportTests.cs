@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Numerics;
@@ -152,6 +153,70 @@ public sealed class RecordingHeadTransportTests
 			return await task;
 		}
 	}
+
+	// Like SDL, the device survives detach and owns old sources until
+	// their tails can be drained. Deliberately defer retirement so a
+	// disposed-source check alone cannot accidentally pass this test.
+	private sealed class RetainingBackend : IAudioOutputBackend
+	{
+		internal RetainingSession? Current { get; private set; }
+		public IAudioOutputSession Open(AudioOutputFormat format, IAudioOutputSource source)
+			=> Current = new RetainingSession(format, source);
+		public void Dispose() { }
+	}
+
+	private sealed class RetainingSession(AudioOutputFormat format, IAudioOutputSource source)
+		: IReplaceableAudioOutputSession, IPlaybackSourceRetirementSession
+	{
+		private IAudioOutputSource? _attached = source;
+		private readonly List<IAudioOutputSource> _retired = [];
+		internal int RetainedCount => _retired.Count;
+		public AudioOutputFormat Format => format;
+		public bool IsRunning { get; private set; }
+		public Exception? Fault => null;
+		public bool OwnsPlaybackSources => true;
+		public void Start() => IsRunning = true;
+		public void Stop() => IsRunning = false;
+		public void ReplaceSource(IAudioOutputSource? next, bool preserveBufferedAudio = false)
+		{
+			if (_attached is { } old) _retired.Add(old);
+			_attached = next;
+		}
+		public void DrainRetiredSources() { } // intentionally still held by output
+		public void Dispose()
+		{
+			(_attached as IDisposable)?.Dispose();
+			foreach (var old in _retired) (old as IDisposable)?.Dispose();
+			_retired.Clear();
+			_attached = null;
+		}
+	}
+
+	[Test]
+	public async Task DetachedSourceCannotReportAutomaticSchedulingDuringDeferredRetirement()
+	{
+		var backend = new RetainingBackend();
+		using var transport = new SongPlaybackTransport(backend,
+			new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Repeat") { RowCount = 8 };
+		document.Add(pattern);
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True);
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(session.IsRunning, Is.True, "the persistent device stays open");
+		Assert.That(session.RetainedCount, Is.EqualTo(1), "the old scheduler has not been disposed");
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False, "detached playback has no scheduling authority");
+
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(backend.Current, Is.SameAs(session));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.True, "observe the new attachment");
+		await transport.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.That(session.RetainedCount, Is.EqualTo(2));
+		Assert.That(transport.IsSchedulingAutomaticRows, Is.False);
+	}
+
 
 	[Test]
 	public async Task OrdinarySongContinuationKeepsActualOutputAndExplicitRestartReopens()

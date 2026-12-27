@@ -1342,13 +1342,17 @@ checked. Play independently toggles scheduled backing playback, and Record
 independently toggles recording admission: either half can be added to or
 removed from the combined state. Turning off the sole active half returns
 to remembered Stop/Pause. The Bridge selects both halves, or returns to
-remembered rest if both are already active. Its upper button cells are
-clipped at the 80% division of their nominal height; the separate lower
-Bridge has a one-DIP neutral gap to avoid compositing button backgrounds.
+remembered rest if both are already active. All four icon buttons occupy
+the same full upper row, and the Bridge occupies its own lower row under
+Record and Play with a one-DIP neutral gap. While a mode change is awaiting
+the producer, the controls retain their last acknowledged checked state
+and normal appearance; competing mode/traversal commands are ignored.
 PlayOnly retains the remembered Stop/Pause editing policy:
 ordinary cursor/Skip entry is not quantized; live authored audition uses
 the actual root channel's normal NNA where compatible. F8 stops all
-voices and invalidates admission.
+voices and invalidates admission. The editor remains in remembered rest
+when panic detaches the musical request, including while the persistent
+output device is still open or retiring old sources.
 
 Ctrl+Space selects PlayRecord and Ctrl+Shift+Space selects Record on
 Linux/Windows (Option instead of Ctrl on macOS). Shift+Escape returns

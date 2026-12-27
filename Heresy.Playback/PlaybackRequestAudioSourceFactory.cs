@@ -530,17 +530,13 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		return output;
 	}
 
-	// The factory tracks the most recently acquired source (not the
-	// composite's retiring sources). Read only its producer-published scalar.
-	internal bool IsSchedulingAutomaticRows
+	// A prepared or retiring source can still be held in this catalogue.
+	// Ask about the controller's exact attached request, and read only
+	// that source's producer-published scheduling scalar.
+	internal bool IsSchedulingAutomaticRows(PlaybackRequest request)
 	{
-		get
-		{
-			lock (_gate)
-				foreach (var source in _active.Values)
-					if (source.IsSchedulingAutomaticRows) return true;
-			return false;
-		}
+		lock (_gate)
+			return _active.TryGetValue(request, out var source) && source.IsSchedulingAutomaticRows;
 	}
 
 	// Read immutable source identity/configuration, never mutable timeline state.

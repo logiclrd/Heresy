@@ -1321,10 +1321,7 @@ public sealed class MainWindow : Window
 			// fully stops the old session before the new configuration
 			// becomes visible to the next playback request.
 			if (_playbackTransport is not null)
-			{
-				_midiPreview.InvalidateTransport();
-				await _playbackTransport.StopAsync();
-			}
+				await StopPlaybackAndInvalidateInputAsync();
 			_audioOutputSettings.Set(configuration);
 			SetStatus($"Audio output: {configuration.SampleRate:N0} Hz, "
 				+ $"{configuration.OutputChannelCount} speaker feeds. "
@@ -4455,11 +4452,11 @@ public sealed class MainWindow : Window
 					return;
 				}
 			}
-			if (key is Key.F5 or Key.F6 or Key.F7 or Key.F8)
+			if (key is Key.F5 or Key.F6 or Key.F7)
 				_midiPreview.InvalidateTransport();
 			if (key is Key.F5 or Key.F6 or Key.F7)
 				_compilationWarmup.Cancel();
-			if ((key is Key.F5 or Key.F6 or Key.F8)
+			if ((key is Key.F5 or Key.F6)
 				&& _mainContent.Content is PatternEditorControl following)
 				following.CancelInitialPlaybackFollow();
 			switch (key)
@@ -4479,8 +4476,8 @@ public sealed class MainWindow : Window
 					break;
 
 				case Key.F8:
-					await _playbackTransport.StopAsync();
-					SetStatus("Playback stopped.");
+					await StopPlaybackAndInvalidateInputAsync();
+					if (intent == _playbackKeyIntent) SetStatus("Playback stopped.");
 					break;
 			}
 		}
@@ -4488,6 +4485,28 @@ public sealed class MainWindow : Window
 		{
 			SetStatus(
 				$"Playback failed: {ex.Message}");
+		}
+	}
+
+	// Invalidate input immediately, but suppress adoption of a still-
+	// attached automatic head until the stop has been acknowledged.
+	private async Task StopPlaybackAndInvalidateInputAsync()
+	{
+		if (_playbackTransport is null) return;
+		var stoppingEditor = _mainContent.Content as PatternEditorControl;
+		stoppingEditor?.BeginGlobalPlaybackStop();
+		try
+		{
+			_midiPreview.InvalidateTransport();
+			stoppingEditor?.CancelInitialPlaybackFollow();
+			await _playbackTransport.StopAsync();
+		}
+		finally
+		{
+			stoppingEditor?.EndGlobalPlaybackStop();
+			if (_mainContent.Content is PatternEditorControl current
+				&& !ReferenceEquals(current, stoppingEditor))
+				current.SynchronizeOrdinaryPlayback();
 		}
 	}
 

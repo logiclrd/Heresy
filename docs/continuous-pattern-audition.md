@@ -1203,6 +1203,8 @@ ordinary or recording head, both keys are consumed before cursor advancement
 or row delivery; no independent stationary preview scheduler is introduced.
 The scheduling observation is producer-published, independent of Follow,
 presentation compatibility, backing audibility and audible voice tails.
+It is read for the controller's exact currently attached playback request,
+not a prepared or detached source retained by a persistent audio device.
 A paused/parked head is eligible for the existing stationary path even if
 the last acquired row is still finishing. The transport rechecks under its
 command gate to protect against a concurrent automatic start.

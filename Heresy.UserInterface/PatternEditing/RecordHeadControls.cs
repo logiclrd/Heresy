@@ -260,8 +260,6 @@ public class RecordHeadControls : UserControl
 		ToolTip.SetTip(tbRecord, "Record");
 		tbRecord.RoundTopRightCorner = false;
 		tbRecord.RoundBottomRightCorner = false;
-		tbRecord.RoundBottomLeftCorner = false;
-		tbRecord.Padding = new Thickness(5, 1, 5, 0);
 		tbRecord.Click += (_, _) => RaiseEvent(new RoutedEventArgs(RecordClickEvent, this));
 
 		// tbPlay
@@ -270,12 +268,10 @@ public class RecordHeadControls : UserControl
 		ToolTip.SetTip(tbPlay, "Play");
 		tbPlay.RoundTopLeftCorner = false;
 		tbPlay.RoundBottomLeftCorner = false;
-		tbPlay.RoundBottomRightCorner = false;
-		tbPlay.Padding = new Thickness(5, 1, 5, 0);
 		tbPlay.Click += (_, _) => RaiseEvent(new RoutedEventArgs(PlayClickEvent, this));
 
-		// The bridge replaces the foot of the nominal icon cells,
-		// owns the entire joined hit region and has no visible caption.
+		// The bridge has its own lower row, below the full-size icon
+		// buttons. It owns the joined hit region and has no visible caption.
 		AutomationProperties.SetName(tbBridge, "Play + Record");
 		ToolTip.SetTip(tbBridge, "Play + Record");
 		tbBridge.RoundTopLeftCorner = tbBridge.RoundTopRightCorner = false;
@@ -293,7 +289,6 @@ public class RecordHeadControls : UserControl
 		Grid.SetColumn(bridgeRegion, 4);
 		Grid.SetColumnSpan(bridgeRegion, 2);
 		Grid.SetRow(bridgeRegion, 1);
-		Grid.SetRowSpan(bridgeRegion, 2);
 
 		// vbStop
 		vbStop.Child = tbStop;
@@ -302,7 +297,6 @@ public class RecordHeadControls : UserControl
 		vbStop.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbStop, 0);
-		Grid.SetRowSpan(vbStop, 2);
 
 		// vbPause
 		vbPause.Child = tbPause;
@@ -311,7 +305,6 @@ public class RecordHeadControls : UserControl
 		vbPause.Stretch = Avalonia.Media.Stretch.Uniform;
 
 		Grid.SetColumn(vbPause, 2);
-		Grid.SetRowSpan(vbPause, 2);
 
 		// vbRecord
 		vbRecord.Child = tbRecord;
@@ -319,7 +312,7 @@ public class RecordHeadControls : UserControl
 		vbRecord.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
 		vbRecord.Stretch = Avalonia.Media.Stretch.Uniform;
 
-		var recordRegion = ClipIconCell(vbRecord, 4);
+		Grid.SetColumn(vbRecord, 4);
 
 		// vbPlay
 		vbPlay.Child = tbPlay;
@@ -327,27 +320,11 @@ public class RecordHeadControls : UserControl
 		vbPlay.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
 		vbPlay.Stretch = Avalonia.Media.Stretch.Uniform;
 
-		var playRegion = ClipIconCell(vbPlay, 5);
+		Grid.SetColumn(vbPlay, 5);
 
-		// The nominal icon cell occupies the first two rows (1 / 1.25
-		// of the control height), as for Stop/Pause. Clip its bottom
-		// rather than shrinking the Viewbox and its icon to the first row.
-		// The third row retains its original extra bridge height.
-		Border ClipIconCell(Viewbox viewbox, int column)
-		{
-			viewbox.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
-			viewbox.Bind(HeightProperty, new Binding
-			{
-				Source = this, Path = nameof(Height), Converter = new HeightRatioConverter(1 / 1.25),
-			});
-			var region = new Border { Child = viewbox, ClipToBounds = true };
-			Grid.SetColumn(region, column);
-			return region;
-		}
-
-		// grdLayout
-		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.8, GridUnitType.Star)));
-		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.2, GridUnitType.Star)));
+		// grdLayout — all four Viewboxes occupy the same full first
+		// row, with their identical theme padding and icon dimensions.
+		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(1, GridUnitType.Star)));
 		grdLayout.RowDefinitions.Add(new RowDefinition(new GridLength(.25, GridUnitType.Star)));
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 		grdLayout.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
@@ -361,8 +338,8 @@ public class RecordHeadControls : UserControl
 		grdLayout.Children.Add(spacer1);
 		grdLayout.Children.Add(vbPause);
 		grdLayout.Children.Add(spacer2);
-		grdLayout.Children.Add(recordRegion);
-		grdLayout.Children.Add(playRegion);
+		grdLayout.Children.Add(vbRecord);
+		grdLayout.Children.Add(vbPlay);
 		grdLayout.Children.Add(bridgeRegion);
 
 		// this

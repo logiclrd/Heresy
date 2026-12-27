@@ -33,6 +33,8 @@ public sealed partial class PatternEditorControl
 	private RecordingCorrectionSession? _correction;
 	private long _recordingEpoch;
 	private bool _recordingTransition, _publishingRecordingRevision, _recordingRevisionDirty;
+	private int _globalPlaybackStopsInFlight;
+	private bool TransportTransitionPending => _recordingTransition || _globalPlaybackStopsInFlight != 0;
 	private bool _projectingRecording, _applyingRecordingGesture;
 	private readonly Queue<MovingGesture> _movingGestures = [];
 	private sealed record MovingMidiPress(uint Press, int? MidiChannel, double OnsetBend, RecordingPerformedNote Note)
@@ -63,6 +65,9 @@ public sealed partial class PatternEditorControl
 	private void InitializeRecordingControls()
 	{
 		_recordingTimer.Tick += (_, _) => ObserveRecording();
+		// Mode changes are acknowledged asynchronously. Gate commands in
+		// the editor rather than temporarily graying the whole control.
+		_recordHead.IsEnabled = true;
 		_recordHead.PlayClick += (_, _) => SelectInputModeFromControl(_inputMode.PlayClickMode);
 		_recordHead.RecordClick += (_, _) => SelectInputModeFromControl(_inputMode.RecordClickMode);
 		_recordHead.BridgeClick += (_, _) => SelectInputModeFromControl(_inputMode.BridgeClickMode);
@@ -75,7 +80,6 @@ public sealed partial class PatternEditorControl
 		_patternTraversal.IsChecked = _traversal == RecordingTraversal.PatternRepeat;
 		_sequenceTraversal.IsChecked = _traversal == RecordingTraversal.SequenceOneShot;
 		_recordHead.MovingEnabled = _recordingTransport is not null;
-		_recordHead.IsEnabled = !_recordingTransition;
 		if (_inputMode.IsRecording)
 		{
 			_savedOrdinaryFollow ??= _followPlayback;
@@ -98,7 +102,7 @@ public sealed partial class PatternEditorControl
 	// An incompatible document may have no visible row but still be playing.
 	internal void SynchronizeOrdinaryPlayback()
 	{
-		if (_startOrdinaryPlayback is null || _recordingTransition || _historyEnded || _recordingHandle.HasValue) return;
+		if (_startOrdinaryPlayback is null || TransportTransitionPending || _historyEnded || _recordingHandle.HasValue) return;
 		bool playing = _isSchedulingAutomaticRows?.Invoke() == true;
 		if (playing && _inputMode.IsResting)
 		{
@@ -110,6 +114,18 @@ public sealed partial class PatternEditorControl
 			_inputMode.Select(_inputMode.RestingMode);
 			RefreshInputModeControls();
 		}
+	}
+
+	// MainWindow brackets panic's input invalidation and actual producer
+	// stop. Queued position/snapshot observations must not promote the
+	// remembered rest state from an attachment which is still stopping.
+	internal void BeginGlobalPlaybackStop() => _globalPlaybackStopsInFlight++;
+	internal void EndGlobalPlaybackStop()
+	{
+		_globalPlaybackStopsInFlight--;
+		// A persistent output device need not issue another position
+		// notification after detach. Explicitly reconcile on acknowledgement.
+		SynchronizeOrdinaryPlayback();
 	}
 
 	internal bool HasMovingRecording => _recordingHandle.HasValue;
@@ -157,7 +173,7 @@ public sealed partial class PatternEditorControl
 
 	private async Task SelectInputModeAsync(PatternInputMode mode)
 	{
-		if (_historyEnded || _recordingTransition || mode == _inputMode.Mode)
+		if (_historyEnded || TransportTransitionPending || mode == _inputMode.Mode)
 		{
 			RefreshInputModeControls();
 			return;
@@ -281,6 +297,11 @@ public sealed partial class PatternEditorControl
 
 	private async Task SelectTraversalAsync(RecordingTraversal traversal)
 	{
+		if (_historyEnded || TransportTransitionPending)
+		{
+			RefreshMovingControls();
+			return;
+		}
 		if (_recordingHandle is { } handle && _recordingTransport is not null)
 		{
 			try

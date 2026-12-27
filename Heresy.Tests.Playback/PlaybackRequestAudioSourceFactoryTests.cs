@@ -3465,12 +3465,12 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		var completion = (INaturalPlaybackCompletion)source;
 		var target = ChannelTarget.Virtual(0x60000001);
 		Assert.That(completion.CanCompleteNaturally, Is.True);
-		Assert.That(factory.IsSchedulingAutomaticRows, Is.True);
+		Assert.That(factory.IsSchedulingAutomaticRows(request), Is.True);
 		hold.EnqueuePatternHold(target, [new StartNoteCommand(sample, Volume: .5)], onset);
 		float[] pcm = new float[160];
 		source.Render(pcm.Length, pcm);
 		Assert.That(pcm[^1], Is.EqualTo(.125f).Within(1e-6f));
-		Assert.That(factory.IsSchedulingAutomaticRows, Is.False);
+		Assert.That(factory.IsSchedulingAutomaticRows(request), Is.False);
 		Assert.That(completion.IsPlaybackComplete, Is.False);
 		hold.EnqueuePatternHold(target, [new NoteCutCommand()], null);
 		source.Render(pcm.Length, pcm);

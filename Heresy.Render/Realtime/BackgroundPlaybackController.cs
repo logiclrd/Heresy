@@ -139,6 +139,10 @@ public sealed class BackgroundPlaybackController
 		=> (Volatile.Read(ref _audioSession).Session as IElasticAudioOutputSession)
 			?.ReserveBuffer(milliseconds);
 
+	/// <summary>The currently committed musical attachment. A persistent
+	/// device may remain open and retiring sources may still render tails
+	/// after this identity has been withdrawn.</summary>
+	public PlaybackRequest? ActiveRequest => Volatile.Read(ref _activeRequest);
 	public PlaybackRequest? LastCompletedRequest => Volatile.Read(ref _lastCompletedRequest);
 
 	public Task PlayAsync(PlaybackRequest request)

@@ -176,8 +176,10 @@ public sealed partial class SongPlaybackTransport
 	public bool IsActive => _controller.IsActive;
 
 	public bool IsSchedulingAutomaticRows => _sourceFactory is PlaybackRequestAudioSourceFactory factory
+		&& _controller.ActiveRequest is { } request
 		&& _controller.GetAudioHealth() is { IsActive: true, Fault: null }
-		&& factory.IsSchedulingAutomaticRows;
+		&& factory.IsSchedulingAutomaticRows(request)
+		&& ReferenceEquals(request, _controller.ActiveRequest);
 	public event EventHandler? IsActiveChanged
 	{
 		add => _controller.IsActiveChanged += value;
