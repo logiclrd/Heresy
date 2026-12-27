@@ -265,6 +265,91 @@ public sealed class RecordingHeadTransportTests
 	}
 
 	[Test]
+	public async Task OrdinaryAuthoredEntryUsesLiveSourceAndExactTokenWithoutSuppressingScore()
+	{
+		var backend = new Backend(capacity: 32);
+		using SongPlaybackTransport transport = new(backend, new PlaybackRequestAudioSourceFactory(Configuration()));
+		var document = new SongDocument();
+		ObjectId sample = document.AllocateObjectId();
+		using MemoryStream stream = new();
+		using (BinaryWriter writer = new(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+		{
+			const int frames = Rate * 3;
+			writer.Write("RIFF"u8);
+			writer.Write(36 + frames * 2);
+			writer.Write("WAVEfmt "u8);
+			writer.Write(16);
+			writer.Write((short)1);
+			writer.Write((short)1);
+			writer.Write(Rate);
+			writer.Write(Rate * 2);
+			writer.Write((short)2);
+			writer.Write((short)16);
+			writer.Write("data"u8);
+			writer.Write(frames * 2);
+			for (int i = 0; i < frames; i++) writer.Write((short)8192);
+		}
+		document.Add(SampleDefinition.CreateImported(sample, "Constant", "constant.wav", stream.ToArray()));
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Ordinary")
+			{ RowCount = 64, ChannelCount = 1 };
+		var unrelated = new DataPatternDefinition(document.AllocateObjectId(), "Other")
+			{ RowCount = 64, ChannelCount = 2 };
+		document.Add(pattern);
+		document.Add(unrelated);
+		var first = pattern.Grid.GetOrCreateCell(0, 0);
+		first.Note = new StartPatternNote(sample);
+		first.Volume = .25;
+		first.Effects.Add(new TrackerNewNoteActionPatternEffect(NoteDisplacementAction.Cut));
+		await transport.PlayPatternAsync(document, pattern.Id, repeat: true).WaitAsync(TimeSpan.FromSeconds(10));
+		var session = backend.Current!;
+		session.AdvanceTo(10);
+		Assert.That(transport.TryReadManualChannelSource(document, pattern.Id, null, 0, out var source), Is.True);
+		Assert.That(source, Is.EqualTo(sample));
+		Assert.That(transport.TryReadManualChannelVolume(document, pattern.Id, null, 0, out var level), Is.True);
+		Assert.That(level, Is.EqualTo(.25));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.0625f).Within(1e-6f));
+
+		var edited = pattern.Grid.GetOrCreateCell(8, 0);
+		edited.Note = new StartPatternNote(); // only actual live Source memory can resolve it
+		edited.Volume = .5;
+		document.MarkPatternNoteFieldsChanged(pattern, 8, 0);
+		var token = new ManualAuthoredNote(pattern.Id, 8, 0, ObjectId.None, true);
+		var captured = pattern.CaptureRow(8, 0).WithAuditionNoteVolume(.75).WithManualAuthorship([token]);
+		async Task<bool> Run(Task task) { await task; return true; }
+		await backend.Pump(Run(transport.AuditionPatternRowAsync(document, pattern.Id, 8,
+			selectedChannel: 0, capture: captured)));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(token.HasStarted, Is.True);
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.1875f).Within(1e-6f));
+		uint revision = document.AudioRevision;
+		Assert.That(await backend.Pump(Task.Run(() => SpinWait.SpinUntil(() =>
+			transport.CurrentPlaybackSnapshot.AudioRevision == revision
+				&& transport.CurrentPlaybackSnapshot.AutomaticRevision == AutomaticRevisionState.Current,
+			TimeSpan.FromSeconds(5)))), Is.True);
+		Assert.That(session.Consumed, Is.LessThan(900));
+		session.AdvanceTo(980);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		await backend.Pump(Run(transport.SendPatternHoldEventAsync(document, pattern.Id, 8,
+			null, null, new LivePlaybackEvent(ChannelTarget.Virtual(1),
+				[new ManualAuthoredNoteControlCommand(token, NoteDisplacementAction.Cut)]))));
+		session.AdvanceTo(session.Consumed + 16);
+		Assert.That(session.LastSubmittedSample, Is.EqualTo(.125f).Within(1e-6f));
+		Assert.That(backend.Current, Is.SameAs(session));
+
+		// An incompatible cursor can author its own score but cannot
+		// accidentally audition a different physical channel or reset playback.
+		unrelated.Grid.GetOrCreateCell(8, 1).Note = new StartPatternNote(sample);
+		document.MarkPatternNoteFieldsChanged(unrelated, 8, 1);
+		var invalid = unrelated.CaptureRow(8, 1);
+		Assert.ThrowsAsync<InvalidOperationException>(async () =>
+			await backend.Pump(Run(transport.AuditionPatternRowAsync(document, unrelated.Id, 8,
+				selectedChannel: 1, capture: invalid))));
+		Assert.That(backend.OpenCount, Is.EqualTo(1));
+		Assert.That(transport.CurrentPlaybackSnapshot.IsActive, Is.True);
+	}
+
+	[Test]
 	public async Task QueuePresentationQuantizationAndProducerAcknowledgedPauseResumeUseSameContext()
 	{
 		var backend = new Backend();

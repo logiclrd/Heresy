@@ -744,6 +744,50 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			? ApplyAutomaticRootStart(generation, channel, start, selectSource)
 			: null;
 
+	/// <summary>Only the live Data-root of the exact compatible editor
+	/// geometry can receive ordinary Note-column entries. No score visit
+	/// reservation is acquired, even when the cursor equals the actual row.</summary>
+	internal bool ApplyOrdinaryEntries(long generation, ObjectId pattern, ObjectId? sequence,
+		int channelCount, IReadOnlyList<DataPatternDefinition.OrdinaryNoteEntry> entries)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveAutomaticGeneration != generation)
+			return false;
+		ApplyEventsAtCurrentFrame(advanceManualClock: true);
+		if (!_timeline.TryGetOrdinaryRootGeometry(generation, out var livePattern, out var liveSequence,
+			out int liveChannels) || channelCount != liveChannels || liveSequence != sequence
+			|| (!sequence.HasValue && pattern != livePattern))
+			return false;
+		bool accepted = false;
+		for (int i = 0; i < entries.Count; i++)
+		{
+			var entry = entries[i];
+			if ((uint)entry.Channel >= (uint)liveChannels) continue;
+			if (entry.Start is { } start)
+			{
+				bool explicitSource = !start.SourceId.IsNone;
+				ObjectId source = explicitSource ? start.SourceId : _timeline.ReadOrdinaryRootSource(generation, entry.Channel);
+				if (source.IsNone) continue;
+				var owned = ApplyOrdinaryRootStart(generation, entry.Channel,
+					start with { SourceId = source }, selectSource: explicitSource);
+				if (owned is not { } articulation) continue;
+				accepted = true;
+				if (start.ManualAuthorship is { } authored)
+				{
+					_session.MarkManualAuthorship(articulation, authored);
+					authored.HasStarted = true;
+					if (authored.EnableBend && _session.EnableRootArticulationPitch(articulation))
+						_session.SetRootArticulationPitch(articulation, authored.PitchRatio);
+					if (authored.Release is { } release)
+						ApplyRecordingArticulationAction(articulation, release);
+				}
+			}
+			else if (entry.Lifecycle is { } lifecycle)
+				accepted |= ApplyOrdinaryRootLifecycle(generation, entry.Channel, lifecycle);
+		}
+		return accepted || entries.Count == 0;
+	}
+
 	private PlaybackSession.RootArticulation? ApplyAutomaticRootStart(
 		long generation, int channel, StartNoteCommand start, bool selectSource)
 	{

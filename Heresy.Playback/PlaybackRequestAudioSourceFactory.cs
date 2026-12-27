@@ -454,7 +454,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 		// Pattern in the same Sequence must not require producer allocation.
 		double[]? manualVolumes = null;
 		uint[]? manualSources = null;
-		if (request is ManualPatternPlaybackRequest)
+		if (request is ManualPatternPlaybackRequest || request.AutomaticRevision is not null)
 		{
 			int channelCapacity = request.Snapshot.Document.Objects.Values
 				.OfType<DataPatternDefinition>().Select(p => p.ChannelCount).DefaultIfEmpty().Max();
@@ -572,6 +572,17 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			if (_active.TryGetValue(request, out LiveRecursiveSource? live))
 				return live.TryReadManualChannelVolume(channel, out volume);
 		volume = 1.0;
+		return false;
+	}
+
+	internal bool TryReadOrdinaryChannel(PlaybackRequest request, ObjectId pattern, ObjectId? sequence,
+		int width, int channel, out double volume, out ObjectId source)
+	{
+		lock (_gate)
+			if (_active.TryGetValue(request, out var live))
+				return live.TryReadOrdinaryChannel(pattern, sequence, width, channel, out volume, out source);
+		volume = 1.0;
+		source = ObjectId.None;
 		return false;
 	}
 
@@ -1101,7 +1112,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 
 		public void EnqueueRecordingCommand(RecordingHeadCommand command)
 		{
-			if ((command.Kind is RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot
+			if ((command.IsOrdinaryCommand
 				? !AutomaticHeadGeneration.HasValue : manualRequest is not { InitialGesture: not null })
 				|| command.Cancellation.IsCancellationRequested)
 			{
@@ -1125,7 +1136,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 				command.Complete(default);
 				return;
 			}
-			if (command.Kind is not (RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot)
+			if (!command.IsOrdinaryCommand
 				&& (command.Kind != RecordingHeadCommandKind.Start
 				&& plan.Timeline.ActiveRecordingGeneration != command.Generation
 					&& !(command.Kind == RecordingHeadCommandKind.Invalidate
@@ -1165,6 +1176,24 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						command.Complete(new(automaticPublished == RecordingRevisionPublication.Accepted
 							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Rejected,
 							command.Generation, Revision: automaticPublished));
+						break;
+					case RecordingHeadCommandKind.OrdinaryEntries:
+						command.Complete(new(plan.Source.ApplyOrdinaryEntries(command.Generation, command.PatternId,
+							command.ArrangementId.IsNone ? null : command.ArrangementId, command.ChannelCount,
+							command.OrdinaryEntries!)
+							? RecordingHeadCommandStatus.Accepted : RecordingHeadCommandStatus.Rejected,
+							command.Generation));
+						break;
+					case RecordingHeadCommandKind.OrdinaryAuthoredControl:
+						if (command.Generation != AutomaticHeadGeneration
+							|| command.AuthoredControl is not { Count: 1 } controls
+							|| controls[0] is not ManualAuthoredNoteControlCommand)
+						{
+							command.Complete(new(RecordingHeadCommandStatus.Stale));
+							break;
+						}
+						plan.Source.ApplyLiveEvent(command.ControlTarget, controls);
+						command.Complete(new(RecordingHeadCommandStatus.Accepted, command.Generation));
 						break;
 					case RecordingHeadCommandKind.Start:
 						long root = plan.Source.StartAutomaticRootFromManual(command.Row,
@@ -1408,8 +1437,69 @@ public sealed class PlaybackRequestAudioSourceFactory :
 			return false;
 		}
 
+		// Bounded producer publication. Geometry and scalar channel state
+		// are one observation, so a concurrent order change cannot expose
+		// a value from a different Pattern width or arrangement.
+		private int _ordinaryStateVersion, _ordinaryWidth;
+		private uint _ordinaryPattern, _ordinarySequence;
+
+		internal bool TryReadOrdinaryChannel(ObjectId pattern, ObjectId? sequence, int width, int channel,
+			out double volume, out ObjectId source)
+		{
+			if (manualVolumes is not null && manualSources is not null
+				&& (uint)channel < (uint)manualVolumes.Length && (uint)channel < (uint)width)
+			{
+				for (int attempt = 0; attempt < 3; attempt++)
+				{
+					int version = Volatile.Read(ref _ordinaryStateVersion);
+					if ((version & 1) != 0) continue;
+					int actualWidth = Volatile.Read(ref _ordinaryWidth);
+					uint actualPattern = Volatile.Read(ref _ordinaryPattern);
+					uint actualSequence = Volatile.Read(ref _ordinarySequence);
+					double level = Volatile.Read(ref manualVolumes[channel]);
+					uint selection = Volatile.Read(ref manualSources[channel]);
+					if (version != Volatile.Read(ref _ordinaryStateVersion)) continue;
+					if (actualWidth == width && actualSequence == (sequence ?? ObjectId.None).Value
+						&& (sequence.HasValue || actualPattern == pattern.Value))
+					{
+						volume = level;
+						source = new(selection);
+						return true;
+					}
+					break;
+				}
+			}
+			volume = 1.0;
+			source = ObjectId.None;
+			return false;
+		}
+
 		internal void PublishManualState()
 		{
+			if (AutomaticHeadGeneration is long head && manualVolumes is not null && manualSources is not null)
+			{
+				Interlocked.Increment(ref _ordinaryStateVersion);
+				try
+				{
+					if (!plan.Timeline.TryGetOrdinaryRootGeometry(head, out var pattern, out var sequence,
+						out int width) || width > manualVolumes.Length)
+					{
+						Volatile.Write(ref _ordinaryWidth, 0);
+						return;
+					}
+					Volatile.Write(ref _ordinaryWidth, width);
+					Volatile.Write(ref _ordinaryPattern, pattern.Value);
+					Volatile.Write(ref _ordinarySequence, (sequence ?? ObjectId.None).Value);
+					for (int channel = 0; channel < width; channel++)
+					{
+						Volatile.Write(ref manualVolumes[channel], plan.Source.Session.ReadRootNoteVolume(channel, out _));
+						Volatile.Write(ref manualSources[channel], plan.SequencingContext.ChannelStates.TryGetPhysical(channel, out var state)
+							? state!.CurrentSourceId.Value : 0U);
+					}
+				}
+				finally { Interlocked.Increment(ref _ordinaryStateVersion); }
+				return;
+			}
 			if (manualVolumes is not null)
 				for (int channel = 0; channel < manualVolumes.Length; channel++)
 				{
@@ -1595,7 +1685,7 @@ public sealed class PlaybackRequestAudioSourceFactory :
 						TrackRecordingTarget(target.Decision);
 						break;
 					case RecordingAction recording:
-						if (recording.Command.Kind is not (RecordingHeadCommandKind.PublishAutomaticRevision or RecordingHeadCommandKind.RetargetOrdinaryRoot))
+						if (!recording.Command.IsOrdinaryCommand)
 							_liveClock.Reset();
 						ApplyRecordingCommand(recording.Command);
 						break;

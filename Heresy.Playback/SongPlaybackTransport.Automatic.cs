@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
+using Heresy.Core.Sequencing;
 using Heresy.Render.Realtime;
 
 using ManualCatalog = Heresy.Core.Objects.SongRevision<
@@ -54,6 +55,53 @@ public sealed partial class SongPlaybackTransport
 		catch (OperationCanceledException) when (owner.Epoch.IsCancellationRequested) { return false; }
 	}
 
+
+	// Called with the same control gate as row delivery/publication.
+	// Never fall through to creating a manual root while an ordinary head
+	// is active, even when the editor's mapping must be rejected.
+	private async Task AuditionOrdinaryEntriesAsync(AutomaticOwner owner, SongDocument document,
+		ManualPatternRowCapture gesture, CancellationToken admission)
+	{
+		CancellationToken publication;
+		lock (owner.Gate)
+		{
+			if (!ReferenceEquals(owner.Document, document) || !owner.Ready || owner.Retired
+				|| owner.State == AutomaticRevisionState.Incompatible
+				|| !CompatibleAutomaticGeometry(owner.Initial, gesture.Revision))
+				throw new InvalidOperationException("No compatible live root channel for the entered note.");
+			publication = owner.PublicationCancellation.Token;
+		}
+		using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(publication, admission);
+		var row = gesture.Row;
+		var entries = row.CaptureOrdinaryNoteEntries();
+		var result = await _controller.SendRecordingCommandAsync(owner.Request,
+			new(RecordingHeadCommandKind.OrdinaryEntries, cancellation.Token)
+			{
+				Generation = owner.Generation, PatternId = row.PatternId,
+				ArrangementId = gesture.SequenceId ?? ObjectId.None, ChannelCount = row.ChannelCount,
+				OrdinaryEntries = entries,
+			}).ConfigureAwait(false);
+		if (result.Error is { } error) throw error;
+		if (result.Status != RecordingHeadCommandStatus.Accepted && !cancellation.IsCancellationRequested)
+			throw new InvalidOperationException("No compatible live root channel or Source for the entered note.");
+	}
+
+	private bool TryReadOrdinaryChannel(SongDocument document, ObjectId pattern, ObjectId? sequence,
+		int channel, out double volume, out ObjectId source)
+	{
+		if (Volatile.Read(ref _automaticOwner) is { } owner && ReferenceEquals(owner.Document, document)
+			&& _sourceFactory is PlaybackRequestAudioSourceFactory factory)
+			lock (owner.Gate)
+				if (owner.Ready && !owner.Retired && owner.State != AutomaticRevisionState.Incompatible
+					&& !owner.Epoch.IsCancellationRequested && owner.Initial.TryGet(pattern, out var shape)
+					&& factory.TryReadOrdinaryChannel(owner.Request, pattern, sequence, shape.ChannelCount,
+						channel, out volume, out source)
+					&& ReferenceEquals(owner, Volatile.Read(ref _automaticOwner)))
+					return true;
+		volume = 1.0;
+		source = ObjectId.None;
+		return false;
+	}
 
 	private sealed record AutomaticCandidate(ManualCatalog Revision, uint AudioRevision, long Publication);
 

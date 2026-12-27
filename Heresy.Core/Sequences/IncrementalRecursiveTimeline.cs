@@ -1692,6 +1692,34 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		return (uint)channel < (uint)channels;
 	}
 
+	/// <summary>Actual current ordinary Data-root address and width.
+	/// Do not infer this from a selected editor occurrence.</summary>
+	public bool TryGetOrdinaryRootGeometry(long generation, out ObjectId pattern,
+		out ObjectId? sequence, out int channels)
+	{
+		pattern = ObjectId.None;
+		sequence = null;
+		channels = 0;
+		if (_automaticRun is not { Recording: false } run
+			|| run.LastVisit is not { } visit || !HasAutomaticDataRootChannel(generation, 0)
+			|| run.CurrentRevision is not { } revision || !revision.TryGet(visit.PatternId, out var shape))
+			return false;
+		pattern = visit.PatternId;
+		sequence = visit.SequenceId;
+		channels = shape.ChannelCount;
+		return true;
+	}
+
+	public ObjectId ReadOrdinaryRootSource(long generation, int channel)
+	{
+		if (_automaticRun is not { Recording: false } run
+			|| run.LastVisit is not { } visit || !HasAutomaticDataRootChannel(generation, channel)
+			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long owner)
+			|| !_frames.TryGetValue(owner, out var frame))
+			return ObjectId.None;
+		return frame.Context.GetPhysicalChannelState(channel).CurrentSourceId;
+	}
+
 	public IncrementalPatternTimelineStep.Emit? PrepareAutomaticRootStart(
 		long generation, int channel, StartNoteCommand start, TimeSpan time,
 		bool selectSource)

@@ -416,8 +416,7 @@ public sealed partial class SongPlaybackTransport
 			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
 			&& !owner.Input.IsCancellationRequested)
 			return true;
-		volume = 1.0;
-		return false;
+		return TryReadOrdinaryChannel(document, patternId, sequenceId, channel, out volume, out _);
 	}
 
 	public bool TryReadManualChannelSource(SongDocument document, ObjectId patternId,
@@ -433,8 +432,7 @@ public sealed partial class SongPlaybackTransport
 			&& ReferenceEquals(owner, Volatile.Read(ref _manualAudition))
 			&& !owner.Input.IsCancellationRequested)
 			return true;
-		source = ObjectId.None;
-		return false;
+		return TryReadOrdinaryChannel(document, patternId, sequenceId, channel, out _, out source);
 	}
 
 	/// <summary>Keep one snapshot and musical source for arbitrary
@@ -472,6 +470,20 @@ public sealed partial class SongPlaybackTransport
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
+			if (!timing.IsCancelled && Volatile.Read(ref _automaticOwner) is { } automatic
+				&& ReferenceEquals(automatic.Document, document)
+				&& evt.Commands is { Count: 1 } controls && controls[0] is ManualAuthoredNoteControlCommand)
+			{
+				// Release/bend is exact-token control, not a new editor
+				// mapping. Allow release even after structural invalidation.
+				using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(automatic.Epoch, evt.AdmissionCancellation);
+				await _controller.SendRecordingCommandAsync(automatic.Request,
+					new(RecordingHeadCommandKind.OrdinaryAuthoredControl, cancellation.Token)
+					{
+						Generation = automatic.Generation, AuthoredControl = controls, ControlTarget = evt.Target,
+					}).ConfigureAwait(false);
+				return;
+			}
 			if (!timing.IsCancelled && _manualAudition is { } owner
 				&& owner.Request.IndependentHold && !owner.Input.IsCancellationRequested
 				&& ReferenceEquals(owner.Document, document)
@@ -498,12 +510,20 @@ public sealed partial class SongPlaybackTransport
 		long timestamp = inputTimestamp ?? Stopwatch.GetTimestamp();
 		CancellationToken admission = holdEvent?.AdmissionCancellation ?? gesture.Row.AuthoredAdmissionCancellation;
 		bool retainManualOnHoldFailure = false;
+		bool retainOrdinaryOnEntryFailure = false;
 		await _commandGate.WaitAsync().ConfigureAwait(false);
 		try
 		{
 			if (epoch.IsCancellationRequested || admission.IsCancellationRequested
 				|| revision != document.ManualPreparationRevision)
 				return;
+			if (holdEvent is null && capture is not null
+				&& Volatile.Read(ref _automaticOwner) is { } automatic)
+			{
+				retainOrdinaryOnEntryFailure = true;
+				await AuditionOrdinaryEntriesAsync(automatic, document, gesture, admission).ConfigureAwait(false);
+				return;
+			}
 			var health = _controller.GetAudioHealth();
 			if (_manualAudition is { } existing
 				&& ReferenceEquals(existing.Document, document)
@@ -597,7 +617,7 @@ public sealed partial class SongPlaybackTransport
 		}
 		catch
 		{
-			if (retainManualOnHoldFailure)
+			if (retainManualOnHoldFailure || retainOrdinaryOnEntryFailure)
 				throw; // the independent lane must not retire a healthy manual context
 			// A rejected delivery is not necessarily a controller/device
 			// fault. Retiring just the request would leave its audio source

@@ -1,5 +1,7 @@
 using System;
 using System.Threading;
+using System.Collections.Generic;
+using Heresy.Core.Sequencing;
 
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
@@ -11,7 +13,7 @@ using ManualCatalog = Heresy.Core.Objects.SongRevision<
 
 namespace Heresy.Render.Realtime;
 
-public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal, Jump, PublishAutomaticRevision, RetargetOrdinaryRoot }
+public enum RecordingHeadCommandKind { Start, Pause, Audibility, PublishRevision, Invalidate, Traversal, Jump, PublishAutomaticRevision, RetargetOrdinaryRoot, OrdinaryEntries, OrdinaryAuthoredControl }
 public enum RecordingHeadCommandStatus { Unavailable, Accepted, Stale, Rejected }
 
 public readonly record struct RecordingHeadCommandResult(
@@ -38,6 +40,13 @@ public sealed class RecordingHeadCommand(RecordingHeadCommandKind kind,
 	public RecordingTraversal Traversal { get; init; }
 	public bool Audible { get; init; }
 	public long Publication { get; init; }
+	public int ChannelCount { get; init; }
+	public IReadOnlyList<DataPatternDefinition.OrdinaryNoteEntry>? OrdinaryEntries { get; init; }
+	public IReadOnlyList<NoteCommand>? AuthoredControl { get; init; }
+	public ChannelTarget ControlTarget { get; init; }
+	public bool IsOrdinaryCommand => Kind is RecordingHeadCommandKind.PublishAutomaticRevision
+		or RecordingHeadCommandKind.RetargetOrdinaryRoot or RecordingHeadCommandKind.OrdinaryEntries
+		or RecordingHeadCommandKind.OrdinaryAuthoredControl;
 
 	private RecordingHeadCommandResult _result;
 	private int _completed;
