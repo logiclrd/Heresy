@@ -250,6 +250,23 @@ public sealed class PreparedIncrementalPlaybackFactory
 			manualSequenceEntryIndex: manualSequenceEntryIndex, revision: revision);
 	}
 
+	/// <summary>Cold realtime automatic head. Reuse the compatible audio,
+	/// script and immutable Data Pattern base; no parked manual row is
+	/// necessary to start ordinary Data or Script execution.</summary>
+	public PreparedIncrementalPlaybackPlan CreateRevisionAwareAutomatic(
+		ManualCatalog revision, ObjectId rootSourceId, int startOrder = 0,
+		int? startRow = null, bool repeatPattern = false,
+		ObjectId? instrumentedSequenceId = null, ObjectId? instrumentedPatternId = null,
+		CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(revision);
+		_ = PreparedManualSongRevision.Prepare(revision, expressionPreparation: ExpressionPreparation);
+		return CreateCore(revision.Metadata.CreateDetachedBaseSnapshot(), rootSourceId,
+			startOrder: startOrder, startRow: startRow, repeatPattern: repeatPattern,
+			instrumentedSequenceId: instrumentedSequenceId, instrumentedPatternId: instrumentedPatternId,
+			cancellationToken: cancellationToken, revision: revision, automaticHead: true);
+	}
+
 	public PreparedIncrementalPlaybackPlan Create(
 		SongDocumentSnapshot snapshot, ObjectId? rootSourceId = null,
 		int startOrder = 0, int? startRow = null,
@@ -272,7 +289,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		ObjectId? instrumentedPatternId = null,
 		CancellationToken cancellationToken = default,
 		bool manualPattern = false, int? manualSequenceEntryIndex = null,
-		ManualCatalog? revision = null)
+		ManualCatalog? revision = null, bool automaticHead = false)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		if (manualSequenceEntryIndex.HasValue && !manualPattern)
@@ -321,7 +338,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 				? manualSequenceEntryIndex is int order
 					? timeline.AddManualSequenceRoot(root, order, revision)
 					: timeline.AddManualRoot(root, revision)
-				: timeline.AddRoot(root, startOrder, startRow, shouldFollowOrderJump);
+				: automaticHead
+					? timeline.AddAutomaticRoot(root, revision!, startOrder, startRow, repeatPattern)
+					: timeline.AddRoot(root, startOrder, startRow, shouldFollowOrderJump);
 			PlaybackSession session = new(
 				new RenderContext(_configuration),
 				new NoteScheduleBuilder().Freeze(), sounds);
@@ -329,9 +348,9 @@ public sealed class PreparedIncrementalPlaybackFactory
 				timeline, session, scripts, sounds, [root],
 				out Action disposePrivateMixdowns,
 				sequencingContext.Diagnostics, sequencingContext.Cancellation,
-				repeatSourceId: repeatPattern ? root : null,
+				repeatSourceId: repeatPattern && !automaticHead ? root : null,
 				repeatStartRow: startRow,
-				manualRoot: manualPattern ? invocationId : null);
+				manualRoot: manualPattern ? invocationId : null, automaticHead: automaticHead);
 			return new PreparedIncrementalPlaybackPlan(
 				frozen, timeline, session, source, invocationId,
 				disposePrivateMixdowns, sequencingContext);
@@ -411,7 +430,7 @@ public sealed class PreparedIncrementalPlaybackFactory
 		double privateClockRate = 1.0,
 		ObjectId? repeatSourceId = null,
 		int? repeatStartRow = null,
-		long? manualRoot = null)
+		long? manualRoot = null, bool automaticHead = false)
 	{
 		// The same bounded diagnostic sink is shared by root and nested
 		// private mixdowns. Never invoke the UI from audio rendering.
@@ -1003,6 +1022,6 @@ public sealed class PreparedIncrementalPlaybackFactory
 				? () => timeline.AddRoot(repeated, startRow: repeatStartRow)
 				: null,
 			afterRender: RetireFinished, cancellation: cancellation,
-			manualRoot: manualRoot);
+			manualRoot: manualRoot, automaticHead: automaticHead);
 	}
 }

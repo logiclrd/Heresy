@@ -130,15 +130,17 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	// a second sequencer. The previous manual invocation remains parked
 	// and continues to own any already-started flattened descendants.
 	private readonly record struct AutomaticTransition(
-		long ManualRoot, ObjectId Source, int Order, int Row, ManualCatalog? Revision,
+		long? ManualRoot, ObjectId Source, int Order, int Row, ManualCatalog? Revision,
 		TimeSpan? After, TimeSpan? Through, RecordingTraversal Traversal);
 
 	private AutomaticTransition? _automaticTransition;
 	private bool _automaticTransitionReady;
 	private long? _completedAutomaticRoot;
-	private sealed class AutomaticRun(long generation, long root, AutomaticTransition start)
+	private sealed class AutomaticRun(long generation, long root, AutomaticTransition start,
+		bool recording = true)
 	{
 		public long Generation { get; } = generation;
+		public bool Recording { get; } = recording;
 		public long Root { get; set; } = root;
 		public AutomaticTransition Start { get; } = start;
 		public RecordingTraversal Traversal { get; set; } = start.Traversal;
@@ -160,13 +162,15 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private Func<ManualCatalog?>? _recordingRevisionProvider;
 
 	public ManualCatalog? CurrentRecordingRevision => _automaticRun?.CurrentRevision;
+	public long? ActiveAutomaticGeneration => _automaticRun?.Generation;
+	public long? ActiveAutomaticRootInvocation => _automaticRun?.Root;
 
 	/// <summary>Change only the next undecided traversal boundary of the
 	/// active exact generation. The current occurrence is already the P
 	/// repeat scope; a previously committed repeat remains irrevocable.</summary>
 	public bool SetRecordingTraversal(long generation, RecordingTraversal traversal)
 	{
-		if (_automaticRun is not { } run || run.Generation != generation
+		if (_automaticRun is not { Recording: true } run || run.Generation != generation
 			|| traversal is not (RecordingTraversal.PatternRepeat or RecordingTraversal.SequenceOneShot))
 			return false;
 		run.Traversal = traversal;
@@ -180,12 +184,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	public bool RequestRecordingJump(long generation, ObjectId patternId, int row,
 		int? sequenceEntryIndex)
 	{
-		if (_automaticRun is not { } run || run.Generation != generation
-			|| run.LastVisit is not { } visit)
+		if (_automaticRun is not { Recording: true } run || run.Generation != generation
+			|| run.Start.ManualRoot is not long manualRoot || run.LastVisit is not { } visit)
 			return false;
 		// Validate the exact editable occurrence against the active prepared
 		// geometry, including a deliberate destination before StartRow.
-		AutomaticTransition target = ResolveManualAutomaticStart(run.Start.ManualRoot,
+		AutomaticTransition target = ResolveManualAutomaticStart(manualRoot,
 			row, patternId, sequenceEntryIndex, run.CurrentRevision);
 		run.PendingJump = target;
 		if (_pause is null && !run.JumpArmed && !run.JumpReady)
@@ -196,6 +200,14 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	// Compatibility of immutable row geometry is established from
 	// off-producer preparation before this generation-fenced exchange.
 	public RecordingRevisionPublication PublishRecordingRevision(long generation,
+		long publication, ManualCatalog revision, bool sameGeometry)
+		=> ActiveRecordingGeneration == generation
+			? PublishAutomaticRevision(generation, publication, revision, sameGeometry)
+			: RecordingRevisionPublication.Stale;
+
+	/// <summary>One compatible catalog exchange for both automatic policies.
+	/// The caller owns the differing incompatible-publication policy.</summary>
+	public RecordingRevisionPublication PublishAutomaticRevision(long generation,
 		long publication, ManualCatalog revision, bool sameGeometry)
 	{
 		if (_automaticRun is not { } run || run.Generation != generation
@@ -251,8 +263,10 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	/// <summary>Producer-owned recording acquisition generation, separate
 	/// from individual ordinary invocations across natural repeat.</summary>
-	public long? ActiveRecordingGeneration => _automaticRun?.Generation;
-	public long? ActiveRecordingRootInvocation => _automaticRun?.Root;
+	public long? ActiveRecordingGeneration => _automaticRun is { Recording: true } run
+		? run.Generation : null;
+	public long? ActiveRecordingRootInvocation => _automaticRun is { Recording: true } run
+		? run.Root : null;
 	public RecordingHeadTermination? LastRecordingTermination => _lastRecordingTermination;
 	public event Action<RecordingHeadTermination>? RecordingHeadEnded;
 
@@ -319,12 +333,12 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		{
 			if (_automaticRun is { } run && run.Root == frameId)
 			{
-				if (run.LastFlow.HasControl)
+				if (run.Recording && run.LastFlow.HasControl)
 					EndAutomaticRun(run, RecordingHeadEndReason.ForeignFlow, time, run.LastFlow);
 				else if (run.Traversal == RecordingTraversal.PatternRepeat)
 					run.RepeatPending = true;
 				else
-					EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, time, PatternFlowControl.None);
+					EndAutomaticRun(run, RecordingHeadEndReason.NaturalEnd, time, run.LastFlow);
 			}
 			RootPatternRowsEnded?.Invoke(frameId, time);
 		}
@@ -493,6 +507,27 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		if (revision is not null)
 			_revisionBase = revision.Metadata;
 		return invocation;
+	}
+
+	/// <summary>Cold ordinary realtime start on the same automatic acquisition
+	/// run as manual-to-recording start. No manual row, ingress admission or
+	/// separate repeat callback. A frozen/offline AddRoot remains independent.
+	/// The catalog must already have been prepared by the playback factory.</summary>
+	public long AddAutomaticRoot(ObjectId sourceId, ManualCatalog revision,
+		int startOrder = 0, int? startRow = null, bool repeatPattern = false)
+	{
+		ArgumentNullException.ThrowIfNull(revision);
+		EnsureNoAutomaticTransition();
+		if (repeatPattern && (!_resolver.TryResolve(sourceId, out SongObject? source)
+			|| source is not PatternDefinition))
+			throw new ArgumentException("Only a standalone Pattern may repeat.", nameof(sourceId));
+		long root = AddRoot(sourceId, startOrder, startRow, revision: revision);
+		AutomaticTransition transition = new(null, sourceId, startOrder, startRow ?? 0,
+			revision, null, null, repeatPattern ? RecordingTraversal.PatternRepeat : RecordingTraversal.SequenceOneShot);
+		_automaticRun = new(checked(++_nextRecordingGeneration), root, transition, recording: false);
+		_lastRecordingTermination = null;
+		ConfigureRecordingCursor(root, revision);
+		return root;
 	}
 
 	/// <summary>Start an explicitly supplied Data Pattern root, using the
@@ -683,7 +718,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 
 	private void RetireRecording(TimeSpan producerTime, RecordingHeadEndReason reason)
 	{
-		if (_automaticRun is not null)
+		if (_automaticRun is { Recording: true })
 			_ = RequestRecordingPauseCore(producerTime, reason);
 		if (_pause is not { } pause)
 			return;
@@ -696,8 +731,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	private RecordingPause RequestRecordingPauseCore(TimeSpan producerTime,
 		RecordingHeadEndReason reason)
 	{
-		AutomaticRun run = _automaticRun
-			?? throw new InvalidOperationException("No active recording head.");
+		AutomaticRun run = _automaticRun is { Recording: true } recording ? recording
+			: throw new InvalidOperationException("No active recording head.");
 		RootRowVisit visit = run.LastVisit
 			?? throw new InvalidOperationException("No committed recording visit.");
 		if (producerTime < Elapsed || producerTime < visit.StartTime)
@@ -921,7 +956,8 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		run.RepeatPending = false;
 		// Standalone P wraps to its natural beginning, not the row
 		// selected when the recording head was first activated.
-		run.Root = AddRoot(run.Start.Source, startRow: 0, revision: run.CurrentRevision);
+		run.Root = AddRoot(run.Start.Source, startRow: run.Recording ? 0 : run.Start.Row,
+			revision: run.CurrentRevision);
 		ConfigureRecordingCursor(run.Root, run.CurrentRevision);
 	}
 
@@ -1408,7 +1444,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		bool selectSource)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
-		if (_automaticRun is not { } run || run.Generation != generation
+		if (_automaticRun is not { Recording: true } run || run.Generation != generation
 			|| run.LastVisit is not { IsDataPattern: true } visit
 			|| !_patternOwners.TryGetValue(visit.PatternCursorId, out long frameId)
 			|| !_frames.TryGetValue(frameId, out Invocation? frame)

@@ -38,6 +38,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 	private readonly Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? _revisionTransform;
 	private readonly Action? _afterRender;
 	private readonly long? _manualRoot;
+	private readonly bool _producerBoundAcquisition;
 	public RecordingVisitHistory? RecordingVisits { get; }
 	/// <summary>Exact root event identity at renderer delivery, including
 	/// flattened-source begin and delayed onset. A producer-only observer;
@@ -89,7 +90,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		Action? afterRender = null,
 		SequencingCancellation? cancellation = null,
 		long? manualRoot = null,
-		Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? prepareRevisionEvent = null)
+		Func<NoteEvent, long, long, ManualCatalog?, NoteEvent>? prepareRevisionEvent = null,
+		bool automaticHead = false)
 	{
 		_timeline = timeline ?? throw new ArgumentNullException(nameof(timeline));
 		_session = session ?? throw new ArgumentNullException(nameof(session));
@@ -103,7 +105,8 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		_afterRender = afterRender;
 		_cancellation = cancellation;
 		_manualRoot = manualRoot;
-		if (manualRoot.HasValue)
+		_producerBoundAcquisition = manualRoot.HasValue || automaticHead;
+		if (_producerBoundAcquisition)
 		{
 			RecordingVisitHistory history = new();
 			RecordingVisits = history;
@@ -152,7 +155,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			if (!_inputStopped)
 			{
 				if (_repeatRoot is not null) return false;
-				if (_manualRoot.HasValue)
+				if (_producerBoundAcquisition)
 				{
 					if (_timeline.NextDeadline.HasValue) return false;
 				}
@@ -378,6 +381,23 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			ClearRecordingReservations();
 		}
 		return result;
+	}
+
+	/// <summary>Publish an ordinary automatic head's next compatible catalog
+	/// without invalidating its last valid pinned structure on mismatch.
+	/// No recording ingress is admitted by this operation.</summary>
+	internal RecordingRevisionPublication PublishAutomaticRevision(long generation,
+		long publication, ManualCatalog revision)
+	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		if (_inputStopped || _timeline.ActiveAutomaticGeneration != generation
+			|| _timeline.ActiveRecordingGeneration.HasValue)
+			return RecordingRevisionPublication.Stale;
+		if (revision.GetPreparedResource<PreparedManualSongRevision>() is not { } prepared)
+			return RecordingRevisionPublication.NotPrepared;
+		bool sameGeometry = _timeline.CurrentRecordingRevision is { } current
+			&& PreparedManualSongRevision.Require(current).HasSameRecordingGeometry(prepared);
+		return _timeline.PublishAutomaticRevision(generation, publication, revision, sameGeometry);
 	}
 
 	/// <summary>Switch the backing contribution at this producer boundary,
@@ -785,7 +805,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		if (!_timeline.IsInvocationActive(invocationId))
 			return false;
 		bool recordingOwner = invocationId == _manualRoot
-			|| invocationId == _timeline.ActiveRecordingRootInvocation
+			|| invocationId == _timeline.ActiveAutomaticRootInvocation
 			|| invocationId == _timeline.PausedRecording?.Visit.RootInvocationId;
 		List<long> canceledCursors = [];
 		if (!_timeline.Cancel(invocationId, null, canceledCursors))
@@ -836,7 +856,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			IncrementalPatternTimelineStep? step = _deferredStep;
 			_deferredStep = null;
-			if (step is null && (_manualRoot.HasValue
+			if (step is null && (_producerBoundAcquisition
 				? !_timeline.TryStepThrough(
 					FrameTime.FrameStartTime(_session.NextFrame, Format.SampleRate),
 					out step, advanceManualClock)
@@ -844,7 +864,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			{
 				FlushRetiredScopes();
 				// No due work through this frame is not completion.
-				if (_manualRoot.HasValue && !_timeline.IsComplete)
+				if (_producerBoundAcquisition && !_timeline.IsComplete)
 					return;
 				if (_repeatRoot is not null)
 				{
@@ -1003,7 +1023,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		while (_session.NextFrame < end)
 		{
 			long now = _session.NextFrame;
-			if (!_manualRoot.HasValue)
+			if (!_producerBoundAcquisition)
 				FindNextEvent(end);
 			else if (!_complete && !_inputStopped)
 			{
@@ -1035,7 +1055,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			long boundary = end;
 			if (_pendingEvent is { } future)
 				boundary = Math.Min(boundary, future.Frame);
-			if (_manualRoot.HasValue && !_complete && !_inputStopped
+			if (_producerBoundAcquisition && !_complete && !_inputStopped
 				&& _timeline.NextDeadline is TimeSpan manualDue)
 				boundary = Math.Min(boundary, FrameTime.Ceiling(manualDue, Format.SampleRate));
 			// F6-only presentation backpressure: render to the upcoming
@@ -1075,7 +1095,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			// therefore a real lower bound on the current visit's end.
 			// Do not use NextFrame: a fractional row boundary can lie
 			// strictly before that frame's mathematical start.
-			if (RecordingVisits is { } history && _timeline.ActiveRecordingGeneration is long generation)
+			if (RecordingVisits is { } history && _timeline.ActiveAutomaticGeneration is long generation)
 				history.PublishRenderedThrough(generation,
 					FrameTime.FrameStartTime(_session.NextFrame - 1, Format.SampleRate));
 			FlushVirtualFinalUses();
