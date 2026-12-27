@@ -74,7 +74,7 @@ Make a note of the actual base commit observed at the start of implementation wo
 
 Inspect the current implementation before making changes. Do not reopen settled architectural decisions unless the existing implementation exposes a substantive conflict with them or there are clear challenges to the established rationale.
 
-If unresolved questions affecting required behaviour, architectural decisions, scope or acceptance criteria are identified, raise them before proceeding; I will in turn raise them on the Arc Direction chat and then return the resolution.
+If unresolved questions affecting required behaviour, architectural decisions, scope or acceptance criteria are identified, raise them before proceeding; I will either answer them directly or, in turn, raise them on the Arc Direction chat and then return the resolution. Once a question has been resolved, automatically resume implementation and qualification, unless explicitly directed to remain paused, or the answer introduces another unresolve decision that requires further input.
 
 Implement the supplied step specification, starting with any prerequisite steps, subject to the standing repository instructions.
 
