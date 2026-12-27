@@ -68,6 +68,8 @@ When a pull request is ready to merge pending C.I., and needs to be merged in or
 
 These instructions apply when the chat is introduced with a Step Specification. If the chat did not start with a Step Specification, skip this section.
 
+The Step Specification delegates ownership of the specified implementation branch to Step Implementation for the duration and scope of the step. This constitutes explicit authorization to commit and push changes to that branch as needed for implementation, qualification and correction, without seeking further permission. It does not guarantee that no commits will be made to the branch externally in between turns, but Step Implementation can reasonably expect exclusive control of the branch reference while processing a turn. Arc Direction retains responsibility for branch and PR creation, marking PRs ready for review, and merging.
+
 Make a note of the actual base commit observed at the start of implementation work, for inclusion in the Completion Report. If the observed base commit differs from the specified base commit, determine whether the intervening changes affect the assumptions of the Step Specification before proceeding.
 
 Inspect the current implementation before making changes. Do not reopen settled architectural decisions unless the existing implementation exposes a substantive conflict with them or there are clear challenges to the established rationale.
