@@ -117,9 +117,11 @@ the physical computer-keyboard tracker piano alike. The editor has four
   changes from the Pattern or Sequence. **Record without Play must still
   evaluate tempo/speed changes**, even though the musical rows are not
   sounded. Do not implement silent recording as a fixed-interval timer.
-  MIDI notes (and ordinary computer-keyboard piano notes) target the nearest
-  actual **execution** row start: first half current, midpoint or later
-  actual successor, last-half terminal fallback current. They do **not**
+  MIDI notes (and ordinary computer-keyboard piano notes) quantize against
+  the actual containing **execution** visit's initial projected midpoint:
+  before it current, at or after it actual successor, terminal fallback
+  current. Later tempo changes affect real traversal but do not move the
+  locked reference; see the recording-head timing contract. They do **not**
   themselves advance the head. See the [M5a timing/ownership contract](recording-head.md).
 - During record-head modes, keep the selected channel while locking the
   cursor/focus **field** to the **Note** column; arrow navigation or a click
@@ -185,8 +187,12 @@ macOS. Shift+Escape returns to remembered rest or toggles Stop/Pause
 while resting; plain Escape exits the editor normally. This supersedes
 the earlier proposed Escape binding below.
 
-PC and MIDI pitched gestures share admission, nearest actual row-visit
-quantization, masks, chord/velocity capture and atomic correction/history.
+PC and MIDI pitched gestures share admission, actual-visit quantization
+using the producer's locked initial timing reference, masks, chord/velocity
+capture and atomic correction/history. The graphical transport controls
+transfer focus to the pattern grid when clicked. F8 remains the global
+panic, retiring the recording session and returning to the remembered
+Stop/Pause mode while stopping all playback.
 A performed note joins the actual root channel and is audible immediately
 even in Record-only, rather than waiting for its snapped-to row.
 Explicit PC Note Off/Cut follow the same live-now, quantized-on-replay

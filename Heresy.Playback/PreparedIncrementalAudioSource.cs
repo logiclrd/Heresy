@@ -110,6 +110,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 			_recordingReservations = new RecordingReservation[MaximumRecordingReservations];
 			_timeline.ClaimRecordingRootNote = ClaimReservedRootNote;
 			_timeline.RecordingVisitBegan += history.Commit;
+			_timeline.RecordingVisitTimingProjected += history.ProjectTiming;
 			_timeline.RecordingVisitEnded += history.End;
 			_timeline.RecordingHeadEnded += history.Finish;
 		}
@@ -1061,9 +1062,22 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 				throw new InvalidOperationException(
 					"Incremental rendering could not advance its musical clock.");
 			int count = checked((int)(boundary - now));
+			// This is the first PCM segment of a newly acquired visit
+			// only after all its due initial work (including recursive
+			// tick-zero timing) has been processed at this frontier.
+			if (RecordingVisits is not null)
+				_timeline.PublishRecordingInitialTiming();
 			_session.Render(now, count,
 				destination.Slice(written * channels, count * channels));
 			written += count;
+			// We rendered up to (but not including) the next event's
+			// ceiling frame. The last frame start, rounded down, is
+			// therefore a real lower bound on the current visit's end.
+			// Do not use NextFrame: a fractional row boundary can lie
+			// strictly before that frame's mathematical start.
+			if (RecordingVisits is { } history && _timeline.ActiveRecordingGeneration is long generation)
+				history.PublishRenderedThrough(generation,
+					FrameTime.FrameStartTime(_session.NextFrame - 1, Format.SampleRate));
 			FlushVirtualFinalUses();
 			// Detect natural voice retirement, completion of a flattened
 			// producer, and release/fade, not just explicit Note commands.
@@ -1084,6 +1098,7 @@ public sealed class PreparedIncrementalAudioSource : IIncrementalArrangementSour
 		{
 			history.Invalidate();
 			_timeline.RecordingVisitBegan -= history.Commit;
+			_timeline.RecordingVisitTimingProjected -= history.ProjectTiming;
 			_timeline.RecordingVisitEnded -= history.End;
 			_timeline.RecordingHeadEnded -= history.Finish;
 		}

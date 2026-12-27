@@ -145,6 +145,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 		public ManualCatalog? CurrentRevision { get; set; } = start.Revision;
 		public long RevisionPublication { get; set; }
 		public RootRowVisit? LastVisit { get; set; }
+		public TimeSpan? LastProjectedEnd { get; set; }
 		public PatternFlowControl LastFlow { get; set; }
 		public bool RepeatPending { get; set; }
 		public AutomaticTransition? PendingJump { get; set; }
@@ -243,6 +244,9 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 	// Recording intervals include catch-up; actual RootRowVisit callbacks
 	// remain exclusively ordinary scheduler acquisition/completion.
 	public event Action<long, RootRowVisit>? RecordingVisitBegan;
+	// One immutable quantization reference per acquired visit, distinct
+	// from its actual traversal end. Published after initial due work.
+	public event Action<long, RootRowVisit, TimeSpan>? RecordingVisitTimingProjected;
 	public event Action<long, RootRowVisit, TimeSpan>? RecordingVisitEnded;
 
 	/// <summary>Producer-owned recording acquisition generation, separate
@@ -384,6 +388,7 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 				run.MarkNavigationDestination = false;
 			}
 			run.LastVisit = rootVisit;
+			run.LastProjectedEnd = null;
 			// A request at an already committed transition belongs to
 			// the next acquired row's natural boundary.
 			if (run.PendingJump.HasValue && !run.JumpArmed && !run.JumpReady)
@@ -1343,6 +1348,38 @@ public sealed class IncrementalRecursiveTimeline : IDisposable
 			return CatchUpDeadline is TimeSpan wake && (!musical.HasValue || wake < musical.Value)
 				? wake : musical;
 		}
+	}
+
+	/// <summary>Called once initial due operations have been drained
+	/// at the PCM frontier, immediately before rendering the visit's
+	/// first segment. Include tick-zero timing from already-started
+	/// descendants; later tempo changes do not revise the reference.</summary>
+	public void PublishRecordingInitialTiming()
+	{
+		if (_automaticRun is not { } run
+			|| run.LastVisit is not { IsDataPattern: true } visit
+			|| run.LastProjectedEnd.HasValue)
+			return;
+		TimeSpan? projected;
+		if (visit.IsCatchUp && _pause is { } pause)
+		{
+			// The catch-up's real duration is fixed once the interrupted
+			// row ends; before then reuse its original timing projection.
+			TimeSpan? originalEnd = pause.EndTime ?? pause.OriginalRun.LastProjectedEnd;
+			if (!originalEnd.HasValue)
+			{
+				originalEnd = _timeline.ProjectActiveRowEnd(
+					pause.Original.PatternCursorId, pause.Original.Ordinal);
+				pause.OriginalRun.LastProjectedEnd = originalEnd;
+			}
+			projected = originalEnd is TimeSpan end
+				? visit.StartTime + (end - pause.Original.StartTime) : null;
+		}
+		else projected = _timeline.ProjectActiveRowEnd(visit.PatternCursorId, visit.Ordinal);
+		if (projected is not TimeSpan reference || reference < visit.StartTime)
+			return;
+		run.LastProjectedEnd = reference;
+		RecordingVisitTimingProjected?.Invoke(run.Generation, visit, reference);
 	}
 
 	public bool TryStep(out IncrementalPatternTimelineStep? result)

@@ -1608,6 +1608,77 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		after[^1].Should().BeApproximately(.25f, 1e-6f);
 	}
 
+	[Test]
+	public void OrdinaryRecordingCanResolveBackwardWhileTheRowIsStillRendering()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Recording")
+			{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		plan.Source.StartAutomaticRootFromManual(0);
+		plan.Source.Render(80, new float[80]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		var history = plan.Source.RecordingVisits!;
+		var visit = history.GetSnapshot(generation).LatestVisit!.Value;
+		history.GetSnapshot(generation).EndTime.Should().BeNull();
+		var handle = new RecordingHeadHandle(1, generation, visit.RootInvocationId);
+		var decision = new RecordingTargetDecision(handle, 1,
+			() => new(AudioPresentationAvailability.Available, 59),
+			p => history.LookupPresentation(generation, p, rate), () => true);
+		decision.ResolveFromEditor().Should().Be(new RecordingTarget(
+			RecordingTargetAvailability.Editable, generation, visit, false, false));
+		history.LookupFrame(generation, 60, rate).Availability.Should().Be(RecordingTargetAvailability.Pending);
+		plan.Source.Render(60, new float[60]);
+		decision.ResolveFromProducer().Should().Be(decision.Result);
+		decision.Result.Visit.Should().Be(visit);
+		history.LookupFrame(generation, 60, rate).Forward.Should().BeTrue();
+	}
+
+	[Test]
+	public void LiveFlattenedTempoChangeDoesNotMoveTheLockedQuantizationMidpoint()
+	{
+		const int rate = 1000;
+		SongDocument document = new();
+		ObjectId sample = AddSample(document, "Constant");
+		var child = new DataPatternDefinition(document.AllocateObjectId(), "Tempo change")
+			{ RowCount = 1, ChannelCount = 1 };
+		child.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		child.Grid.GetOrCreateCell(0, 0).Effects.Add(new SetTempoPatternEffect(250));
+		document.Add(child);
+		var pattern = new DataPatternDefinition(document.AllocateObjectId(), "Recording")
+			{ RowCount = 3, ChannelCount = 1 };
+		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote(sample);
+		document.Add(pattern);
+		var factory = new PreparedIncrementalPlaybackFactory(MonoConfiguration(rate),
+			new RecordingSampleProvider(new MemorySampleData(rate, 1,
+				Enumerable.Repeat(.25f, rate).ToArray())));
+		using var plan = factory.Create(SongDocumentSnapshot.Create(document), pattern.Id, manualPattern: true);
+		List<RootRowVisit> visits = [];
+		plan.Timeline.RootRowVisitBegan += visits.Add;
+		plan.Source.StartAutomaticRootFromManual(0);
+		plan.Source.Render(40, new float[40]);
+		long generation = plan.Timeline.ActiveRecordingGeneration!.Value;
+		plan.Source.ApplyRecordingRootStart(generation, 0, new StartNoteCommand(child.Id)).Should().NotBeNull();
+		plan.Source.Render(35, new float[35]);
+		var history = plan.Source.RecordingVisits!;
+		history.GetSnapshot(generation).EndTime.Should().BeNull();
+		history.LookupFrame(generation, 55, rate).Visit.Should().Be(visits[0]);
+		plan.Source.Render(20, new float[20]);
+		visits.Count.Should().BeGreaterThanOrEqualTo(2);
+		visits[1].StartTime.TotalMilliseconds.Should().BeApproximately(80, .001);
+		history.LookupFrame(generation, 55, rate).Visit.Should().Be(visits[0],
+			"the actual midpoint changed, but the quantization reference did not");
+		history.LookupFrame(generation, 60, rate).Visit.Should().Be(visits[1]);
+		history.LookupFrame(generation, 60, rate).Forward.Should().BeTrue();
+	}
+
 	[TestCase(59, false)]
 	[TestCase(60, true)]
 	public void PendingPerformedRootStartResolvesAtBoundaryBeforeConflictingScoreStart(
@@ -1638,7 +1709,11 @@ public sealed class PlaybackRequestAudioSourceFactoryTests
 		int observations = 0;
 		var decision = new RecordingTargetDecision(handle, 1,
 			() => { observations++; return new(AudioPresentationAvailability.Available, presentationFrame); },
-			p => plan.Source.RecordingVisits!.LookupPresentation(generation, p, rate), () => true);
+			// Model an exceptional not-yet-observable timing publication
+			// (rather than the ordinary, now synchronous backward case).
+			p => !forward && plan.Source.NextFrame < 120
+				? new RecordingTarget(RecordingTargetAvailability.Pending, generation, null, false, false)
+				: plan.Source.RecordingVisits!.LookupPresentation(generation, p, rate), () => true);
 		decision.ResolveFromEditor().Availability.Should().Be(RecordingTargetAvailability.Pending);
 		plan.Source.TryApplyRecordingRootStart(decision, 0, new StartNoteCommand(sample, Volume: .5),
 			out var performed).Should().BeTrue();

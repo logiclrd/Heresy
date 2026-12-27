@@ -95,11 +95,24 @@ trigger and destination and does not mean all voice tails are complete.
 `LookupRecordingPosition` returns the containing presentation visit and
 the rational source-frame position for display/progress (if the real end
 is not yet known, the end is absent). `LookupRecordingTarget` instead
-returns the nearest actual row start from the physical input's Stopwatch
-ingress timestamp. Before the actual interval midpoint the current visit
-is the target; at the midpoint or later the actual successor is selected.
-The interval end and next visit come from scheduler acquisition, not
-tempo/speed arithmetic at the UI. A natural/foreign terminal editable row
+quantizes the physical input's Stopwatch ingress timestamp within its
+actual containing visit. Once the scheduler has resolved initial timing
+and drained due initial operations (including already-started recursive
+sources), it publishes an immutable projected row-end reference before
+the first PCM segment. The shared clock's captured tick span, current
+tempo and already-planned tempo ramps supply this reference. Before its
+midpoint the current visit is the target; at the midpoint or later the
+actual successor is selected. The real ends and actual successors still
+come from scheduler traversal, not the projection or UI arithmetic.
+A later tempo change can lengthen/shorten the containing interval but
+does not retroactively change its locked midpoint. The projection is
+separate from the actual end in status/presentation. A catch-up projects
+its already-retained row duration (actual when known, otherwise the
+original visit's initial projection). A visit that ends before any PCM
+segment uses the actual boundary. A completed PCM prefix certifies that
+a timestamp belongs to a still-open visit; thus ordinary first-half
+inputs resolve in the editor before the row end. A racing publication,
+missing output evidence or not-yet-acquired successor can remain pending. A natural/foreign terminal editable row
 clamps its latter half to the current visit, classified backward/current.
 The successor of an editable row can be noneditable; a Script row itself
 is audition-only. No crossing a terminal boundary or fabricating a

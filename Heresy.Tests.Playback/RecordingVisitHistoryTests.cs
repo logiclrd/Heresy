@@ -51,6 +51,34 @@ public sealed class RecordingVisitHistoryTests
 	}
 
 	[Test]
+	public void InitialTimingReferenceIsImmutableAndActualBoundariesStillDetermineContainment()
+	{
+		var history = new RecordingVisitHistory();
+		var visit = Visit(1, 0, 100);
+		history.Commit(7, visit);
+		history.PublishRenderedThrough(7, TimeSpan.FromTicks(140));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending));
+		history.ProjectTiming(7, visit, TimeSpan.FromTicks(160));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)),
+			Is.EqualTo(new RecordingTarget(RecordingTargetAvailability.Editable, 7, visit, false, false)));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending), "projected midpoint ties forward, actual successor not yet acquired");
+		Assert.That(history.GetSnapshot(7).EndTime, Is.Null, "not actual row completion");
+		// Later timing lengthens the actual visit. Its projected end
+		// still fixes the reference, neither containing row nor successor.
+		history.End(7, visit, TimeSpan.FromTicks(200));
+		var next = Visit(2, 1, 200);
+		history.Commit(7, next);
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(129)).Visit, Is.EqualTo(visit));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Visit, Is.EqualTo(next));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(130)).Forward, Is.True);
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(199)).Visit, Is.EqualTo(next));
+		Assert.That(history.LookupTime(7, TimeSpan.FromTicks(201)).Availability,
+			Is.EqualTo(RecordingTargetAvailability.Pending), "no projection or bound from a prior visit");
+	}
+
+	[Test]
 	public void AFrameIsComparedToTrueMusicalMidpointWithoutRoundingRowStarts()
 	{
 		RecordingVisitHistory history = new();
