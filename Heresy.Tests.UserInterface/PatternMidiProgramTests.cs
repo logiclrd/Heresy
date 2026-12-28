@@ -111,8 +111,12 @@ public sealed class PatternMidiProgramTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(editor._midiControl.IsVisible, Is.False);
             Assert.That(editor._midiControl.IsChecked, Is.True);
+            var sourceControls = (Grid)editor._noteSource.Parent!;
+            double withoutControl = sourceControls.DesiredSize.Height;
             router.Connect(new(port, 1, "Connected"));
+            owner.UpdateLayout();
             Assert.That(editor._midiControl.IsVisible, Is.True);
+            Assert.That(sourceControls.DesiredSize.Height, Is.GreaterThan(withoutControl));
             Program(2);
             Assert.That(editor._noteSource.SelectedIndex, Is.EqualTo(2));
 
@@ -127,11 +131,27 @@ public sealed class PatternMidiProgramTests
             Assert.That(editor._scroll.Offset, Is.EqualTo(offset));
             Assert.That(pattern.RowCount, Is.EqualTo(4));
 
+            // App-relative target selection does not require the owning
+            // desktop window to have focus, or focus to be in the grid.
+            var other = new Window { Content = new TextBox() };
+            other.Show(owner);
+            try
+            {
+                ((TextBox)other.Content!).Focus();
+                Program(1);
+                Assert.That(editor._noteSource.SelectedIndex, Is.EqualTo(1));
+                Assert.That(((TextBox)other.Content!).IsFocused, Is.True);
+                Program(0);
+            }
+            finally { other.Close(); }
+
             editor._midiControl.IsChecked = false;
             Program(1);
             Assert.That(editor._noteSource.SelectedIndex, Is.Zero);
             router.Terminate(new(port, 1, "Disconnected"));
+            owner.UpdateLayout();
             Assert.That(editor._midiControl.IsVisible, Is.False);
+            Assert.That(sourceControls.DesiredSize.Height, Is.EqualTo(withoutControl));
             router.Connect(new(port, 2, "Connected"));
             Assert.That(editor._midiControl.IsVisible, Is.True);
             Assert.That(editor._midiControl.IsChecked, Is.False);
@@ -156,10 +176,11 @@ public sealed class PatternMidiProgramTests
             editor._midiControl.IsChecked = false;
             editor.OnCellTextInput(0, 0, new TextInputEventArgs { Text = "+" });
             Assert.That(request, Is.Not.Null);
-            Assert.That(request!.State.MidiControl, Is.False);
-            Assert.That(request.State.SourceId, Is.EqualTo(editor.NoteSourcesForTesting[2].Id));
+            var carried = request!.State;
+            Assert.That(carried.MidiControl, Is.False);
+            Assert.That(carried.SourceId, Is.EqualTo(editor.NoteSourcesForTesting[2].Id));
             var next = new PatternEditorControl(new Window(), work, pattern, () => { }, _ => { },
-                initialState: request.State, midiConnected: true);
+                initialState: carried, midiConnected: true);
             Assert.That(next._midiControl.IsChecked, Is.False);
             Assert.That(next._noteSource.SelectedIndex, Is.EqualTo(2));
             editor.EndHistorySession();

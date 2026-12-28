@@ -350,6 +350,11 @@ public sealed class MidiDeviceServiceTests
 			Assert.That(events[2].Commands.Single(), Is.TypeOf<NoteOffCommand>());
 
 			editor._midiControl.IsChecked = false;
+			var refresh = fixture.Service.RefreshAsync();
+			fixture.PumpUntil(() => refresh.IsCompleted);
+			Await(refresh);
+			fixture.Pump();
+			Assert.That(editor._midiControl.IsChecked, Is.False, "StateChanged must not reset deliberate preference");
 			route.Receive(0xc0, 0, 0, 2, 101, 7);
 			route.Receive(0xe0, 0, 0, 3, 101, 8);
 			route.Receive(0x90, 67, 127, 3, 101, 9);
@@ -368,9 +373,10 @@ public sealed class MidiDeviceServiceTests
 	[AvaloniaTest]
 	public async Task MainWindowMidiDialogAppliesInputOnlyAndKeepsIndependentOutput()
 	{
-		var input = Port(1);
+		var input = new MidiDevicePort(1, MidiPortDirection.Input, "Duplicate name", "", 9, false, new object());
+		var otherGroup = Port(3);
 		var output = Port(2, MidiPortDirection.Output);
-		using var fixture = new Fixture(input, output);
+		using var fixture = new Fixture(input, otherGroup, output);
 		var window = new MainWindow(new DocumentWorkspace(), null, null, midi: fixture.Service);
 		window.Show();
 		try
@@ -411,6 +417,7 @@ public sealed class MidiDeviceServiceTests
 			Close(dialog, true);
 			await Task.Run(() => Wait(() => fixture.Service.State.Input.IsConnected));
 			fixture.Pump();
+			Assert.That(fixture.Service.State.Input.Port, Is.SameAs(input), "exact group observation");
 			Assert.That(fixture.Backend.LastOutput, Is.Null);
 
 			Await(fixture.Service.SelectOutputAsync(output));
@@ -420,6 +427,12 @@ public sealed class MidiDeviceServiceTests
 			combo = Body(dialog).Children.OfType<ComboBox>().Single();
 			Assert.That(((MidiDeviceDialog.Choice)combo.SelectedItem!).Keep, Is.True);
 			Assert.That(Body(dialog).Children.OfType<TextBox>().Single().Text, Is.EqualTo("12"));
+			var inputGeneration = fixture.Service.State.Input.Generation;
+			Close(dialog, true);
+			Dispatcher.UIThread.RunJobs();
+			Assert.That(fixture.Service.State.Input.Generation, Is.EqualTo(inputGeneration));
+			dialog = Open();
+			combo = Body(dialog).Children.OfType<ComboBox>().Single();
 			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port is null);
 			Close(dialog, true);
 			await Task.Run(() => Wait(() => !fixture.Service.State.Input.IsConnected));
