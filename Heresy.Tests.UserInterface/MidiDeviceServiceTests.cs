@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -385,6 +386,13 @@ public sealed class MidiDeviceServiceTests
 			Assert.That(group.Items.Cast<MidiDeviceDialog.GroupChoice>().Select(c => c.ToString()), Is.EqualTo(Enumerable.Range(0, 16).Select(g => $"Group {g}")));
 			Assert.That(ShownGroup(dialog)!.Group, Is.Zero);
 			Assert.That(dialog.DraftStatus.Text, Does.Contain("support unknown"));
+			var point = group.TranslatePoint(new Point(group.Bounds.Width / 2, group.Bounds.Height / 2), dialog)!.Value;
+			dialog.MouseDown(point, MouseButton.Left);
+			dialog.MouseUp(point, MouseButton.Left);
+			Assert.That(group.IsDropDownOpen, Is.True);
+			Assert.That(endpoint.IsDropDownOpen, Is.False);
+			group.IsDropDownOpen = false;
+			Settle();
 			Assert.That(endpoint.Focus(), Is.True);
 			ManagedDialogActionOrderTests.Press(dialog, Key.Tab, PhysicalKey.Tab);
 			Assert.That(dialog.FocusManager!.GetFocusedElement(), Is.SameAs(group));
@@ -482,7 +490,9 @@ public sealed class MidiDeviceServiceTests
 			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
 
 			fixture.Backend.InvalidateInventory();
-			fixture.PumpUntil(() => dialog.EndpointSelector.Items.Count == 2);
+			fixture.PumpUntil(() => !midi.State.Authoritative
+				&& dialog.EndpointSelector.SelectedItem is MidiDeviceDialog.EndpointChoice { Pinned: true });
+			Assert.That(dialog.EndpointSelector.Items.Count, Is.EqualTo(2));
 			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
 			Assert.That(dialog.GroupSelector.IsVisible, Is.False);
 			Assert.That(dialog.SelectAgain.IsEnabled, Is.False);
