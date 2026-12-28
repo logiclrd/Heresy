@@ -1,12 +1,14 @@
 # MIDI keyboard input — design and implementation status
 
-**Status:** Design captured 8 November 2026; implementation proceeds in independently qualified steps. M2 supplies the [device transport](midi-device-transport.md), M3 direct previews, M4 shared input, M5a–c the [recording/ordinary realtime head](recording-head.md), M6 absolute Program Change selection, and M7 compact endpoint/group selection. The owner's MIDIPLUS EK490+ physically transmits MIDI on Linux and its front-panel program selector saturates rather than wraps. Incoming Program Change did not change that selector; the internal powered synthesis response was not independently tested. The original proposed relative/recenter mechanism is superseded.
+**Status:** Completed 2026-12-28 in [arc #145](https://github.com/logiclrd/Heresy/issues/145), nine independently qualified steps (M1–M7 including M5a–c). M1 establishes absolute live preview pitch, M2 the [device transport](midi-device-transport.md), M3 direct previews, M4 shared input, M5a–c the [unified recording/ordinary realtime head](recording-head.md), M6 absolute Program Change selection, and M7 compact endpoint/group selection. Physical Linux EK490+ and representative Windows/macOS virtual/Network MIDI acceptance passed. Final exact-head [CI #2530](https://github.com/logiclrd/Heresy/actions/runs/52262125665) passed all six jobs, with 6,911 tests passed, 23 existing skips, zero failures. The EK490+ front-panel selector saturates rather than wraps; incoming Program Change did not change that selector. Its internal powered synthesis response was not independently tested. The relative/recenter mechanism is superseded.
+
+**Reading this design log:** Earlier M4/M5a/M5b descriptions are historical implementation boundaries, not competing current contracts. For current five-state transport, shortcuts, nearest-row quantization/correction, occurrence traversal, live revision and audition semantics, use the [unified musical head](recording-head.md), M5c section below and [editor workflows](user-interface-workflows.md#interactive-pattern-recording). For device/group and reconnect semantics use the [device transport contract](midi-device-transport.md). See [remaining TODOs](todo.md#midi-keyboard-input--remaining-enhancements) and [#150](https://github.com/logiclrd/Heresy/issues/150) for out-of-scope improvements.
 
 ## Scope and sequencing
 
 The three main surfaces are (1) Pattern Editor note entry, shared keyboard/MIDI transport and musical-time recording, (2) absolute current Source selection driven by Program Change, and (3) always-Hold Synth/Sample live preview, with arbitrary microtonal pitches and continuous pitch bend. MIDI input is an additional external controller, not a General MIDI mapping for song Sources and not a replacement for physical-computer-keyboard editing. Use fake ports and deterministic tests alongside virtual and physical acceptance.
 
-**Dependency/order:** Realtime Synth parameter audition was completed under PR #12 and provides the safe-audio-boundary publication/control infrastructure that MIDI can build on. M1 provides a runtime-only generalized direct live preview pitch control (see [live preview pitch](live-preview-pitch.md)); qualification is tracked in PR #146. M2 establishes MIDI device I/O using DQD.MIDI 1.0.0. Subsequent steps consume the shared service without changing its native transport.
+**Dependency/order:** Realtime Synth parameter audition was completed under PR #12 and provides the safe-audio-boundary publication/control infrastructure that MIDI can build on. M1 provides a runtime-only generalized direct live preview pitch control (see [live preview pitch](live-preview-pitch.md)); qualification was completed in PR #146. M2 establishes MIDI device I/O using DQD.MIDI 1.0.0. Subsequent steps consume the shared service without changing its native transport.
 
 ## Application-level MIDI transport (M2)
 
@@ -299,9 +301,9 @@ or Program Change controls are introduced by M4.
   discard placeholders. Candidate supersession cannot publish late data.
   A compatible publication updates actual held voices without restarting.
 
-## Hardware-independent tests and pending physical acceptance
+## Qualification inventory (historical scope and completed acceptance)
 
-**Deterministic/unit/desktop CI using fake MIDI ports:**
+The following describes the original qualification inventory; later M5c–M7 tests supersede the four-mode and pre-unification details. The arc issue and completed step reports record the actual executed cases.\n\n**Deterministic/unit/desktop CI using fake MIDI ports:**
 
 1. Input parsing, 14-bit bend extremes/center and velocity-zero Note On; per-device/channel ordering; thread-safe dispatch and disconnect.
 2. Pattern Note On regardless of selected field/textbox focus; Stop audition/no note editing, Pause Skip=0/1/>1, Record/Play+Record ignoring Skip, edit-mask behavior (including Volume clear-versus-preserve), record-head Note-column lock and channel switching, and last-note-wins at a row; last row/Sequence P-wrap/S-advance-and-stop, tempo and speed changes advancing a **silent** Record head at the same musical rate as Play+Record; undo/Source and no accidental Note Off entries; arbitrary bent pitch multipliers.
@@ -309,9 +311,9 @@ or Program Change controls are introduced by M4.
 4. Synth/Sample preview concurrent notes, Hold release, independent PC/MIDI voice namespace, Latch isolation, per-channel bend of all active notes without retrigger or accumulated error, release tails, F8, editor closure/disconnect, Sample loop restarts and PCM continuity/underruns.
 5. Native virtual-port integration where available without depending on a physical keyboard: ALSA sequencer on Linux, IAC on macOS, appropriate loopback on Windows; package/native ABI startup cases.
 
-**Actual-device acceptance:** use captured raw values if printed labels differ, verify clamped ordinal selection, return from saturation, gate/reconnect, all five editor modes, note/Off/bend and app-relative modal/background routing. Verify actual input-only dialog and independent preview use on Linux, Windows and macOS using physical or virtual/Network MIDI as available. Do not attempt to reset the EK490+ selector or infer its powered synthesis behavior. Record physical observations without inferring hardware latency.
+**Actual-device acceptance:** use captured raw values if printed labels differ, verify clamped ordinal selection, return from saturation, gate/reconnect, all five editor modes, note/Off/bend and app-relative modal/background routing. Verify actual input-only dialog and independent preview use on Linux, Windows and macOS using physical or virtual/Network MIDI as available. Do not attempt to reset the EK490+ selector or infer its powered synthesis behavior. Record physical observations without inferring hardware latency. The owner passed actual-device acceptance on Linux, Windows and macOS. Final M7 native nonzero-group selection/persistence was exercised on macOS, with actual event reception on group 0 only; managed tests cover nonzero route event routing and group-epoch rejection. No claim of native nonzero UMP reception.
 
-## Notes on existing implementation
+## Pre-implementation notes (historical)
 
 - `PatternNoteKeyboardEditor` is tied to computer key mapping, but `StartPatternNote.PitchMultiplier` supports arbitrary positive doubles. Add a MIDI-pitched entry path rather than synthesizing Avalonia KeyDown.
 - `PatternSourceNavigation.Move` currently accepts only ±1 and clamps. Expand to signed deltas, preserve clamp semantics.

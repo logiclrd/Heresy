@@ -301,46 +301,21 @@ Do not reintroduce completed-task checklists here.
   See [continuous audition](continuous-pattern-audition.md) and
   [revision publication](recursive-pattern-generation-publication.md).
 
-## MIDI keyboard input (deferred until Synth live-parameter infrastructure)
+## MIDI keyboard input — remaining enhancements
 
-- [ ] **Implement cross-platform MIDI keyboard input, Program Change Source
-  control, and continuous microtonal preview pitch bend.** Preserve all
-  decisions, routing, device management, acceptance cases and unresolved
-  hardware expectations in the [MIDI keyboard design](midi-keyboard-input-design.md).
-  Provide the Pattern Editor's mutually exclusive **Stop, Pause, Record,
-  Play+Record** modes and adjacent exclusive **P/S** traversal selector
-  (P default). Stop auditions notes without document edits, but still
-  allows Program Change Source navigation; Pause inserts notes with Skip.
-  Record/Play+Record advance a Note-column-locked record head at the
-  **actual effective tempo and speed** (including muted Record-only rows),
-  ignoring Skip so repeated incoming notes overwrite the same row under
-  the existing edit mask. Play+Record plays **all channels** of each row.
-  P wraps within the same Pattern; S advances the Sequence and stops at
-  its end. Ctrl+Space selects Play+Record; Ctrl+Shift+Space selects Record.
-  Entering either record-head mode **remembers the current Stop/Pause state**;
-  switching Record ↔ Play+Record does not change this memory. Escape in a
-  recording mode **restores that remembered state** (Stop or Pause), including
-  after repeated start/stop cycles. In Stop or Pause, Escape switches to
-  the other resting state and updates the memory used by the next recording
-  session. Clicking a depressed Play/Record half also returns to the
-  remembered resting state.
-  The Pattern **Velocity** selector is Off / Channel / MIDI:
-  Off offers blank, Channel offers live channel note Volume, MIDI offers
-  quantized input velocity (or Channel fallback for PC); audition level
-  is independent of the edit mask. M4 establishes onset entry and Hold; M5a–c establish the realtime head.
-  M6 Program Change maps each raw 0–127 value to the corresponding actual
-  Source ordinal, clamped to the last available entry, and is gated by an
-  independent default-checked **MIDI Control** checkbox in every mode.
-  No output pairing or reset; the Options dialog configures input only. MIDI Synth/Sample audition
-  is independent of computer-keyboard Hold/Latch, always Hold, and
-  updates ongoing MIDI voices per channel for pitch bend. Capture
-  arbitrary bent pitch multipliers in Pattern notes without recording
-  continuous bend automation. Use the completed Synth realtime-parameter
-  audition infrastructure without conflating authored graph parameters
-  with per-voice MIDI pitch. Implement synthetic and cross-platform
-  virtual-port tests and physical hardware acceptance. The EK490+ front-panel
-  selector saturates and was not remotely rebased by incoming Program Change;
-  final absolute Source selection avoids relying on that behavior.
+- [x] **Implement cross-platform MIDI keyboard input, Program Change Source
+  control, continuous microtonal preview pitch bend for supported Sources,
+  and live Pattern recording.** Completed by [arc #145](https://github.com/logiclrd/Heresy/issues/145)
+  (M1–M7, including M5a–c). Absolute live pitch control, DQD.MIDI transport,
+  independent Sample/Synth Hold, shared Pattern input and velocity, unified
+  five-mode musical head, absolute clamped Source selection, input-only
+  device dialog and compact endpoint/group selection are implemented and
+  qualified. Current contracts: [MIDI keyboard design](midi-keyboard-input-design.md),
+  [device transport](midi-device-transport.md), [recording head](recording-head.md),
+  [UI workflows](user-interface-workflows.md). Continuous live pitch for
+  recursive/filtered preview Sources is tracked separately in
+  [#150](https://github.com/logiclrd/Heresy/issues/150); continuous recorded
+  automation and calibration remain below.
 
 - [ ] **Compact notation for Pattern pitches beyond the 5-cent named range.**
   M4 uses the named pitch within 5 cents, with superscript direction beyond

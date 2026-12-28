@@ -6,6 +6,81 @@ roadmap: open work belongs in [GitHub Issues](https://github.com/logiclrd/Heresy
 or [docs/todo.md](docs/todo.md). Current behavior is defined by the
 [documentation index](docs/README.md), source and regression tests.
 
+## 2026-12-28 — MIDI keyboard input and live recording
+
+[Arc #145](https://github.com/logiclrd/Heresy/issues/145), nine steps
+(M1–M4, M5a–c, M6–M7; PRs #146–#149 and #151–#155), complete.
+Final feature merge: `94babbe01b30b0327421cf9f0b7de9c2e668feac`.
+
+- Created generalized absolute live preview pitch control (M1), preserving
+  ongoing Sample position and Synth phase and composing external bend with
+  authored pitch without accumulated error or restarting voices. Independent
+  press-owned MIDI Hold auditions in Sample and Synth coexist with computer
+  Hold/Latch; app-relative routing survives OS focus changes, respects modal
+  context and generation boundaries, releases only owned articulations, and
+  treats F8 as global panic.
+- The libremidi investigation exposed native identity and lifetime constraints.
+  Built the separately reusable MIT-licensed
+  [DQD.MIDI 1.0.0](https://github.com/logiclrd/DQD.MIDI/tree/release-1.0.0)
+  package for ALSA, classic WinRT and CoreMIDI, with six native RID assets.
+  Heresy owns optional session-only device routing, a non-realtime service
+  worker, normalized and ordered channel events, generation/loss fencing
+  and explicit route selection. Keep exact endpoint/group descriptors and
+  native incarnation validation; never identify routes by name or index.
+  No MIDI dependency on functioning hardware for ordinary application use.
+- Shared Pattern keyboard/MIDI input captures exact bent onset pitch,
+  ordinary masks and chords, and Off/Channel/MIDI velocity policy using
+  the actual effective channel note Volume. MIDI Note Off addresses the
+  captured press, not the score. Continuous live bend uses currently
+  supported absolute per-articulation pitch controls; unsupported recursive
+  or filtered Sources capture bent onset only (#150).
+- M5a–c generalized the original recording-head design into one
+  revision-aware automatic musical head for ordinary playback and recording.
+  Compatible handoffs retain clock, renderer, voices, invocation and queued
+  events; monitor and recording admission are independent. Future rows see
+  compatible nonstructural edits; incompatible structural revisions do not
+  falsely attach the editor to old playback. Frozen/offline plans remain
+  distinct. Unified five-mode transport, Record/Play bridge, remembered
+  Stop/Pause, P-exact-occurrence repeat/S-one-shot traversal, forced Follow
+  while recording, Script visits and boundary-aligned navigation.
+  Moving input uses nearest row (upward midpoint), bounded backward
+  correction of contiguous current-take snap-forward notes, atomic mask/
+  history edits, immediate audible performance (including silent backing),
+  no duplicate onset at the recorded visit, and same-visit supplantation
+  versus full NNA for other visits. Ordinary non-recording edits use the
+  actual compatible root channel without quantization; exact press
+  release remains fenced independent of later channel onsets.
+- EK490+ front-panel program counter saturates and cannot be rebased by
+  received Program Change in observed tests. M6 instead maps raw 0–127 to
+  actual Source ordinal, clamps to the last item, and gates selection with
+  the session/editor MIDI Control checkbox without authored-note or voice
+  side effects. Input-only MIDI Devices; independent outbound diagnostic
+  capability remains. M7 groups actual endpoint presences with conditional
+  Group selector, carrying the previous group number on deliberate fresh
+  endpoint choices if offered. Exact Keep, Cancel, None, explicit
+  reconnect, stale drafts and group-incarnation fences remain intact.
+- Final [CI #2530 / 52262125665](https://github.com/logiclrd/Heresy/actions/runs/52262125665)
+  at `88c3c62fdbe9117fb21e195e5baf7fbc0c5e3655` passed all six jobs
+  (macOS ARM64 targeted retry), Debug compile and Release tests:
+  6,911 passed, 23 existing skips, zero failures (6,934 discovered).
+  Exact qualified content merged without file changes. Owner qualification
+  across the arc used physical Linux EK490+ and virtual/Network MIDI on
+  Windows and macOS. Final M7 ten manual cases passed; macOS nonzero group
+  selection/persistence tested, real input received on group 0 only.
+  Nonzero route event handling and stale group incarnation covered by managed
+  tests; no claim of actual nonzero UMP reception or measured physical
+  latency. Existing allocation/PCM regressions preserved.
+- Follow-ups remain independent: [#150](https://github.com/logiclrd/Heresy/issues/150)
+  recursive/filtered continuous live pitch control, recorded bend
+  automation and wheel calibration, compact microtonal display,
+  Instrument Editor audition and other documented TODOs. No release tag.
+
+Permanent contracts: [device transport](docs/midi-device-transport.md),
+[MIDI keyboard design](docs/midi-keyboard-input-design.md),
+[live preview pitch](docs/live-preview-pitch.md),
+[unified musical head](docs/recording-head.md) and
+[UI workflows](docs/user-interface-workflows.md).
+
 ## 2026-12-20 — Platform-idiomatic dialog action ordering
 
 [Arc #119](https://github.com/logiclrd/Heresy/issues/119), D1–D3
