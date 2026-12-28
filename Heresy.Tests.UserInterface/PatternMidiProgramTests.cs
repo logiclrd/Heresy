@@ -111,12 +111,46 @@ public sealed class PatternMidiProgramTests
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(editor._midiControl.IsVisible, Is.False);
             Assert.That(editor._midiControl.IsChecked, Is.True);
-            var sourceControls = (Grid)editor._noteSource.Parent!;
-            double withoutControl = sourceControls.DesiredSize.Height;
+            var toolbarControls = (Grid)editor._noteSource.Parent!;
+            var titleSlot = (Grid)editor._title.Parent!;
+            Assert.That(editor._midiControl.Parent, Is.SameAs(toolbarControls));
+            Assert.That(Grid.GetRow(editor._midiControl), Is.EqualTo(1));
+            Assert.That(Grid.GetColumn(editor._midiControl), Is.EqualTo(Grid.GetColumn(editor._noteSource)));
+            Control[] topInputs = [editor._noteSource, editor._noteOctave, editor._skipEditor,
+                editor._rowCount, editor._channelCount, editor._minorHighlight, editor._majorHighlight];
+            double[] topHeights = topInputs.Select(c => c.Bounds.Height).ToArray();
+            double withoutControl = toolbarControls.DesiredSize.Height;
+
+            double CenterY(Control control)
+                => control.TranslatePoint(
+                    new Avalonia.Point(control.Bounds.Width / 2, control.Bounds.Height / 2), owner)!.Value.Y;
+
+            void AssertStableTopRow()
+            {
+                // The measured first row, not the combined toolbar height,
+                // governs every peer input and the independently hosted title.
+                double topCenter = CenterY(editor._noteSource);
+                for (int i = 0; i < topInputs.Length; i++)
+                {
+                    var input = topInputs[i];
+                    Assert.That(input.Bounds.Height, Is.EqualTo(topHeights[i]).Within(1), "top-row input height");
+                    Assert.That(CenterY(input), Is.EqualTo(topCenter).Within(1), "top-row input alignment");
+                }
+                Assert.That(titleSlot.Bounds.Height, Is.GreaterThan(0));
+                Assert.That(CenterY(titleSlot), Is.EqualTo(topCenter).Within(1),
+                    "title slot remains aligned to the first row");
+                Assert.That(CenterY(editor._title), Is.EqualTo(topCenter).Within(1),
+                    "visible title remains aligned to the first row");
+            }
+            AssertStableTopRow();
+
             router.Connect(new(port, 1, "Connected"));
             owner.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            owner.UpdateLayout();
             Assert.That(editor._midiControl.IsVisible, Is.True);
-            Assert.That(sourceControls.DesiredSize.Height, Is.GreaterThan(withoutControl));
+            Assert.That(toolbarControls.DesiredSize.Height, Is.GreaterThan(withoutControl));
+            AssertStableTopRow();
             Program(2);
             Assert.That(editor._noteSource.SelectedIndex, Is.EqualTo(2));
 
@@ -150,8 +184,11 @@ public sealed class PatternMidiProgramTests
             Assert.That(editor._noteSource.SelectedIndex, Is.Zero);
             router.Terminate(new(port, 1, "Disconnected"));
             owner.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            owner.UpdateLayout();
             Assert.That(editor._midiControl.IsVisible, Is.False);
-            Assert.That(sourceControls.DesiredSize.Height, Is.EqualTo(withoutControl));
+            Assert.That(toolbarControls.DesiredSize.Height, Is.EqualTo(withoutControl));
+            AssertStableTopRow();
             router.Connect(new(port, 2, "Connected"));
             Assert.That(editor._midiControl.IsVisible, Is.True);
             Assert.That(editor._midiControl.IsChecked, Is.False);

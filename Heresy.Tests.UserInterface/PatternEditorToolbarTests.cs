@@ -5,6 +5,7 @@ using Avalonia.Threading;
 
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia;
 using Avalonia.Headless.NUnit;
@@ -77,8 +78,13 @@ public sealed class PatternEditorToolbarTests
 		scroll.VerticalScrollBarVisibility.Should().Be(ScrollBarVisibility.Disabled);
 		StackPanel content = scroll.Content.Should().BeOfType<StackPanel>().Which;
 		content.Children[0].Should().BeOfType<Grid>();
-		StackPanel controls = content.Children[1].Should()
-			.BeOfType<StackPanel>().Which;
+		Grid controls = content.Children[1].Should()
+			.BeOfType<Grid>().Which;
+		controls.RowDefinitions.Should().HaveCount(2);
+		controls.RowDefinitions[1].Height.IsAuto.Should().BeTrue();
+		Grid.GetRow(editor._noteSource).Should().Be(0);
+		Grid.GetRow(editor._midiControl).Should().Be(1);
+		Grid.GetColumn(editor._midiControl).Should().Be(Grid.GetColumn(editor._noteSource));
 		controls.Children.Last().Should().BeOfType<Button>()
 			.Which.Content.Should().Be("Apply layout");
 	}
@@ -213,11 +219,12 @@ public sealed class PatternEditorToolbarTests
 		DockPanel header = (DockPanel)root.Children[0];
 		ScrollViewer scroll = (ScrollViewer)header.Children[1];
 		StackPanel toolbar = (StackPanel)scroll.Content!;
-		StackPanel controls = (StackPanel)toolbar.Children[1];
+		Grid controls = (Grid)toolbar.Children[1];
 		int index = controls.Children.IndexOf(actual);
 		index.Should().BeGreaterThan(0);
 		((TextBlock)controls.Children[index - 1]).Text.Should().Be("Mask");
-		((TextBlock)controls.Children[index + 1]).Text.Should().Be("Edit Vol");
+		controls.Children[index + 1].Should().BeOfType<Rectangle>();
+		((TextBlock)controls.Children[index + 2]).Text.Should().Be("Edit Vol");
 		scroll.HorizontalScrollBarVisibility.Should().Be(ScrollBarVisibility.Auto);
 		actual.Margin.Right.Should().BeGreaterThanOrEqualTo(
 			actual.NoteSegment.FontSize);
