@@ -31,7 +31,7 @@ internal sealed class MidiDeviceDialog : Window
 		_service = service;
 		Title = "MIDI Devices";
 		Width = 650;
-		Height = 360;
+		Height = 400;
 		MinWidth = 440;
 		MinHeight = 300;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
