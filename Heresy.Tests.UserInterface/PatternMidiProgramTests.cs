@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -116,14 +117,21 @@ public sealed class PatternMidiProgramTests
             Assert.That(editor._midiControl.Parent, Is.SameAs(toolbarControls));
             Assert.That(Grid.GetRow(editor._midiControl), Is.EqualTo(1));
             Assert.That(Grid.GetColumn(editor._midiControl), Is.EqualTo(Grid.GetColumn(editor._noteSource)));
-            Control[] topInputs = [editor._noteSource, editor._noteOctave, editor._skipEditor,
-                editor._rowCount, editor._channelCount, editor._minorHighlight, editor._majorHighlight];
+            // Discover the layout text boxes from the toolbar rather than exposing
+            // private editor fields; all four layout inputs must participate.
+            var layoutInputs = toolbarControls.Children.OfType<TextBox>().ToArray();
+            Assert.That(layoutInputs, Has.Length.EqualTo(4));
+            Assert.That(layoutInputs, Does.Contain(editor._rowCount));
+            Control[] topInputs = [.. toolbarControls.Children.OfType<ComboBox>(),
+                editor._skipEditor, .. layoutInputs];
+            owner.UpdateLayout();
             double[] topHeights = topInputs.Select(c => c.Bounds.Height).ToArray();
+            Assert.That(topHeights, Is.All.GreaterThan(0));
             double withoutControl = toolbarControls.DesiredSize.Height;
 
             double CenterY(Control control)
                 => control.TranslatePoint(
-                    new Avalonia.Point(control.Bounds.Width / 2, control.Bounds.Height / 2), owner)!.Value.Y;
+                    new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), owner)!.Value.Y;
 
             void AssertStableTopRow()
             {
