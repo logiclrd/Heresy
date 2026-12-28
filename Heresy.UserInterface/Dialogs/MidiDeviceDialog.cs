@@ -69,8 +69,13 @@ internal sealed class MidiDeviceDialog : Window
 		EndpointSelector.SelectionChanged += (_, _) =>
 		{
 			if (_updating || EndpointSelector.SelectedItem is not EndpointChoice endpoint || endpoint.Pinned) return;
-			// Only a deliberate endpoint choice supplies a default group.
-			_draft = new(endpoint.Groups.FirstOrDefault(), false);
+			// Carry over only the group number, never the previous route
+			// observation. This is a deliberate choice of a new endpoint.
+			// If the previous group is unavailable, use the lowest offered
+			// group (0 when present). None has no group to carry over.
+			int? previousGroup = Outstanding(_service.State)?.Group;
+			_draft = new(endpoint.Groups.FirstOrDefault(p => p.Group == previousGroup)
+				?? endpoint.Groups.FirstOrDefault(), false);
 			// Avoid resetting a normal endpoint drop-down during its own
 			// selection event. Only the exceptional pinned row needs removal.
 			if (EndpointSelector.Items.Cast<EndpointChoice>().Any(e => e.Pinned))

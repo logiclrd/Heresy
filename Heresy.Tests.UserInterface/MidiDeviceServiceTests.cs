@@ -384,7 +384,8 @@ public sealed class MidiDeviceServiceTests
 			ChooseEndpoint(dialog, 10);
 			AssertSplit();
 			Assert.That(group.Items.Cast<MidiDeviceDialog.GroupChoice>().Select(c => c.ToString()), Is.EqualTo(Enumerable.Range(0, 16).Select(g => $"Group {g}")));
-			Assert.That(ShownGroup(dialog)!.Group, Is.Zero);
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(7), "Carry over the implicit nonzero group");
+			Assert.That(dialog.Draft.Port, Is.SameAs(many.Single(p => p.Group == 7)));
 			Assert.That(dialog.DraftStatus.Text, Does.Contain("support unknown"));
 			var point = group.TranslatePoint(new Point(group.Bounds.Width / 2, group.Bounds.Height / 2), dialog)!.Value;
 			dialog.MouseDown(point, MouseButton.Left);
@@ -397,18 +398,27 @@ public sealed class MidiDeviceServiceTests
 			ManagedDialogActionOrderTests.Press(dialog, Key.Tab, PhysicalKey.Tab);
 			Assert.That(dialog.FocusManager!.GetFocusedElement(), Is.SameAs(group));
 			ManagedDialogActionOrderTests.Press(dialog, Key.Down, PhysicalKey.ArrowDown);
-			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(1));
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(8));
 			Assert.That(dialog.Draft.Port, Is.SameAs(ShownGroup(dialog)));
 			ChooseEndpoint(dialog, 20);
 			AssertSplit();
 			Assert.That(group.Items.Cast<MidiDeviceDialog.GroupChoice>().Select(c => c.ToString()), Is.EqualTo(new[] { "Group 2", "Group 11" }));
-			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(2));
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(2), "Group 8 is not available; use the lowest offered group");
+			ChooseGroup(dialog, 11);
+			ChooseEndpoint(dialog, 10);
+			Assert.That(dialog.Draft.Port, Is.SameAs(many.Single(p => p.Group == 11)));
+			ChooseEndpoint(dialog, 20);
+			Assert.That(dialog.Draft.Port, Is.SameAs(sparse.Single(p => p.Group == 11)));
 			dialog.Width = dialog.MinWidth;
 			dialog.Height = dialog.MinHeight;
 			AssertSplit();
 			ChooseEndpoint(dialog, null);
 			AssertHidden();
 			Assert.That(ShownGroup(dialog), Is.Null);
+			ChooseEndpoint(dialog, 10);
+			Assert.That(ShownGroup(dialog)!.Group, Is.Zero, "None has no previous group to retain");
+			ChooseEndpoint(dialog, null);
+			AssertHidden();
 			Assert.That(fixture.Backend.OpenAttempts, Is.Empty);
 			var cancel = ((StackPanel)((Grid)dialog.Content!).Children[1]).Children.OfType<Button>().Single(b => b.IsCancel);
 			cancel.Focus();
@@ -486,8 +496,8 @@ public sealed class MidiDeviceServiceTests
 				.Any(c => c.Groups.Contains(returned)));
 			Assert.That(((MidiDeviceDialog.EndpointChoice)dialog.EndpointSelector.SelectedItem!).Pinned, Is.True);
 			ChooseEndpoint(dialog, returned.EndpointId);
-			ChooseGroup(dialog, returned.Group);
-			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
+			Assert.That(dialog.Draft.Port, Is.SameAs(returned),
+				"Deliberate choice carries the pinned group number, not its old route observation");
 
 			fixture.Backend.InvalidateInventory();
 			fixture.PumpUntil(() => !midi.State.Authoritative

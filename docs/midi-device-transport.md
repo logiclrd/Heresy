@@ -12,9 +12,10 @@ reconciles available provider observations but does not open anything.
 Since M7 the dialog lists one entry per eligible input endpoint presence
 (name and provider detail; identical labels gain an endpoint session ID).
 A separate Group selector is shown only for multiple reported eligible
-groups, in numerical order. Fresh endpoint choice defaults to group 0 if
-offered, otherwise the lowest; a single eligible group is implicit even
-when nonzero. Unknown support is selectable and explicitly identified
+groups, in numerical order. Deliberately choosing another endpoint retains
+the previously selected group number if offered, selecting the new
+endpoint's exact observation. Otherwise it defaults to group 0 if offered,
+or the lowest; a single eligible group is implicit even when nonzero. Unknown support is selectable and explicitly identified
 in the draft status. None has no group. Keep retains the latest application
 selection without reopening, including its exact nonzero group. Select
 again / reconnect explicitly chooses the currently displayed observation

@@ -1394,7 +1394,9 @@ events, regardless of OS focus; no replay or automatic output messages.
 Options → MIDI Devices selects input and pitch-bend sensitivity only.
 Choose an endpoint once, then a Group from the right-hand list if that
 endpoint offers multiple addressable groups. A sole group is implicit.
-Fresh endpoint choice defaults to group 0 if offered, otherwise the lowest.
+When choosing another endpoint, the preceding group number is retained if
+available on the new endpoint; otherwise group 0 is chosen if offered, or
+the lowest available group.
 The currently configured group and connection survive opening, Refresh,
 unchanged OK and sensitivity-only changes. Select again / reconnect
 explicitly chooses the displayed observation on OK; Keep current discards
