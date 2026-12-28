@@ -1392,6 +1392,19 @@ choice survives disconnect/reconnect and direct Pattern switching, not a
 fresh independent editor. Only the active Pattern Editor receives these
 events, regardless of OS focus; no replay or automatic output messages.
 Options → MIDI Devices selects input and pitch-bend sensitivity only.
+Choose an endpoint once, then a Group from the right-hand list if that
+endpoint offers multiple addressable groups. A sole group is implicit.
+When choosing another endpoint, the preceding group number is retained if
+available on the new endpoint; otherwise group 0 is chosen if offered, or
+the lowest available group.
+The currently configured group and connection survive opening, Refresh,
+unchanged OK and sensitivity-only changes. Select again / reconnect
+explicitly chooses the displayed observation on OK; Keep current discards
+the draft. None on OK clears input, and Cancel discards all draft changes.
+If a selected group is not listed, its marked exceptional entry retains
+the outstanding choice rather than silently selecting another group.
+Unknown support is shown in the draft status and does not guarantee a
+successful open.
 
 Recording entry ignores Skip. On disengagement the prior ordinary Follow
 preference returns; PlayOnly follows the highlight independently of the

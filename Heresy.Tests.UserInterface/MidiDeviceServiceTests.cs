@@ -7,7 +7,10 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -33,8 +36,25 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class MidiDeviceServiceTests
 {
-	private static MidiDevicePort Port(long id, MidiPortDirection direction = MidiPortDirection.Input)
-		=> new(id, direction, "Duplicate name", "", 0, false, new object());
+	private static MidiDevicePort Port(long id, MidiPortDirection direction = MidiPortDirection.Input,
+		long? endpoint = null, int group = 0, bool unknown = false, string name = "Duplicate name",
+		object? token = null)
+		=> new(id, endpoint ?? id, direction, name, "", group, unknown, token ?? new object());
+
+	private static void ChooseEndpoint(MidiDeviceDialog dialog, long? endpointId)
+		=> dialog.EndpointSelector.SelectedItem = dialog.EndpointSelector.Items.Cast<MidiDeviceDialog.EndpointChoice>()
+			.Single(c => !c.Pinned && c.EndpointId == endpointId);
+
+	private static void ChooseGroup(MidiDeviceDialog dialog, int group)
+		=> dialog.GroupSelector.SelectedItem = dialog.GroupSelector.Items.Cast<MidiDeviceDialog.GroupChoice>()
+			.Single(c => c.Port.Group == group);
+
+	private static MidiDevicePort? ShownGroup(MidiDeviceDialog dialog)
+		=> (dialog.GroupSelector.SelectedItem as MidiDeviceDialog.GroupChoice)?.Port;
+
+	private static void Accept(MidiDeviceDialog dialog)
+		=> ((StackPanel)((Grid)dialog.Content!).Children[1]).Children.OfType<Button>().Single(b => b.IsDefault)
+			.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
 	[TestCase(0)]
 	[TestCase(15)]
@@ -147,7 +167,7 @@ public sealed class MidiDeviceServiceTests
 	[Test]
 	public void QueuedOldGenerationIsFencedAndTerminalIsExactlyOnce()
 	{
-		var port = Port(1);
+		var port = Port(1, group: 9);
 		using var fixture = new Fixture(port);
 		var midi = fixture.Service;
 		List<MidiDeviceEvent> messages = [];
@@ -170,6 +190,8 @@ public sealed class MidiDeviceServiceTests
 		Assert.Multiple(() =>
 		{
 			Assert.That(messages[0].Generation, Is.EqualTo(reopened));
+			Assert.That(messages[0].Port, Is.SameAs(port));
+			Assert.That(messages[0].Port.Group, Is.EqualTo(9));
 			Assert.That(connected, Is.EqualTo(new[] { original, reopened }));
 			Assert.That(terminals.Select(t => t.Generation), Is.EqualTo(new[] { original }));
 			Assert.That(oldRoute.DisposeCount, Is.EqualTo(1));
@@ -254,13 +276,372 @@ public sealed class MidiDeviceServiceTests
 		var port = Port(1);
 		using var fixture = new Fixture(port);
 		fixture.Backend.FailOpen = true;
-		var choices = MidiDeviceDialog.Choices(fixture.Service.State, null, out var initial);
-		Assert.That(initial.Port, Is.Null);
-		Assert.That(choices.Any(c => c.Port == port), Is.True);
+		var choices = MidiDeviceDialog.Choices(fixture.Service.State);
+		Assert.That(choices[0].Groups, Is.Empty);
+		Assert.That(choices.Any(c => c.Groups.Contains(port)), Is.True);
 		Assert.That(fixture.Backend.LastInput, Is.Null);
 		Await(fixture.Service.SelectInputAsync(port));
 		Assert.That(fixture.Service.State.Input.IsConnected, Is.False);
 		Assert.That(fixture.Service.State.Input.Status, Does.Contain("open failed"));
+	}
+
+	[Test]
+	public void EndpointProjectionPreservesEligibleGroupsAndDuplicatePresences()
+	{
+		var many = Enumerable.Range(0, 16).Reverse()
+			.Select(g => Port(100 + g, endpoint: 10, group: g, unknown: true)).ToArray();
+		var sparse = new[] { Port(202, endpoint: 20, group: 2), Port(211, endpoint: 20, group: 11, unknown: true) };
+		var single = Port(300, endpoint: 30);
+		var nonzero = Port(407, endpoint: 40, group: 7);
+		var output = Port(500, MidiPortDirection.Output, endpoint: 10);
+		using var fixture = new Fixture([.. many, .. sparse.Reverse(), nonzero, output, single]);
+		var state = fixture.Service.State;
+		var choices = MidiDeviceDialog.Choices(state);
+		Assert.That(choices.Length, Is.EqualTo(5));
+		Assert.That(choices[0].Label, Is.EqualTo("None"));
+		Assert.That(choices.Select(c => c.Label).Distinct().Count(), Is.EqualTo(choices.Length));
+		Assert.That(choices.SelectMany(c => c.Groups), Is.EquivalentTo(state.Ports.Where(p => p != output)));
+		Assert.That(choices.Single(c => c.EndpointId == 10).Groups.Select(p => p.Group),
+			Is.EqualTo(Enumerable.Range(0, 16)));
+		Assert.That(choices.Single(c => c.EndpointId == 10).Groups.Select(p => p.UnknownSupport), Is.All.True);
+		Assert.That(choices.Single(c => c.EndpointId == 20).Groups, Is.EqualTo(sparse));
+		Assert.That(choices.Single(c => c.EndpointId == 30).Groups, Is.EqualTo(new[] { single }));
+		Assert.That(choices.Single(c => c.EndpointId == 40).Groups, Is.EqualTo(new[] { nonzero }));
+		Assert.That(state.Ports.Length, Is.EqualTo(21), "Raw per-group inventory and independent output");
+		Assert.That(nonzero.ToString(), Does.Contain("group 7").And.Contain("[#407]"));
+		Assert.That(many[0].ToString(), Does.Contain("support unknown"));
+
+		// The actual adapter uses this mask filter, not an OS-specific range.
+		ushort addressable = (1 << 2) | (1 << 7) | (1 << 11);
+		ushort unsupported = (1 << 7) | (1 << 14);
+		Assert.That(Enumerable.Range(0, 16).Where(g => DqdMidiBackend.IsEligibleGroup(addressable, unsupported, g)),
+			Is.EqualTo(new[] { 2, 11 }));
+
+		// Same fake provider presence despite rename/reorder; new presence
+		// with the old name remains independent. Keep raw descriptors.
+		var renamed = sparse.Select(p => Port(p.Id, endpoint: p.EndpointId, group: p.Group,
+			name: "Renamed", unknown: p.UnknownSupport, token: p.Token)).ToArray();
+		var replacement = Port(600, endpoint: 60);
+		fixture.Backend.SetInventory([replacement, .. renamed.Reverse(), .. many, output, single]);
+		Wait(() => fixture.Service.State.Ports.Contains(replacement));
+		choices = MidiDeviceDialog.Choices(fixture.Service.State);
+		Assert.That(choices.Single(c => c.EndpointId == 20).Label, Is.EqualTo("Renamed"));
+		Assert.That(choices.Single(c => c.EndpointId == 20).Groups, Is.EqualTo(renamed));
+		Assert.That(choices.Any(c => c.EndpointId == 40), Is.False);
+		Assert.That(choices.Single(c => c.EndpointId == 60).Groups, Is.EqualTo(new[] { replacement }));
+	}
+
+	[AvaloniaTest]
+	public async Task DialogLayoutShowsOnlyActualGroupChoicesAndIndependentKeyboardControls()
+	{
+		var many = Enumerable.Range(0, 16).Reverse()
+			.Select(g => Port(100 + g, endpoint: 10, group: g, unknown: true)).ToArray();
+		var sparse = new[] { Port(211, endpoint: 20, group: 11), Port(202, endpoint: 20, group: 2) };
+		var single = Port(300, endpoint: 30);
+		var nonzero = Port(407, endpoint: 40, group: 7);
+		using var fixture = new Fixture([.. many, .. sparse, single, nonzero]);
+		var owner = new Window { Width = 800, Height = 600 };
+		owner.Show();
+		var dialog = new MidiDeviceDialog(fixture.Service);
+		try
+		{
+			var result = dialog.ShowDialog<MidiDeviceDialog.Selection?>(owner);
+			void Settle()
+			{
+				Dispatcher.UIThread.RunJobs();
+				dialog.UpdateLayout();
+			}
+			Settle();
+			var endpoint = dialog.EndpointSelector;
+			var group = dialog.GroupSelector;
+			var grid = (Grid)endpoint.Parent!;
+			Assert.That(grid.ColumnDefinitions[0].Width.IsStar, Is.True);
+			Assert.That(grid.ColumnDefinitions[1].Width.IsAuto, Is.True);
+			Assert.That(AutomationProperties.GetName(endpoint), Is.EqualTo("MIDI input endpoint"));
+			Assert.That(AutomationProperties.GetName(group), Is.EqualTo("MIDI input group"));
+			void AssertHidden()
+			{
+				Settle();
+				Assert.That(group.IsVisible, Is.False);
+				Assert.That(endpoint.Bounds.Width, Is.EqualTo(grid.Bounds.Width).Within(1));
+			}
+			void AssertSplit()
+			{
+				Settle();
+				Assert.That(group.IsVisible, Is.True);
+				Assert.That(endpoint.Bounds.Width, Is.GreaterThan(0));
+				Assert.That(group.Bounds.Width, Is.GreaterThan(0));
+				Assert.That(group.Bounds.Left, Is.GreaterThanOrEqualTo(endpoint.Bounds.Right));
+				Assert.That(group.Bounds.Right, Is.EqualTo(grid.Bounds.Width).Within(1));
+			}
+			AssertHidden();
+			ChooseEndpoint(dialog, single.EndpointId);
+			AssertHidden();
+			Assert.That(ShownGroup(dialog), Is.SameAs(single));
+			ChooseEndpoint(dialog, nonzero.EndpointId);
+			AssertHidden();
+			Assert.That(ShownGroup(dialog), Is.SameAs(nonzero));
+			ChooseEndpoint(dialog, 10);
+			AssertSplit();
+			Assert.That(group.Items.Cast<MidiDeviceDialog.GroupChoice>().Select(c => c.ToString()), Is.EqualTo(Enumerable.Range(0, 16).Select(g => $"Group {g}")));
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(7), "Carry over the implicit nonzero group");
+			Assert.That(dialog.Draft.Port, Is.SameAs(many.Single(p => p.Group == 7)));
+			Assert.That(dialog.DraftStatus.Text, Does.Contain("support unknown"));
+			var point = group.TranslatePoint(new Point(group.Bounds.Width / 2, group.Bounds.Height / 2), dialog)!.Value;
+			dialog.MouseDown(point, MouseButton.Left);
+			dialog.MouseUp(point, MouseButton.Left);
+			Assert.That(group.IsDropDownOpen, Is.True);
+			Assert.That(endpoint.IsDropDownOpen, Is.False);
+			group.IsDropDownOpen = false;
+			Settle();
+			Assert.That(endpoint.Focus(), Is.True);
+			ManagedDialogActionOrderTests.Press(dialog, Key.Tab, PhysicalKey.Tab);
+			Assert.That(dialog.FocusManager!.GetFocusedElement(), Is.SameAs(group));
+			ManagedDialogActionOrderTests.Press(dialog, Key.Down, PhysicalKey.ArrowDown);
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(8));
+			Assert.That(dialog.Draft.Port, Is.SameAs(ShownGroup(dialog)));
+			ChooseEndpoint(dialog, 20);
+			AssertSplit();
+			Assert.That(group.Items.Cast<MidiDeviceDialog.GroupChoice>().Select(c => c.ToString()), Is.EqualTo(new[] { "Group 2", "Group 11" }));
+			Assert.That(ShownGroup(dialog)!.Group, Is.EqualTo(2), "Group 8 is not available; use the lowest offered group");
+			ChooseGroup(dialog, 11);
+			ChooseEndpoint(dialog, 10);
+			Assert.That(dialog.Draft.Port, Is.SameAs(many.Single(p => p.Group == 11)));
+			ChooseEndpoint(dialog, 20);
+			Assert.That(dialog.Draft.Port, Is.SameAs(sparse.Single(p => p.Group == 11)));
+			dialog.Width = dialog.MinWidth;
+			dialog.Height = dialog.MinHeight;
+			AssertSplit();
+			ChooseEndpoint(dialog, null);
+			AssertHidden();
+			Assert.That(ShownGroup(dialog), Is.Null);
+			ChooseEndpoint(dialog, 10);
+			Assert.That(ShownGroup(dialog)!.Group, Is.Zero, "None has no previous group to retain");
+			ChooseEndpoint(dialog, null);
+			AssertHidden();
+			Assert.That(fixture.Backend.OpenAttempts, Is.Empty);
+			var cancel = ((StackPanel)((Grid)dialog.Content!).Children[1]).Children.OfType<Button>().Single(b => b.IsCancel);
+			cancel.Focus();
+			ManagedDialogActionOrderTests.Press(dialog, Key.Escape, PhysicalKey.Escape);
+			Assert.That(await result.WaitAsync(TimeSpan.FromSeconds(5)), Is.Null);
+		}
+		finally { dialog.Close(); owner.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task DialogKeepAndExactDraftSurviveTopologyAndNativeGroupIncarnationChanges()
+	{
+		var zero = Port(1, endpoint: 10);
+		var nine = Port(2, endpoint: 10, group: 9, unknown: true);
+		var output = Port(3, MidiPortDirection.Output);
+		using var fixture = new Fixture(zero, nine, output);
+		var midi = fixture.Service;
+		Await(midi.SelectInputAsync(nine));
+		Await(midi.SelectOutputAsync(output));
+		var independent = midi.State.Output;
+		var originalGeneration = midi.State.Input.Generation;
+		var originalRoute = fixture.Backend.LastInput!;
+		var owner = new Window();
+		owner.Show();
+		var dialog = new MidiDeviceDialog(midi);
+		try
+		{
+			var result = dialog.ShowDialog<MidiDeviceDialog.Selection?>(owner);
+			Dispatcher.UIThread.RunJobs();
+			Assert.That(ShownGroup(dialog), Is.SameAs(nine));
+			Assert.That(dialog.Draft.Keep, Is.True);
+
+			var renamed = Port(nine.Id, endpoint: nine.EndpointId, group: 9, name: "Renamed", token: nine.Token);
+			var renamedZero = Port(zero.Id, endpoint: zero.EndpointId, name: "Renamed", token: zero.Token);
+			fixture.Backend.SetInventory(renamed, output, renamedZero);
+			fixture.PumpUntil(() => ReferenceEquals(ShownGroup(dialog), renamed));
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(midi.State.Input.Port, Is.SameAs(nine));
+			Assert.That(midi.State.Input.Generation, Is.EqualTo(originalGeneration));
+			Assert.That(dialog.EndpointSelector.SelectedItem!.ToString(), Is.EqualTo("Renamed"));
+
+			// Explicit re-choice is a draft even when the displayed value
+			// is unchanged. A new group incarnation may retain its route ID.
+			dialog.SelectAgain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(dialog.Draft.Port, Is.SameAs(renamed));
+			Assert.That(dialog.Draft.Keep, Is.False);
+			var replacement = Port(nine.Id, endpoint: nine.EndpointId, group: 9, name: "Renamed");
+			originalRoute.Lose("Group incarnation retired.");
+			fixture.Backend.SetInventory(renamedZero, replacement, output);
+			fixture.PumpUntil(() => !midi.State.Input.IsConnected && ReferenceEquals(ShownGroup(dialog), replacement));
+			Assert.That(dialog.Draft.Port, Is.SameAs(renamed));
+			Assert.That(dialog.DraftStatus.Text, Does.Contain("Original observation retained"));
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+
+			fixture.Backend.SetInventory(renamedZero, output);
+			fixture.PumpUntil(() => dialog.EndpointSelector.SelectedItem is MidiDeviceDialog.EndpointChoice { Pinned: true });
+			Assert.That(dialog.GroupSelector.IsVisible, Is.False);
+			Assert.That(dialog.DraftStatus.Text, Does.Contain("not in current inventory"));
+			Assert.That(dialog.EndpointSelector.Items.Cast<MidiDeviceDialog.EndpointChoice>()
+				.Single(c => c.EndpointId == zero.EndpointId).Groups, Is.EqualTo(new[] { renamedZero }));
+			ChooseEndpoint(dialog, zero.EndpointId);
+			Assert.That(dialog.GroupSelector.IsVisible, Is.False);
+			Assert.That(dialog.Draft.Port, Is.SameAs(renamedZero));
+			dialog.KeepCurrent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(dialog.EndpointSelector.SelectedItem, Is.TypeOf<MidiDeviceDialog.EndpointChoice>());
+			Assert.That(((MidiDeviceDialog.EndpointChoice)dialog.EndpointSelector.SelectedItem!).Pinned, Is.True);
+			Assert.That(midi.State.Input.Port, Is.SameAs(nine));
+
+			// Deliberately choose the returned group. New descriptor retained
+			// through nonauthoritative, empty and distinct-presence snapshots.
+			var returned = Port(12, endpoint: 10, group: 9, name: "Renamed");
+			fixture.Backend.SetInventory(renamedZero, returned, output);
+			fixture.PumpUntil(() => dialog.EndpointSelector.Items.Cast<MidiDeviceDialog.EndpointChoice>()
+				.Any(c => c.Groups.Contains(returned)));
+			Assert.That(((MidiDeviceDialog.EndpointChoice)dialog.EndpointSelector.SelectedItem!).Pinned, Is.True);
+			ChooseEndpoint(dialog, returned.EndpointId);
+			Assert.That(dialog.Draft.Port, Is.SameAs(returned),
+				"Deliberate choice carries the pinned group number, not its old route observation");
+
+			fixture.Backend.InvalidateInventory();
+			fixture.PumpUntil(() => !midi.State.Authoritative
+				&& dialog.EndpointSelector.SelectedItem is MidiDeviceDialog.EndpointChoice { Pinned: true });
+			Assert.That(dialog.EndpointSelector.Items.Count, Is.EqualTo(2));
+			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
+			Assert.That(dialog.GroupSelector.IsVisible, Is.False);
+			Assert.That(dialog.SelectAgain.IsEnabled, Is.False);
+			fixture.Backend.SetInventory();
+			fixture.PumpUntil(() => midi.State.Authoritative && midi.State.Ports.IsEmpty);
+			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
+			var newPresence = Port(20, endpoint: 20, group: 9, name: "Renamed");
+			fixture.Backend.SetInventory(newPresence);
+			fixture.PumpUntil(() => dialog.EndpointSelector.Items.Cast<MidiDeviceDialog.EndpointChoice>().Any(c => c.EndpointId == 20));
+			Assert.That(dialog.Draft.Port, Is.SameAs(returned));
+			Assert.That(((MidiDeviceDialog.EndpointChoice)dialog.EndpointSelector.SelectedItem!).Pinned, Is.True);
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+
+			// The old route is absent, so the service rejects its exact ID
+			// without even asking the backend to open the new presence.
+			Accept(dialog);
+			var selection = await result.WaitAsync(TimeSpan.FromSeconds(5));
+			Assert.That(selection!.Input.Keep, Is.False);
+			Assert.That(selection.Input.Port, Is.SameAs(returned));
+			Await(midi.SelectInputAsync(selection.Input.Port));
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+			Assert.That(midi.State.Input.Port, Is.SameAs(returned));
+			Assert.That(midi.State.Input.IsConnected, Is.False);
+			Assert.That(midi.State.Input.Status, Does.Contain("no longer available"));
+
+			// Nonauthoritative history intentionally fences output too, and
+			// restoration never implicitly reopens it.
+			Assert.That(midi.State.Output.Port, Is.SameAs(independent.Port));
+			Assert.That(midi.State.Output.IsConnected, Is.False);
+
+		}
+		finally { dialog.Close(); owner.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task SameRouteIdNewGroupEpochRequiresExactFreshChoiceAfterStaleOpen()
+	{
+		var input = Port(1, endpoint: 10, group: 9);
+		var output = Port(2, MidiPortDirection.Output);
+		using var fixture = new Fixture(input, output);
+		var midi = fixture.Service;
+		Await(midi.SelectInputAsync(input));
+		Await(midi.SelectOutputAsync(output));
+		var outputSelection = midi.State.Output;
+		var generation = midi.State.Input.Generation;
+		var owner = new Window();
+		owner.Show();
+		var dialog = new MidiDeviceDialog(midi);
+		try
+		{
+			var result = dialog.ShowDialog<MidiDeviceDialog.Selection?>(owner);
+			Dispatcher.UIThread.RunJobs();
+			dialog.SelectAgain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			var newer = Port(input.Id, endpoint: input.EndpointId, group: input.Group);
+			fixture.Backend.LastInput!.Lose("Group incarnation retired.");
+			fixture.Backend.SetInventory(newer, output);
+			fixture.PumpUntil(() => !midi.State.Input.IsConnected && ReferenceEquals(ShownGroup(dialog), newer));
+			Assert.That(dialog.Draft.Port, Is.SameAs(input));
+			Assert.That(dialog.DraftStatus.Text, Does.Contain("Original observation retained"));
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+			Accept(dialog);
+			var selection = await result.WaitAsync(TimeSpan.FromSeconds(5));
+			Await(midi.SelectInputAsync(selection!.Input.Port));
+			Assert.That(fixture.Backend.OpenAttempts.Last(), Is.SameAs(input));
+			Assert.That(midi.State.Input.Port, Is.SameAs(input));
+			Assert.That(midi.State.Input.IsConnected, Is.False);
+			Assert.That(midi.State.Input.Status, Does.Contain("open failed"));
+
+			var reconnect = new MidiDeviceDialog(midi);
+			try
+			{
+				var reselected = reconnect.ShowDialog<MidiDeviceDialog.Selection?>(owner);
+				Dispatcher.UIThread.RunJobs();
+				Assert.That(reconnect.Draft.Keep, Is.True);
+				Assert.That(ShownGroup(reconnect), Is.SameAs(newer));
+				Assert.That(reconnect.GroupSelector.IsVisible, Is.False);
+				reconnect.SelectAgain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(3));
+				Accept(reconnect);
+				var chosen = await reselected.WaitAsync(TimeSpan.FromSeconds(5));
+				Assert.That(chosen!.Input.Port, Is.SameAs(newer));
+				Await(midi.SelectInputAsync(chosen.Input.Port));
+				Assert.That(midi.State.Input.Port, Is.SameAs(newer));
+				Assert.That(midi.State.Input.IsConnected, Is.True);
+				Assert.That(midi.State.Input.Generation, Is.Not.EqualTo(generation));
+				Assert.That(midi.State.Output, Is.EqualTo(outputSelection));
+				List<MidiDeviceEvent> events = [];
+				midi.MessageReceived += events.Add;
+				fixture.Backend.LastInput!.Receive(0x90, 60, 100, 3, 42, 1);
+				fixture.PumpUntil(() => events.Count == 1);
+				Assert.That(events[0].Port, Is.SameAs(newer));
+				Assert.That(events[0].Port.Group, Is.EqualTo(9));
+				Assert.That(events[0].Generation, Is.EqualTo(midi.State.Input.Generation));
+			}
+			finally { reconnect.Close(); }
+		}
+		finally { dialog.Close(); owner.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task KeepFollowsLatestCurrentSelectionButExplicitNoneAndRefreshDoNotSelect()
+	{
+		var first = Port(1, group: 9);
+		var second = Port(2);
+		using var fixture = new Fixture(first, second);
+		var midi = fixture.Service;
+		var owner = new Window();
+		owner.Show();
+		var dialog = new MidiDeviceDialog(midi);
+		try
+		{
+			var result = dialog.ShowDialog<MidiDeviceDialog.Selection?>(owner);
+			Dispatcher.UIThread.RunJobs();
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(ShownGroup(dialog), Is.Null);
+			Await(midi.SelectInputAsync(first));
+			fixture.PumpUntil(() => ReferenceEquals(ShownGroup(dialog), first));
+			Assert.That(dialog.Draft.Keep, Is.True);
+			ChooseEndpoint(dialog, null);
+			Assert.That(dialog.Draft.Keep, Is.False);
+			Await(midi.SelectInputAsync(second));
+			fixture.Pump();
+			Assert.That(ShownGroup(dialog), Is.Null);
+			dialog.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			fixture.PumpUntil(() => Volatile.Read(ref fixture.Backend.RefreshCount) > 0);
+			Assert.That(dialog.Draft.Keep, Is.False);
+			Assert.That(dialog.Draft.Port, Is.Null);
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+			dialog.KeepCurrent.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(ShownGroup(dialog), Is.SameAs(second));
+			Accept(dialog);
+			var selection = await result.WaitAsync(TimeSpan.FromSeconds(5));
+			Assert.That(selection!.Input.Keep, Is.True);
+			Assert.That(midi.State.Input.Port, Is.SameAs(second));
+			Assert.That(midi.State.Input.IsConnected, Is.True);
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
+		}
+		finally { dialog.Close(); owner.Close(); }
 	}
 
 	[AvaloniaTest]
@@ -278,10 +659,7 @@ public sealed class MidiDeviceServiceTests
 				var result = dialog.ShowDialog<MidiDeviceDialog.Selection?>(owner);
 				Dispatcher.UIThread.RunJobs();
 				var layout = (Grid)dialog.Content!;
-				var body = (StackPanel)((ScrollViewer)layout.Children[0]).Content!;
-				var combo = body.Children.OfType<ComboBox>().First();
-				var choice = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port == input);
-				combo.SelectedItem = choice;
+				ChooseEndpoint(dialog, input.EndpointId);
 				Assert.That(fixture.Backend.LastInput, Is.Null, "Draft never opens a port");
 				var buttons = ((StackPanel)layout.Children[1]).Children.OfType<Button>().ToArray();
 				var button = buttons.Single(b => accept ? b.IsDefault : b.IsCancel);
@@ -373,8 +751,8 @@ public sealed class MidiDeviceServiceTests
 	[AvaloniaTest]
 	public async Task MainWindowMidiDialogAppliesInputOnlyAndKeepsIndependentOutput()
 	{
-		var input = new MidiDevicePort(1, MidiPortDirection.Input, "Duplicate name", "", 9, false, new object());
-		var otherGroup = Port(3);
+		var input = new MidiDevicePort(1, 1, MidiPortDirection.Input, "Duplicate name", "", 9, false, new object());
+		var otherGroup = Port(3, endpoint: input.EndpointId);
 		var output = Port(2, MidiPortDirection.Output);
 		using var fixture = new Fixture(input, otherGroup, output);
 		var window = new MainWindow(new DocumentWorkspace(), null, null, midi: fixture.Service);
@@ -400,15 +778,19 @@ public sealed class MidiDeviceServiceTests
 			}
 			var dialog = Open();
 			var body = Body(dialog);
-			var combo = body.Children.OfType<ComboBox>().Single();
 			Assert.That(body.Children.OfType<TextBlock>().Any(t => t.Text?.Contains("output", StringComparison.OrdinalIgnoreCase) == true), Is.False);
-			Assert.That(combo.Items.Cast<MidiDeviceDialog.Choice>().Any(c => c.Port == output), Is.False);
-			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port == input);
+			Assert.That(dialog.GetVisualDescendants().OfType<ComboBox>(), Is.EquivalentTo(new[] { dialog.EndpointSelector, dialog.GroupSelector }));
+			Assert.That(dialog.EndpointSelector.Items.Cast<MidiDeviceDialog.EndpointChoice>()
+				.SelectMany(c => c.Groups).Contains(output), Is.False);
+			ChooseEndpoint(dialog, input.EndpointId);
+			Assert.That(ShownGroup(dialog), Is.SameAs(otherGroup));
+			ChooseGroup(dialog, input.Group);
 			Close(dialog, false);
 			Assert.That(fixture.Backend.LastInput, Is.Null);
 			dialog = Open();
-			combo = Body(dialog).Children.OfType<ComboBox>().Single();
-			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port == input);
+			ChooseEndpoint(dialog, input.EndpointId);
+			ChooseGroup(dialog, input.Group);
+			Assert.That(fixture.Backend.LastInput, Is.Null);
 			var bend = Body(dialog).Children.OfType<TextBox>().Single();
 			bend.Text = "97";
 			Close(dialog, true);
@@ -424,18 +806,40 @@ public sealed class MidiDeviceServiceTests
 			var independent = fixture.Service.State.Output;
 			var path = fixture.Backend.LastOutput!;
 			dialog = Open();
-			combo = Body(dialog).Children.OfType<ComboBox>().Single();
-			Assert.That(((MidiDeviceDialog.Choice)combo.SelectedItem!).Keep, Is.True);
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(ShownGroup(dialog), Is.SameAs(input));
 			Assert.That(Body(dialog).Children.OfType<TextBox>().Single().Text, Is.EqualTo("12"));
+			var refresh = fixture.Service.RefreshAsync();
+			fixture.PumpUntil(() => refresh.IsCompleted);
+			Await(refresh);
+			fixture.Pump();
+			Assert.That(dialog.Draft.Keep, Is.True);
+			Assert.That(ShownGroup(dialog), Is.SameAs(input));
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
 			var inputGeneration = fixture.Service.State.Input.Generation;
+			var inputRoute = fixture.Backend.LastInput!;
+			Body(dialog).Children.OfType<TextBox>().Single().Text = "24";
 			Close(dialog, true);
 			Dispatcher.UIThread.RunJobs();
 			Assert.That(fixture.Service.State.Input.Generation, Is.EqualTo(inputGeneration));
 			dialog = Open();
-			combo = Body(dialog).Children.OfType<ComboBox>().Single();
-			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port is null);
+			Assert.That(fixture.Backend.LastInput, Is.SameAs(inputRoute));
+			Assert.That(Body(dialog).Children.OfType<TextBox>().Single().Text, Is.EqualTo("24"));
+			inputRoute.Lose("Route lost while modal open.");
+			fixture.PumpUntil(() => !fixture.Service.State.Input.IsConnected);
+			Assert.That(dialog.Draft.Keep, Is.True);
+			dialog.SelectAgain.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+			Assert.That(dialog.Draft.Port, Is.SameAs(input));
+			Assert.That(fixture.Backend.OpenAttempts.Count, Is.EqualTo(2));
 			Close(dialog, true);
-			await Task.Run(() => Wait(() => !fixture.Service.State.Input.IsConnected));
+			await Task.Run(() => Wait(() => fixture.Service.State.Input.IsConnected));
+			fixture.Pump();
+			Assert.That(fixture.Service.State.Input.Generation, Is.Not.EqualTo(inputGeneration));
+			Assert.That(fixture.Service.State.Input.Port, Is.SameAs(input));
+			dialog = Open();
+			ChooseEndpoint(dialog, null);
+			Close(dialog, true);
+			await Task.Run(() => Wait(() => fixture.Service.State.Input.Port is null));
 			fixture.Pump();
 			Assert.That(fixture.Service.State.Output, Is.EqualTo(independent));
 			Assert.That(path.DisposeCount, Is.Zero);
@@ -542,9 +946,10 @@ public sealed class MidiDeviceServiceTests
 		private MidiInventorySnapshot _inventory;
 		private int _changed;
 		internal FakeRoute? LastInput, LastOutput;
+		internal readonly ConcurrentQueue<MidiDevicePort> OpenAttempts = new();
 		internal bool FailOpen, BlockOpen;
 		internal volatile bool OpenEntered;
-		internal int DisposeCount;
+		internal int DisposeCount, RefreshCount;
 		internal FakeBackend(MidiDevicePort[] ports) =>
 			_inventory = new(true, ports.ToImmutableArray(), "Fake available.");
 		internal void SetInventory(params MidiDevicePort[] ports)
@@ -559,7 +964,11 @@ public sealed class MidiDeviceServiceTests
 		}
 		public MidiInventorySnapshot GetInventory() => Volatile.Read(ref _inventory);
 		public bool DrainTopology() => Interlocked.Exchange(ref _changed, 0) == 1;
-		public void Refresh() => Interlocked.Exchange(ref _changed, 1);
+		public void Refresh()
+		{
+			Interlocked.Increment(ref RefreshCount);
+			Interlocked.Exchange(ref _changed, 1);
+		}
 		public IMidiRoute Open(MidiDevicePort port, CancellationToken stop)
 		{
 			if (BlockOpen)
@@ -568,7 +977,10 @@ public sealed class MidiDeviceServiceTests
 				stop.WaitHandle.WaitOne();
 				stop.ThrowIfCancellationRequested();
 			}
-			if (FailOpen || !GetInventory().Ports.Contains(port)) throw new MidiBackendException("open failed");
+			OpenAttempts.Enqueue(port);
+			if (FailOpen || !GetInventory().Ports.Any(p => p.Id == port.Id && p.Group == port.Group
+				&& p.Direction == port.Direction && p.EndpointId == port.EndpointId && ReferenceEquals(p.Token, port.Token)))
+				throw new MidiBackendException("open failed");
 			var route = new FakeRoute();
 			if (port.Direction == MidiPortDirection.Input) LastInput = route;
 			else LastOutput = route;

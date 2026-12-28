@@ -13,7 +13,11 @@ namespace Heresy.UserInterface.Midi;
 internal sealed class DqdMidiBackend(MidiContext context) : IMidiBackend
 {
 	private readonly List<MidiDevicePort> _previous = [];
-	private static long _nextPortId;
+	private readonly List<(MidiEndpoint Endpoint, long Id)> _previousEndpoints = [];
+	private static long _nextPortId, _nextEndpointId;
+
+	internal static bool IsEligibleGroup(ushort addressable, ushort unsupported, int group)
+		=> (addressable & (1 << group)) != 0 && (unsupported & (1 << group)) == 0;
 
 	internal static MidiDeviceService CreateService(Action<Action> post)
 	{
@@ -52,18 +56,25 @@ internal sealed class DqdMidiBackend(MidiContext context) : IMidiBackend
 	{
 		var inventory = context.GetInventory();
 		var result = ImmutableArray.CreateBuilder<MidiDevicePort>();
+		List<(MidiEndpoint Endpoint, long Id)> endpoints = [];
 		if (inventory.IsAuthoritative)
 		{
 			foreach (var endpoint in inventory.Endpoints)
 			{
+				// Track presence even if no group is currently eligible. DQD's
+				// equality includes the context; direction is explicit as well.
+				var priorEndpoint = _previousEndpoints.FindIndex(p =>
+					p.Endpoint.Direction == endpoint.Direction && endpoint.SamePresenceAs(p.Endpoint));
+				long endpointId = priorEndpoint >= 0 ? _previousEndpoints[priorEndpoint].Id
+					: Interlocked.Increment(ref _nextEndpointId);
+				endpoints.Add((endpoint, endpointId));
 				for (int group = 0; group < 16; group++)
 				{
-					if ((endpoint.AddressableGroups & (1 << group)) == 0
-						|| endpoint.GetGroupSupport(group) == GroupSupport.Unsupported)
+					if (!IsEligibleGroup(endpoint.AddressableGroups, endpoint.UnsupportedGroups, group))
 						continue;
 					var prior = _previous.Find(p => p.Group == group
 						&& endpoint.SamePresenceAs((MidiEndpoint)p.Token));
-					result.Add(new(prior?.Id ?? Interlocked.Increment(ref _nextPortId),
+					result.Add(new(prior?.Id ?? Interlocked.Increment(ref _nextPortId), endpointId,
 						endpoint.Direction == MidiDirection.Input ? MidiPortDirection.Input : MidiPortDirection.Output,
 						endpoint.Name, endpoint.Detail, group,
 						endpoint.GetGroupSupport(group) == GroupSupport.Unknown, endpoint));
@@ -73,6 +84,13 @@ internal sealed class DqdMidiBackend(MidiContext context) : IMidiBackend
 		var ports = result.ToImmutable();
 		_previous.Clear();
 		_previous.AddRange(ports);
+		// An unverified snapshot offers no live ports, but is not proof
+		// of endpoint removal. DQD still decides presence on recovery.
+		if (inventory.IsAuthoritative)
+		{
+			_previousEndpoints.Clear();
+			_previousEndpoints.AddRange(endpoints);
+		}
 		string status = inventory.IsAuthoritative
 			? ports.IsEmpty ? "MIDI available — no addressable ports." : "MIDI available."
 			: "MIDI inventory not authoritative; refresh and select again.";

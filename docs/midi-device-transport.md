@@ -9,11 +9,26 @@ or sends on an independently selected output.
 A choice is session-local, never stored in a song or user configuration.
 Closing/canceling a draft does not open a route or send data. Refresh
 reconciles available provider observations but does not open anything.
-Only explicit selection opens a route, including after loss; duplicate
-names are labeled with distinct session IDs, group and provider detail.
-The current lost selection remains visible, with no automatic reconnect.
-None clears it. A pending draft retains its exact observation even if
-the inventory changes; choose a current entry again if it became stale.
+Since M7 the dialog lists one entry per eligible input endpoint presence
+(name and provider detail; identical labels gain an endpoint session ID).
+A separate Group selector is shown only for multiple reported eligible
+groups, in numerical order. Deliberately choosing another endpoint retains
+the previously selected group number if offered, selecting the new
+endpoint's exact observation. Otherwise it defaults to group 0 if offered,
+or the lowest; a single eligible group is implicit even when nonzero. Unknown support is selectable and explicitly identified
+in the draft status. None has no group. Keep retains the latest application
+selection without reopening, including its exact nonzero group. Select
+again / reconnect explicitly chooses the currently displayed observation
+even when neither selector has changed; Keep current discards a draft.
+Only OK applies the selection. The current connection status and pending
+draft status are separate.
+If a group/presence is no longer listed, a marked exceptional choice
+retains that intent; other live endpoints (including any surviving groups
+on the same endpoint) remain available for deliberate selection. No
+fallback or automatic reconnect occurs. A re-observation with the same
+route ID does not replace the original draft descriptor; the status
+identifies the retained observation and open validates its native epoch.
+None explicitly clears input.
 
 ## Dependency, platform and ownership
 
@@ -53,8 +68,14 @@ exact native descriptors / group epochs at open; Heresy never re-resolves
 a stale selection by name, index or group fallback. Each addressable
 group not known unsupported is an explicit choice; group 0 is normal
 for Windows/Linux and first choice where available. Unknown support is
-labeled, not presumed. Endpoint IDs are per observed presence/group,
-not persistent hardware identifiers.
+labeled, not presumed. The flat inventory and diagnostic ID remain per
+observed presence/group. A second session-local directional endpoint ID
+is assigned by context-scoped DQD.MIDI SamePresenceAs independently of
+group support, metadata and enumeration order, and is never used to open
+or fence a route. A nonauthoritative snapshot offers no unverified ports;
+retaining prior endpoint presence identity across such a snapshot does
+not retain route IDs or permit opens. Native validity of the exact
+descriptor/group is separate from both IDs. Neither ID is persistent.
 
 Availability, authoritative empty inventory, selected disconnected route,
 and connected generation are different states. A missing/unloadable

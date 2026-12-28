@@ -127,7 +127,7 @@ public sealed class PatternInputPolicyTests
 		editor.SetInputSourceForTesting(source);
 		editor.SetCursorPositionForTesting(1, 0, PatternCellField.Volume);
 		using var router = new MidiPreviewRouter();
-		var port = new MidiDevicePort(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+		var port = new MidiDevicePort(1, 1, MidiPortDirection.Input, "Test", "", 0, false, new object());
 		router.SetBaseTarget(editor);
 		router.Connect(new(port, 1, "Connected"));
 		Assert.That(editor.VelocityForTesting, Is.EqualTo(PatternVelocityMode.MIDI));

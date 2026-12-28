@@ -11,10 +11,11 @@ public enum MidiEventKind { NoteOn, NoteOff, PitchBend, ProgramChange }
 /// or enumeration index as a route identity.</summary>
 public sealed class MidiDevicePort
 {
-	internal MidiDevicePort(long id, MidiPortDirection direction, string name,
+	internal MidiDevicePort(long id, long endpointId, MidiPortDirection direction, string name,
 		string detail, int group, bool unknownSupport, object token)
 	{
 		Id = id;
+		EndpointId = endpointId;
 		Direction = direction;
 		Name = name;
 		Detail = detail;
@@ -23,7 +24,12 @@ public sealed class MidiDevicePort
 		Token = token;
 	}
 
+	// Route ID remains per presence/group. EndpointId is an opaque
+	// session-local ID for a directional endpoint presence, shared by all
+	// its groups. Providers assign distinct IDs to distinct presences;
+	// neither ID proves the validity of a particular native group token.
 	public long Id { get; }
+	public long EndpointId { get; }
 	public MidiPortDirection Direction { get; }
 	public string Name { get; }
 	public string Detail { get; }
