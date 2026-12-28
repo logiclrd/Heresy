@@ -38,16 +38,17 @@ public sealed partial class PatternEditorControl
 	internal void SelectVelocityForTesting(PatternVelocityMode mode) => _velocity.Select(mode);
 
 
-	private void AddInputModeControls(StackPanel layout)
+	private void AddInputModeControls(ToolbarBuilder layout)
 	{
-		layout.Children.Add(_recordHead);
+		layout.AddControl(_recordHead);
 		StackPanel traversal = new() { Orientation = Orientation.Horizontal };
 		traversal.Children.Add(_patternTraversal);
 		traversal.Children.Add(_sequenceTraversal);
-		layout.Children.Add(traversal);
-		layout.Children.Add(new TextBlock { Text = "Velocity", VerticalAlignment = VerticalAlignment.Center });
+		layout.AddControl(traversal);
+		layout.AddDivider();
+		layout.AddControl(new TextBlock { Text = "Velocity", VerticalAlignment = VerticalAlignment.Center });
 		_velocityInput.ItemsSource = _velocityChoices;
-		layout.Children.Add(_velocityInput);
+		layout.AddControl(_velocityInput);
 		RefreshInputModeControls();
 		_recordHead.StopClick += async (_, _) => await StopFromControlAsync();
 		_recordHead.PauseClick += (_, _) => SelectInputModeFromControl(PatternInputMode.Pause);
