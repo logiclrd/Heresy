@@ -22,9 +22,10 @@ The original asset-free Q1 fixture was specified as 477,413 bytes,
 SHA-256 `fe63a0063a06377bb586711d98efba9a113c748822a3d9dbf7f92d16b124b4c4`.
 A: 128×8, 1,024 populated cells, 1,020 note starts, 897 effects;
 B: 8×8, 64 starts and 64 effects; root sequence A/B/A, 264 display
-rows before any prefix realization. These are the **specified** inventory,
-not a new observation. Confirm the file digest and its inventory before
-comparing results. Never save edits to the original.
+rows before any prefix realization. Step Implementation materialized the saved original privately and verified
+these byte, hash and authored-cell counts, including 264 projected rows /
+2,112 nominal cell addresses. Actual desktop realization and viewport remain
+to be measured. Confirm the file digest again on the owner host. Never save edits to the original.
 
 ### Build / launch / isolation (Linux, Bash)
 
@@ -161,6 +162,120 @@ a GUI command. Avoid combining high-overhead capture with uninstrumented
 baseline results. Record actual EventPipe settings, trace paths, timestamps
 and symbols before interpreting samples. No claim about native layout time
 or physical input delays from managed CPU sampling alone.
+
+## First profiling pass (after the untouched baseline)
+
+Owner preflight reports Ubuntu 26.04 x64, SDK 11.0.100 (10.0.116 also
+installed), Microsoft.NETCore.App 10.0.16 and 11.0.0, KDE with
+`XDG_SESSION_TYPE=tty` (verify actual DISPLAY/Wayland and application
+backend rather than interpreting tty as headless), dotnet-trace 10.0.750501,
+perf and xev available; xdotool not reported. No install needed for the
+initial profile. Record actual loaded runtime and UI backend; target 10.0
+does not imply a specific roll-forward override.
+
+Use a fresh baseline launch as above for each case. Open standalone A,
+warm and focus the grid before attaching. For each profile, start the
+collector from the launch terminal, then focus Heresy and execute a **single**
+action cohort. Do not mix separate measurements into one trace. The sampled
+thread-time profile collects managed stacks; use OS thread CPU deltas to
+identify runnable/hot threads rather than treating all thread-time sample
+weights as on-CPU time.
+
+```sh
+trace="$HOME/.dotnet/tools/dotnet-trace"
+"$trace" --version
+ps -p "$pid" -o pid,comm,args
+# Run once per separate trial. Change label to scroll, follow-off, follow-on.
+label=cursor
+date -Ins >"$run/$label-start.txt"
+top -H -b -d 1 -n 21 -p "$pid" >"$run/$label-threads.txt" &
+top_pid=$!
+"$trace" collect --process-id "$pid" --profile dotnet-common,dotnet-sampled-thread-time \
+  --duration 00:00:00:20 --output "$run/$label.nettrace"
+date -Ins >"$run/$label-end.txt"
+wait "$top_pid"
+"$trace" convert "$run/$label.nettrace" --format Speedscope
+```
+
+The collector's duration starts on collection, not app start. Once its
+console reports collection, begin the cohort (record the approximate
+offset). For cursor, alternate Up/Down with enough spacing for completed
+moves; 10–20 seconds of actual actions, fewer if slow. For scroll, drag the
+thumb repeatedly throughout the capture. For F6 Follow off/on, use the
+same 3–5 s limit and press F8 once; capture the backlog for the remainder.
+**If the UI hangs, let the 20 s trace close (or press Enter in the collector
+terminal to stop collection early), then recover the app externally.**
+Do not kill the app before the trace finalizes unless necessary. Preserve
+raw nettrace and converter output, plus thread data/observations. If
+collector errors, record exact error; if collection itself fails to stop,
+interrupt the collector externally. A missing/truncated trace is incomplete.
+The first top sample is not an interval measurement; subsequent samples
+provide approximate thread CPU%, not UI service times. CPU capture with
+screen recording/other tooling is a distinct observer-overhead trial.
+
+Detailed allocation/GC run (separate fresh launch and same cursor cohort;
+later repeat scroll and F6 if needed):
+
+```sh
+"$trace" collect --process-id "$pid" --profile gc-verbose \
+  --duration 00:00:00:20 --output "$run/cursor-gc.nettrace"
+```
+
+Return the raw GC trace (a sampled allocation stream, not exact per-object
+allocation counts); Speedscope is suitable for sampled stacks, not as the
+sole GC export. If the managed trace lacks native layout/render stacks, use
+perf with permitted user-space sampling and symbols in a subsequent trial.
+Do not relax host security settings merely to run perf. Additional targeted
+stage and presentation-stream measurements follow the first profiles; the
+untouched code has no new instrumentation yet.
+
+Reference for the installed generation of collector and profile syntax:
+[dotnet-trace CLI documentation](https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-trace).
+If an option differs on the installed version, return its help/error rather
+than silently using a different profile.
+
+## Private workload controls (UI1-T8)
+
+Run from the implementation branch checkout (not the detached baseline
+worktree) with the original fixture outside that worktree:
+
+```sh
+python3 tools/ui1_fixture_variants.py "$original" "$runs/variants"
+```
+
+The output directory must not exist and must be outside the repository.
+Keep that directory private. Use the resulting songs with the baseline
+Release app. The script validates exact input bytes, does not change the
+input, writes deterministic private copies and emits byte/hash/authored
+inventory in `manifest.json`. No supplied or generated song bytes are
+committed. The original remains the dense/effects control. Start the
+first density comparisons with **idle cursor only**, same dimensions,
+cursor path, viewport and warmed condition; removing effects also changes
+actual sequencing/tempo and is not a controlled playback-schedule comparison.
+
+| Standalone A | Rows × channels | Authored cell entries | Note starts | Effect entries |
+|---|---:|---:|---:|---:|
+| Original | 128×8 | 1024 | 1020 | 897 |
+| Dense, no effects | 128×8 | 1024 | 1020 | 0 |
+| Sparse, no effects | 128×8 | 128 | 128 | 0 |
+
+In the original and both density variants, root remains A/B/A, nominal
+264×8 (2,112 cell addresses). The scaled-occurrences variant preserves
+all authored Patterns and extends the root to A/B/A/B/A, nominal 400×8
+(3,200 cell addresses). Test the original and scaled **projection**, not
+the standalone A, for the occurrence comparison: open root Sequence,
+then enter the Pattern editor from its first A order. Record actual
+visible dimensions, header/segment rows, and any prefix realization.
+B is also sparsified/stripped in the two density controls; the nested
+two-row Pattern stays intact. Generated files are intermediate private
+copies; do not upload them to the public PR. Exact file identity and
+inventory should be reported from the manifest.
+
+Step Implementation executed the generator twice on the verified owner
+fixture and compared all files byte-for-byte, confirmed the original
+digest unchanged and ran three structural Python regression tests. The
+generated songs still require actual Heresy load/desktop qualification;
+no .NET SDK is available in the implementation executor.
 
 ## Static observation (not causal qualification)
 
