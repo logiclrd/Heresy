@@ -21,7 +21,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class MidiPreviewRouterTests
 {
-    private static MidiDevicePort Port() => new(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+    private static MidiDevicePort Port() => new(1, 1, MidiPortDirection.Input, "Test", "", 0, false, new object());
 
     private static PianoPreviewPlaybackController Target(List<LivePlaybackEvent> events)
         => new(new ObjectId(1), PianoPreviewPlaybackController.SynthVoiceIdBase,

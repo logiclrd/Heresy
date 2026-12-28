@@ -651,7 +651,7 @@ public sealed class PatternMovingRecordingTests
 			recordingTransport: transport, isSchedulingAutomaticRows: () => transport.IsSchedulingAutomaticRows,
 			startOrdinaryPlayback: () => { transport.Ordinary = true; return Task.CompletedTask; });
 		using var router = new MidiPreviewRouter();
-		var port = new MidiDevicePort(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+		var port = new MidiDevicePort(1, 1, MidiPortDirection.Input, "Test", "", 0, false, new object());
 		router.SetBaseTarget(editor);
 		router.Connect(new(port, 1, "Connected"));
 		void Receive(MidiEventKind kind, int value, int velocity = 0)
@@ -893,7 +893,7 @@ public sealed class PatternMovingRecordingTests
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.EqualTo("Row: 5 / 17"));
 			using var midi = new MidiPreviewRouter();
-			var port = new MidiDevicePort(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+			var port = new MidiDevicePort(1, 1, MidiPortDirection.Input, "Test", "", 0, false, new object());
 			midi.SetBaseTarget(editor);
 			midi.Connect(new(port, 1, "Connected"));
 			var revision = workspace.Document.DocumentRevision;

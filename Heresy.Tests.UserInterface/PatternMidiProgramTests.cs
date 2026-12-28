@@ -25,7 +25,7 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class PatternMidiProgramTests
 {
-    private static MidiDevicePort Port() => new(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+    private static MidiDevicePort Port() => new(1, 1, MidiPortDirection.Input, "Test", "", 0, false, new object());
 
     private static void AddSources(DocumentWorkspace workspace, int count)
     {
