@@ -1,8 +1,11 @@
 # M2 application-owned MIDI device transport
 
 M2 is the optional device-I/O foundation, not MIDI audition, Pattern
-editing, program recentering, or recording. **Options → MIDI Devices**
-selects independent input and output routes; the default is None for both.
+editing, Source navigation, or recording. Since M6, **Options → MIDI Devices**
+selects the input route and pitch-bend sensitivity only; the default input is None.
+The independent output route remains a service and diagnostic capability,
+not a desktop preference. Accepting input configuration never opens, closes,
+or sends on an independently selected output.
 A choice is session-local, never stored in a song or user configuration.
 Closing/canceling a draft does not open a route or send data. Refresh
 reconciles available provider observations but does not open anything.
@@ -290,7 +293,7 @@ Record runtime/OS and exact source, provider and fixture, bytes,
 generation and terminal reason. Host incapability is not an exchange pass.
 
 On the actual EK490+ on Linux, use Options → MIDI Devices with None, then
-select the keyboard input and separately select an output only if desired.
+select the keyboard input only. Output tests are separate explicit diagnostic invocations.
 Cancel another draft and verify current picks remain. Remove/reconnect
 while input selected and verify status, explicit reselect, fresh connection,
 then select None. In diagnostic listen, press/release keys at different

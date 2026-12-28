@@ -14,6 +14,13 @@ using Heresy.UserInterface.Views;
 
 namespace Heresy.UserInterface.Midi;
 
+/// <summary>Optional semantic control, delivered synchronously in input order.
+/// Unlike a preview gesture, Program Change has no press ownership.</summary>
+internal interface IMidiProgramChangeTarget
+{
+    void SelectMidiProgram(int program);
+}
+
 /// <summary>Single dispatcher-owned consumer. A device generation owns raw
 /// channel bend; the effective application editor owns articulations. Neither
 /// native window activation nor the PC keyboard's focus changes that context.</summary>
@@ -98,7 +105,13 @@ internal sealed class MidiPreviewRouter : IDisposable
             _ = _target?.SetMidiBendAsync(evt.Channel, BendFactor(evt.Value, _sensitivity), evt.Timestamp);
             return;
         }
-        if (_target is not { } target || evt.Kind == MidiEventKind.ProgramChange) return;
+        if (evt.Kind == MidiEventKind.ProgramChange)
+        {
+            if (_target is IMidiProgramChangeTarget programTarget)
+                programTarget.SelectMidiProgram(evt.Value);
+            return;
+        }
+        if (_target is not { } target) return;
         var key = (evt.Channel, evt.Value);
         if (_held.Remove(key, out uint old))
             _ = target.HandleAsync(new PianoPreviewNoteOff(old) { IsMidi = true, InputTimestamp = evt.Timestamp });

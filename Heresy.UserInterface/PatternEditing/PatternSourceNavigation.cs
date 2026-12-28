@@ -9,6 +9,10 @@ namespace Heresy.UserInterface.PatternEditing;
 /// </summary>
 public static class PatternSourceNavigation
 {
+	// Program Change is an absolute ordinal, never a relative Move.
+	internal static int? ProgramIndex(int sourceCount, int program)
+		=> sourceCount > 0 && (uint)program <= 127 ? Math.Min(program, sourceCount - 1) : null;
+
 	public static PatternSourceOption? Move(
 		IReadOnlyList<PatternSourceOption> sources,
 		PatternSourceOption? current,

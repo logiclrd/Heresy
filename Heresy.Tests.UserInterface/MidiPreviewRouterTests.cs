@@ -96,6 +96,8 @@ public sealed class MidiPreviewRouterTests
         void Send(MidiEventKind kind, int value, ulong generation = 1)
             => router.Receive(new(port, generation, 1, 100, 0, kind, value, 127));
         Send(MidiEventKind.NoteOn, 60);
+        Send(MidiEventKind.ProgramChange, 60);
+        Assert.That(parent.Count, Is.EqualTo(1), "a preview target ignores Program Change even at a held pitch");
         using (router.PushModal(null))
         {
             Assert.That(parent[^1].Commands.Single(), Is.TypeOf<NoteCutCommand>());
@@ -107,6 +109,7 @@ public sealed class MidiPreviewRouterTests
         using (router.PushModal(convert))
         {
             Send(MidiEventKind.NoteOn, 60);
+            Send(MidiEventKind.ProgramChange, 60);
             Assert.That(child.Count, Is.EqualTo(1));
             Assert.That(((StartDirectPreviewCommand)child[0].Commands.Single()).InitialPitch.Factor,
                 Is.EqualTo(MidiPreviewRouter.BendFactor(0, 2)));

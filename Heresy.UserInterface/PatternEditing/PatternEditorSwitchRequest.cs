@@ -19,7 +19,8 @@ public sealed record PatternEditorOpenState(
 	int SkipRows = 1,
 	PatternInputMode InputMode = PatternInputMode.Pause,
 	PatternVelocityMode? Velocity = null,
-	bool VelocityExplicit = false);
+	bool VelocityExplicit = false,
+	bool MidiControl = true);
 
 public sealed record PatternEditorSwitchRequest(
 	int Delta,

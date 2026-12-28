@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -34,7 +35,7 @@ using Heresy.UserInterface.Midi;
 
 namespace Heresy.UserInterface.Views;
 
-public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands, IMidiPreviewTarget
+public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands, IMidiPreviewTarget, IMidiProgramChangeTarget
 {
 	// 10% wider than the original 280-DIP cell. All 28 extra DIPs are
 	// allocated to Source, not the Note/Octave or Volume/Effect stops.
@@ -374,6 +375,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);
 		InitializeRecordingControls();
 		_velocity = new(midiConnected, initialState?.Velocity, initialState?.VelocityExplicit ?? false);
+		_midiControl.IsChecked = initialState?.MidiControl ?? true;
+		_midiControl.IsVisible = midiConnected;
+		_midiControl.Click += (_, _) => FocusCursorCell();
+		ToolTip.SetTip(_midiControl, "Select Source by MIDI Program Change.");
 		_liveAudition = liveAudition;
 		_previewRepeatKeys = new HeldPhysicalKeyRepeatFilter(
 			key => _ = OnConfirmedPreviewKeyUpAsync(key));
@@ -493,12 +498,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			};
 		_noteSource.SelectionChanged += (_, _) =>
 		{
-			InterruptPatternHistory();
+			if (!_selectingMidiSource) InterruptPatternHistory();
 			_noteInputState.SourceId =
 				_noteSource.SelectedItem is PatternSourceOption option
 					? option.Id
 					: Heresy.Core.Objects.ObjectId.None;
-			FocusCursorCell();
+			if (!_selectingMidiSource) FocusCursorCell();
 		};
 
 		_noteOctave =
@@ -830,6 +835,86 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			CultureInfo.InvariantCulture);
 	}
 
+	class ToolbarBuilder
+	{
+		Grid _container;
+		Control _measurementPrototype;
+		double _spacing;
+
+		public Control ToolbarContainer => _container;
+		public Control MeasurementPrototype => _measurementPrototype;
+
+		public ToolbarBuilder(double spacing)
+		{
+			_container = new Grid() { VerticalAlignment = VerticalAlignment.Center };
+
+			var subRow = new RowDefinition() { Height = GridLength.Auto };
+
+			_container.RowDefinitions.Add(new());
+			_container.RowDefinitions.Add(subRow);
+
+			_spacing = spacing;
+
+			_measurementPrototype = new Control() { Width = 1, VerticalAlignment = VerticalAlignment.Stretch };
+
+			Grid.SetColumn(_measurementPrototype, 0);
+			Grid.SetRow(_measurementPrototype, 0);
+
+			_container.Children.Add(_measurementPrototype);
+		}
+
+		public void AddControl(Control control, Control? subControl = null)
+		{
+			int columnIndex = _container.ColumnDefinitions.Count();
+
+			_container.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+
+			Grid.SetColumn(control, columnIndex);
+			Grid.SetRow(control, 0);
+
+			_container.Children.Add(control);
+
+			control.VerticalAlignment = VerticalAlignment.Center;
+
+			if (subControl != null)
+			{
+				Grid.SetColumn(subControl, columnIndex);
+				Grid.SetRow(subControl, 1);
+
+				_container.Children.Add(subControl);
+			}
+
+			if (_spacing > 0)
+				_container.ColumnDefinitions.Add(new ColumnDefinition(_spacing, GridUnitType.Pixel));
+		}
+
+		public void AddDivider()
+		{
+			if (_container.ColumnDefinitions.Count == 0)
+				return;
+
+			var divider =
+				new Rectangle()
+				{
+					Width = 1,
+					Fill = Brushes.Gray,
+					VerticalAlignment = VerticalAlignment.Stretch,
+					Margin = new Thickness(horizontal: 0, vertical: 7),
+				};
+
+			int dividerColumn = _container.ColumnDefinitions.Count;
+
+			_container.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+
+			Grid.SetColumn(divider, dividerColumn);
+			Grid.SetRow(divider, 0);
+
+			_container.Children.Add(divider);
+
+			_container.ColumnDefinitions.Add(new ColumnDefinition(_spacing, GridUnitType.Pixel));
+		}
+	}
+
 	private Control BuildContent()
 	{
 		Button back = new() { Content = _backLabel, MinWidth = 100 };
@@ -865,80 +950,78 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		skipEditorSizerGroup.Children.Add(_skipEditor);
 		skipEditorSizerGroup.Children.Add(skipEditorSizer);
 
-		StackPanel layout =
-			new()
-			{
-				Orientation = Orientation.Horizontal,
-				Spacing = 6,
-				VerticalAlignment = VerticalAlignment.Center,
-			};
-		AddInputModeControls(layout);
-		layout.Children.Add(new TextBlock
-		{
-			Text = "Source",
-			VerticalAlignment = VerticalAlignment.Center,
-		});
-		layout.Children.Add(_noteSource);
-		layout.Children.Add(new TextBlock
+		var toolbarBuilder = new ToolbarBuilder(spacing: 6);
+
+		AddInputModeControls(toolbarBuilder);
+		toolbarBuilder.AddControl(_noteSource, subControl: _midiControl);
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Octave",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_noteOctave);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(_noteOctave);
+		toolbarBuilder.AddDivider();
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Skip",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(skipEditorSizerGroup);
-		layout.Children.Add(_followCheckbox);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(skipEditorSizerGroup);
+		toolbarBuilder.AddDivider();
+		toolbarBuilder.AddControl(_followCheckbox);
+		toolbarBuilder.AddDivider();
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Mask",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_editMaskDisplay);
+		toolbarBuilder.AddControl(_editMaskDisplay);
 		_editMaskDisplay.FieldClicked += ToggleInputMask;
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddDivider();
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Edit Vol",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_editVolumeDisplay);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(_editVolumeDisplay);
+		toolbarBuilder.AddDivider();
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Rows",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_rowCount);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(_rowCount);
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Channels",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_channelCount);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(_channelCount);
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Minor",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_minorHighlight);
-		layout.Children.Add(new TextBlock
+		toolbarBuilder.AddControl(_minorHighlight);
+		toolbarBuilder.AddControl(new TextBlock
 		{
 			Text = "Major",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_majorHighlight);
-		layout.Children.Add(applyLayout);
+		toolbarBuilder.AddControl(_majorHighlight);
+		toolbarBuilder.AddControl(applyLayout);
 
 		// The Back action is always visible. Everything from the title
 		// through Apply layout scrolls together on narrow windows; Auto
 		// leaves no toolbar scrollbar visible when all controls fit.
-		Grid titleSlot = new()
-		{
-			Margin = new Thickness(0, 0, 16, 0),
-			VerticalAlignment = VerticalAlignment.Center,
-		};
+		Grid titleSlot = new() { VerticalAlignment = VerticalAlignment.Top };
+		titleSlot.Bind(
+			Grid.HeightProperty,
+			new Binding()
+			{
+				Source = toolbarBuilder.MeasurementPrototype,
+				Path = "Bounds.Height",
+			});
 		titleSlot.Children.Add(_title);
 		titleSlot.Children.Add(_titleEditor);
 		StackPanel toolbar = new()
@@ -952,7 +1035,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			Margin = new Thickness(0, 0, 0, 20),
 		};
 		toolbar.Children.Add(titleSlot);
-		toolbar.Children.Add(layout);
+		toolbar.Children.Add(toolbarBuilder.ToolbarContainer);
 		_toolbarScroll.Content = toolbar;
 
 		DockPanel header = new() { Margin = new Thickness(10, 8) };
@@ -3270,7 +3353,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice, _midiControl.IsChecked == true)));
 		return true;
 	}
 
@@ -3342,7 +3425,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice, _midiControl.IsChecked == true)));
 	}
 
 	private void HandleChordCommand(

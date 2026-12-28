@@ -68,17 +68,6 @@ public sealed class MidiDeviceService
 	public Task SelectOutputAsync(MidiDevicePort? port)
 		=> Command(() => { Select(MidiPortDirection.Output, port); return true; });
 
-	// A modal acceptance is one ordered worker command, so two successive
-	// accepts cannot interleave one dialog's output with another's input.
-	internal Task ApplySelectionsAsync(bool changeInput, MidiDevicePort? input,
-		bool changeOutput, MidiDevicePort? output)
-		=> Command(() =>
-		{
-			if (changeInput) Select(MidiPortDirection.Input, input);
-			if (changeOutput) Select(MidiPortDirection.Output, output);
-			return true;
-		});
-
 	/// <summary>Send exactly one Program Change on an explicitly observed
 	/// output generation. Null means native acceptance, not delivery.</summary>
 	public Task<string?> SendProgramChangeAsync(ulong generation, int channel, int program)

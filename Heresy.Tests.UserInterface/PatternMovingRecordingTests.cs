@@ -26,6 +26,7 @@ using Heresy.Render.Realtime;
 using Heresy.UserInterface;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.Midi;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.Views;
 
@@ -630,6 +631,68 @@ public sealed class PatternMovingRecordingTests
 	}
 
 	[AvaloniaTest]
+	[TestCase(PatternInputMode.Stop)]
+	[TestCase(PatternInputMode.Pause)]
+	[TestCase(PatternInputMode.PlayOnly)]
+	[TestCase(PatternInputMode.Record)]
+	[TestCase(PatternInputMode.PlayRecord)]
+	public async Task ProgramChangeAloneIsNonAuthoringAndDoesNotChangeTransport(PatternInputMode mode)
+	{
+		var work = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(work, "Data", 8, 1);
+		var a = work.Document.AllocateObjectId();
+		var b = work.Document.AllocateObjectId();
+		work.Document.Add(new SampleDefinition(a, "A", new ExternalAssetReference(Path.GetFullPath("a.wav"))));
+		work.Document.Add(new SampleDefinition(b, "B", new ExternalAssetReference(Path.GetFullPath("b.wav"))));
+		var transport = new Transport(pattern.Id);
+		var window = new Window();
+		var editor = new PatternEditorControl(window, work, pattern, () => { }, _ => { },
+			inputAudition: new((_, _) => Task.CompletedTask, (_, _) => 1),
+			recordingTransport: transport, isSchedulingAutomaticRows: () => transport.IsSchedulingAutomaticRows,
+			startOrdinaryPlayback: () => { transport.Ordinary = true; return Task.CompletedTask; });
+		using var router = new MidiPreviewRouter();
+		var port = new MidiDevicePort(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+		router.SetBaseTarget(editor);
+		router.Connect(new(port, 1, "Connected"));
+		void Receive(MidiEventKind kind, int value, int velocity = 0)
+			=> router.Receive(new(port, 1, 1, 100, 0, kind, value, velocity));
+		await editor.SelectRecordingModeForTestingAsync(mode);
+		Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
+		var cursor = editor.CursorForTesting;
+		var revision = work.Document.DocumentRevision;
+		var commands = transport.Commands.ToArray();
+		Receive(MidiEventKind.ProgramChange, 1);
+		Assert.That(editor._noteSource.SelectedIndex, Is.EqualTo(1));
+		Assert.That(editor.InputModeForTesting, Is.EqualTo(mode));
+		Assert.That(editor.CursorForTesting, Is.EqualTo(cursor));
+		Assert.That(work.Document.DocumentRevision, Is.EqualTo(revision));
+		Assert.That(transport.Commands, Is.EqualTo(commands));
+		Assert.That(editor.CanUndo, Is.False);
+		Assert.That(pattern.Grid.EnumerateNonEmptyCells(), Is.Empty);
+		if (mode is PatternInputMode.Record or PatternInputMode.PlayRecord)
+		{
+			transport.Target = 1;
+			transport.PendingTarget = true;
+			Receive(MidiEventKind.ProgramChange, 0);
+			Receive(MidiEventKind.NoteOn, 60, 127);
+			Assert.That(transport.Starts.Single().SourceId, Is.EqualTo(a));
+			Assert.That(pattern.Grid[1, 0], Is.Null);
+			Receive(MidiEventKind.ProgramChange, 60); // held pitch is not a note event
+			Receive(MidiEventKind.ProgramChange, 1);
+			transport.Target = 2;
+			Receive(MidiEventKind.NoteOn, 64, 127);
+			Assert.That(transport.Starts[1].SourceId, Is.EqualTo(b));
+			transport.PendingTarget = false;
+			editor.ObserveRecordingForTesting();
+			Assert.That(pattern.Grid[1, 0]!.SourceId, Is.EqualTo(a));
+			Assert.That(pattern.Grid[2, 0]!.SourceId, Is.EqualTo(b));
+			Receive(MidiEventKind.NoteOff, 60);
+			Assert.That(transport.Commands, Does.Contain("release:0:Off"));
+			await router.PanicAsync();
+		}
+	}
+
+	[AvaloniaTest]
 	public async Task AdmittedPendingInputDrainsAfterPauseWithoutRestartingItsArticulation()
 	{
 		var workspace = new DocumentWorkspace();
@@ -829,6 +892,16 @@ public sealed class PatternMovingRecordingTests
 				sequence.Id, 1, 4, 17, 0, false, TimeSpan.Zero, null);
 			editor.ObserveRecordingForTesting();
 			Assert.That(editor.ScriptProgressForTesting(1), Is.EqualTo("Row: 5 / 17"));
+			using var midi = new MidiPreviewRouter();
+			var port = new MidiDevicePort(1, MidiPortDirection.Input, "Test", "", 0, false, new object());
+			midi.SetBaseTarget(editor);
+			midi.Connect(new(port, 1, "Connected"));
+			var revision = workspace.Document.DocumentRevision;
+			var cursor = editor.CursorForTesting;
+			midi.Receive(new(port, 1, 1, 100, 0, MidiEventKind.ProgramChange, 127, 0));
+			Assert.That(editor._noteSource.SelectedIndex, Is.EqualTo(editor.NoteSourcesForTesting.Count - 1));
+			Assert.That(workspace.Document.DocumentRevision, Is.EqualTo(revision));
+			Assert.That(editor.CursorForTesting, Is.EqualTo(cursor));
 			Assert.That(editor.ScriptProgressForTesting(2), Is.Empty);
 			AssertIdentityHighlight(1, true);
 			AssertIdentityHighlight(2, false);
