@@ -3,15 +3,27 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia.Controls;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 
+using Heresy.Core.Assets;
+using Heresy.Core.Patterns;
+using Heresy.Core.Samples;
+using Heresy.Core.Sequencing;
+using Heresy.Render.Realtime;
+using Heresy.UserInterface;
+using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Midi;
+using Heresy.UserInterface.PatternEditing;
+using Heresy.UserInterface.Views;
 using Heresy.UserInterface.Dialogs;
 
 using NUnit.Framework;
@@ -242,7 +254,7 @@ public sealed class MidiDeviceServiceTests
 		var port = Port(1);
 		using var fixture = new Fixture(port);
 		fixture.Backend.FailOpen = true;
-		var choices = MidiDeviceDialog.Choices(fixture.Service.State, MidiPortDirection.Input, null, out var initial);
+		var choices = MidiDeviceDialog.Choices(fixture.Service.State, null, out var initial);
 		Assert.That(initial.Port, Is.Null);
 		Assert.That(choices.Any(c => c.Port == port), Is.True);
 		Assert.That(fixture.Backend.LastInput, Is.Null);
@@ -292,6 +304,135 @@ public sealed class MidiDeviceServiceTests
 			}
 		}
 		finally { owner.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task RawProgramChangeAndNotesShareOrderedDispatcherAndExactPressOwnership()
+	{
+		var port = Port(1);
+		var output = Port(2, MidiPortDirection.Output);
+		using var fixture = new Fixture(port, output);
+		var work = new DocumentWorkspace();
+		var pattern = PatternDocumentEditor.CreateDataPattern(work, "Pattern", 8, 1);
+		var a = work.Document.AllocateObjectId();
+		var b = work.Document.AllocateObjectId();
+		work.Document.Add(new SampleDefinition(a, "A", new ExternalAssetReference(Path.GetFullPath("a.wav"))));
+		work.Document.Add(new SampleDefinition(b, "B", new ExternalAssetReference(Path.GetFullPath("b.wav"))));
+		List<LivePlaybackEvent> events = [];
+		var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var editor = new PatternEditorControl(new Window(), work, pattern, () => { }, _ => { },
+			inputAudition: new((_, e) =>
+			{
+				events.Add(e);
+				return e.Commands.Single() is StartDirectPreviewCommand ? gate.Task : Task.CompletedTask;
+			}, (_, _) => 1));
+		using var router = new MidiPreviewRouter(fixture.Service);
+		router.SetBaseTarget(editor);
+		Await(fixture.Service.SelectInputAsync(port));
+		fixture.Pump();
+		var route = fixture.Backend.LastInput!;
+		try
+		{
+			// Program equals a held pitch: it cannot become a synthetic Off.
+			route.Receive(0xc0, 0, 0, 2, 100, 1);
+			route.Receive(0x90, 60, 127, 3, 100, 2);
+			route.Receive(0xc0, 60, 0, 2, 100, 3);
+			route.Receive(0xc0, 1, 0, 2, 100, 4);
+			route.Receive(0x90, 64, 100, 3, 100, 5);
+			route.Receive(0x80, 60, 0, 3, 100, 6);
+			fixture.PumpUntil(() => events.Count >= 3);
+			Assert.That(events.Count, Is.EqualTo(3));
+			Assert.That(pattern.Grid[0, 0]!.SourceId, Is.EqualTo(a));
+			Assert.That(pattern.Grid[1, 0]!.SourceId, Is.EqualTo(b));
+			Assert.That(((StartDirectPreviewCommand)events[0].Commands.Single()).Start.SourceId, Is.EqualTo(a));
+			Assert.That(((StartDirectPreviewCommand)events[1].Commands.Single()).Start.SourceId, Is.EqualTo(b));
+			Assert.That(events[2].Target, Is.EqualTo(events[0].Target));
+			Assert.That(events[2].Commands.Single(), Is.TypeOf<NoteOffCommand>());
+
+			editor._midiControl.IsChecked = false;
+			route.Receive(0xc0, 0, 0, 2, 101, 7);
+			route.Receive(0xe0, 0, 0, 3, 101, 8);
+			route.Receive(0x90, 67, 127, 3, 101, 9);
+			fixture.PumpUntil(() => events.Count >= 6);
+			Assert.That(pattern.Grid[2, 0]!.SourceId, Is.EqualTo(b));
+			Assert.That(events.Any(e => e.Commands.Single() is SetExternalPreviewPitchCommand), Is.True);
+			Assert.That(fixture.Backend.LastOutput, Is.Null);
+		}
+		finally
+		{
+			gate.TrySetResult();
+			await editor.StopMidiAsync();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task MainWindowMidiDialogAppliesInputOnlyAndKeepsIndependentOutput()
+	{
+		var input = Port(1);
+		var output = Port(2, MidiPortDirection.Output);
+		using var fixture = new Fixture(input, output);
+		var window = new MainWindow(new DocumentWorkspace(), null, null, midi: fixture.Service);
+		window.Show();
+		try
+		{
+			Dispatcher.UIThread.RunJobs();
+			var menu = window.GetVisualDescendants().OfType<Menu>().First();
+			var options = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Options"));
+			var command = options.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_MIDI Devices..."));
+			MidiDeviceDialog Open()
+			{
+				command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+				Dispatcher.UIThread.RunJobs();
+				return window.OwnedWindows.OfType<MidiDeviceDialog>().Single();
+			}
+			StackPanel Body(MidiDeviceDialog d) => (StackPanel)((ScrollViewer)((Grid)d.Content!).Children[0]).Content!;
+			void Close(MidiDeviceDialog d, bool accept)
+			{
+				var buttons = ((StackPanel)((Grid)d.Content!).Children[1]).Children.OfType<Button>();
+				buttons.Single(b => accept ? b.IsDefault : b.IsCancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+				Dispatcher.UIThread.RunJobs();
+			}
+			var dialog = Open();
+			var body = Body(dialog);
+			var combo = body.Children.OfType<ComboBox>().Single();
+			Assert.That(body.Children.OfType<TextBlock>().Any(t => t.Text?.Contains("output", StringComparison.OrdinalIgnoreCase) == true), Is.False);
+			Assert.That(combo.Items.Cast<MidiDeviceDialog.Choice>().Any(c => c.Port == output), Is.False);
+			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port == input);
+			Close(dialog, false);
+			Assert.That(fixture.Backend.LastInput, Is.Null);
+			dialog = Open();
+			combo = Body(dialog).Children.OfType<ComboBox>().Single();
+			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port == input);
+			var bend = Body(dialog).Children.OfType<TextBox>().Single();
+			bend.Text = "97";
+			Close(dialog, true);
+			Assert.That(dialog.IsVisible, Is.True);
+			bend.Text = "12";
+			Close(dialog, true);
+			await Task.Run(() => Wait(() => fixture.Service.State.Input.IsConnected));
+			fixture.Pump();
+			Assert.That(fixture.Backend.LastOutput, Is.Null);
+
+			Await(fixture.Service.SelectOutputAsync(output));
+			var independent = fixture.Service.State.Output;
+			var path = fixture.Backend.LastOutput!;
+			dialog = Open();
+			combo = Body(dialog).Children.OfType<ComboBox>().Single();
+			Assert.That(((MidiDeviceDialog.Choice)combo.SelectedItem!).Keep, Is.True);
+			Assert.That(Body(dialog).Children.OfType<TextBox>().Single().Text, Is.EqualTo("12"));
+			combo.SelectedItem = combo.Items.Cast<MidiDeviceDialog.Choice>().Single(c => c.Port is null);
+			Close(dialog, true);
+			await Task.Run(() => Wait(() => !fixture.Service.State.Input.IsConnected));
+			fixture.Pump();
+			Assert.That(fixture.Service.State.Output, Is.EqualTo(independent));
+			Assert.That(path.DisposeCount, Is.Zero);
+			Assert.That(path.Sent, Is.Empty);
+		}
+		finally
+		{
+			foreach (var dialog in window.OwnedWindows.ToArray()) dialog.Close();
+			window.Close();
+		}
 	}
 
 	[Test]

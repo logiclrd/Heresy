@@ -1382,6 +1382,17 @@ a jump at the next uncommitted natural row boundary without interrupting
 the beat. In P an intentional click on another occurrence selects that
 occurrence as the new repeat scope. Source, Velocity, chord and mask
 controls remain available; click Note, Source and Volume mask headings.
+With MIDI input connected, **MIDI Control** appears directly below Source
+and defaults checked. Incoming raw Program Change 0 selects the first
+Source, 1 the second, and so on through 127; larger ordinals than the
+catalog contains select its last entry. The control applies in all modes
+without changing the score, cursor, transport or already-held note.
+Uncheck it to ignore Program Change while notes and bend continue. The
+choice survives disconnect/reconnect and direct Pattern switching, not a
+fresh independent editor. Only the active Pattern Editor receives these
+events, regardless of OS focus; no replay or automatic output messages.
+Options → MIDI Devices selects input and pitch-bend sensitivity only.
+
 Recording entry ignores Skip. On disengagement the prior ordinary Follow
 preference returns; PlayOnly follows the highlight independently of the
 edit cursor and permits ordinary cursor navigation.

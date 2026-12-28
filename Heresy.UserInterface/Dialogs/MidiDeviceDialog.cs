@@ -19,21 +19,19 @@ internal sealed class MidiDeviceDialog : Window
 	{
 		public override string ToString() => Label;
 	}
-	internal sealed record Selection(Choice Input, Choice Output, double Sensitivity);
+	internal sealed record Selection(Choice Input, double Sensitivity);
 
 	private readonly MidiDeviceService _service;
 	private readonly ComboBox _input = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-	private readonly ComboBox _output = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
 	private readonly TextBlock _availability = new() { TextWrapping = TextWrapping.Wrap };
 	private readonly TextBlock _inputStatus = new() { TextWrapping = TextWrapping.Wrap };
-	private readonly TextBlock _outputStatus = new() { TextWrapping = TextWrapping.Wrap };
 
 	internal MidiDeviceDialog(MidiDeviceService service, double sensitivity = 2)
 	{
 		_service = service;
 		Title = "MIDI Devices";
 		Width = 650;
-		Height = 450;
+		Height = 360;
 		MinWidth = 440;
 		MinHeight = 300;
 		WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -53,11 +51,10 @@ internal sealed class MidiDeviceDialog : Window
 			{
 				_availability, refresh,
 				new TextBlock { Text = "MIDI input (all 16 channels)" }, _input, _inputStatus,
-				new TextBlock { Text = "MIDI output (optional)" }, _output, _outputStatus,
                 new TextBlock { Text = "Pitch bend sensitivity (semitones each direction)" }, bend, validation,
 				new TextBlock {
 					Text = "Selections are for this application session only. " +
-						"Choose a current port again to reconnect. MIDI auditions Sample and Synth Test previews.",
+						"Choose a current port again to reconnect. MIDI controls Pattern entry and Sample/Synth Test previews.",
 					TextWrapping = TextWrapping.Wrap,
 				},
 			},
@@ -73,7 +70,7 @@ internal sealed class MidiDeviceDialog : Window
                 bend.Focus();
                 return;
             }
-            Close(new Selection((Choice)_input.SelectedItem!, (Choice)_output.SelectedItem!, range));
+            Close(new Selection((Choice)_input.SelectedItem!, range));
         };
 		cancel.Click += (_, _) => Close((Selection?)null);
 		DialogActionLayout.ConfigureButtons(accept, cancel);
@@ -87,10 +84,10 @@ internal sealed class MidiDeviceDialog : Window
 		Opened += (_, _) => cancel.Focus();
 	}
 
-	internal static Choice[] Choices(MidiDeviceState state, MidiPortDirection direction, Choice? draft,
+	internal static Choice[] Choices(MidiDeviceState state, Choice? draft,
 		out Choice selected)
 	{
-		var current = direction == MidiPortDirection.Input ? state.Input : state.Output;
+		var current = state.Input;
 		List<Choice> choices = [new(null, false, "None")];
 		Choice keep = new(current.Port, true, current.Port is { } port
 			? $"Keep current selection: {port}" : "Keep None");
@@ -106,7 +103,7 @@ internal sealed class MidiDeviceDialog : Window
 		}
 		foreach (var item in state.Ports)
 		{
-			if (item.Direction != direction || !state.Authoritative) continue;
+			if (item.Direction != MidiPortDirection.Input || !state.Authoritative) continue;
 			if (ReferenceEquals(item, draft?.Port)) continue;
 			choices.Add(new(item, false, item.ToString()));
 		}
@@ -122,10 +119,7 @@ internal sealed class MidiDeviceDialog : Window
 		var state = _service.State;
 		_availability.Text = state.Status;
 		_inputStatus.Text = $"Input: {SelectionStatus(state.Input)}";
-		_outputStatus.Text = $"Output: {SelectionStatus(state.Output)}";
-		_input.ItemsSource = Choices(state, MidiPortDirection.Input, _input.SelectedItem as Choice, out var input);
+		_input.ItemsSource = Choices(state, _input.SelectedItem as Choice, out var input);
 		_input.SelectedItem = input;
-		_output.ItemsSource = Choices(state, MidiPortDirection.Output, _output.SelectedItem as Choice, out var output);
-		_output.SelectedItem = output;
 	}
 }

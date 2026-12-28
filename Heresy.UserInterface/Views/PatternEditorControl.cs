@@ -34,7 +34,7 @@ using Heresy.UserInterface.Midi;
 
 namespace Heresy.UserInterface.Views;
 
-public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands, IMidiPreviewTarget
+public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCommands, IMidiPreviewTarget, IMidiProgramChangeTarget
 {
 	// 10% wider than the original 280-DIP cell. All 28 extra DIPs are
 	// allocated to Source, not the Note/Octave or Volume/Effect stops.
@@ -374,6 +374,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_inputMode.Select(initialState?.InputMode == PatternInputMode.Stop ? PatternInputMode.Stop : PatternInputMode.Pause);
 		InitializeRecordingControls();
 		_velocity = new(midiConnected, initialState?.Velocity, initialState?.VelocityExplicit ?? false);
+		_midiControl.IsChecked = initialState?.MidiControl ?? true;
+		_midiControl.IsVisible = midiConnected;
+		_midiControl.Click += (_, _) => FocusCursorCell();
+		ToolTip.SetTip(_midiControl, "Select Source by MIDI Program Change.");
 		_liveAudition = liveAudition;
 		_previewRepeatKeys = new HeldPhysicalKeyRepeatFilter(
 			key => _ = OnConfirmedPreviewKeyUpAsync(key));
@@ -493,12 +497,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			};
 		_noteSource.SelectionChanged += (_, _) =>
 		{
-			InterruptPatternHistory();
+			if (!_selectingMidiSource) InterruptPatternHistory();
 			_noteInputState.SourceId =
 				_noteSource.SelectedItem is PatternSourceOption option
 					? option.Id
 					: Heresy.Core.Objects.ObjectId.None;
-			FocusCursorCell();
+			if (!_selectingMidiSource) FocusCursorCell();
 		};
 
 		_noteOctave =
@@ -873,12 +877,24 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				VerticalAlignment = VerticalAlignment.Center,
 			};
 		AddInputModeControls(layout);
-		layout.Children.Add(new TextBlock
+		var sourceControls = new Grid
+		{
+			ColumnDefinitions = new ColumnDefinitions("Auto,Auto"),
+			RowDefinitions = new RowDefinitions("Auto,Auto"),
+			ColumnSpacing = 6,
+			VerticalAlignment = VerticalAlignment.Center,
+		};
+		sourceControls.Children.Add(new TextBlock
 		{
 			Text = "Source",
 			VerticalAlignment = VerticalAlignment.Center,
 		});
-		layout.Children.Add(_noteSource);
+		Grid.SetColumn(_noteSource, 1);
+		sourceControls.Children.Add(_noteSource);
+		Grid.SetColumn(_midiControl, 1);
+		Grid.SetRow(_midiControl, 1);
+		sourceControls.Children.Add(_midiControl);
+		layout.Children.Add(sourceControls);
 		layout.Children.Add(new TextBlock
 		{
 			Text = "Octave",
@@ -3270,7 +3286,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice, _midiControl.IsChecked == true)));
 		return true;
 	}
 
@@ -3342,7 +3358,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					_chordInputState.IsActive
 						? _chordInputState.CreateSnapshot()
 						: null,
-					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice)));
+					_noteInputState.SkipRows, _inputMode.RestingMode, _velocity.Mode, _velocity.ExplicitChoice, _midiControl.IsChecked == true)));
 	}
 
 	private void HandleChordCommand(

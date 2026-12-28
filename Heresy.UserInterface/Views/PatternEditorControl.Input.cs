@@ -16,6 +16,7 @@ using Heresy.Core.Sequencing;
 using Heresy.Playback;
 using Heresy.Render.Realtime;
 using Heresy.UserInterface.Keyboard;
+using Heresy.UserInterface.Midi;
 using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.Views;
@@ -27,6 +28,8 @@ public sealed partial class PatternEditorControl
 	private readonly PatternInputAuditionActions? _inputAudition;
 	private readonly RecordHeadControls _recordHead = new() { Height = 40 };
 	private readonly ComboBox _velocityInput = new();
+	internal readonly CheckBox _midiControl = new() { Content = "MIDI Control" };
+	private bool _selectingMidiSource;
 	private readonly ComboBoxItem[] _velocityChoices = Enum.GetValues<PatternVelocityMode>()
 		.Select(mode => new ComboBoxItem { Content = mode.ToString(), Tag = mode }).ToArray();
 	private bool _refreshingInputControls;
@@ -115,8 +118,23 @@ public sealed partial class PatternEditorControl
 
 	void IMidiPreviewTarget.InputConnectionChanged(bool connected)
 	{
+		_midiControl.IsVisible = connected;
 		_velocity.InputConnectionChanged(connected);
 		RefreshInputModeControls();
+	}
+
+	void IMidiProgramChangeTarget.SelectMidiProgram(int program)
+	{
+		if (!CanAcceptCellInput || !_midiControl.IsVisible || _midiControl.IsChecked != true
+			|| PatternSourceNavigation.ProgramIndex(_noteSources.Length, program) is not int index)
+			return;
+
+		// Use the actual toolbar order and synchronous SelectionChanged path,
+		// but an unsolicited external event must not focus/scroll the grid or
+		// commit a provisional volume digit via InterruptPatternHistory.
+		_selectingMidiSource = true;
+		try { _noteSource.SelectedIndex = index; }
+		finally { _selectingMidiSource = false; }
 	}
 
 	private StartNoteCommand? SelectedSourceStart(double pitch)

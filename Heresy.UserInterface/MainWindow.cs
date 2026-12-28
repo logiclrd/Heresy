@@ -1300,9 +1300,9 @@ public sealed class MainWindow : Window
 		try
 		{
 			_midiPreview.Sensitivity = selection.Sensitivity;
-			await midi.ApplySelectionsAsync(!selection.Input.Keep, selection.Input.Port,
-				!selection.Output.Keep, selection.Output.Port);
-			SetStatus($"MIDI input: {midi.State.Input.Status}; output: {midi.State.Output.Status}");
+			if (!selection.Input.Keep)
+				await midi.SelectInputAsync(selection.Input.Port);
+			SetStatus($"MIDI input: {midi.State.Input.Status}");
 		}
 		catch (OperationCanceledException) { }
 	}

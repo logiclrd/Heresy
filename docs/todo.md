@@ -327,21 +327,20 @@ Do not reintroduce completed-task checklists here.
   The Pattern **Velocity** selector is Off / Channel / MIDI:
   Off offers blank, Channel offers live channel note Volume, MIDI offers
   quantized input velocity (or Channel fallback for PC); audition level
-  is independent of the edit mask. M4 establishes onset entry and Hold;
-  recording-clock and Program Change behavior remain separate subsequent work.
-  Program Change navigation uses raw base program **100**, sends reset
-  Program Change back to the keyboard, moves Source by signed delta with
-  **clamping**, and is gated by an independent, default-checked
-  **MIDI Control** checkbox even in Stop mode. MIDI Synth/Sample audition
+  is independent of the edit mask. M4 establishes onset entry and Hold; M5a–c establish the realtime head.
+  M6 Program Change maps each raw 0–127 value to the corresponding actual
+  Source ordinal, clamped to the last available entry, and is gated by an
+  independent default-checked **MIDI Control** checkbox in every mode.
+  No output pairing or reset; the Options dialog configures input only. MIDI Synth/Sample audition
   is independent of computer-keyboard Hold/Latch, always Hold, and
   updates ongoing MIDI voices per channel for pitch bend. Capture
   arbitrary bent pitch multipliers in Pattern notes without recording
   continuous bend automation. Use the completed Synth realtime-parameter
   audition infrastructure without conflating authored graph parameters
   with per-voice MIDI pitch. Implement synthetic and cross-platform
-  virtual-port tests before physical hardware acceptance; the MIDIPLUS
-  EK490+ input response and program-counter reset semantics remain
-  **unverified**.
+  virtual-port tests and physical hardware acceptance. The EK490+ front-panel
+  selector saturates and was not remotely rebased by incoming Program Change;
+  final absolute Source selection avoids relying on that behavior.
 
 - [ ] **Compact notation for Pattern pitches beyond the 5-cent named range.**
   M4 uses the named pitch within 5 cents, with superscript direction beyond
