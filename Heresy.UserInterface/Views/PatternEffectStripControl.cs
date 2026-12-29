@@ -11,6 +11,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.PatternEditing;
 using Heresy.UserInterface.ViewModels;
 
@@ -207,6 +208,7 @@ public sealed class PatternEffectStripControl : UserControl
 		ExpandedEffectField selectedExpandedField,
 		bool gridFocused = true)
 	{
+		Ui1Diagnostics.VisualState();
 		if (_expanded && !expanded)
 		{
 			_scrollOffset = 0;
@@ -240,6 +242,7 @@ public sealed class PatternEffectStripControl : UserControl
 
 	private void Rebuild()
 	{
+		using var ui1Rebuild = Ui1Diagnostics.BeginRebuild();
 		_canvas.Children.Clear();
 		_dragOutline = null;
 
@@ -295,6 +298,7 @@ public sealed class PatternEffectStripControl : UserControl
 
 	private Control BuildTab(int index, double width)
 	{
+		Ui1Diagnostics.Tab();
 		PatternEffectViewModel effect = _effects[index];
 		Border outer =
 			new()
@@ -468,6 +472,7 @@ public sealed class PatternEffectStripControl : UserControl
 		int index,
 		PatternEffectViewModel effect)
 	{
+		Ui1Diagnostics.Menu();
 		MenuItem insertTrackerBefore =
 			new() { Header = "Insert Tracker Slot Before" };
 		insertTrackerBefore.Click += (_, _) =>
@@ -584,6 +589,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private static MenuItem BuildTrackerCommandChoice(
 		TrackerEffectCommand descriptor, Action<char> onChosen)
 	{
+		Ui1Diagnostics.Choice();
 		MenuItem item = new()
 		{
 			Header = descriptor.DisplayName,
