@@ -442,8 +442,9 @@ traces, five corresponding 21-sample `top -H` logs, archived privately as
 No raw trace, owner file path or song is committed. Separate runs of
 the requested CPU cursor, scrollbar, Follow-off, Follow-on and
 gc-verbose cursor profiles. Owner added a local stderr diagnostic to
-retrieve the inaccessible warning; confirm whether the traces use that
-logging-only variant or the preceding untouched build. Do not equate
+retrieve the inaccessible warning; owner confirms all five profiles
+were captured after this local stderr output was added, not with the
+untouched source of T5/T6. No other change was reported. Do not equate
 these observed-profile times with T5/T6 uninstrumented stopwatch/video
 times. Owner additionally reports F8 immediately after audio onset
 still had not stopped playback after a whole A iteration; repeated
@@ -584,12 +585,20 @@ For each populated tab the context menu eagerly builds two complete
 other menu controls. All this happens for ordinary cursor or
 playhead changes even though the menus are never opened. With
 hundreds of populated tabs the per-pass construction count is
-potentially tens of thousands; actual realized count and calls/
-durations still require stage measurement. Hence the measured hot
+potentially tens of thousands. Pattern A contains 897 authored effect
+entries; if all 897 are realized as populated tabs in a pass, that is
+897 context menus and 46,644 command choice MenuItems alone (52 per
+tab, before other menu items, icons and handlers). These are conditional
+static counts, not yet measured live construction counts; actual realized
+count and calls/durations still require stage measurement. Hence the measured hot
 path is not simply "Avalonia is slow" or "Follow scrolls too much".
 Preserve UI2 invalidate/reconcile and UI3 localized refresh scope;
 prioritize avoiding wholesale unchanged strip rebuild and eager
-context-menu recreation (not a fix authorized in UI1). The traces
+context-menu recreation, including lazy construction and appropriate
+reuse of immutable menu descriptors or safe ownership-aware menu instances.
+Preserve clicked-tab and effect-index semantics; do not assume that sharing
+one mutable Avalonia control across owners is safe (not a fix authorized
+in UI1). The traces
 do NOT establish exact notification rate, pending depth, enqueue age,
 exact input handler/transport timing or true audio device position.
 
