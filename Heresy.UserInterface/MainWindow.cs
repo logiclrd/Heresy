@@ -4738,12 +4738,9 @@ public sealed class MainWindow : Window
 
 			if (e.IsNewFault && e.Fault is not null)
 			{
-				_runtimeDiagnosticMessages.Add(
+				LogDiagnosticMessage(
 					$"[Playback] Audio output failure: {e.Fault.GetType().Name}: {e.Fault.Message}");
-				if (_runtimeDiagnosticMessages.Count > MaximumVisibleRuntimeDiagnostics)
-					_runtimeDiagnosticMessages.RemoveRange(
-						0, _runtimeDiagnosticMessages.Count - MaximumVisibleRuntimeDiagnostics);
-				UpdateRuntimeDiagnosticsView();
+
 				SetStatus($"Audio playback failed: {e.Fault.Message}");
 			}
 		});
@@ -4932,17 +4929,26 @@ public sealed class MainWindow : Window
 		string? origin = null)
 	{
 		string prefix = origin is null ? string.Empty : $"[{origin}] ";
-		foreach (SequencingDiagnostic warning in batch)
+
+		LogDiagnosticMessages(batch
+			.Where(warning => _uiConfiguration.ShouldDisplayRuntimeDiagnostic(warning.Code))
+			.Select(warning => $"{prefix}{warning.Code}: {warning.Message}"));
+	}
+
+	private void LogDiagnosticMessage(string messageText)
+		=> LogDiagnosticMessages(Enumerable.Repeat(messageText, 1));
+
+	private void LogDiagnosticMessages(IEnumerable<string> messages)
+	{
+		foreach (string message in messages)
 		{
-			if (!_uiConfiguration.ShouldDisplayRuntimeDiagnostic(warning.Code))
-				continue;
-			_runtimeDiagnosticMessages.Add(
-				$"{prefix}{warning.Code}: {warning.Message}");
+			Console.Error.WriteLine("[WARN] {0}", message);
+			_runtimeDiagnosticMessages.Add(message);
 		}
+
 		if (_runtimeDiagnosticMessages.Count > MaximumVisibleRuntimeDiagnostics)
-			_runtimeDiagnosticMessages.RemoveRange(
-				0,
-				_runtimeDiagnosticMessages.Count - MaximumVisibleRuntimeDiagnostics);
+			_runtimeDiagnosticMessages.RemoveRange(0, _runtimeDiagnosticMessages.Count - MaximumVisibleRuntimeDiagnostics);
+
 		UpdateRuntimeDiagnosticsView();
 	}
 
