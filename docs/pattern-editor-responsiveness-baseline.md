@@ -681,6 +681,24 @@ effects changes the playback schedule as well as UI density; idle cursor
 comparison is the cleanest control. T8b sparse and T8c/d occurrence controls,
 plus bounded T7 stage/queue measurements, remain outstanding. No fix applied.
 
+### Owner generator-controlled workload comparisons (UI1-T8a–d)
+
+Owner now reports running all T8 scenarios with the deterministic
+generator. Both dense and sparse no-effect versions perform well,
+consistent with the earlier independent jq experiment. The original
+A/B/A projection is commensurately slower than standalone A; expanded
+A/B/A/B/A is slower still, with screenkeys overlay often fading before
+the UI visibly reflects a cursor movement. Exact timing, number of
+recorded gestures, frame data and realized grid counts not supplied;
+do not assign a numerical speedup or linear scaling exponent. This
+confirms a native load/workload comparison in addition to structural
+generator tests. T8 qualitative density and repeated-occurrence
+comparisons complete. Independent baseline evidence and sampled stacks
+support effect-dependent synchronous reconstruction as dominant severe
+cost, while outstanding T7 stage/count and presentation notification
+queue measurements must establish actual work counts and backlog
+growth. Avoid further prolonged overload runs.
+
 ## Static observation (not causal qualification)
 
 - `RefreshCursorVisuals` loops over all realized nonnegative cell addresses,
