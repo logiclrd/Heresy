@@ -996,3 +996,7 @@ rather than normal recovery. No further prolonged overload needed.
 - No optimization or timing/priority/transport change authorized in UI1.
   UI2's invalidation/reconciliation semantics and UI3's localized refresh
   proposal remain architectural decisions, not implementations in this step.
+
+## UI2 successor schema
+
+UI2 retains this schema-1 evidence verbatim. See [bounded playback presentation](playback-presentation-reconciliation.md) for schema 2, its distinct invalidation/post meanings, and the short controlled comparison.

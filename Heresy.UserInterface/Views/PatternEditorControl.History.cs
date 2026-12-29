@@ -377,6 +377,9 @@ public sealed partial class PatternEditorControl
         if (_historyEnded) return;
         FlushPatternHistory();
         _historyEnded = true;
+        CancelInitialPlaybackFollow();
+        _invalidateOrdinaryPresentation = null;
+        _isCurrentF7Presentation = null;
         _history?.Dispose();
         _history = null;
         NotifyPatternHistory();

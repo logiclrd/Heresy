@@ -100,6 +100,8 @@ public sealed class MainWindow : Window
 	private readonly MidiDeviceService? _midi;
 	private readonly MidiPreviewRouter _midiPreview;
 	private readonly IPlaybackPositionTransport? _playbackPositionTransport;
+	private readonly PlaybackPresentationReconciler _playbackPresentation;
+	private SongDocument? _presentationEditorDocument;
 	private readonly IPlaybackRuntimeDiagnosticsTransport?
 		_runtimeDiagnosticsTransport;
 	private readonly IPlaybackAudioHealthTransport? _audioHealthTransport;
@@ -196,7 +198,11 @@ public sealed class MainWindow : Window
 	// Deliberately install a fixture editor without the normal navigation,
 	// history, or pending-edit preflight. Tests drive those paths separately.
 	internal void SetEditorContentForTesting(Control editor)
-		=> _mainContent.Content = editor;
+	{
+		_presentationEditorDocument = _workspace.Document;
+		BindPatternPresentation(editor);
+		_mainContent.Content = editor;
+	}
 
 	public MainWindow()
 		: this(new DocumentWorkspace(), null, null) { }
@@ -241,6 +247,7 @@ public sealed class MainWindow : Window
 		MidiDeviceService? midi = null)
 	{
 		Ui1Diagnostics.Initialize();
+		_playbackPresentation = new(ReconcilePlaybackPresentation);
 		_scopeHost = new OutputScopeDockHost(_mainContent,
 			scopeCapture ?? new AudioOutputWaveformCapture());
 		_dragAutoScrollTimer.Tick += (_, _) => TickTreeDragAutoScroll();
@@ -285,8 +292,8 @@ public sealed class MainWindow : Window
 		_diagnosticsButton.Click += (_, _) => ShowRuntimeDiagnostics();
 		if (_playbackPositionTransport is not null)
 		{
-			_playbackPositionTransport.PlaybackPositionChanged +=
-				OnPlaybackPositionChanged;
+			_playbackPositionTransport.PlaybackPresentationInvalidated +=
+				OnPlaybackPresentationInvalidated;
 		}
 
 		// Resolve the compiled Avalonia resource rather than a filesystem path;
@@ -327,6 +334,7 @@ public sealed class MainWindow : Window
 		Closed += (_, _) =>
 		{
 			_windowClosed = true;
+			_playbackPresentation.Close();
 			_midiPreview.Dispose();
 			if (_audioActivity is not null) _audioActivity.IsActiveChanged -= OnAudioActivityChanged;
 			ActualThemeVariantChanged -= OnAudioActivityThemeChanged;
@@ -351,8 +359,8 @@ public sealed class MainWindow : Window
 			_scopeHost.Shutdown();
 			if (_playbackPositionTransport is not null)
 			{
-				_playbackPositionTransport.PlaybackPositionChanged -=
-					OnPlaybackPositionChanged;
+				_playbackPositionTransport.PlaybackPresentationInvalidated -=
+					OnPlaybackPresentationInvalidated;
 			}
 			_playbackTransport?.Dispose();
 		};
@@ -1508,8 +1516,6 @@ public sealed class MainWindow : Window
 			_recordingExitContinuation = retry ?? (() =>
 			{
 				if (!TrySetEditorContent(editor)) return;
-				if (editor is PatternEditorControl next)
-					next.SetPlaybackPosition(CurrentCompatiblePlaybackPosition());
 				UpdateWindowTitle();
 				SetStatus("Editor opened.");
 			});
@@ -1568,7 +1574,13 @@ public sealed class MainWindow : Window
 				_ => null
 			});
 			if (editor is FmSynthEditorControl incomingSynth) incomingSynth.PianoTest.BindMidi(_midiPreview);
+			_presentationEditorDocument = _workspace.Document;
+			BindPatternPresentation(editor);
 			_mainContent.Content = editor;
+			// New editors adopt one coherent current state immediately, even
+			// without a new row event. The pending stream (if any) still owns
+			// its obligation and will read the current editor when serviced.
+			ReconcilePlaybackPresentation(0, 0);
 			if (editor is IEditorHistoryCommands incomingHistory)
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
 		}
@@ -2996,8 +3008,6 @@ public sealed class MainWindow : Window
 				_uiConfiguration);
 		if (!TrySetEditorContent(editor))
 			return;
-		editor.SetPlaybackPosition(
-			CurrentCompatiblePlaybackPosition());
 		editor.FocusHistoryTarget();
 		UpdateWindowTitle();
 		SetStatus($"Editing sequence {sequence.Name}");
@@ -3283,8 +3293,6 @@ public sealed class MainWindow : Window
 				panicPlayback: _playbackTransport is null ? null : () => HandlePlaybackKeyAsync(Key.F8));
 		if (!TrySetEditorContent(editor))
 			return false;
-		editor.SetPlaybackPosition(
-			CurrentCompatiblePlaybackPosition());
 		UpdateWindowTitle();
 		SetStatus(status);
 		return true;
@@ -4426,6 +4434,9 @@ public sealed class MainWindow : Window
 		long intent = ++_playbackKeyIntent;
 		try
 		{
+			if ((key is Key.F5 or Key.F6)
+				&& _mainContent.Content is PatternEditorControl following)
+				following.CancelInitialPlaybackFollow();
 			if (key == Key.F5 && !forceRestart)
 			{
 				var document = _workspace.Document;
@@ -4460,9 +4471,6 @@ public sealed class MainWindow : Window
 				_midiPreview.InvalidateTransport();
 			if (key is Key.F5 or Key.F6 or Key.F7)
 				_compilationWarmup.Cancel();
-			if ((key is Key.F5 or Key.F6)
-				&& _mainContent.Content is PatternEditorControl following)
-				following.CancelInitialPlaybackFollow();
 			switch (key)
 			{
 				case Key.F5:
@@ -4514,6 +4522,7 @@ public sealed class MainWindow : Window
 			if (_mainContent.Content is PatternEditorControl current
 				&& !ReferenceEquals(current, stoppingEditor))
 				current.SynchronizeOrdinaryPlayback();
+			_playbackPresentation.Invalidate(3);
 		}
 	}
 
@@ -4550,11 +4559,13 @@ public sealed class MainWindow : Window
 						_workspace.Document, scriptPatternId, session);
 					// A source preparation can complete after the user has
 					// navigated away. Never re-enable its orphaned trace.
-					if (!ReferenceEquals(_mainContent.Content, script))
-						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
-							?.DeactivateEditorCallsiteTrace(session);
-					script.SetPlaybackPosition(
-						CurrentCompatiblePlaybackPosition());
+					if (!_windowClosed)
+					{
+						if (!ReferenceEquals(_mainContent.Content, script))
+							(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
+								?.DeactivateEditorCallsiteTrace(session);
+						_playbackPresentation.Invalidate(3);
+					}
 				}
 				else
 				{
@@ -4574,11 +4585,13 @@ public sealed class MainWindow : Window
 					script.BeginEditorSequenceTrace(session);
 					await tracing.PlayEditorSequenceAsync(
 						_workspace.Document, scriptSequenceId, session);
-					if (!ReferenceEquals(_mainContent.Content, script))
-						(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
-							?.DeactivateEditorCallsiteTrace(session);
-					script.SetPlaybackPosition(
-						CurrentCompatiblePlaybackPosition());
+					if (!_windowClosed)
+					{
+						if (!ReferenceEquals(_mainContent.Content, script))
+							(_playbackTransport as IEditorCallsiteTraceLifecycleTransport)
+								?.DeactivateEditorCallsiteTrace(session);
+						_playbackPresentation.Invalidate(3);
+					}
 				}
 				else
 				{
@@ -4647,86 +4660,97 @@ public sealed class MainWindow : Window
 				cursor.SequenceId,
 				cursor.SequenceEntryIndex);
 
-		var expected = start switch
-		{
-			SequencePlaybackStartLocation sequence => new PlaybackPatternPosition(
-				cursor.PatternId, sequence.Row, sequence.SequenceId, sequence.Order),
-			PatternPlaybackStartLocation pattern => new PlaybackPatternPosition(
-				pattern.PatternId, pattern.Row, null, null),
-			_ => throw new InvalidOperationException("Unsupported playback start location."),
-		};
-		long followGeneration = editor.BeginF7Follow(expected);
+		var document = _workspace.Document;
+		long followId = editor.BeginF7Follow();
+		bool CurrentEditor() => !_windowClosed
+			&& ReferenceEquals(_mainContent.Content, editor)
+			&& ReferenceEquals(document, _workspace.Document);
 		try
 		{
-			switch (start)
+			if (_playbackTransport is IPlaybackCursorStartTransport cursorStart)
+				await cursorStart.PlayFromCursorAsync(document, start, followId);
+			else
 			{
-				case SequencePlaybackStartLocation sequence:
-					await _playbackTransport.PlaySequenceAsync(
-						_workspace.Document,
-						sequence.SequenceId,
-						new SequencePlaybackPosition(
-							sequence.Order,
-							sequence.Row));
-					SetStatus(
-						$"Playing from sequence <{sequence.SequenceId.Value}> "
-							+ $"order {sequence.Order}, row {sequence.Row}.");
-					break;
-
-				case PatternPlaybackStartLocation pattern:
-					await _playbackTransport.PlayPatternAsync(
-						_workspace.Document,
-						pattern.PatternId,
-						pattern.Row,
-						repeat: false);
-					SetStatus(
-						$"Playing pattern <{pattern.PatternId.Value}> "
-							+ $"from row {pattern.Row}.");
-					break;
-
-				default:
-					throw new InvalidOperationException(
-						$"Unsupported playback start location {start.GetType().Name}.");
+				// No exact request provenance, so no F7-specific reveal.
+				editor.CancelInitialPlaybackFollow(followId);
+				switch (start)
+				{
+					case SequencePlaybackStartLocation sequence:
+						await _playbackTransport.PlaySequenceAsync(document, sequence.SequenceId,
+							new SequencePlaybackPosition(sequence.Order, sequence.Row));
+						break;
+					case PatternPlaybackStartLocation pattern:
+						await _playbackTransport.PlayPatternAsync(document, pattern.PatternId,
+							pattern.Row, repeat: false);
+						break;
+					default:
+						throw new InvalidOperationException("Unsupported playback start location.");
+				}
 			}
+
+			if (!CurrentEditor()) return;
+			// Successful completion is not proof of an installed timeline
+			// (e.g. a superseded start). The exact current token is.
+			var state = _playbackPositionTransport?.CurrentPlaybackPresentation ?? default;
+			editor.CompleteF7Start(followId,
+				state.IsCompatibleWith(document) && state.CursorStartId == followId);
+			_playbackPresentation.Invalidate(3);
+			SetStatus(start switch
+			{
+				SequencePlaybackStartLocation sequence => $"Playing from sequence <{sequence.SequenceId.Value}> "
+					+ $"order {sequence.Order}, row {sequence.Row}.",
+				PatternPlaybackStartLocation pattern => $"Playing pattern <{pattern.PatternId.Value}> from row {pattern.Row}.",
+				_ => throw new InvalidOperationException("Unsupported playback start location."),
+			});
 		}
 		catch
 		{
-			editor.CancelInitialPlaybackFollow(followGeneration);
+			if (CurrentEditor()) editor.CancelInitialPlaybackFollow(followId);
 			throw;
 		}
 	}
 
-	private bool CanPresentPlaybackPosition()
+	// Called under the transport's position gate. Do NOT read the source
+	// here (the lazy facade has an outer lock), mutate UI, or wait for it.
+	private void OnPlaybackPresentationInvalidated(object? sender, EventArgs e)
+		=> _playbackPresentation.Invalidate(1);
+
+	private void BindPatternPresentation(Control editor)
 	{
-		var snapshot = _playbackSnapshotTransport?.CurrentPlaybackSnapshot ?? _playbackSnapshot;
-		return !snapshot.IsActive || ReferenceEquals(snapshot.SourceDocument, _workspace.Document)
-			&& snapshot.AutomaticRevision != AutomaticRevisionState.Incompatible;
+		if (editor is PatternEditorControl pattern)
+			pattern.BindPlaybackPresentation(() => _playbackPresentation.Invalidate(3),
+				IsCurrentF7Presentation);
 	}
 
-	private PlaybackPatternPosition? CurrentCompatiblePlaybackPosition()
-		=> CanPresentPlaybackPosition() ? _playbackPositionTransport?.CurrentPlaybackPosition : null;
-
-	private void OnPlaybackPositionChanged(
-		object? sender,
-		PlaybackPositionChangedEventArgs e)
+	private bool IsCurrentF7Presentation(long timelineId, long version, long? startId)
 	{
-		_ = sender;
-		PlaybackPatternPosition? position =
-			e.Position;
-		long ui1Ticket = Ui1Diagnostics.Post(position);
-		Dispatcher.UIThread.Post(
-			() =>
-			{
-				using var ui1Position = Ui1Diagnostics.BeginPosition(ui1Ticket);
-				if (!CanPresentPlaybackPosition())
-					position = null;
-				Ui1Diagnostics.Route(ui1Ticket, position);
-				if (_mainContent.Content is PatternEditorControl editor)
-					editor.SetPlaybackPosition(position);
-				else if (_mainContent.Content is SequenceEditorControl sequence)
-					sequence.SetPlaybackPosition(position);
-				else if (_mainContent.Content is ScriptEditorControl script)
-					script.SetPlaybackPosition(position);
-			});
+		if (_windowClosed || !ReferenceEquals(_presentationEditorDocument, _workspace.Document))
+			return false;
+		var state = _playbackPositionTransport?.CurrentPlaybackPresentation ?? default;
+		return state.TimelineId == timelineId && state.PositionVersion == version
+			&& state.CursorStartId == startId && state.IsCompatibleWith(_workspace.Document);
+	}
+
+	private void ReconcilePlaybackPresentation(long stream, long version)
+	{
+		if (_windowClosed || !ReferenceEquals(_presentationEditorDocument, _workspace.Document))
+			return;
+		if (_mainContent.Content is not (PatternEditorControl or SequenceEditorControl or ScriptEditorControl))
+			return;
+
+		var state = _playbackPositionTransport?.CurrentPlaybackPresentation ?? default;
+		bool compatible = state.IsCompatibleWith(_workspace.Document);
+		var position = compatible ? state.Position : null;
+		Ui1Diagnostics.Route(stream, version, state, position);
+		// A later publication may supersede this coherent read during apply;
+		// the owning gate will then schedule another current-state pass.
+		if (_mainContent.Content is PatternEditorControl pattern)
+			pattern.SetPlaybackPresentation(state, compatible);
+		else if (_mainContent.Content is SequenceEditorControl sequence)
+			sequence.SetPlaybackPresentation(position, state.TimelineId);
+		else if (_mainContent.Content is ScriptEditorControl script)
+			script.SetPlaybackPosition(position?.EditorCallsiteSession == state.ActiveEditorTraceSession
+				? position : null);
 	}
 
 	/// <summary>Only UI-thread delivery updates labels or warning history.
@@ -4834,6 +4858,7 @@ public sealed class MainWindow : Window
 			document.Changed += OnDocumentChanged;
 			_preparationIndicator.Reset();
 			_compilationWarmup.Start(document);
+			_playbackPresentation.Invalidate(3);
 		}
 		UpdatePlaybackSnapshotIndicator();
 	}
@@ -4857,6 +4882,9 @@ public sealed class MainWindow : Window
 	{
 		_ = sender;
 		PlaybackSnapshotInfo snapshot = e.Snapshot;
+		// Preserve every snapshot notification's independent UI ownership
+		// and indicator side effects. Only visual row delivery coalesces.
+		_playbackPresentation.Invalidate(2);
 		Dispatcher.UIThread.Post(() =>
 		{
 			if (_windowClosed ||
@@ -4865,11 +4893,9 @@ public sealed class MainWindow : Window
 			_lastPlaybackSnapshotGeneration = snapshot.Generation;
 			_playbackSnapshot = snapshot;
 			UpdatePlaybackSnapshotIndicator();
-			if (_mainContent.Content is PatternEditorControl editor)
-			{
+			if (_mainContent.Content is PatternEditorControl editor
+				&& ReferenceEquals(_presentationEditorDocument, _workspace.Document))
 				editor.SynchronizeOrdinaryPlayback();
-				if (!CanPresentPlaybackPosition()) editor.SetPlaybackPosition(null);
-			}
 		});
 	}
 

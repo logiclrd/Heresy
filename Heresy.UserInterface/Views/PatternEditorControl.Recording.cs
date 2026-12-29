@@ -443,6 +443,10 @@ public sealed partial class PatternEditorControl
 		_recordingRevisionDirty = false;
 		_inputMode.Select(rest);
 		SetPlaybackPosition(null);
+		// A presentation pass may have been suppressed while this editor
+		// still owned the recording cursor. Reconcile after relinquishing
+		// it, even if ordinary playback remains on the very same row.
+		if (previous.HasValue) _invalidateOrdinaryPresentation?.Invoke();
 		RefreshInputModeControls();
 		if (preserveAdmitted && previous.HasValue
 			&& (_movingGestures.Count != 0 || _recordingFallbacks.Count != 0))

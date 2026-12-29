@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Avalonia;
@@ -147,9 +148,19 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private bool _followScrollPosted;
 	private double _resizeViewportHeight, _resizeViewportOffset;
 	private int? _lastFollowedDisplayRow;
-	private PlaybackPatternPosition? _f7StartPosition;
-	private bool _f7AwaitingClear, _initialF7Follow, _reenableFollowReveal;
-	private long _followStartGeneration;
+	private static long _nextF7StartId;
+	private long? _f7StartId;
+	private bool _f7StartVerified, _initialF7Follow, _reenableFollowReveal, _initialFollowLayoutObserved;
+	private long _presentationTimelineId, _presentationPositionVersion;
+	private Action? _invalidateOrdinaryPresentation;
+	private Func<long, long, long?, bool>? _isCurrentF7Presentation;
+
+	internal void BindPlaybackPresentation(Action invalidate,
+		Func<long, long, long?, bool> isCurrentF7Presentation)
+	{
+		_invalidateOrdinaryPresentation = invalidate;
+		_isCurrentF7Presentation = isCurrentF7Presentation;
+	}
 	internal readonly TextBlock _message;
 	internal readonly ScrollViewer _statusScroll = new()
 	{
@@ -308,6 +319,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	// A new visual under an unmoved pointer is not a new hover gesture.
 	private Point? _lastEffectPointerPosition;
 	private PlaybackPatternPosition? _playbackPosition;
+	internal PlaybackPatternPosition? PlaybackPositionForTesting => _playbackPosition;
 
 	public PatternEditorControl(
 		Window owner,
@@ -610,73 +622,131 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		RefreshGrid();
 	}
 
-	// F7 is an explicit request, not a property inferred from the row
-	// number. Arm it before the transport starts (including async preparation).
-	// If old playback is visible, its clear notification precedes the new
-	// timeline. Never apply the exception to a different first position.
-	internal long BeginF7Follow(PlaybackPatternPosition expected)
+	// F7 is explicit request intent, not a coordinate or ordered clear.
+	// The transport echoes this unique ID only on that installed timeline.
+	internal long BeginF7Follow()
 	{
 		CancelInitialPlaybackFollow();
-		_f7StartPosition = expected;
-		_f7AwaitingClear = _playbackPosition is not null;
-		return _followStartGeneration;
+		long id = Interlocked.Increment(ref _nextF7StartId);
+		_f7StartId = id;
+		return id;
 	}
 
 	internal void CancelInitialPlaybackFollow(long? generation = null)
 	{
-		if (generation.HasValue && generation.Value != _followStartGeneration) return;
-		_followStartGeneration++;
-		_f7StartPosition = null;
-		_f7AwaitingClear = false;
+		if (generation.HasValue && generation != _f7StartId) return;
+		_f7StartId = null;
+		_f7StartVerified = false;
 		_initialF7Follow = false;
 		_reenableFollowReveal = false;
+		StopObservingInitialFollowLayout();
 	}
 
-	public void SetPlaybackPosition(PlaybackPatternPosition? position)
+	internal void CompleteF7Start(long id, bool installed)
 	{
+		if (_f7StartId != id) return;
+		if (installed) _f7StartVerified = true;
+		else CancelInitialPlaybackFollow(id);
+	}
+
+	internal void SetPlaybackPresentation(PlaybackPresentationState state, bool compatible)
+	{
+		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document)) return;
+		var position = compatible ? state.Position : null;
 		using var ui1Apply = Ui1Diagnostics.BeginApply(position);
 		SynchronizeOrdinaryPlayback();
-		if (_recordingHandle.HasValue && !_projectingRecording)
-			return; // The moving editor has its own actual queue-position authority.
-		if (position is null)
+		if (_recordingHandle.HasValue)
+		{
+			CancelInitialPlaybackFollow();
+			return; // The moving editor owns its actual presented recording visit.
+		}
+
+		bool changedTimeline = _presentationTimelineId != state.TimelineId;
+		_presentationTimelineId = state.TimelineId;
+		_presentationPositionVersion = state.PositionVersion;
+		if (changedTimeline)
 		{
 			_lastFollowedDisplayRow = null;
-			_f7AwaitingClear = false;
 			_initialF7Follow = false;
 			_reenableFollowReveal = false;
 		}
-		if (_playbackPosition == position)
+		if (_f7StartId is long id)
+		{
+			if (compatible && state.CursorStartId == id)
+			{
+				_f7StartVerified = true;
+				// Policy A: first CURRENT displayable position of this exact
+				// F7 request receives the minimum-distance reveal. The earlier
+				// start row may have been superseded before UI service.
+				if (position is not null && !_followPlayback)
+					CancelInitialPlaybackFollow(id);
+				else
+					_initialF7Follow = position is not null;
+			}
+			else if (_f7StartVerified || state.CursorStartId == id)
+				CancelInitialPlaybackFollow(id);
+			// Otherwise the command may still be preparing, with former
+			// playback visible. Its completion will settle the pending ID.
+		}
+		ApplyPlaybackPosition(position, changedTimeline, ui1Apply.Id);
+	}
+
+	// Direct recording projection and standalone editor tests do not
+	// consume MainWindow's ordinary F7 intent.
+	public void SetPlaybackPosition(PlaybackPatternPosition? position)
+	{
+		if (_historyEnded || !ReferenceEquals(_historyDocument, _workspace.Document)) return;
+		using var ui1Apply = Ui1Diagnostics.BeginApply(position);
+		SynchronizeOrdinaryPlayback();
+		if (_recordingHandle.HasValue && !_projectingRecording)
+			return;
+		if (_f7StartId.HasValue) CancelInitialPlaybackFollow();
+		ApplyPlaybackPosition(position, changedTimeline: false, ui1Apply.Id);
+	}
+
+	private void ApplyPlaybackPosition(PlaybackPatternPosition? position, bool changedTimeline, long diagnosticId)
+	{
+		if (position is null)
+		{
+			_lastFollowedDisplayRow = null;
+			_initialF7Follow = false;
+			_reenableFollowReveal = false;
+			StopObservingInitialFollowLayout();
+		}
+		if (_playbackPosition != position || changedTimeline && position is not null)
+		{
+			_playbackPosition = position;
+			Ui1Diagnostics.Changed(diagnosticId);
+			RefreshScriptRecordingDisplays();
+			if (position is not null)
+				RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
+			RemapPlaybackDisplayRows();
+			RefreshCursorVisuals();
+			RefreshPlaybackRowHeaders();
+		}
+		else if (!_initialF7Follow && !_reenableFollowReveal)
 			return;
 
-		_initialF7Follow = false;
-		if (position is not null && !_f7AwaitingClear && _f7StartPosition is { } expected)
-		{
-			_initialF7Follow = position.PatternId == expected.PatternId
-				&& position.PatternRow == expected.PatternRow
-				&& position.SequenceId == expected.SequenceId
-				&& position.SequenceEntryIndex == expected.SequenceEntryIndex;
-			_f7StartPosition = null;
-		}
-
-		_playbackPosition = position;
-		Ui1Diagnostics.Changed(ui1Apply.Id);
-		RefreshScriptRecordingDisplays();
-		if (position is not null)
-			RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
-		RemapPlaybackDisplayRows();
-		RefreshCursorVisuals();
-		RefreshPlaybackRowHeaders();
 		if (_playbackDisplayRows.Count == 0)
 		{
 			_lastFollowedDisplayRow = null;
 			_reenableFollowReveal = false;
+			// A valid row outside this editor is not a pending layout
+			// reveal. Do not carry its exception to some later alias.
+			if (position is not null && _initialF7Follow)
+				CancelInitialPlaybackFollow();
 		}
-		// Apply the initial reveal immediately if layout is available;
-		// a fast next position must not consume the initial reveal rule.
-		if ((_initialF7Follow || _reenableFollowReveal)
-			&& _followPlayback && ScrollPlaybackRowIntoView())
-			return;
-		if (!_followPlayback) _initialF7Follow = false;
+		// Keep the matching intent until geometry is actually available.
+		// A later position updates the target, not the historical paint.
+		if ((_initialF7Follow || _reenableFollowReveal) && _followPlayback)
+		{
+			if (ScrollPlaybackRowIntoView()) return;
+			if (_initialF7Follow && !_initialFollowLayoutObserved)
+			{
+				_initialFollowLayoutObserved = true;
+				LayoutUpdated += OnInitialFollowLayoutUpdated;
+			}
+		}
 		RequestPlaybackFollow();
 	}
 
@@ -695,7 +765,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_followPlayback == enabled) return;
 		InterruptPatternHistory();
 		_lastFollowedDisplayRow = null;
-		_initialF7Follow = false;
+		if (!enabled) CancelInitialPlaybackFollow();
 		// Rejoining an existing highlight is like F7: reveal only as
 		// much as necessary, then use ordinary row-transition tracking.
 		// With no mapped highlight, retain ordinary first-highlight policy.
@@ -719,8 +789,34 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		{
 			_followScrollPosted = false;
 			if (_followPlayback && !_historyEnded)
+			{
+				// A deferred F7 reveal must not use already superseded
+				// geometry. Leave the one-shot armed for the next current pass.
+				if (_initialF7Follow && _isCurrentF7Presentation?.Invoke(
+					_presentationTimelineId, _presentationPositionVersion, _f7StartId) == false)
+					return;
 				ScrollPlaybackRowIntoView();
+			}
 		}, DispatcherPriority.Loaded);
+	}
+
+	private void StopObservingInitialFollowLayout()
+	{
+		if (!_initialFollowLayoutObserved) return;
+		_initialFollowLayoutObserved = false;
+		LayoutUpdated -= OnInitialFollowLayoutUpdated;
+	}
+
+	private void OnInitialFollowLayoutUpdated(object? sender, EventArgs e)
+	{
+		if (!_initialF7Follow || !_followPlayback || _historyEnded)
+		{
+			StopObservingInitialFollowLayout();
+			return;
+		}
+		if (_isCurrentF7Presentation?.Invoke(_presentationTimelineId,
+			_presentationPositionVersion, _f7StartId) != false)
+			ScrollPlaybackRowIntoView();
 	}
 
 	private PatternPlaybackFollowScroll.RowBounds? PlaybackRowBounds(int displayRow)
@@ -753,8 +849,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return false;
 
 		bool initial = _initialF7Follow || _reenableFollowReveal;
+		if (_initialF7Follow)
+		{
+			_f7StartId = null;
+			_f7StartVerified = false;
+		}
 		_initialF7Follow = false;
 		_reenableFollowReveal = false;
+		StopObservingInitialFollowLayout();
 		// Metadata-only updates or an already-followed row must not undo
 		// manual scrolling; only a new highlighted row moves the viewport.
 		if (!initial && _lastFollowedDisplayRow == nearestRow) return true;

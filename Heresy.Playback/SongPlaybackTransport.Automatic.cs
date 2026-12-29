@@ -392,9 +392,9 @@ public sealed partial class SongPlaybackTransport
 			{
 				if (_positionTimeline?.EditorCallsiteSession is long trace)
 					_positionTimeline.DisableEditorCallsiteTracing(trace);
-				_positionTimeline = null;
+				bool retired = RetirePositionTimelineLocked();
 				_positionStopwatch.Stop();
-				SetCurrentPlaybackPositionLocked(null);
+				SetCurrentPlaybackPositionLocked(null, lifetimeChanged: retired);
 				_positionTimer.Change(dueTime: 100, period: 100);
 			}
 		}

@@ -616,6 +616,24 @@ public sealed class ScriptSequencePlayHighlightTests
                 DispatcherPriority.Background);
             Assert.That(editor.ShownCallsiteForTesting, Is.EqualTo(span));
 
+            // A held UI can skip all historical green activations, but the
+            // latest active-note tail (with empty green membership) must remain.
+            int caret = source.CaretOffset;
+            for (int i = 0; i < 10_000; i++) transport.Publish(active);
+            transport.Publish(null);
+            transport.Publish(active with
+            {
+                EditorPatternCallsite = null,
+                EditorPatternCallsites = [],
+                EditorActiveNoteCallsites = [span],
+            });
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(editor.ShownCallsitesForTesting, Is.Empty);
+            Assert.That(editor.ShownActiveNoteCallsitesForTesting, Is.EqualTo(new[] { span }));
+            Assert.That(source.CaretOffset, Is.EqualTo(caret));
+            transport.Publish(active);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
             transport.Publish(new PlaybackPatternPosition((ObjectId)999U, 0, null, null)
             {
                 EditorCallsiteSession = transport.TracePatternSession,
@@ -669,12 +687,20 @@ public sealed class ScriptSequencePlayHighlightTests
         public int NormalPatternPlays { get; private set; }
         public long? TraceSession { get; private set; }
         public int NormalSequencePlays { get; private set; }
+        private SongDocument? _presentationDocument;
+        private long _timelineId, _positionVersion;
         public PlaybackPatternPosition? CurrentPlaybackPosition { get; private set; }
+        public PlaybackPresentationState CurrentPlaybackPresentation => new(
+            new(_timelineId, _presentationDocument, _presentationDocument?.AudioRevision ?? 0),
+            CurrentPlaybackPosition, _timelineId, null, TracePatternSession ?? TraceSession, _positionVersion, 0);
         public event EventHandler<PlaybackPositionChangedEventArgs>? PlaybackPositionChanged;
+        public event EventHandler? PlaybackPresentationInvalidated;
 
         public void Publish(PlaybackPatternPosition? position)
         {
             CurrentPlaybackPosition = position;
+            _positionVersion++;
+            PlaybackPresentationInvalidated?.Invoke(this, EventArgs.Empty);
             PlaybackPositionChanged?.Invoke(this,
                 new PlaybackPositionChangedEventArgs(position));
         }
@@ -682,6 +708,9 @@ public sealed class ScriptSequencePlayHighlightTests
         public Task PlayEditorSequenceAsync(
             SongDocument document, ObjectId sequenceId, long editorCallsiteSession)
         {
+            _presentationDocument = document;
+            _timelineId++;
+            TracePatternSession = null;
             TraceSequence = sequenceId;
             TraceSession = editorCallsiteSession;
             Publish(null);
@@ -691,6 +720,9 @@ public sealed class ScriptSequencePlayHighlightTests
         public Task PlayEditorPatternAsync(
             SongDocument document, ObjectId patternId, long editorCallsiteSession)
         {
+            _presentationDocument = document;
+            _timelineId++;
+            TraceSession = null;
             TracePattern = patternId;
             TracePatternSession = editorCallsiteSession;
             Publish(null);
@@ -703,6 +735,9 @@ public sealed class ScriptSequencePlayHighlightTests
             SongDocument document, ObjectId sequenceId,
             SequencePlaybackPosition? startPosition = null)
         {
+            _presentationDocument = document;
+            _timelineId++;
+            TraceSession = TracePatternSession = null;
             NormalSequencePlays++;
             Publish(null);
             return Task.CompletedTask;
@@ -725,6 +760,9 @@ public sealed class ScriptSequencePlayHighlightTests
 
         public Task StopAsync()
         {
+            _presentationDocument = null;
+            _timelineId++;
+            TraceSession = TracePatternSession = null;
             Publish(null);
             return Task.CompletedTask;
         }

@@ -17,6 +17,7 @@ internal static class Ui1Diagnostics
     internal enum EventKind
     {
         PositionPost, PositionBegin, PositionRoute, PositionEnd,
+        PositionInvalidate, PositionRelease, PositionClose,
         ApplyBegin, ApplyChanged, ApplyEnd,
         CursorBegin, CursorEnd, RefreshBegin, RefreshEnd,
         HeadersBegin, HeadersEnd, PlaybackKeyBegin, PlaybackKeyEnd,
@@ -110,7 +111,7 @@ internal static class Ui1Diagnostics
         {
             using (writer)
             {
-                writer.WriteLine(FormattableString.Invariant($"# frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine(FormattableString.Invariant($"# schema=2,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
                 writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
                 long start = Stopwatch.GetTimestamp();
                 int index = 0;
@@ -155,21 +156,40 @@ internal static class Ui1Diagnostics
             position?.PatternRow ?? -1, position?.SequenceId?.Value ?? 0,
             position?.SequenceEntryIndex ?? -1, position?.EditorCallsiteSession ?? 0);
 
-    // Actual transport's position notifications originate at the timer
-    // or control/command paths, not the PCM/audio callback. Even here the
-    // measurement is just fixed-size publication, no I/O or allocation.
-    internal static long Post(PlaybackPatternPosition? position)
+    // One stream ID per MainWindow. Versions are the gate's atomic
+    // invalidation observations, not separate queued work items.
+    internal static long NewPositionStream() => NewId();
+
+    internal static void PositionInvalidated(long stream, long version, bool acquired, int reason)
     {
-        long id = NewId();
-        if (id != 0) Position(EventKind.PositionPost, id, position);
-        return id;
+        if (stream != 0) Write(EventKind.PositionInvalidate, stream, version, acquired ? 1 : 0, reason);
     }
 
-    internal static Scope BeginPosition(long id)
-        => Begin(EventKind.PositionBegin, EventKind.PositionEnd, id);
-    internal static void Route(long id, PlaybackPatternPosition? position)
+    internal static void PositionScheduled(long stream, long version, bool successor)
     {
-        if (id != 0) Position(EventKind.PositionRoute, id, position);
+        if (stream != 0) Write(EventKind.PositionPost, stream, version, successor ? 1 : 0);
+    }
+
+    internal static void PositionReleased(long stream, long version)
+    {
+        if (stream != 0) Write(EventKind.PositionRelease, stream, version);
+    }
+
+    internal static void PositionClosed(long stream, long version)
+    {
+        if (stream != 0) Write(EventKind.PositionClose, stream, version);
+    }
+
+    internal static Scope BeginPosition(long stream, long scheduled, long version)
+        => Begin(EventKind.PositionBegin, EventKind.PositionEnd, stream, scheduled, version);
+    internal static void Route(long stream, long version, PlaybackPresentationState state,
+        PlaybackPatternPosition? position)
+    {
+        if (stream != 0) Write(EventKind.PositionRoute, stream, position?.PatternId.Value ?? 0,
+            position?.PatternRow ?? -1, position?.SequenceId?.Value ?? 0,
+            position?.SequenceEntryIndex ?? -1, position?.EditorCallsiteSession ?? 0,
+            version, state.TimelineId, state.Snapshot.Generation, state.PositionVersion,
+            state.PositionTimestamp);
     }
 
     internal static Scope BeginApply(PlaybackPatternPosition? position)

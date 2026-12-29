@@ -70,6 +70,26 @@ public sealed record PlaybackPatternPosition
 	public IReadOnlyList<SequenceCallsite>? EditorActiveNoteCallsites { get; init; }
 }
 
+/// <summary>
+/// Coherent retained visual state from the transport's position authority.
+/// TimelineId changes on install/retirement, independently of snapshot
+/// revision updates. CursorStartId names exactly the explicit cursor-start
+/// request (not a row coordinate); it survives temporary position absence.
+/// </summary>
+public readonly record struct PlaybackPresentationState(
+	PlaybackSnapshotInfo Snapshot,
+	PlaybackPatternPosition? Position,
+	long TimelineId,
+	long? CursorStartId,
+	long? ActiveEditorTraceSession,
+	long PositionVersion,
+	long PositionTimestamp)
+{
+	public bool IsCompatibleWith(SongDocument document)
+		=> ReferenceEquals(Snapshot.SourceDocument, document)
+			&& Snapshot.AutomaticRevision != AutomaticRevisionState.Incompatible;
+}
+
 public sealed record PlaybackPositionTimelineEntry(
 	TimeSpan Offset,
 	PlaybackPatternPosition Position);
