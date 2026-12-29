@@ -664,6 +664,23 @@ digest unchanged and ran three structural Python regression tests. The
 generated songs still require actual Heresy load/desktop qualification;
 no .NET SDK is available in the implementation executor.
 
+### Owner effect-removal control (UI1-T8a, qualitative)
+
+Owner used `jq` to empty all `effects` arrays in a copy of the original
+fixture, preserving the remaining authored data by report. The owner reports
+that the previously severe performance issue is nonexistent on the resulting
+copy. This is a particularly discriminating intervention consistent with the
+sampled synchronous effect-menu reconstruction and allocation amplification.
+It is a user-created equivalent density control, not the exact generator
+output; exact variant hash, actual gesture latencies, realization count and
+separate playback/scroll observations were not supplied. Treat the result as
+strong qualitative evidence for the dominant cause of the observed severe
+responsiveness loss, not as proof that all other costs are zero or that
+presentation notification overload can never arise from other work. Stripping
+effects changes the playback schedule as well as UI density; idle cursor
+comparison is the cleanest control. T8b sparse and T8c/d occurrence controls,
+plus bounded T7 stage/queue measurements, remain outstanding. No fix applied.
+
 ## Static observation (not causal qualification)
 
 - `RefreshCursorVisuals` loops over all realized nonnegative cell addresses,
