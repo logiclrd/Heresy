@@ -1,0 +1,276 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+using Heresy.Playback;
+
+namespace Heresy.UserInterface.Diagnostics;
+
+/// <summary>
+/// Temporary UI1 measurement only. A fixed-size, append-only journal; the
+/// presentation subscriber and UI never wait for or write to the CSV.
+/// Initialize from MainWindow before subscribing to position events.
+/// </summary>
+internal static class Ui1Diagnostics
+{
+    internal enum EventKind
+    {
+        PositionPost, PositionBegin, PositionRoute, PositionEnd,
+        ApplyBegin, ApplyChanged, ApplyEnd,
+        CursorBegin, CursorEnd, RefreshBegin, RefreshEnd,
+        HeadersBegin, HeadersEnd, PlaybackKeyBegin, PlaybackKeyEnd,
+        StopBegin, StopTransportBegin, StopTransportReturn, StopEnd,
+    }
+
+    internal readonly record struct Entry(
+        long Ticks, int Thread, EventKind Kind, long Id,
+        long A = 0, long B = 0, long C = 0, long D = 0, long E = 0,
+        long F = 0, long G = 0, long H = 0, long I = 0, long J = 0);
+
+    // No reuse: readers can recognize a reserved but uncommitted slot,
+    // without reading a partially written Entry. No writer waits.
+    internal sealed class Journal(int capacity)
+    {
+        private struct Slot
+        {
+            public Entry Entry;
+            public int Ready;
+        }
+
+        private readonly Slot[] _slots = new Slot[capacity];
+        private long _reserved;
+        private long _nextId;
+
+        internal int Capacity => _slots.Length;
+        internal long Reserved => Interlocked.Read(ref _reserved);
+        internal long Dropped => Math.Max(0, Reserved - Capacity);
+        internal long NextId() => Interlocked.Increment(ref _nextId);
+
+        internal void Append(Entry value)
+        {
+            long index = Interlocked.Increment(ref _reserved) - 1;
+            if ((ulong)index >= (ulong)_slots.Length) return;
+            ref Slot slot = ref _slots[(int)index];
+            slot.Entry = value;
+            Volatile.Write(ref slot.Ready, 1);
+        }
+
+        internal bool TryRead(int index, out Entry value)
+        {
+            if ((uint)index < (uint)_slots.Length
+                && Volatile.Read(ref _slots[index].Ready) != 0)
+            {
+                value = _slots[index].Entry;
+                return true;
+            }
+            value = default;
+            return false;
+        }
+    }
+
+    private static readonly Journal? Log = Start();
+    private static volatile bool _expired;
+    // Explicit type initializer prevents beforefieldinit relaxation; the
+    // MainWindow initialization call must finish before notifications occur.
+    static Ui1Diagnostics() { }
+    internal static void Initialize() { }
+
+    private static bool Enabled => Log is not null && !_expired;
+
+    private static Journal? Start()
+    {
+        string? path = Environment.GetEnvironmentVariable("HERESY_UI1_CSV");
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try
+        {
+            // Exclusive, never truncate an existing trace. All allocation
+            // happens during MainWindow startup, before position subscription.
+            Journal result = new(32768);
+            StreamWriter writer = new(new FileStream(path, FileMode.CreateNew,
+                FileAccess.Write, FileShare.Read));
+            Thread thread = new(() => Drain(result, writer))
+            {
+                IsBackground = true,
+                Name = "Heresy UI1 diagnostics",
+            };
+            thread.Start();
+            return result;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("UI1 diagnostic startup failed: " + error.Message);
+            return null;
+        }
+    }
+
+    private static void Drain(Journal journal, StreamWriter writer)
+    {
+        try
+        {
+            using (writer)
+            {
+                writer.WriteLine(FormattableString.Invariant($"# frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
+                long start = Stopwatch.GetTimestamp();
+                int index = 0;
+                while (true)
+                {
+                    bool expired = Stopwatch.GetElapsedTime(start) >= TimeSpan.FromSeconds(180);
+                    if (expired) _expired = true;
+                    while (journal.TryRead(index, out Entry e))
+                    {
+                        writer.WriteLine(FormattableString.Invariant(
+                            $"{index},{e.Ticks},{e.Thread},{e.Kind},{e.Id},{e.A},{e.B},{e.C},{e.D},{e.E},{e.F},{e.G},{e.H},{e.I},{e.J}"));
+                        index++;
+                    }
+                    writer.WriteLine(FormattableString.Invariant(
+                        $"# reserved={journal.Reserved},dropped={journal.Dropped},flushed={index}"));
+                    writer.Flush();
+                    if (expired) break;
+                    Thread.Sleep(200);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            _expired = true;
+            Console.Error.WriteLine("UI1 diagnostic export failed: " + error.Message);
+        }
+    }
+
+    private static void Write(EventKind kind, long id,
+        long a = 0, long b = 0, long c = 0, long d = 0, long e = 0,
+        long f = 0, long g = 0, long h = 0, long i = 0, long j = 0)
+    {
+        if (!Enabled) return;
+        Log!.Append(new Entry(Stopwatch.GetTimestamp(), Environment.CurrentManagedThreadId,
+            kind, id, a, b, c, d, e, f, g, h, i, j));
+    }
+
+    private static long NewId() => Enabled ? Log!.NextId() : 0;
+
+    private static void Position(EventKind kind, long id, PlaybackPatternPosition? position)
+        => Write(kind, id, position?.PatternId.Value ?? 0,
+            position?.PatternRow ?? -1, position?.SequenceId?.Value ?? 0,
+            position?.SequenceEntryIndex ?? -1, position?.EditorCallsiteSession ?? 0);
+
+    // Actual transport's position notifications originate at the timer
+    // or control/command paths, not the PCM/audio callback. Even here the
+    // measurement is just fixed-size publication, no I/O or allocation.
+    internal static long Post(PlaybackPatternPosition? position)
+    {
+        long id = NewId();
+        if (id != 0) Position(EventKind.PositionPost, id, position);
+        return id;
+    }
+
+    internal static Scope BeginPosition(long id)
+        => Begin(EventKind.PositionBegin, EventKind.PositionEnd, id);
+    internal static void Route(long id, PlaybackPatternPosition? position)
+    {
+        if (id != 0) Position(EventKind.PositionRoute, id, position);
+    }
+
+    internal static Scope BeginApply(PlaybackPatternPosition? position)
+    {
+        long id = NewId();
+        if (id == 0) return default;
+        Position(EventKind.ApplyBegin, id, position);
+        return new Scope(id, EventKind.ApplyEnd, Stopwatch.GetTimestamp());
+    }
+
+    internal static void Changed(long id)
+    {
+        if (id != 0) Write(EventKind.ApplyChanged, id);
+    }
+
+    internal static Scope BeginCursor(int key, int row, int channel)
+        => Begin(EventKind.CursorBegin, EventKind.CursorEnd, NewId(), key, row, channel);
+    internal static Scope BeginHeaders(int count)
+        => Begin(EventKind.HeadersBegin, EventKind.HeadersEnd, NewId(), count);
+    internal static Scope BeginPlaybackKey(int key)
+        => Begin(EventKind.PlaybackKeyBegin, EventKind.PlaybackKeyEnd, NewId(), key);
+    internal static Scope BeginStop()
+        => Begin(EventKind.StopBegin, EventKind.StopEnd, NewId());
+    internal static void StopTransportBegin(long id)
+    {
+        if (id != 0) Write(EventKind.StopTransportBegin, id);
+    }
+    internal static void StopTransportReturn(long id)
+    {
+        if (id != 0) Write(EventKind.StopTransportReturn, id);
+    }
+
+    private static Scope Begin(EventKind begin, EventKind end, long id,
+        long a = 0, long b = 0, long c = 0)
+    {
+        if (id == 0) return default;
+        Write(begin, id, a, b, c);
+        return new Scope(id, end, Stopwatch.GetTimestamp());
+    }
+
+    internal readonly struct Scope(long id, EventKind end, long start) : IDisposable
+    {
+        internal long Id => id;
+        public void Dispose()
+        {
+            if (id != 0) Write(end, id, Stopwatch.GetTimestamp() - start);
+        }
+    }
+
+    // Only synchronous UI work increments these counters; no per-cell or
+    // per-tab journal entries. A refresh takes before/after deltas, so nested
+    // work is inclusive. Never hold this scope across an await.
+    [ThreadStatic] private static long _cells;
+    [ThreadStatic] private static long _states;
+    [ThreadStatic] private static long _rebuilds;
+    [ThreadStatic] private static long _tabs;
+    [ThreadStatic] private static long _menus;
+    [ThreadStatic] private static long _choices;
+    [ThreadStatic] private static long _rebuildTicks;
+
+    internal static void VisitCell() { if (Enabled) _cells++; }
+    internal static void VisualState() { if (Enabled) _states++; }
+    internal static void Tab() { if (Enabled) _tabs++; }
+    internal static void Menu() { if (Enabled) _menus++; }
+    internal static void Choice() { if (Enabled) _choices++; }
+
+    internal static RebuildScope BeginRebuild()
+    {
+        if (!Enabled) return default;
+        _rebuilds++;
+        return new RebuildScope(Stopwatch.GetTimestamp());
+    }
+
+    internal readonly struct RebuildScope(long start) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (start != 0) _rebuildTicks += Stopwatch.GetTimestamp() - start;
+        }
+    }
+
+    internal static RefreshScope BeginRefresh(int rows, int borders)
+    {
+        long id = NewId();
+        if (id == 0) return default;
+        Write(EventKind.RefreshBegin, id, rows, borders);
+        return new RefreshScope(id, Stopwatch.GetTimestamp(), rows, borders,
+            _cells, _states, _rebuilds, _tabs, _menus, _choices, _rebuildTicks);
+    }
+
+    internal readonly struct RefreshScope(long id, long start, int rows, int borders,
+        long cells, long states, long rebuilds, long tabs, long menus, long choices,
+        long rebuildTicks) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (id != 0) Write(EventKind.RefreshEnd, id,
+                Stopwatch.GetTimestamp() - start, rows, borders,
+                _cells - cells, _states - states, _rebuilds - rebuilds,
+                _tabs - tabs, _menus - menus, _choices - choices,
+                _rebuildTicks - rebuildTicks);
+        }
+    }
+}
