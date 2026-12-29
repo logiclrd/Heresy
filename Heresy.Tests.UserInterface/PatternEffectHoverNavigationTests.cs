@@ -224,6 +224,12 @@ public sealed class PatternEffectHoverNavigationTests
 			Assert.That(Outline(), Is.Not.Null, "vertical movement alone activates drag");
 			Assert.That(Outline()!.IsHitTestVisible, Is.False);
 			Assert.That(Outline()!.StrokeThickness, Is.EqualTo(2.0));
+			Rectangle retainedOutline = Outline()!;
+			editor.RefreshCursorVisuals();
+			editor.SetPlaybackPosition(new(pattern.Id, 1, null, null));
+			Assert.That(Outline(), Is.SameAs(retainedOutline), "ordinary row shading must not replace an active drag");
+			editor.SetPlaybackPosition(null);
+			Assert.That(Outline(), Is.SameAs(retainedOutline));
 			Assert.That(Outline()!.StrokeDashArray, Is.EqualTo(new[] { 1.0, 2.0 }));
 			Assert.That(Canvas.GetLeft(Outline()!), Is.EqualTo(
 				Canvas.GetLeft(strip._canvas.Children[0])));

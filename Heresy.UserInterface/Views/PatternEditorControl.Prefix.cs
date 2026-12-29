@@ -43,6 +43,8 @@ public sealed partial class PatternEditorControl
 			Border cell = channel < row.Pattern.ChannelCount
 				? BuildCell(address, row, channel, background)
 				: BuildUnavailableCell(background);
+			if (channel >= row.Pattern.ChannelCount)
+				_unavailableCells[(displayRow, channel)] = cell;
 			Grid.SetRow(cell, gridRow);
 			Grid.SetColumn(cell, channel + 1);
 			grid.Children.Add(cell);
@@ -126,6 +128,8 @@ public sealed partial class PatternEditorControl
 
 		// No callbacks run against intermediate indices. Popups that capture
 		// visible coordinates and provisional volume input are retired first.
+		RetireEffectMenus();
+		InvalidateVisualBaseline();
 		_sourceFlyout?.Hide();
 		_volumeInput.Reset();
 		_volumePreviewAddress = null;
@@ -136,6 +140,7 @@ public sealed partial class PatternEditorControl
 		if (_lastFollowedDisplayRow is int followed) _lastFollowedDisplayRow = indices[followed];
 
 		RekeyCells(_cellBorders, indices);
+		RekeyCells(_unavailableCells, indices);
 		RekeyCells(_cellTintLayers, indices);
 		RekeyCells(_rangeOverlayLayers, indices);
 		RekeyCells(_noteFields, indices);
@@ -166,13 +171,13 @@ public sealed partial class PatternEditorControl
 		foreach (var (old, current) in indices)
 			if (old < 0 && current >= 0)
 				for (int channel = 0; channel < _context.GetRow(current).Pattern.ChannelCount; channel++)
-					RefreshCell(current, channel, preserveUnchangedEffects: true);
+					RefreshCell(current, channel);
 		RemapPlaybackDisplayRows();
 		layout.Prefix.Height = double.NaN;
 		layout.Prefix.IsEnabled = layout.Prefix.IsHitTestVisible = layout.Prefix.IsVisible = true;
 		layout.Separator.IsVisible = true;
+		InvalidateVisualBaseline();
 		RefreshCursorVisuals();
-		RefreshPlaybackRowHeaders();
 		// Resolve geometry before the caller focuses/presents its actual row.
 		_patternGrid?.InvalidateMeasure();
 		TopLevel.GetTopLevel(this)?.UpdateLayout();

@@ -722,7 +722,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
 			RemapPlaybackDisplayRows();
 			RefreshCursorVisuals();
-			RefreshPlaybackRowHeaders();
 		}
 		else if (!_initialF7Follow && !_reenableFollowReveal)
 			return;
@@ -1487,7 +1486,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_volumeInput.Reset();
 		_volumePreviewAddress = null;
 		CollapseVisualEffects(collapseCursor: true);
+		RetireEffectMenus();
+		InvalidateVisualBaseline();
 		_cellBorders.Clear();
+		_unavailableCells.Clear();
 		_cellTintLayers.Clear();
 		_rangeOverlayLayers.Clear();
 		_rowHeaders.Clear();
@@ -1531,6 +1533,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			}
 		};
 		int channelCount = _context.MaxChannelCount;
+		_realizedChannelCount = channelCount;
 		grid.ColumnDefinitions.Add(
 			new ColumnDefinition(new GridLength(RowHeaderWidth)));
 		for (int channel = 0; channel < channelCount; channel++)
@@ -1577,6 +1580,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_scroll.Content = grid;
 		RefreshScriptRecordingDisplays();
 		UpdateCurrentPatternControls();
+		InvalidateVisualBaseline();
 		RefreshCursorVisuals();
 		FocusCursorCell();
 		if (!_historyReplaying) RequestPlaybackFollow();
@@ -1858,7 +1862,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 						channel,
 						effectIndex,
 						after,
-						command));
+						command),
+				stack => IsCurrentEffectMenuTarget(address, channel, stack));
 		effects.SetEffects(view.Effects);
 		_flattenedIndications.TryGetValue(
 			(displayRow, channel), out FlattenedSourceEditorIndication? indication);
@@ -1945,6 +1950,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		cell.KeyDown += async (_, e) =>
 			await OnCellKeyDownAsync(address.DisplayRow, channel, e);
 		cell.KeyUp += (_, e) => OnCellKeyUp(e);
+		cell.ContextRequested += (sender, e) =>
+		{
+			if (!e.Handled && ReferenceEquals(e.Source, cell) && !e.TryGetPosition(null, out _)
+				&& CanAcceptCellInput && _cursor.Row == address.DisplayRow && _cursor.Channel == channel
+				&& _cursor.Field is PatternCellField.EffectCommand or PatternCellField.EffectParameter
+				&& effects.OpenKeyboardMenu(_cursor.IsExpanded ? _cursor.ExpandedEffectIndex : 0))
+				e.Handled = true;
+		};
 		cell.TextInput += (_, e) =>
 			OnCellTextInput(address.DisplayRow, channel, e);
 
@@ -1987,6 +2000,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		PointerPressedEventArgs e)
 	{
 		if (IgnoreCellInput(e)) return;
+		// The strip's context request belongs to the hit tab, not the
+		// outer cell's left-click navigation/expand/collapse path.
+		if (e.GetCurrentPoint(cell).Properties.IsRightButtonPressed
+			&& e.Source is Visual hit
+			&& (hit is PatternEffectStripControl
+				|| hit.GetVisualAncestors().Any(ancestor => ancestor is PatternEffectStripControl)))
+			return;
 		if (_recordingHandle.HasValue)
 		{
 			e.Handled = true;
@@ -4161,6 +4181,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int row,
 		int channel)
 	{
+		var targetCurrent = CaptureEffectActionTarget(row, channel);
+		if (!targetCurrent()) return;
 		try
 		{
 			string? text =
@@ -4168,6 +4190,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				? null
 				: await _owner.Clipboard.TryGetTextAsync();
 
+			if (!targetCurrent()) return;
 			if (text is null)
 			{
 				_message.Text =
@@ -4231,6 +4254,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int? effectIndex,
 		bool after)
 	{
+		var targetCurrent = CaptureEffectActionTarget(row, channel);
+		if (!targetCurrent()) return;
 		if (effectIndex.HasValue)
 		{
 			if (!SelectEffectForStackCommand(
@@ -4253,7 +4278,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		NativePatternEffectEditResult? result =
 			await dialog.ShowAuditionDialog<NativePatternEffectEditResult?>(
 				_owner);
-		if (result is null)
+		if (result is null || !targetCurrent()
+			|| _cursor.Row != row || _cursor.Channel != channel
+			|| effectIndex.HasValue && (!_cursor.IsExpanded || _cursor.ExpandedEffectIndex != effectIndex.Value))
 		{
 			FocusCursorCell();
 			return;
@@ -4296,6 +4323,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		int effectIndex)
 	{
+		var targetCurrent = CaptureEffectActionTarget(row, channel);
+		if (!targetCurrent()) return;
 		PatternEditorRow editorRow = _context.GetRow(row);
 		PatternCell? cell =
 			editorRow.Pattern.Grid[editorRow.PatternRow, channel];
@@ -4325,7 +4354,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		NativePatternEffectEditResult? result =
 			await dialog.ShowAuditionDialog<NativePatternEffectEditResult?>(
 				_owner);
-		if (result is null)
+		if (result is null || !targetCurrent()
+			|| _cursor.Row != row || _cursor.Channel != channel
+			|| !_cursor.IsExpanded || _cursor.ExpandedEffectIndex != effectIndex)
 		{
 			FocusCursorCell();
 			return;
@@ -4582,21 +4613,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (cell is null || cell.Effects.Count == 0)
 			return;
 
-		if (_expandedCell is (int oldRow, int oldChannel)
-			&& (oldRow != row || oldChannel != channel)
-			&& _effectStrips.TryGetValue(
-				(oldRow, oldChannel),
-				out PatternEffectStripControl? oldStrip))
-		{
-			oldStrip.SetVisualState(
-				expanded: false,
-				keyboardActive: false,
-				PatternCellField.Note,
-				-1,
-				default);
-		}
-
+		var previous = _expandedCell;
 		_expandedCell = (row, channel);
+		if (previous is (int oldRow, int oldChannel) && previous != _expandedCell)
+			RefreshCellEffectState(oldRow, oldChannel);
 		if (_cursor.Row == row
 			&& _cursor.Channel == channel
 			&& _cursor.Field is
@@ -4623,20 +4643,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_cursor.Collapse();
 		}
 
-		if (_effectStrips.TryGetValue(
-			(row, channel),
-			out PatternEffectStripControl? strip))
-		{
-			strip.SetVisualState(
-				expanded: false,
-				keyboardActive:
-					_cursor.Row == row
-						&& _cursor.Channel == channel
-						&& _cursor.Field != PatternCellField.Note,
-				_cursor.Field,
-				-1,
-				default);
-		}
+		RefreshCellEffectState(row, channel);
 	}
 
 	private void OnRootPointerPressed(
@@ -4945,7 +4952,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		list.Focus();
 	}
 
-	internal void RefreshCell(int row, int channel, bool preserveUnchangedEffects = false)
+	internal void RefreshCell(int row, int channel)
 	{
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -4990,9 +4997,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_sourceFields.TryGetValue((row, channel), out Border? sourceField))
 			ToolTip.SetTip(sourceField, view.SourceText);
 		volume.Text = view.VolumeText;
-		if (!preserveUnchangedEffects || !effects.HasSameEffects(view.Effects))
-			effects.SetEffects(view.Effects);
-		RefreshCellEffectState(row, channel);
+		// Even equal stickers can denote replacement effect instances. Always
+		// reconcile content/identity; the strip decides whether geometry changes.
+		effects.SetEffects(view.Effects);
+		PaintCellVisual(row, channel);
 	}
 
 	private void ApplyEditorIndications(
@@ -5281,96 +5289,76 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
 
-	internal void RefreshCursorVisuals()
+	private void PaintCellVisual(int row, int channel)
 	{
-		using var ui1Refresh = Ui1Diagnostics.BeginRefresh(_context.Rows.Count, _cellBorders.Count);
+		if ((uint)row >= (uint)_context.Rows.Count)
+			return;
+		if (!_cellBorders.TryGetValue((row, channel), out Border? border))
+		{
+			if (_unavailableCells.TryGetValue((row, channel), out Border? ghost))
+			{
+				Ui1Diagnostics.VisitCell();
+				PatternEditorRow mapped = _context.GetRow(row);
+				SetBackground(ghost, GetDisplayRowBackground(row, mapped.Pattern, mapped.PatternRow)
+					?? Brushes.Transparent);
+			}
+			return;
+		}
+		Ui1Diagnostics.VisitCell();
 		bool focused = GridHasKeyboardFocus;
 		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;
-		Color selectedColor = _configuration.PatternSelectionHighlight;
-		if (!focused)
+		bool active =
+			_context.Rows.Count > 0
+				&& row == _cursor.Row
+				&& channel == _cursor.Channel;
+		bool selected =
+			_selection.Region is PatternSelectionRegion selection
+				&& selection.Contains(row, channel);
+		PatternEditorRow editorRow = _context.GetRow(row);
+		SetBackground(border,
+			_playbackDisplayRows.Contains(row) ? PlaybackRowBrush
+				: selected ? SelectionBrush(focused)
+				: GetRowBackground(editorRow.Pattern, editorRow.PatternRow) ?? Brushes.Transparent);
+		SetBorderBrush(border, active ? cursorBrush : Brushes.Gray);
+		if (border.Child is PitchCellGrid pitchGrid)
+			SetBorderBrush(pitchGrid.CellCursor, active ? cursorBrush : Brushes.Transparent);
+		bool lifecycle = _noteTexts.TryGetValue((row, channel), out TextBlock? noteText)
+			&& noteText.Text is "OFF" or "CUT";
+		if (_noteFields.TryGetValue(
+			(row, channel),
+			out Border? noteField))
 		{
-			byte gray = (byte)Math.Round(0.2126 * selectedColor.R
-				+ 0.7152 * selectedColor.G + 0.0722 * selectedColor.B);
-			selectedColor = Color.FromArgb(selectedColor.A, gray, gray, gray);
+			bool noteActive =
+				active && (_cursor.Field == PatternCellField.Note
+					|| lifecycle && _cursor.Field == PatternCellField.Octave);
+			SetBorderBrush(noteField, noteActive ? cursorBrush : Brushes.Transparent);
 		}
-		foreach (((int row, int channel), Border border) in _cellBorders)
+		if (_octaveFields.TryGetValue(
+			(row, channel), out Border? octaveField))
 		{
-			if (row < 0) continue;
-			Ui1Diagnostics.VisitCell();
-			bool active =
-				_context.Rows.Count > 0
-					&& row == _cursor.Row
-					&& channel == _cursor.Channel;
-			bool selected =
-				_selection.Region is PatternSelectionRegion selection
-					&& selection.Contains(row, channel);
-			if (_context.Rows.Count > 0)
-			{
-				PatternEditorRow editorRow =
-					_context.GetRow(row);
-				border.Background =
-					_playbackDisplayRows.Contains(row)
-						? new SolidColorBrush(
-							_configuration.PatternPlaybackRowHighlight)
-						: selected
-							? new SolidColorBrush(
-								selectedColor)
-							: GetRowBackground(
-								editorRow.Pattern,
-								editorRow.PatternRow)
-								?? Brushes.Transparent;
-			}
-			border.BorderBrush =
-				active ? cursorBrush : Brushes.Gray;
-			if (border.Child is PitchCellGrid pitchGrid)
-				pitchGrid.CellCursor.BorderBrush =
-					active ? cursorBrush : Brushes.Transparent;
-			bool lifecycle = _noteTexts.TryGetValue((row, channel), out TextBlock? noteText)
-				&& noteText.Text is "OFF" or "CUT";
-			if (_noteFields.TryGetValue(
-				(row, channel),
-				out Border? noteField))
-			{
-				bool noteActive =
-					active && (_cursor.Field == PatternCellField.Note
-						|| lifecycle && _cursor.Field == PatternCellField.Octave);
-				noteField.BorderBrush =
-					noteActive ? cursorBrush : Brushes.Transparent;
-			}
-			if (_octaveFields.TryGetValue(
-				(row, channel), out Border? octaveField))
-			{
-				bool octaveActive =
-					active && !lifecycle && _cursor.Field == PatternCellField.Octave;
-				octaveField.BorderBrush =
-					octaveActive ? cursorBrush : Brushes.Transparent;
-			}
-			if (_sourceFields.TryGetValue(
-				(row, channel),
-				out Border? sourceField))
-			{
-				bool sourceActive =
-					active && _cursor.Field == PatternCellField.Source;
-				sourceField.BorderBrush =
-					sourceActive ? cursorBrush : Brushes.Transparent;
-				sourceField.BorderThickness =
-					sourceActive ? new Thickness(2) : new Thickness(1);
-			}
-			if (_volumeFields.TryGetValue(
-				(row, channel),
-				out Border? volumeField))
-			{
-				bool volumeActive =
-					active && _cursor.Field == PatternCellField.Volume;
-				volumeField.BorderBrush =
-					volumeActive ? cursorBrush : Brushes.Transparent;
-				volumeField.BorderThickness =
-					volumeActive ? new Thickness(2) : new Thickness(1);
-			}
-			RefreshCellEffectState(row, channel);
+			bool octaveActive =
+				active && !lifecycle && _cursor.Field == PatternCellField.Octave;
+			SetBorderBrush(octaveField, octaveActive ? cursorBrush : Brushes.Transparent);
 		}
-		RefreshVolumePreview();
-		RefreshEffectHint();
+		if (_sourceFields.TryGetValue(
+			(row, channel),
+			out Border? sourceField))
+		{
+			bool sourceActive =
+				active && _cursor.Field == PatternCellField.Source;
+			SetBorderBrush(sourceField, sourceActive ? cursorBrush : Brushes.Transparent);
+			SetBorderThickness(sourceField, sourceActive ? new Thickness(2) : new Thickness(1));
+		}
+		if (_volumeFields.TryGetValue(
+			(row, channel),
+			out Border? volumeField))
+		{
+			bool volumeActive =
+				active && _cursor.Field == PatternCellField.Volume;
+			SetBorderBrush(volumeField, volumeActive ? cursorBrush : Brushes.Transparent);
+			SetBorderThickness(volumeField, volumeActive ? new Thickness(2) : new Thickness(1));
+		}
+		RefreshCellEffectState(row, channel);
 	}
 
 	/// <summary>Finish a provisional tracker Volume when its logical
@@ -5472,8 +5460,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				&& _volumeInput.PendingTensDigit is int digit
 				&& _volumeFields.TryGetValue((priorRow, priorChannel), out Border? field))
 			{
-				PatternVolumePreviewRenderer.ShowPending(
-					display, digit, committed, field.BorderBrush!);
+				string digits = PatternVolumePreviewRenderer.PendingText(digit, committed);
+				if (display.Inlines is not { Count: 2 } inlines
+					|| inlines[0] is not Avalonia.Controls.Documents.Run first
+					|| inlines[1] is not Avalonia.Controls.Documents.Run second
+					|| first.Text != digits[..1] || second.Text != digits[1..]
+					|| !ReferenceEquals(first.Foreground, field.BorderBrush))
+					PatternVolumePreviewRenderer.ShowPending(display, digit, committed, field.BorderBrush!);
 				return;
 			}
 			PatternVolumePreviewRenderer.Restore(display, committed);
@@ -5501,8 +5494,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		string? hint = _context.Rows.Count > 0
 			? PatternEffectStatusHints.ForSelection(_cursor, cell)
 			: null;
-		_effectHint.Text = hint ?? string.Empty;
-		_effectHint.IsVisible = hint is not null;
+		string text = hint ?? string.Empty;
+		if (_effectHint.Text != text) _effectHint.Text = text;
+		if (_effectHint.IsVisible != (hint is not null)) _effectHint.IsVisible = hint is not null;
 	}
 
 	private void RefreshCellEffectState(int row, int channel)
@@ -5654,25 +5648,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 	}
 
-	private void RefreshPlaybackRowHeaders()
-	{
-		using var ui1Headers = Ui1Diagnostics.BeginHeaders(_rowHeaders.Count);
-		foreach ((int displayRow, Border header) in _rowHeaders)
-		{
-			if ((uint)displayRow >= (uint)_context.Rows.Count)
-				continue;
-
-			PatternEditorRow row =
-				_context.GetRow(displayRow);
-			header.Background =
-				GetDisplayRowBackground(
-					displayRow,
-					row.Pattern,
-					row.PatternRow)
-					?? Brushes.Transparent;
-		}
-	}
-
 	private IBrush? GetDisplayRowBackground(
 		int displayRow,
 		DataPatternDefinition pattern,
@@ -5680,8 +5655,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	{
 		if (_playbackDisplayRows.Contains(displayRow))
 		{
-			return new SolidColorBrush(
-				_configuration.PatternPlaybackRowHighlight);
+			return PlaybackRowBrush;
 		}
 
 		return GetRowBackground(
@@ -5696,15 +5670,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (pattern.MajorHighlightRows > 0
 			&& row % pattern.MajorHighlightRows == 0)
 		{
-			return new SolidColorBrush(
-				_configuration.MajorPatternRowHighlight);
+			return CachedRowBrush(ref _majorRowBrush, _configuration.MajorPatternRowHighlight);
 		}
 
 		if (pattern.MinorHighlightRows > 0
 			&& row % pattern.MinorHighlightRows == 0)
 		{
-			return new SolidColorBrush(
-				_configuration.MinorPatternRowHighlight);
+			return CachedRowBrush(ref _minorRowBrush, _configuration.MinorPatternRowHighlight);
 		}
 
 		return null;

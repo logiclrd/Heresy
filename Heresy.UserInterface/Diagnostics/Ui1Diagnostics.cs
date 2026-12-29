@@ -22,6 +22,7 @@ internal static class Ui1Diagnostics
         CursorBegin, CursorEnd, RefreshBegin, RefreshEnd,
         HeadersBegin, HeadersEnd, PlaybackKeyBegin, PlaybackKeyEnd,
         StopBegin, StopTransportBegin, StopTransportReturn, StopEnd,
+        VisualWork, MenuOpenBegin, MenuOpenEnd,
     }
 
     internal readonly record struct Entry(
@@ -111,7 +112,7 @@ internal static class Ui1Diagnostics
         {
             using (writer)
             {
-                writer.WriteLine(FormattableString.Invariant($"# schema=2,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine(FormattableString.Invariant($"# schema=3,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
                 writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
                 long start = Stopwatch.GetTimestamp();
                 int index = 0;
@@ -207,8 +208,38 @@ internal static class Ui1Diagnostics
 
     internal static Scope BeginCursor(int key, int row, int channel)
         => Begin(EventKind.CursorBegin, EventKind.CursorEnd, NewId(), key, row, channel);
-    internal static Scope BeginHeaders(int count)
-        => Begin(EventKind.HeadersBegin, EventKind.HeadersEnd, NewId(), count);
+    internal static HeaderScope BeginHeaders(int count)
+    {
+        long id = NewId();
+        if (id == 0) return default;
+        Write(EventKind.HeadersBegin, id, count);
+        return new HeaderScope(id, Stopwatch.GetTimestamp(), _headers);
+    }
+
+    internal readonly struct HeaderScope(long id, long start, long headers) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (id != 0) Write(EventKind.HeadersEnd, id, Stopwatch.GetTimestamp() - start, _headers - headers);
+        }
+    }
+
+    internal static MenuScope BeginMenuOpen()
+    {
+        long id = NewId();
+        if (id == 0) return default;
+        Write(EventKind.MenuOpenBegin, id);
+        return new MenuScope(id, Stopwatch.GetTimestamp(), _menus, _choices);
+    }
+
+    internal readonly struct MenuScope(long id, long start, long menus, long choices) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (id != 0) Write(EventKind.MenuOpenEnd, id, Stopwatch.GetTimestamp() - start,
+                _menus - menus, _choices - choices);
+        }
+    }
     internal static Scope BeginPlaybackKey(int key)
         => Begin(EventKind.PlaybackKeyBegin, EventKind.PlaybackKeyEnd, NewId(), key);
     internal static Scope BeginStop()
@@ -250,17 +281,48 @@ internal static class Ui1Diagnostics
     [ThreadStatic] private static long _choices;
     [ThreadStatic] private static long _rebuildTicks;
 
-    internal static void VisitCell() { if (Enabled) _cells++; }
-    internal static void VisualState() { if (Enabled) _states++; }
-    internal static void Tab() { if (Enabled) _tabs++; }
-    internal static void Menu() { if (Enabled) _menus++; }
-    internal static void Choice() { if (Enabled) _choices++; }
+    [ThreadStatic] private static long _headers, _propertyWrites, _stateNoOps, _menuShells;
+    [ThreadStatic] private static bool _observeWork;
+    private static bool CountWork => Enabled || _observeWork;
+
+    internal readonly record struct WorkCounts(long Cells, long Headers, long States,
+        long Rebuilds, long Tabs, long Menus, long Choices, long PropertyWrites, long StateNoOps, long MenuShells)
+    {
+        public static WorkCounts operator -(WorkCounts a, WorkCounts b)
+            => new(a.Cells - b.Cells, a.Headers - b.Headers, a.States - b.States,
+                a.Rebuilds - b.Rebuilds, a.Tabs - b.Tabs, a.Menus - b.Menus, a.Choices - b.Choices,
+                a.PropertyWrites - b.PropertyWrites, a.StateNoOps - b.StateNoOps, a.MenuShells - b.MenuShells);
+    }
+
+    private static WorkCounts CurrentWork => new(_cells, _headers, _states, _rebuilds, _tabs,
+        _menus, _choices, _propertyWrites, _stateNoOps, _menuShells);
+
+    // The tests exercise the same operation sites without setting an
+    // environment variable, creating a CSV, or introducing per-cell events.
+    internal static WorkObservation ObserveWorkForTesting() => new();
+    internal sealed class WorkObservation : IDisposable
+    {
+        private readonly bool _previous = _observeWork;
+        private readonly WorkCounts _start = CurrentWork;
+        internal WorkObservation() => _observeWork = true;
+        internal WorkCounts Counts => CurrentWork - _start;
+        public void Dispose() => _observeWork = _previous;
+    }
+
+    internal static void VisitCell() { if (CountWork) _cells++; }
+    internal static void VisitHeader() { if (CountWork) _headers++; }
+    internal static void VisualState() { if (CountWork) _states++; }
+    internal static void NoOpVisualState() { if (CountWork) _stateNoOps++; }
+    internal static void PropertyWrite() { if (CountWork) _propertyWrites++; }
+    internal static void Tab() { if (CountWork) _tabs++; }
+    internal static void Menu() { if (CountWork) _menus++; }
+    internal static void MenuShell() { if (CountWork) _menuShells++; }
+    internal static void Choice() { if (CountWork) _choices++; }
 
     internal static RebuildScope BeginRebuild()
     {
-        if (!Enabled) return default;
-        _rebuilds++;
-        return new RebuildScope(Stopwatch.GetTimestamp());
+        if (CountWork) _rebuilds++;
+        return Enabled ? new RebuildScope(Stopwatch.GetTimestamp()) : default;
     }
 
     internal readonly struct RebuildScope(long start) : IDisposable
@@ -277,20 +339,24 @@ internal static class Ui1Diagnostics
         if (id == 0) return default;
         Write(EventKind.RefreshBegin, id, rows, borders);
         return new RefreshScope(id, Stopwatch.GetTimestamp(), rows, borders,
-            _cells, _states, _rebuilds, _tabs, _menus, _choices, _rebuildTicks);
+            _cells, _states, _rebuilds, _tabs, _menus, _choices, _rebuildTicks,
+            _headers, _propertyWrites, _stateNoOps, _menuShells);
     }
 
     internal readonly struct RefreshScope(long id, long start, int rows, int borders,
         long cells, long states, long rebuilds, long tabs, long menus, long choices,
-        long rebuildTicks) : IDisposable
+        long rebuildTicks, long headers, long writes, long noOps, long shells) : IDisposable
     {
         public void Dispose()
         {
-            if (id != 0) Write(EventKind.RefreshEnd, id,
+            if (id == 0) return;
+            Write(EventKind.RefreshEnd, id,
                 Stopwatch.GetTimestamp() - start, rows, borders,
                 _cells - cells, _states - states, _rebuilds - rebuilds,
                 _tabs - tabs, _menus - menus, _choices - choices,
                 _rebuildTicks - rebuildTicks);
+            Write(EventKind.VisualWork, id, _headers - headers, _propertyWrites - writes,
+                _stateNoOps - noOps, _menuShells - shells);
         }
     }
 }

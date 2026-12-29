@@ -59,6 +59,15 @@ public sealed class PatternEffectStripControl : UserControl
 	private readonly Action<int?, bool, char> _requestInsertTracker;
 	private readonly Action<int, int> _requestReorder;
 	private readonly DispatcherTimer _scrollTimer;
+	private readonly Func<IReadOnlyList<PatternEffectViewModel>, bool>? _isCurrentTarget;
+	private readonly List<ContextMenu> _menus = [];
+	private long _menuGeneration;
+	private bool _effectsInitialized;
+	private bool _rebuilding;
+	private bool _rebuildAgain;
+	private Border? _emptyPlaceholder;
+	private static readonly IBrush UnselectedTabBrush = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
+	private static readonly IBrush[] PaletteBrushes = Palette.Select(color => (IBrush)new SolidColorBrush(color)).ToArray();
 
 	private IReadOnlyList<PatternEffectViewModel> _effects =
 		Array.Empty<PatternEffectViewModel>();
@@ -96,7 +105,8 @@ public sealed class PatternEffectStripControl : UserControl
 		Action<int> requestDelete,
 		Action<int, bool> requestInsert,
 		Action<int, int> requestReorder,
-		Action<int?, bool, char> requestInsertTracker)
+		Action<int?, bool, char> requestInsertTracker,
+		Func<IReadOnlyList<PatternEffectViewModel>, bool>? isCurrentTarget = null)
 	{
 		if (!(viewportWidth > 0))
 			throw new ArgumentOutOfRangeException(nameof(viewportWidth));
@@ -131,6 +141,7 @@ public sealed class PatternEffectStripControl : UserControl
 		_requestInsertTracker =
 			requestInsertTracker ?? throw new ArgumentNullException(nameof(requestInsertTracker));
 
+		_isCurrentTarget = isCurrentTarget;
 		Width = collapsedWidth;
 		Height = rowHeight;
 		HorizontalAlignment = HorizontalAlignment.Right;
@@ -153,6 +164,12 @@ public sealed class PatternEffectStripControl : UserControl
 			{
 				Interval = TimeSpan.FromMilliseconds(80),
 			};
+		DetachedFromVisualTree += (_, _) =>
+		{
+			RetireMenus();
+			StopScrolling();
+			CancelDrag();
+		};
 		_scrollTimer.Tick += (_, _) =>
 		{
 			if (_scrollDirection != 0)
@@ -184,20 +201,63 @@ public sealed class PatternEffectStripControl : UserControl
 	}
 
 	internal bool HasSameEffects(IReadOnlyList<PatternEffectViewModel> effects)
-		=> _effects.Count == effects.Count && _effects.Zip(effects).All(pair =>
-			Equals(pair.First.Effect, pair.Second.Effect));
+	{
+		if (_effects.Count != effects.Count) return false;
+		for (int i = 0; i < effects.Count; i++)
+		{
+			var a = _effects[i];
+			var b = effects[i];
+			if (!Equals(a.Effect, b.Effect) || a.IsTrackerStyle != b.IsTrackerStyle
+				|| a.Command != b.Command || a.Parameter != b.Parameter
+				|| a.CompactText != b.CompactText || a.ColorKey != b.ColorKey)
+				return false;
+		}
+		return true;
+	}
 
 	public void SetEffects(IReadOnlyList<PatternEffectViewModel> effects)
 	{
 		ArgumentNullException.ThrowIfNull(effects);
+		bool same = _effectsInitialized && HasSameEffects(effects);
+		if (same)
+		{
+			bool sameTargets = true;
+			for (int i = 0; i < effects.Count; i++)
+				sameTargets &= ReferenceEquals(_effects[i].Effect, effects[i].Effect);
+			if (sameTargets) return;
+			// Equal authored values can still have different identities (undo,
+			// reorder of equal slots). Retire actions, not identical stickers.
+			RetireMenus();
+			CancelDrag();
+			_effects = effects.ToArray();
+			return;
+		}
+
 		CancelDrag();
-		_effects = effects;
-		ContextMenu =
-			_effects.Count == 0
-				? BuildEmptyContextMenu()
-				: null;
+		_effectsInitialized = true;
+		_effects = effects.ToArray();
 		_scrollOffset = ClampScroll(_scrollOffset);
 		Rebuild();
+	}
+
+	private readonly record struct Decoration(bool Active, PatternCellField Field,
+		int Index, ExpandedEffectField ExpandedField, bool Focused);
+
+	private Decoration EffectiveDecoration()
+	{
+		if (!_keyboardActive) return default;
+		if (_expanded && _effects.Count != 0)
+		{
+			if ((uint)_selectedEffectIndex >= (uint)_effects.Count) return default;
+			return new(true, default, _selectedEffectIndex, _selectedExpandedField, _gridFocused);
+		}
+		if (_collapsedField is not (PatternCellField.EffectCommand or PatternCellField.EffectParameter))
+			return default;
+		// In a collapsed multi-effect stack or native single tab, both
+		// logical fields paint the same whole-tab outline.
+		PatternCellField field = _effects.Count > 1 || _effects.Count == 1 && !_effects[0].IsTrackerStyle
+			? PatternCellField.EffectCommand : _collapsedField;
+		return new(true, field, -1, default, _gridFocused);
 	}
 
 	public void SetVisualState(
@@ -209,6 +269,8 @@ public sealed class PatternEffectStripControl : UserControl
 		bool gridFocused = true)
 	{
 		Ui1Diagnostics.VisualState();
+		Decoration before = EffectiveDecoration();
+		bool geometryChanged = _expanded != expanded;
 		if (_expanded && !expanded)
 		{
 			_scrollOffset = 0;
@@ -217,14 +279,88 @@ public sealed class PatternEffectStripControl : UserControl
 		}
 
 		_expanded = expanded;
-		Width = _expanded ? _viewportWidth : _collapsedWidth;
 		_keyboardActive = keyboardActive;
 		_gridFocused = gridFocused;
 		_collapsedField = collapsedField;
 		_selectedEffectIndex = selectedEffectIndex;
 		_selectedExpandedField = selectedExpandedField;
-		_scrollOffset = ClampScroll(_scrollOffset);
-		Rebuild();
+		if (geometryChanged)
+		{
+			double width = _expanded ? _viewportWidth : _collapsedWidth;
+			if (Width != width)
+			{
+				Width = width;
+				Ui1Diagnostics.PropertyWrite();
+			}
+			_scrollOffset = ClampScroll(_scrollOffset);
+			Rebuild();
+		}
+		else if (before != EffectiveDecoration())
+		{
+			if (!_rebuilding) UpdateDecoration();
+		}
+		else
+			Ui1Diagnostics.NoOpVisualState();
+	}
+
+	private void UpdateDecoration()
+	{
+		if (_effects.Count == 0)
+		{
+			bool visible = _keyboardActive && _collapsedField is
+				PatternCellField.EffectCommand or PatternCellField.EffectParameter;
+			if (!visible)
+			{
+				if (_emptyPlaceholder is not null)
+					_canvas.Children.Remove(_emptyPlaceholder);
+				return;
+			}
+			if (_emptyPlaceholder is null)
+				AddEmptyCursorPlaceholder();
+			else if (!_canvas.Children.Contains(_emptyPlaceholder))
+				_canvas.Children.Add(_emptyPlaceholder);
+			Border placeholder = _emptyPlaceholder!;
+			SetBrush(placeholder, CursorBrush);
+			Grid segments = (Grid)placeholder.Child!;
+			SetSegment((Border)segments.Children[0], _collapsedField == PatternCellField.EffectCommand);
+			SetSegment((Border)segments.Children[1], _collapsedField == PatternCellField.EffectParameter);
+			return;
+		}
+
+		for (int i = 0; i < _effects.Count; i++)
+		{
+			Border tab = (Border)_canvas.Children[i];
+			bool whole = IsWholeTabSelected(i, _effects[i]);
+			SetThickness(tab, whole ? 2 : 1);
+			SetBrush(tab, whole ? CursorBrush : UnselectedTabBrush);
+			if (_effects[i].IsTrackerStyle && tab.Child is Grid segments)
+			{
+				SetSegment((Border)segments.Children[0], IsTrackerSegmentSelected(i, ExpandedEffectField.Command));
+				SetSegment((Border)segments.Children[1], IsTrackerSegmentSelected(i, ExpandedEffectField.Parameter));
+			}
+		}
+	}
+
+	private void SetSegment(Border border, bool selected)
+	{
+		SetThickness(border, selected ? 2 : 0);
+		// Clear segments need not depend on the grid's focus palette.
+		SetBrush(border, selected ? CursorBrush : Brushes.Transparent);
+	}
+
+	private static void SetBrush(Border border, IBrush brush)
+	{
+		if (ReferenceEquals(border.BorderBrush, brush)) return;
+		border.BorderBrush = brush;
+		Ui1Diagnostics.PropertyWrite();
+	}
+
+	private static void SetThickness(Border border, double thickness)
+	{
+		Thickness value = new(thickness);
+		if (border.BorderThickness == value) return;
+		border.BorderThickness = value;
+		Ui1Diagnostics.PropertyWrite();
 	}
 
 	public void ScrollBy(double delta)
@@ -242,19 +378,34 @@ public sealed class PatternEffectStripControl : UserControl
 
 	private void Rebuild()
 	{
+		if (_rebuilding) { _rebuildAgain = true; return; }
+		_rebuilding = true;
+		try
+		{
+			do
+			{
+				_rebuildAgain = false;
+				RebuildGeometry();
+				UpdateDecoration();
+			}
+			while (_rebuildAgain);
+		}
+		finally { _rebuilding = false; }
+	}
+
+	private void RebuildGeometry()
+	{
 		using var ui1Rebuild = Ui1Diagnostics.BeginRebuild();
+		RetireMenus();
+		_menus.Clear();
+		ContextMenu = null;
 		_canvas.Children.Clear();
+		_emptyPlaceholder = null;
 		_dragOutline = null;
 
 		if (_effects.Count == 0)
 		{
-			if (_keyboardActive
-				&& _collapsedField is
-					PatternCellField.EffectCommand
-					or PatternCellField.EffectParameter)
-			{
-				AddEmptyCursorPlaceholder();
-			}
+			ContextMenu = CreateDeferredMenu(this, null);
 			return;
 		}
 
@@ -312,7 +463,7 @@ public sealed class PatternEffectStripControl : UserControl
 				BorderBrush =
 					IsWholeTabSelected(index, effect)
 						? CursorBrush
-						: new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)),
+						: UnselectedTabBrush,
 				ClipToBounds = true,
 			};
 
@@ -320,7 +471,7 @@ public sealed class PatternEffectStripControl : UserControl
 			effect.IsTrackerStyle
 				? BuildTrackerContent(index, effect, width)
 				: BuildNativeContent(effect);
-		outer.ContextMenu = BuildContextMenu(index, effect);
+		outer.ContextMenu = CreateDeferredMenu(outer, index);
 
 		outer.PointerPressed += (_, e) =>
 		{
@@ -373,7 +524,7 @@ public sealed class PatternEffectStripControl : UserControl
 					: ExpandedEffectField.Parameter;
 			}
 
-			// Selecting a field rebuilds the tabs. Record coordinates
+			// Selecting a field may expand/rebuild the tabs. Record coordinates
 			// in the stable strip, and capture that strip, not the tab
 			// which the selection callback may already have removed.
 			Point start = e.GetPosition(this);
@@ -468,39 +619,111 @@ public sealed class PatternEffectStripControl : UserControl
 			pointer.Capture(null);
 	}
 
-	internal ContextMenu BuildContextMenu(
+	internal bool OpenKeyboardMenu(int index)
+	{
+		Control target = _effects.Count == 0 ? this
+			: _canvas.Children[Math.Clamp(index, 0, _effects.Count - 1)];
+		if (target.ContextMenu is null || (_isCurrentTarget?.Invoke(_effects) == false))
+			return false;
+		// Use Avalonia's normal non-pointer context request, including its
+		// pre-open event and placement/focus policy.
+		var request = new ContextRequestedEventArgs { RoutedEvent = ContextRequestedEvent };
+		target.RaiseEvent(request);
+		return request.Handled;
+	}
+
+	// Each placement target keeps its own inexpensive Avalonia menu shell.
+	// Actual MenuItems, submenus and swatches are created only when opening,
+	// not even when expanding or scrolling a densely populated strip.
+	private ContextMenu CreateDeferredMenu(Control target, int? index)
+	{
+		ContextMenu menu = new();
+		_menus.Add(menu);
+		Ui1Diagnostics.MenuShell();
+		long session = 0;
+		bool populated = false;
+		bool IsTargetCurrent()
+			=> ReferenceEquals(target.ContextMenu, menu)
+				&& (index is int tab
+					? (uint)tab < (uint)_effects.Count && _canvas.Children.Contains(target)
+					: _effects.Count == 0)
+				&& (_isCurrentTarget?.Invoke(_effects) ?? true);
+
+		void Populate()
+		{
+			using var scope = Ui1Diagnostics.BeginMenuOpen();
+			long opened = ++session;
+			populated = true;
+			long generation = _menuGeneration;
+			bool Valid() => session == opened && generation == _menuGeneration && IsTargetCurrent();
+			menu.ItemsSource = index is int i
+				? BuildContextMenuItems(i, _effects[i], Valid)
+				: BuildEmptyContextMenuItems(Valid);
+		}
+
+		menu.Opening += (_, args) =>
+		{
+			if (!IsTargetCurrent()) { args.Cancel = true; return; }
+			if (!menu.IsOpen) Populate();
+		};
+		// Avalonia's explicit Open(Control) route may not raise Opening.
+		menu.Opened += (_, args) =>
+		{
+			if (!ReferenceEquals(args.Source, menu)) return;
+			if (!IsTargetCurrent()) { menu.Close(); return; }
+			if (!populated) Populate();
+		};
+		menu.Closed += (_, args) =>
+		{
+			if (!ReferenceEquals(args.Source, menu)) return;
+			long closed = ++session;
+			populated = false;
+			// The menu's interaction handler may still be unwinding a routed
+			// click. Don't mutate its ItemsSource within the closing event.
+			Dispatcher.UIThread.Post(() =>
+			{
+				if (session == closed && !menu.IsOpen) menu.ItemsSource = null;
+			}, DispatcherPriority.Background);
+		};
+		return menu;
+	}
+
+	internal void RetireMenus()
+	{
+		_menuGeneration++;
+		foreach (ContextMenu menu in _menus.ToArray())
+			if (menu.IsOpen) menu.Close();
+	}
+
+	private object[] BuildContextMenuItems(
 		int index,
-		PatternEffectViewModel effect)
+		PatternEffectViewModel effect, Func<bool> valid)
 	{
 		Ui1Diagnostics.Menu();
 		MenuItem insertTrackerBefore =
 			new() { Header = "Insert Tracker Slot Before" };
-		insertTrackerBefore.Click += (_, _) =>
-			_requestInsert(index, false);
+		insertTrackerBefore.Click += (_, _) => { if (valid()) _requestInsert(index, false); };
 
 		MenuItem insertTrackerAfter =
 			new() { Header = "Insert Tracker Slot After" };
-		insertTrackerAfter.Click += (_, _) =>
-			_requestInsert(index, true);
+		insertTrackerAfter.Click += (_, _) => { if (valid()) _requestInsert(index, true); };
 
 		MenuItem insertNativeBefore =
 			new() { Header = "Insert Native Effect Before..." };
-		insertNativeBefore.Click += (_, _) =>
-			_requestInsertNative(index, false);
+		insertNativeBefore.Click += (_, _) => { if (valid()) _requestInsertNative(index, false); };
 
 		MenuItem insertNativeAfter =
 			new() { Header = "Insert Native Effect After..." };
-		insertNativeAfter.Click += (_, _) =>
-			_requestInsertNative(index, true);
+		insertNativeAfter.Click += (_, _) => { if (valid()) _requestInsertNative(index, true); };
 
 		MenuItem copyStack = new() { Header = "Copy Effect Stack" };
-		copyStack.Click += (_, _) => _requestCopyStack();
+		copyStack.Click += (_, _) => { if (valid()) _requestCopyStack(); };
 
 		MenuItem pasteStack = new() { Header = "Paste Effect Stack" };
-		pasteStack.Click += (_, _) => _requestPasteStack();
+		pasteStack.Click += (_, _) => { if (valid()) _requestPasteStack(); };
 
 		MenuItem delete = new() { Header = "Delete" };
-		delete.Click += (_, _) => _requestDelete(index);
+		delete.Click += (_, _) => { if (valid()) _requestDelete(index); };
 
 		List<object> items = [];
 		if (!effect.IsTrackerStyle)
@@ -512,6 +735,7 @@ public sealed class PatternEffectStripControl : UserControl
 				};
 			edit.Click += (_, _) =>
 			{
+				if (!valid()) return;
 				_requestSelection(index, ExpandedEffectField.Native);
 				_requestEditNative(index);
 			};
@@ -521,7 +745,7 @@ public sealed class PatternEffectStripControl : UserControl
 		items.Add(copyStack);
 		items.Add(pasteStack);
 		items.Add(new Separator());
-		items.Add(BuildPopulatedTrackerPicker(index));
+		items.Add(BuildPopulatedTrackerPicker(index, valid));
 		items.Add(insertTrackerBefore);
 		items.Add(insertTrackerAfter);
 		items.Add(insertNativeBefore);
@@ -529,41 +753,23 @@ public sealed class PatternEffectStripControl : UserControl
 		items.Add(new Separator());
 		items.Add(delete);
 
-		return new ContextMenu
-		{
-			ItemsSource = items,
-		};
+		return items.ToArray();
 	}
 
-	private ContextMenu BuildEmptyContextMenu()
+	private object[] BuildEmptyContextMenuItems(Func<bool> valid)
 	{
-		MenuItem pasteStack =
-			new()
-			{
-				Header = "Paste Effect Stack",
-			};
-		pasteStack.Click += (_, _) =>
-			_requestPasteStack();
-
-		MenuItem insertNative =
-			new()
-			{
-				Header = "Insert Native Effect...",
-			};
-		insertNative.Click += (_, _) =>
-			_requestInsertNativeEmpty();
-
-		return new ContextMenu
-		{
-			ItemsSource = new object[]
-			{
-				pasteStack,
-				new Separator(),
-				BuildTrackerPicker(command =>
-					_requestInsertTracker(null, false, command)),
-				insertNative,
-			},
-		};
+		Ui1Diagnostics.Menu();
+		MenuItem pasteStack = new() { Header = "Paste Effect Stack" };
+		pasteStack.Click += (_, _) => { if (valid()) _requestPasteStack(); };
+		MenuItem insertNative = new() { Header = "Insert Native Effect..." };
+		insertNative.Click += (_, _) => { if (valid()) _requestInsertNativeEmpty(); };
+		return
+		[
+			pasteStack,
+			new Separator(),
+			BuildTrackerPicker(command => { if (valid()) _requestInsertTracker(null, false, command); }),
+			insertNative,
+		];
 	}
 
 	/// <summary>
@@ -571,17 +777,17 @@ public sealed class PatternEffectStripControl : UserControl
 	/// sticker, never whichever item last held the keyboard cursor. Keep
 	/// the existing blank-slot and native-effect actions alongside it.
 	/// </summary>
-	private MenuItem BuildPopulatedTrackerPicker(int effectIndex)
+	private MenuItem BuildPopulatedTrackerPicker(int effectIndex, Func<bool> valid)
 		=> new()
 		{
 			Header = "Insert Tracker Effect...",
 			ItemsSource = new[]
 			{
 				BuildTrackerPicker(
-					command => _requestInsertTracker(effectIndex, false, command),
+					command => { if (valid()) _requestInsertTracker(effectIndex, false, command); },
 					"Before selected"),
 				BuildTrackerPicker(
-					command => _requestInsertTracker(effectIndex, true, command),
+					command => { if (valid()) _requestInsertTracker(effectIndex, true, command); },
 					"After selected"),
 			},
 		};
@@ -694,7 +900,7 @@ public sealed class PatternEffectStripControl : UserControl
 			BorderThickness = selected
 				? new Thickness(2)
 				: new Thickness(0),
-			BorderBrush = CursorBrush,
+			BorderBrush = selected ? CursorBrush : Brushes.Transparent,
 			Child = new TextBlock
 			{
 				Text = text,
@@ -749,6 +955,7 @@ public sealed class PatternEffectStripControl : UserControl
 
 		Canvas.SetLeft(placeholder, x);
 		Canvas.SetTop(placeholder, 1);
+		_emptyPlaceholder = placeholder;
 		_canvas.Children.Add(placeholder);
 	}
 
@@ -856,6 +1063,5 @@ public sealed class PatternEffectStripControl : UserControl
 	}
 
 	private static IBrush BrushFor(int key)
-		=> new SolidColorBrush(
-			Palette[Math.Abs(key % Palette.Length)]);
+		=> PaletteBrushes[Math.Abs(key % Palette.Length)];
 }
