@@ -24,6 +24,7 @@ using Heresy.Render.Realtime;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 using Heresy.Playback;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Keyboard;
@@ -633,6 +634,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	public void SetPlaybackPosition(PlaybackPatternPosition? position)
 	{
+		using var ui1Apply = Ui1Diagnostics.BeginApply(position);
 		SynchronizeOrdinaryPlayback();
 		if (_recordingHandle.HasValue && !_projectingRecording)
 			return; // The moving editor has its own actual queue-position authority.
@@ -657,6 +659,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 
 		_playbackPosition = position;
+		Ui1Diagnostics.Changed(ui1Apply.Id);
 		RefreshScriptRecordingDisplays();
 		if (position is not null)
 			RevealRecordingPrefix(position.PatternId, position.PatternRow, position.SequenceId, position.SequenceEntryIndex);
@@ -1961,6 +1964,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int channel,
 		KeyEventArgs e)
 	{
+		using var ui1Cursor = Ui1Diagnostics.BeginCursor((int)e.Key, row, channel);
 		if (IgnoreCellInput(e)) return;
 		if (HandleRecordingShortcut(e)) return;
 		// Playback commands bubble to MainWindow before the moving Note
@@ -5177,6 +5181,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	internal void RefreshCursorVisuals()
 	{
+		using var ui1Refresh = Ui1Diagnostics.BeginRefresh(_context.Rows.Count, _cellBorders.Count);
 		bool focused = GridHasKeyboardFocus;
 		IBrush cursorBrush = focused ? Brushes.DeepSkyBlue : Brushes.Gray;
 		Color selectedColor = _configuration.PatternSelectionHighlight;
@@ -5189,6 +5194,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		foreach (((int row, int channel), Border border) in _cellBorders)
 		{
 			if (row < 0) continue;
+			Ui1Diagnostics.VisitCell();
 			bool active =
 				_context.Rows.Count > 0
 					&& row == _cursor.Row
@@ -5548,6 +5554,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void RefreshPlaybackRowHeaders()
 	{
+		using var ui1Headers = Ui1Diagnostics.BeginHeaders(_rowHeaders.Count);
 		foreach ((int displayRow, Border header) in _rowHeaders)
 		{
 			if ((uint)displayRow >= (uint)_context.Rows.Count)
