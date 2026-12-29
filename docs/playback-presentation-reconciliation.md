@@ -211,3 +211,114 @@ posting age 15.714 s; schema-2 invalidation counts are not directly
 equivalent to queued delegates. Per-pass cost can remain near one second.
 No claims yet about calibrated input ingress, DAC, native render timing,
 underrun or UI3/UI5 latency targets.
+
+## UI2-T8/T9 native results (2026-12-29)
+
+Owner confirmed Release desktop qualification on exact implementation
+commit `4b076bc2cf446b3392354a232dfa572271dc01bf` (original private Q1
+fixture and its dense/no-effect control, reference Linux machine).
+T8a–T8e all passed, including diagnostics-disabled ordinary operation
+and F7/Follow behavior. Owner reports F8 still takes about 1–2 s to
+be recognized under heavy UI load, but the UI is now recoverable in a
+reasonable time. All four schema-2 journals have contiguous indices,
+zero drops, and final reserved = flushed; no private raw evidence
+published. Final recorded counts are 243, 249, 4,220 and 3,510 entries.
+A fully flushed *recorded* tail is not proof that the exporter recorded
+every event until process exit (only T8c records PositionClose).
+
+### Presentation containment
+
+| Metric (whole recorded journal) | T8a A, Follow off | T8b A, Follow on | T8c no effects | T8d no effects A/B/A |
+| --- | ---: | ---: | ---: | ---: |
+| Invalidation attempts | 63 | 63 | 346 | 272 |
+| Actual scheduled callbacks | 15 | 16 | 318 | 270 |
+| Begins / ends | 15 / 15 | 16 / 16 | 318 / 318 | 270 / 270 |
+| Idle acquisitions / successor posts | 5 / 10 | 4 / 12 | 318 / 0 | 269 / 1 |
+| Ownership releases | 5 | 4 | 318 | 269 |
+| High-water queued / running / combined | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 |
+| Final queued / running / owned | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Valid routes | 10 | 11 | 303 | 264 |
+| Valid pass service median (ms) | 904.317 | 989.082 | 4.377 | 8.720 |
+| Valid pass service max (ms) | 1,208.246 | 1,305.159 | 18.895 | 24.391 |
+| Valid scheduled-to-begin median / max (ms) | 76.283 / 188.064 | 83.499 / 116.576 | 0.027 / 7.919 | 0.025 / 0.060 |
+| Valid source observation age median / max (ms) | 103.444 / 230.761 | 144.591 / 238.056 | 0.033 / 7.923 | 0.033 / 0.190 |
+
+Counts are actual recorded posts/begins/ends; ownership was reconstructed
+from version-ordered acquisitions/releases, with no negative counts,
+overlap or stranded owner. The last observation versions match the final
+invalidations (63, 63, 346, 272); each last route is null.
+
+In dense A, the first valid route to F8 handler interval is 10.168 /
+11.814 s. The valid row sequences are 0,3,6,11,17,21,24,29,34,38
+and 0,4,8,13,18,22,27,32,35,41,45: superseded rows are omitted instead
+of queued and subsequently replayed. The final scheduled delegate in each
+trial had been pending 1,573.226 / 1,373.491 ms, **while the F8 handler
+and Stop ran first**; it then observed current null (version 63, not
+its scheduled version 54). Its null-source age was only 126.179 /
+87.797 ms, and no obsolete valid row was presented after it. This is
+different from stale historical-event posting age: UI1's 95 post
+attempts / 19 begins / 18 ends in 20.922 s, 77 outstanding including
+running and last enqueue age 15.714 s. Trial durations and schemas differ;
+no rate-normalized throughput or equivalent-code speedup claim. Native
+UI2 confirms bounded outstanding work even with per-pass service still
+near one second. Valid source age is at Route, not after visual apply,
+layout, render or at the DAC.
+
+### Stop now reaches its authority; significant residual pre-Stop cost
+
+| Timing (ms; same Stopwatch clock) | T8a | T8b |
+| --- | ---: | ---: |
+| Prior position pass ends to F8 handler entry | 64.731 | 85.179 |
+| F8 handler entry to Stop transport entry | 1,381.426 | 1,199.802 |
+| Refresh inside Stop before transport entry | 1,380.373 | 1,198.765 |
+| Stop transport entry to successful return | 125.293 | 86.772 |
+| F8 handler entry to transport return | 1,506.718 | 1,286.573 |
+| Transport return to current null route | 1.783 | 1.745 |
+
+The dense refresh inside Stop still visits/rebuilds 1,024 cells,
+897 populated effect menus and 46,644 command choices. This accounts
+for almost all of the observed *post-handler-entry, pre-transport*
+delay. F8 was admitted between passes, ahead of the already scheduled
+successor, not behind an accumulating historical position FIFO.
+Transport return and clear convergence are observed; actual physical
+keypress-to-handler latency and audio-device cessation are uncalibrated.
+The owner-reported 1–2 s delay is qualitative and not an ingress
+measurement. The residual synchronous Stop-path refresh is particularly
+relevant to UI3: optimize it as part of common visual refresh, then
+remeasure F8 and separately consider transport-return time if needed.
+No change to panic/input/stop authority in UI2; no separate emergency
+control mechanism justified by these results.
+
+T8c: six distinct timeline lifetimes (two F6 and four F7) with
+303 valid routes; contiguous row spans 0–101, 0–113, 0–18, 0–43,
+32–36, 50–68, each followed by current null on stop. All six F8
+handlers reached Stop and returned; handler-to-transport-return
+5.146–13.526 ms (transport-only 0.732–6.188 ms). T8d: exact
+Sequence 6 occurrence 0/1/2 of A/B/A, 128/8/128 contiguous
+rows (0–127, 0–7, 0–127); natural-completion null then explicit F8
+after cessation, not a loaded-active stop timing comparison.
+No-effect median/p95 valid service is 4.377/8.781 ms for A and
+8.720/15.538 ms for expanded A/B/A. This is consistent with the UI1
+effect-dependent reconstruction bottleneck; the control changes musical
+schedule as well as visual workload and is not an identical-timing
+audio comparator.
+
+T8e ordinary diagnostics-disabled check passed by owner report.
+No separately paired observer-overhead measurement. No physical
+Windows/macOS UI parity, calibrated ingress, native deferred-render,
+audio-device cessation or underrun proof; retain these qualifications
+for UI5. No new demonstrated high-rate dispatcher accumulation in
+these journals, which instrument only this presentation stream and
+related scopes, not every dispatcher producer. UI3 remains the
+appropriate next step; no localized refresh optimization in UI2.
+
+### Automated qualification
+
+Exact implementation head `4b076bc2cf446b3392354a232dfa572271dc01bf`
+[CI #2548](https://github.com/logiclrd/Heresy/actions/runs/52586264500)
+completed **success** across all six jobs, including Debug solution
+compilation, Release test suite, IL comparison, native-runtime/bundle
+checks, Linux ARM64 and four Windows/macOS MIDI native smoke jobs.
+Local Python fixture-generator 3/3 and C5 analyzer 5/5 passed; no local
+.NET SDK. The documentation-only follow-up records the measured result;
+its own exact-head CI is tracked separately.
