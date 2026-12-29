@@ -1,10 +1,11 @@
 # Pattern editor responsiveness — UI1 investigation (#158)
 
-**Status:** investigation in progress; UI1-T5/T6 reference-desktop video
-measurements establish severe responsiveness failures with or without
-Follow; T7 live CPU and allocation traces identify the dominant cost;
-stage/queue instrumentation and scale qualification remain outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
-here. Keep the supplied song and raw owner traces private.
+**Status:** reference-desktop investigation and targeted stage/queue
+measurement complete. T5–T8 demonstrate the dominant synchronous
+effect-menu reconstruction cost and independently growing presentation
+notification backlog; diagnostic-code CI passed. See final results and
+remaining measurement limits below. Neither suspended Q1 of #156 nor UI2
+is implemented here. Keep the supplied song and raw owner traces private.
 
 ## Reference and first measurement pass
 
@@ -588,9 +589,9 @@ hundreds of populated tabs the per-pass construction count is
 potentially tens of thousands. Pattern A contains 897 authored effect
 entries; if all 897 are realized as populated tabs in a pass, that is
 897 context menus and 46,644 command choice MenuItems alone (52 per
-tab, before other menu items, icons and handlers). These are conditional
-static counts, not yet measured live construction counts; actual realized
-count and calls/durations still require stage measurement. Hence the measured hot
+tab, before other menu items, icons and handlers). These were conditional
+static counts at the profiling checkpoint; actual realized counts and
+durations are confirmed in the final bounded diagnostic results below. Hence the measured hot
 path is not simply "Avalonia is slow" or "Follow scrolls too much".
 Preserve UI2 invalidate/reconcile and UI3 localized refresh scope;
 prioritize avoiding wholesale unchanged strip rebuild and eager
@@ -602,7 +603,7 @@ in UI1). The traces
 do NOT establish exact notification rate, pending depth, enqueue age,
 exact input handler/transport timing or true audio device position.
 
-### Next evidence required
+### Next evidence required (historical checkpoint; superseded by final results)
 
 T7 sampled CPU/allocating stacks completed; retain targeted diagnostic
 stage/dispatcher timing and identity/count instrumentation as outstanding
@@ -819,6 +820,149 @@ for counts. The prior T5/T6 video is the independent input/visible
 baseline. Keep measured profiled vs enabled/disabled costs separate.
 No need to repeat extended overload runs. Production remediation remains
 out of scope.
+
+## Final bounded diagnostic results (UI1-T7/T8, 2026-12-29)
+
+The owner returned four private CSVs from the targeted runbook (fresh Release
+diagnostic build presumed at `25877ba506a715a2edfd6bd264e698a8428ba1ae`;
+exact new checkout SHA was not independently echoed). All four declared
+Stopwatch frequency 1,000,000,000 Hz, contiguous journal indices, final
+reserved = flushed, dropped = 0. Dense cursor 94 records, dense without
+effects 180, scaled projection 44, playback 294. No journal capacity
+exhaustion indicated. Owner confirms the separate earlier stderr warning
+change was pushed to Q1 branch `arc-156-outstanding-qualification`;
+the five CPU/GC traces used that change, whereas T5/T6 video used exact
+untouched source and the UI1 CSVs used the requested diagnostic build.
+No merge/cherry-pick of the warning change into UI1 is needed.
+
+### Cursor-handler and refresh distributions
+
+Match CursorBegin/End IDs for Up/Down (key enum 24/26) and the enclosed
+RefreshEnd on the UI thread; exclude opening, setup and unrelated keys.
+One no-effects invocation is Up at row 0; the cohort is handler calls, not
+necessarily distinct row changes. Timing is monotonic synchronous handler
+service (scope can include awaits), not independent input-visible latency.
+P95 is empirical nearest rank; small scaled sample intentionally bounded.
+
+| Measure | Original A | Dense no-effects A | A/B/A/B/A |
+|---|---:|---:|---:|
+| Up/Down invocations | 20 | 41 | 6 |
+| Context rows | 128 | 128 | 400 |
+| Border dictionary / visits / SetVisualState / Rebuild calls (each) | 1024 | 1024 | 3200 |
+| Tab builds / populated menu builds (each) | 897 | 0 | 2819 |
+| Tracker choice builds | 46644 | 0 | 146588 |
+| Handler min / median / p95 / max (ms) | 742.66 / 1036.72 / 1245.49 / 1247.40 | 4.65 / 5.84 / 18.81 / 30.50 | 3324.76 / 3570.57 / 5587.76 / 5587.76 |
+| Refresh min / median / max (ms) | 734.40 / 1034.38 / 1240.71 | 4.24 / 4.96 / 21.15 | 3324.61 / 3570.37 / 5587.01 |
+| Median inclusive Rebuild sum (ms) | 1027.24 | 0.21 | 3547.66 |
+| Rebuild / refresh time (aggregate) | 99.17% | 3.82% | 99.43% |
+
+The static conditional menu counts are exactly confirmed by live counters.
+Per invocation the entire grid is still visited and rebuilt in all three
+workloads, even no-effects. 20 original moves made 17,940 populated menus
+and 932,880 choices; six scaled moves made 16,914 menus and 879,528 choices.
+Removing effects reduced median handler cost by 177.6x and median refresh
+by 208.6x at identical grid size. Expanded has 3.14x effect tabs and
+3.44x median handler cost vs A (not a fitted asymptotic exponent).
+This directly discriminates dominant synchronous reconstruction from
+generic grid traversal and separate asynchronous layout/render. The latter
+is not independently timed; earlier sampled layout/render and scrollbar
+control provide the best available attribution.
+
+### Playback-position stream (F6, Follow off)
+
+Time origin: first PositionPost. Last observed notification at +20.922332 s,
+row 87; 95 post attempts (88 distinct rows 0..87 plus four clears and
+three repeated row identities), 19 matched PositionBegin, 18 matched
+PositionEnd. At that point 76 not begun, 77 outstanding including one in
+service. These are attempted posts minus observed starts/ends for this
+stream only, not the entire dispatcher. No posting error evident; all
+started callbacks match a recorded post.
+
+| Seconds | Posted | Begun | Finished | Pending-not-started | Outstanding |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 1 | 0 | 0 | 1 | 1 |
+| 3 | 13 | 3 | 2 | 10 | 11 |
+| 5 | 22 | 5 | 4 | 17 | 18 |
+| 10 | 45 | 10 | 9 | 35 | 36 |
+| 15 | 68 | 14 | 13 | 54 | 55 |
+| 20 | 91 | 18 | 18 | 73 | 73 |
+| 20.922 | 95 | 19 | 18 | 76 | 77 |
+
+Mean interarrival rate 94 intervals / 20.922 s = 4.49/s, completes
+18/20.922 s = 0.86/s; outstanding grows around 3.6/s. Managed post
+thread IDs 10 (60), 6 (32), 20 (3); callback UI thread 1. IDs are
+managed journal evidence, not proof of specific OS/PCM threads.
+18 completed service intervals min/median/mean/max 795.07/985.98/
+1025.12/1330.71 ms; p95 = max (nearest rank). Median refresh 985.86 ms,
+aggregate Rebuild/refresh 99.06%; header pass median 0.093 ms, maximum
+0.118 ms. Header counting is dictionary visitation, not changed properties.
+Post-to-handler-start age: first 0.230 ms, median 7.705 s, last 15.714 s
+(censored service end). Oldest not-yet-started post at last observed post
+already 16.583 s old. At +18.884 s UI began serving row 17, posted at
++4.111 s; latest observed post was row 78, age 14.773 s. At +20.047 s
+the UI began serving the clear posted at +4.333 s, despite later valid
+positions. Source can publish null transiently when presentation lookup
+is unavailable or rate <= 0, or on completion; null alone does not
+establish a Stop or hardware underrun. Historical clear is concrete
+evidence to reconcile current authoritative state, not replay stale
+commands. Exact state authority must retain occurrence/session identity.
+
+F6 PlaybackKeyBegin/End observed (~490.8 ms handler); no F8
+PlaybackKeyBegin and no StopBegin or StopTransportBegin/Return.
+Given the prescribed physical F8 trial and earlier video, the observed
+failure is upstream of the instrumented playback-key / Stop method
+delivery during the measured interval. No independent same-clock physical
+F8 ingress in CSV; no exact latency for OS dispatch, Stop API or audible
+cessation once admitted, and no proof of eventual non-delivery beyond
+the trace. All service/age figures are bounded by capture, not hardware
+audio position. Earlier longer trials and video demonstrate external kill
+rather than normal recovery. No further prolonged overload needed.
+
+### Qualification and handoff implications
+
+- First diagnostic code head `25877ba506a715a2edfd6bd264e698a8428ba1ae`:
+  CI [#2546](https://github.com/logiclrd/Heresy/actions/runs/52467312365)
+  completed successfully (Release test suite, Debug compilation, C5
+  analyzer and native/package smoke jobs). Python generator 3/3 and
+  C5 analyzer 5/5 individually passed in executor; no locally installed
+  .NET SDK. Owner actual diagnostic build/export confirms live usability.
+- Paired observer-overhead check at identical physical event/frame
+  boundaries not performed; baseline uninstrumented overlay-to-visible
+  and enabled handler timings measure different endpoints and cannot
+  establish overhead. Disabled-path guards were reviewed and ordinary
+  regression suite passed; no separate disabled native smoke returned.
+  This limits precision, not the effect-size/queue diagnosis. No isolated
+  native layout/measure/arrange timing, brush/property difference counts,
+  exact note command/producer admission, or direct DAC/device underrun
+  evidence. No exact sparse and A/B/A timing distribution or actual
+  realization/header/viewport count for those runs; qualitative native
+  observations are retained. No additional high-overhead or extended
+  owner run is recommended for UI1; retain these gaps as qualifications
+  for subsequent slices when relevant.
+- UI2: retain the defined single outstanding invalidation/reconciliation
+  ownership, current coherent position/snapshot authority, safe rearm,
+  yielding and command/input independence. This bounds the presentation
+  stream even when service is still expensive; it does not alone meet
+  idle latency or F8 dispatch budgets. Test stale clear/restore, stop/
+  restart, snapshots/occurrences, lost wakeup and independence of
+  authoritative recording events under adversarial scheduling.
+- UI3: avoid unconditional rebuild, target affected cells and rows using
+  identity/count tests; distinguish visual selection/highlight updates
+  from effects/content changes. Lazy creation or safe menu descriptor
+  reuse, retaining actual tab/index/target, not blindly reparenting one
+  mutable Avalonia menu. Empty strip baseline shows ordinary traversal
+  is comparatively cheap in this fixture but still scales with grid size.
+- The provisional p95 routine cursor service <=16 ms, p95 input-visible
+  and F8 handler admission ~50 ms, no sustained notification growth or
+  routine >100 ms dispatch/service under saturation remain appropriate.
+  Even no-effects p95 18.81 ms is slightly above 16 ms. Do not confuse
+  presentation row with DAC time; qualify audible stop independently.
+  Five-minute repeat-play/interaction/stop stress is a final-arc goal,
+  not an exercise to repeat on the known-broken baseline.
+- No production fix, priority, transport/audio or recording change made.
+  UI1 diagnostic journal and tests may be used by later slices; Arc
+  Direction decides whether to retain or remove them before integration.
+  Raw fixture, recordings, trace archive and CSVs remain private.
 
 ## Static observation (not causal qualification)
 
