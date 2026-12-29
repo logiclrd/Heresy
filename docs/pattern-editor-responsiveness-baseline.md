@@ -1,8 +1,8 @@
 # Pattern editor responsiveness — UI1 investigation (#158)
 
-**Status:** investigation in progress; UI1-T5 reference-desktop video
-measurements and build/fixture provenance are established; further
-qualification remains outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
+**Status:** investigation in progress; UI1-T5/T6 reference-desktop video
+measurements establish severe responsiveness failures with or without
+Follow; profiling and further qualification remain outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
 here. Keep the supplied song and raw owner traces private.
 
 ## Reference and first measurement pass
@@ -299,6 +299,67 @@ subjective audible continuity observations remain to confirm.
 The trace must separate dispatch, inclusive handler, deferred layout,
 and producer admission/apply. Do not claim a particular root cause
 from video timing alone.
+
+## UI1-T6 continuous playback — owner video evidence
+
+Second private recording, 1920×1128, 24000/1001 fps, duration
+110.6105 s, audio present. Two separate launches of standalone A are
+visible, Follow first unchecked then checked; the first process is
+externally terminated before the second launch. Same reference
+configuration and unchanged fixture/build presumed from the preceding
+owner-confirmed pilot unless the owner reports otherwise; the recording
+itself does not establish a hash or exact commit. No profiler was reported.
+The first high-contrast F6/F8 screenkeys appearances and green playback
+row changes were located using per-frame pixel measures and visually
+corroborated. First/last audio signal use decoded stereo RMS over 10 ms
+blocks; onset/cessation agree across thresholds of 0.0001, 0.001 and
+0.01 full scale. These are recording-time estimates, not physical key
+ingress, transport handler entry, render clocks, or DAC latency; frame
+granularity 41.71 ms plus uncalibrated overlay/capture/A-V offsets.
+
+| Event (seconds from recording start) | T6a Follow off | T6b Follow on |
+|---|---:|---:|
+| F6 overlay | 22.981 | 76.076 |
+| Recorded audio first onset | 23.64 | 77.35 |
+| First green playback row 00 | 24.858 | 78.745 |
+| F8 overlay | 29.154 | 83.000 |
+| Green row 0F | 41.917 | 96.221 |
+| Last recorded signal (external termination) | 55.09 | 108.46 |
+| F6 overlay → recorded audio (approx. s) | 0.66 | 1.27 |
+| F6 overlay → first green row (approx. s) | 1.88 | 2.67 |
+| Audio onset → F8 (approx. s) | 5.51 | 5.65 |
+| F8 → external termination/audio cessation (approx. s) | 25.94 | 25.46 |
+| Mean presented rows/s (00→0F) | 0.88 | 0.86 |
+
+At ~1/2/3 s after audio onset, both trials show respectively no green
+row, green 00 and green 01. At F8, both show row 03 while playback
+continues. Row 0F appears 18.28/18.87 s after audio onset.
+At ~54/108 s in the recording the displayed rows are 17/19 hex,
+respectively. With Follow off, the top visible row remains 00; with
+Follow on the viewport eventually moves to keep the presented head
+visible (top visible row 09 at ~108 s). Both sessions are still
+visually updating slowly and playing immediately before the externally
+issued kill command; neither reaches a visible stopped state. Audio
+continues above the RMS threshold until termination (first onset has a
+brief ~30 ms drop; no such drop in the second). Both show a Warnings (1)
+badge during the backlog; warning text is not inspected, so this does
+not establish an underrun or its cause. Numeric audio analysis does not
+establish subjective audible continuity, true producer position,
+hardware underruns, or exact actual audio output latency.
+
+First attempt was longer than the proposed 3 s before F8 and 10 s
+observation after F8. Nevertheless both demonstrate non-recovery during
+those limits and beyond, with no successful F8 service/acknowledgement
+observed. Treat these as right-censored end-to-end stop response
+observations, not 25-second measured transport stop latencies.
+Do not repeat a lengthy overload run. Follow-independent sluggish
+presentation and stop failure are established; the optional scroll
+path is not necessary for the failure, but this pair alone cannot
+quantify the cost of Follow or establish dispatcher/producer timing.
+T5 already demonstrated expensive ordinary input without any playback
+pressure. T7 should now measure CPU, allocations, discrete and deferred
+visual work, position publication/admission/application and stop
+handler ingress rather than assume the source of the backlog.
 
 ## First profiling pass (after the untouched baseline)
 
