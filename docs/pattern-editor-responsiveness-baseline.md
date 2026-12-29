@@ -1,7 +1,8 @@
 # Pattern editor responsiveness — UI1 investigation (#158)
 
-**Status:** investigation in progress; no measurements from the new reference
-desktop run yet. Neither the suspended Q1 of #156 nor UI2 is being implemented
+**Status:** investigation in progress; UI1-T5 reference-desktop video
+measurements and build/fixture provenance are established; further
+qualification remains outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
 here. Keep the supplied song and raw owner traces private.
 
 ## Reference and first measurement pass
@@ -162,6 +163,142 @@ a GUI command. Avoid combining high-overhead capture with uninstrumented
 baseline results. Record actual EventPipe settings, trace paths, timestamps
 and symbols before interpreting samples. No claim about native layout time
 or physical input delays from managed CPU sampling alone.
+
+## Reference desktop and UI1-T5 video evidence
+
+Owner reports native X11 via startx (tty login, no display manager), AMDGPU,
+KDE Plasma with KWin compositing active, Ryzen 7 7840HS and approximately
+30.65 GiB RAM (previously recorded hardware). Virtual desktop 4480×1600;
+eDP primary 2560×1600 at 165 Hz; DisplayPort-8 Heresy display 1920×1200
+at 59.95 Hz, scale 1 / 96 DPI. The measured client window is 1920×1128.
+Desktop recording uses screenkeys. The visible standalone A viewport
+includes rows 00–1E and six complete channels plus part of channel 7;
+A has 128×8 authored addresses, not necessarily the measured realized
+cell count. Follow checked, P/Pause, Skip 1, channel-velocity mode;
+no continuous song playback in the navigation cohort.
+
+Owner's original Q1 observations used a locally built Release
+`arc-156-outstanding-qualification` checkout at
+`0da7923734f990d2ed51ab070718b87a26f9360b` (no modified tracked files,
+SDK 11.0.100, target net10.0). Owner explicitly confirmed the UI1-T5 recording used the exact same
+`0da7923734f990d2ed51ab070718b87a26f9360b` Release build and the
+original, unaltered Q1 fixture. GitHub comparison of the UI1 opening
+commit and this Q1 commit reports zero changed files (each is one
+commit off the same main parent), so the application source is identical.
+Owner confirmation establishes fixture provenance; the reference file
+hash was independently validated in the implementation workspace, not
+recomputed on the owner host. PipeWire 1.6.2
+with PulseAudio compatibility, SDL3 apparently using native PipeWire
+(loaded library/node evidence), onboard analogue stereo, float32
+48 kHz stereo stream, requested PipeWire node latency 1024/48000
+(21.33 ms, not hardware/DAC latency). No HERESY_/SDL_ environment
+overrides: native push, elastic base target 60 ms; protected editor
+target 200 ms; retirement fade 20 ms; SDL-negotiated period. Original
+Q1 had a front-left OnePole LowPass cutoff 1000 Hz and unfiltered
+front-right; owner removed the incidental filter before further
+measurements (confirm video settings). This is application output
+configuration, not per-song stored topology.
+
+### Video measurement — navigation, scroll, audition and entry
+
+Private owner video (not checked into repository): 1920×1128, 4,470
+frames at 24000/1001 fps, duration 186.436 s, stereo AAC soundtrack
+48 kHz. Source frames numbered zero-based, PTS = frame × 1001/24000 s.
+Measurements use first high-contrast appearance/update of the screenkeys
+glyphs (excluding transient fade/underline changes) and first stable
+matching cursor state (cyan cell/field border position); visual samples
+were checked against the matching timestamps. Frame interval 41.71 ms,
+plus unknown screenkeys/desktop capture path delay and A/V sync error.
+These are overlay-to-visible estimates, not physical ingress, UI handler
+service, dispatch delay alone, or actual device latency. Screen recording
+is itself an observer, without Heresy/EventPipe diagnostics reported.
+P95 uses the nearest-rank empirical method.
+
+| Navigation cohort | n | Min (s) | Median (s) | P95 (s) | Max (s) |
+|---|---:|---:|---:|---:|---:|
+| Up/Down | 20 | 0.876 | 1.105 | 1.376 | 1.376 |
+| Left/Right within the Note cell | 20 | 0.918 | 1.168 | 1.335 | 1.376 |
+| Tab/Shift+Tab (channels 1 and 2) | 22 | 0.918 | 1.251 | 1.376 | 1.627 |
+
+Matched (overlay frame -> cursor frame) data, in operation order:
+
+- Vertical: 674→697, 705→726, 733→764, 768→797, 803→824,
+  834→858, 866→895, 901→922, 932→965, 970→1000, 1004→1026,
+  1035→1058, 1067→1098, 1100→1121, 1133→1164, 1168→1198,
+  1206→1229, 1238→1267, 1274→1295, 1303→1336.
+- Within-cell: 1333→1364, 1374→1398, 1410→1442, 1450→1479,
+  1490→1514, 1523→1553, 1561→1583, 1592→1624, 1631→1659,
+  1667→1689, 1698→1725, 1732→1754, 1763→1795, 1800→1828,
+  1835→1858, 1865→1888, 1897→1927, 1931→1955, 1963→1996,
+  2002→2032.
+- Cross-channel: 2246→2285, 2305→2330, 2345→2378, 2384→2416,
+  2423→2446, 2455→2485, 2492→2514, 2523→2556, 2559→2581,
+  2591→2621, 2628→2658, 2668→2690, 2707→2732, 2750→2781,
+  2789→2811, 2844→2875, 2883→2905, 2918→2950, 2958→2980,
+  2993→3025, 3032→3062, 3078→3100.
+  Some subsequent gestures start just before the preceding visible
+  result. No claim of strictly serialized no-queue handler times.
+
+Scrollbar-only visual movement: first visible row 00 at 22.523 s,
+2B at 23.000 s, 60 at 23.500 s (bottom row 7F visible), 2D at
+24.000 s, 00 at 24.500 s. No timed independent pointer ingress;
+this is a qualitative responsive-control comparison, not cursor-like
+per-input latency. Grid at rest before gestures.
+
+Discrete 4 and 8 each advance eight rows; the overlay eventually
+compresses repeated key glyphs into a count. Matched individual
+glyph/count changes and visible row changes (approximate to a frame):
+
+| Audition | n | Min (s) | Median (s) | Max (s) |
+|---|---:|---:|---:|---:|
+| 4 (current channel) | 8 | 0.834 | 1.147 | 1.460 |
+| 8 (current row) | 8 | 0.834 | 1.147 | 1.585 |
+
+- 4: 3122→3157, 3176→3206, 3211→3234, 3241→3266,
+  3270→3304, 3310→3330, 3338→3369, 3378→3399.
+- 8: 3480→3518, 3534→3554, 3564→3598, 3604→3626,
+  3640→3665, 3684→3714, 3722→3743, 3754→3786.
+
+The audio track is numerically measurable but was not listened to by
+the analyzing model. Decoded 10 ms stereo RMS above 0.002 full-scale
+after silence (same onset at multiple thresholds): first 4 overlay
+130.213 s, cursor 131.673 s, recorded signal onset 131.88 s
+(~1.67 s overlay-to-recorded-audio); first 8 overlay 145.145 s,
+cursor 146.730 s, recorded signal onset 146.77 s (~1.63 s).
+The active signal remained above threshold until F8: 141.95 and
+158.78 s respectively, vs F8 overlay 141.850 and 158.700 s.
+Do not infer hardware underrun counts, precise hardware latency,
+or continuous stop behaviour under F6 backlog from this video.
+
+Note entry (physical mapping independent of key text; overlay
+semicolon/q/j/k/x, observed C4/D4/E4/F4/G4 in first channel).
+Initial isolated-ish sequence of five (first after PgUp burst):
+3856→3932, 3930→3961, 3958→3984, 3993→4024, 4045→4067;
+min 0.918 s, median 1.293 s, max 3.170 s. The first gesture
+was not a clean independent cold-note latency trial because preceding
+navigation may still have been pending. First recorded signal onset
+164.01 s, approximate pitch changes agree with the entered sequence.
+The second five-note burst:
+
+| Overlay (s) | Cursor advance (s) | Delay (s) |
+|---:|---:|---:|
+| 174.883 | 176.176 | 1.293 |
+| 174.966 | 177.177 | 2.211 |
+| 175.008 | 178.011 | 3.003 |
+| 175.050 | 179.513 | 4.463 |
+| 175.217 | 180.514 | 5.297 |
+
+Five entries arrive within 0.334 s by overlay; five row advances
+complete, last ~5.30 s after last marker. Recorded signal starts
+176.17 s; dominant pitch progresses through the expected notes,
+including the last near 180.46 s. This demonstrates queued ordinary
+input lag without F6, not direct proof of where the queue lives.
+No continuous F6 playback in this trial. No need to repeat all 62
+moves; explicit short arrow-repeat (not clearly captured) and any
+subjective audible continuity observations remain to confirm.
+The trace must separate dispatch, inclusive handler, deferred layout,
+and producer admission/apply. Do not claim a particular root cause
+from video timing alone.
 
 ## First profiling pass (after the untouched baseline)
 
