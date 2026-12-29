@@ -699,6 +699,127 @@ cost, while outstanding T7 stage/count and presentation notification
 queue measurements must establish actual work counts and backlog
 growth. Avoid further prolonged overload runs.
 
+## Targeted UI1 stage and presentation-stream diagnostics
+
+The diagnostic-only instrumentation was added after the T5–T8 baseline
+evidence; no cursor/strip/transport/dispatcher behavior or priorities
+changed. The app must be freshly built from the implementation branch for
+these trials. `HERESY_UI1_CSV` opt-in must be supplied before application
+startup; unset for normal behavior. Use a new file per process. The static
+initializer runs from MainWindow before subscribing to playback position
+notifications. The transport's position subscriber is on the existing
+position timer/control paths (not the PCM/audio callback). Notification
+measurement reserves/publishes a value-type record in a preallocated fixed
+array with an atomic index and ready flag; no lock, wait, formatting, file
+operations or allocation in the writer. UI measurement is coarse per
+operation and thread-local count deltas, not one event per control. No new
+diagnostics in the realtime producer/callback. The disabled path skips
+storage, thread creation, timestamps and counts (some guards/scope overhead
+remains; compare disabled baseline). No sharing of mutable control instances.
+
+Journal holds 32,768 records and stops accepting at 180 seconds. A dedicated
+background writer drains committed slots sequentially and flushes every
+~200 ms; no periodic UI action needed. It creates the file exclusively;
+failure reports to stderr and disables measurement. No overwrite/wrap:
+reserves beyond capacity counted as dropped. The latest comment reports
+reserved/dropped/flushed; an uncommitted reservation delays the drain,
+partial tail can be lost on external termination or deadline, and OS
+buffer flush is not power-loss durability. Do not treat missing records
+as a negative event if capacity/tail checks fail. This journal is not a
+dispatcher queue and its reservation depth not presentation backlog.
+
+### CSV interpretation
+
+Columns are `index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j`.
+The first comment gives Stopwatch frequency. Timestamps are monotonic
+Stopwatch ticks; thread is managed thread ID, not OS TID. IDs used for
+correlation are journal-local, not transport session IDs; do not compare
+between captures. Position identity fields a–e are pattern ID, pattern row,
+sequence ID (0 absent), sequence-entry index (-1 absent), editor callsite
+session (0 absent). Pattern ID 0/row -1 means clear. PositionPost records
+the subscriber immediately before the existing post (attempt, not native
+dispatch ingress or proof of successful Post); PositionBegin, PositionRoute
+(after compatibility check), PositionEnd use same ID. At known successful
+posts calculate pending-not-started = posts minus begins; outstanding
+including service = posts minus ends. Calculate posting-to-entry age,
+arrival/entry/completion rates, and callback service intervals (matching
+IDs); label incomplete ends as censored. Order by ticks and index with
+awareness of concurrent reservations. ApplyBegin/ApplyEnd are separate
+per-application scopes; ApplyChanged indicates a changed position passed
+the editor gates. Align these nested synchronous scopes by thread/time,
+not invented shared ID. Compare applied identity to the latest observed
+post; do not infer true DAC/audio producer position, or whole-dispatcher
+queue depth. This instrumentation doesn't track every dispatcher stream.
+
+CursorBegin records key enum, display row and channel; CursorEnd scope
+duration includes any async await and possible deferred scheduling, not
+physical input time. PlaybackKeyBegin/End record the UI playback-key
+entry/exit; StopBegin/End and StopTransportBegin/Return distinguish the
+stop method from successful transport API return. StopEnd is scope exit,
+not necessarily successful stop. No physical F8 ingress unless independently
+observed. HeadersBegin.a is realized header dictionary count, not number
+of actual changed headers; HeadersEnd.a is scope duration. RefreshBegin.a/b
+are context rows and realized cell-border dictionary count.
+RefreshEnd columns:
+
+- a: elapsed ticks; b: context rows; c: border dictionary count;
+- d: actual nonnegative cell visits; e: SetVisualState calls;
+  f: strip Rebuild calls; g: tab builds; h: populated context-menu builds;
+  i: tracker command choice builds; j: inclusive cumulative Rebuild ticks.
+
+These counter deltas are scoped to RefreshCursorVisuals and include nested
+synchronous work, so don't double-count if scopes nest. `Menu` counts
+populated tab menus, not the empty-menu construction in SetEffects.
+Row-header counts do not include actual property differences. Timing scopes
+record entry and exit, not actual physical presentation, and don't directly
+measure deferred Avalonia layout/render; use CPU sampling evidence alongside.
+No additional diagnostic writes from realtime/audio producer.
+
+### Owner capture
+
+Use a separate worktree to retain the earlier local stderr patch and
+unchanged baseline. Fetch branch, add detached worktree at its head and
+initialize submodules, then build using the usual `run` script in that
+worktree. Optional disabled-path brief comparison before enabling:
+launch without environment variable and check earlier ordinary behavior is
+unchanged. If .NET build fails, return complete error; Step Implementation
+has no SDK to compile locally. Run `dotnet test Heresy.Tests.UserInterface/
+Heresy.Tests.UserInterface.csproj -c Release --filter
+FullyQualifiedName~Ui1DiagnosticsTests` (single shell line) for targeted
+capacity/publication regressions when convenient. No assertion of passing
+tests before execution.
+
+Four short fresh launches (all within 180 s from process start, no editing
+or saving):
+1. dense original A, 10–20 alternating isolated Up/Down movements; wait
+   for each response. Scope the steady state after opening/compilation.
+2. dense no-effects A, 20 alternating Up/Down movements; same viewport.
+3. scaled A/B/A/B/A projection (first A order/Pattern editor from root),
+   ~3–5 isolated moves; stop if backlog grows.
+4. original A Follow off, warm, F6, after ~3 s audible playback press F8
+   once; observe up to 10 s, then if unrecovered stop externally. No
+   repeated F8. Allow background export to flush (e.g. tail last CSV
+   lines from terminal). The existing T6 Follow-on CPU evidence is
+   sufficient to select one queue measurement initially.
+
+For each launch:
+
+```sh
+# use new paths, absolute recommended; avoid existing files
+HERESY_UI1_CSV="$HOME/ui1-dense-cursor.csv" ./run
+# Wait until the timed trial ends, then verify trace appended/flushed:
+tail -5 "$HOME/ui1-dense-cursor.csv"
+```
+
+Use different filenames for each trial. Return four CSVs, actual commit,
+build/test results, rough timing of opening/action cohort, and whether F8
+was observed/read by app or externally killed. No raw traces committed.
+If possible record screenkeys for the short F6 trial only; not required
+for counts. The prior T5/T6 video is the independent input/visible
+baseline. Keep measured profiled vs enabled/disabled costs separate.
+No need to repeat extended overload runs. Production remediation remains
+out of scope.
+
 ## Static observation (not causal qualification)
 
 - `RefreshCursorVisuals` loops over all realized nonnegative cell addresses,
