@@ -2,7 +2,8 @@
 
 **Status:** investigation in progress; UI1-T5/T6 reference-desktop video
 measurements establish severe responsiveness failures with or without
-Follow; profiling and further qualification remain outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
+Follow; T7 live CPU and allocation traces identify the dominant cost;
+stage/queue instrumentation and scale qualification remain outstanding. Neither the suspended Q1 of #156 nor UI2 is being implemented
 here. Keep the supplied song and raw owner traces private.
 
 ## Reference and first measurement pass
@@ -431,6 +432,185 @@ Reference for the installed generation of collector and profile syntax:
 [dotnet-trace CLI documentation](https://learn.microsoft.com/dotnet/core/diagnostics/dotnet-trace).
 If an option differs on the installed version, return its help/error rather
 than silently using a different profile.
+
+## UI1-T7 — first live EventPipe profiling results (2026-12-29)
+
+Owner delivered five complete 20-second EventPipe v4/5 FastSerialization
+traces, five corresponding 21-sample `top -H` logs, archived privately as
+`traces.tar.xz` (21,053,272 bytes, SHA-256
+`87fbd7fb7a3fc8addd8368fe39a48cdcd1671b487d5cef255a4668f71d1488dc`).
+No raw trace, owner file path or song is committed. Separate runs of
+the requested CPU cursor, scrollbar, Follow-off, Follow-on and
+gc-verbose cursor profiles. Owner added a local stderr diagnostic to
+retrieve the inaccessible warning; confirm whether the traces use that
+logging-only variant or the preceding untouched build. Do not equate
+these observed-profile times with T5/T6 uninstrumented stopwatch/video
+times. Owner additionally reports F8 immediately after audio onset
+still had not stopped playback after a whole A iteration; repeated
+F8/Stop-button actions for ~30 s in another run also did not recover.
+These are qualitative extra overload observations, not timed handler
+service measurements; do not repeat such prolonged input flooding.
+
+Warning confirmed by owner with stderr diagnostic:
+`HRSEQ003` ignored incompatible voice-specific
+`ApplyPitchSlideDownCommand` on flattened source logical channel at row 9;
+applicable source-volume operations remain active. This is a sequencing
+diagnostic, not evidence of audio starvation. Subjective listening
+and hardware underrun observations remain separate.
+
+### Method / trace integrity
+
+The implementation host has no .NET SDK or dotnet-trace. A private
+purpose-specific reader decoded the v4/5 FastSerialization framing,
+compressed event headers, metadata IDs, stack definitions scoped by
+sequence points, and CLR MethodLoadVerbose/MethodDCStopVerbose
+address ranges (including rundown) from the actual files. Object end
+markers, block lengths, timestamps and stack references were checked;
+all files reached end marker with no missing referenced stacks, and
+no detected adjacent capture-thread sequence gaps. This is not a
+complete TraceEvent-compatible parser or a guarantee of no loss at
+session boundaries. Resolved all main-thread samples to at least one
+managed frame. No native frames/symbols or precise on-CPU timing;
+sample counts are thread-time samples (including blocked/external
+states; variable realized sampling frequency), with distinct per-trace
+denominators rather than treating counts as milliseconds. Method
+intervals from rundown do not cover all native or inlined functions.
+Use standard dotnet-trace/TraceEvent for independent cross-check if
+needed. Format reference:
+[PerfView NetTrace v4/v5 format](https://github.com/microsoft/perfview/blob/main/src/TraceEvent/EventPipe/NetTraceFormat_v5.md).
+
+| CPU profile | Actual non-rundown event span (s) | UI-thread samples | Process main TID | Mean main-thread CPU | Render-loop CPU | Background GC CPU | Buffered producer CPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| cursor | 20.035 | 9705 | 3624890 | 67.10% | 2.85% | 23.04% | idle |
+| scroll | 20.040 | 18427 | 3625766 | 3.80% | 29.35% | not prominent | idle |
+| follow-off | 20.033 | 8539 | 3626537 | 75.68% | 2.80% | 28.04% | 6.18% |
+| follow-on | 20.035 | 8433 | 3627310 | 77.33% | 2.90% | 27.06% | 5.50% |
+
+CPU figures are simple arithmetic means of 20 one-second `top -H`
+intervals excluding initial sample, per logical core. Main thread
+identified by PID == TID and Avalonia main-loop stacks; render loop
+identified by `Avalonia.Rendering.SleepLoopRenderTimer.LoopProc`,
+producer by `BufferedAudioOutputSource.Produce` and background GC
+by native thread label. The compositor was active in the scroll
+control (substantial render-thread CPU); this is not a generic
+inability to paint the grid. Producer threads consume small fractions
+of a core during overload and have many wait samples; no direct
+queue-depth, underrun, or producer-deadline inference. Host had about
+4 GiB available RAM and nearly full swap at initial top sample;
+the controlled comparison is on that host, not proof of swap I/O
+causing the UI failure.
+
+### Main thread inclusive managed stack sample counts
+
+| Method/group (nested, non-additive) | Cursor / 9705 | Scroll / 18427 | Follow off / 8539 | Follow on / 8433 |
+|---|---:|---:|---:|---:|
+| OnCellKeyDownAsync | 5704 (58.77%) | 0 | 0 not asserted | 0 not asserted |
+| SetPlaybackPosition / MainWindow posted callback | 0 | 0 | 7030 (82.33%) | 7043 (83.52%) |
+| RefreshCursorVisuals | 5687 (58.60%) | 0 | 7025 (82.27%) | 7035 (83.42%) |
+| PatternEffectStripControl.Rebuild | 5574 (57.43%) | 0 | 6920 (81.04%) | 6922 (82.08%) |
+| BuildTab | 4768 (49.13%) | 0 | 5965 (69.86%) | 5949 (70.54%) |
+| BuildContextMenu | 4401 (45.35%) | 0 | 5505 (64.47%) | 5510 (65.34%) |
+| BuildPopulatedTrackerPicker | 4069 (41.93%) | 0 | 5106 (59.80%) | 5139 (60.94%) |
+| BuildTrackerCommandChoice | 3928 (40.47%) | 0 | 4942 (57.88%) | 4930 (58.46%) |
+| MediaContext.Render | 790 (8.14%) | 313 (1.70%) | 853 (9.99%) | 878 (10.41%) |
+| any LayoutManager frame | 448 (4.62%) | 222 (1.20%) | 519 (6.08%) | 533 (6.32%) |
+| Monitor.Enter_Slowpath | 2875 (29.62%) | 184 (1.00%) | 3176 (37.19%) | 3407 (40.40%) |
+
+CPU samples are inclusive stacks, not exclusive CPU or stopwatch
+durations. Do not add ancestry percentages or attribute Monitor
+samples to a specific lock or claim contention is independently
+causal (thread-time may include suspension/wait). Layout is often
+a descendant of rendering. No samples of RequestPlaybackFollow in off,
+7 in on (may also inline); no sampled StopPlayback/StopAll path.
+Sampling absence does not prove lack of a short handler invocation.
+The repeated playback callback is sampled executing on the actual
+UI thread, not an inferred producer call tree. In both Follow
+states synchronous reconstruction dominates, even before deferred
+layout/render. Cursor's comparable static path is live-confirmed.
+
+### GC/allocating stack evidence
+
+CPU-profile GCStart events (not sampler-induced suspensions):
+cursor 726 (gen0 14/gen1 702/gen2 10); scroll 4 (2/2/0);
+follow-off 819 (19/788/12); follow-on 829 (20/798/11).
+Generation is condemned depth, not mutually exclusive heaps collected.
+The separate cursor-gc trial spans 20.045 s, 677 starts
+(12/655/10). Paired GC-related execution-engine SuspendBegin to
+RestartEnd intervals (reason 1 or 6 only; excludes reason 0
+sample-profiler suspends) account for ~9.17 s cursor, ~0.036 s
+scroll, ~10.30 s off, ~10.40 s on, ~9.55 s cursor-gc. These are
+approximate matched suspension windows including suspension acquisition
+and restart, not GC CPU or exact all-thread stop time; unmatched
+boundaries excluded, some pairing anomalies amid sampler suspensions
+in CPU profiles. Do not sum concurrent GCStart→GCEnd durations.
+Approximate GC-related suspension burden corroborates native BGC
+thread CPU and substantial allocations, without claiming causality
+from suspension counts alone.
+
+cursor-gc decoded 52,339 GCAllocationTick V4 events, weighted by
+AllocationAmount64 (sampled interval bytes; not exact object-level
+counts or retained heap size); total 5,575,696,304 B (~278 MB/s),
+main thread 52,073 events and 5,547,345,232 B (99.49%).
+Main-thread inclusive allocation weights:
+
+| Method | Bytes | % of UI sampled bytes |
+|---|---:|---:|
+| OnCellKeyDownAsync | 5,372,371,752 | 96.85 |
+| RefreshCursorVisuals | 5,368,740,696 | 96.78 |
+| PatternEffectStripControl.Rebuild | 5,366,396,792 | 96.74 |
+| BuildTab | 5,118,161,328 | 92.26 |
+| BuildContextMenu | 4,852,030,616 | 87.47 |
+| BuildPopulatedTrackerPicker | 4,505,382,776 | 81.22 |
+| BuildTrackerCommandChoice | 4,371,674,376 | 78.81 |
+| MediaContext.Render | 169,861,544 | 3.06 |
+| any LayoutManager frame | 111,833,000 | 2.02 |
+
+Sample-attributed type weights include ~575 MB MenuItem, ~396 MB
+Border, ~252 MB NotifyCollectionChangedEventHandler, ~202 MB
+EffectiveValue dictionary entry arrays; these identify allocation
+sites/types, not precise bytes per object type. GC tick assigns
+the allocation interval to the sampled object/stack; overhead
+and sampling bias remain. No claim of 5.6 GB permanently retained.
+The separate allocation trial's UI CPU mean 70.18%, BGC 25.82%;
+profile overhead differs from ordinary video baseline.
+
+The specific amplification mechanism is now live-confirmed:
+every changed presentation invokes a full-grid cursor refresh;
+for each affected realized effect strip, unconditional Rebuild
+clears/re-creates tab controls and attaches a fresh context menu.
+For each populated tab the context menu eagerly builds two complete
+26-command tracker menus ("Before selected"/"After selected"), i.e.
+52 choice MenuItems plus icons/handlers per tab, in addition to
+other menu controls. All this happens for ordinary cursor or
+playhead changes even though the menus are never opened. With
+hundreds of populated tabs the per-pass construction count is
+potentially tens of thousands; actual realized count and calls/
+durations still require stage measurement. Hence the measured hot
+path is not simply "Avalonia is slow" or "Follow scrolls too much".
+Preserve UI2 invalidate/reconcile and UI3 localized refresh scope;
+prioritize avoiding wholesale unchanged strip rebuild and eager
+context-menu recreation (not a fix authorized in UI1). The traces
+do NOT establish exact notification rate, pending depth, enqueue age,
+exact input handler/transport timing or true audio device position.
+
+### Next evidence required
+
+T7 sampled CPU/allocating stacks completed; retain targeted diagnostic
+stage/dispatcher timing and identity/count instrumentation as outstanding
+before UI1 closeout. No further long baseline overload or broad trace
+matrix needed yet. T8 first perform uninstrumented idle cursor comparisons
+on deterministic variants (see below): original A, dense/no-effects A,
+sparse/no-effects A, original A/B/A projection and scaled A/B/A/B/A
+projection. Confirm actual editor load and compare the same warm
+vertical cursor cohort; rate or visible-video marker delay, quality
+of viewport/scroll, and fixture dimensions. Use the existing T5
+original A cohort as reference unless repeating is needed for build
+comparability. This will distinguish effect-menu density from generic
+whole-grid visit costs. Subsequent bounded diagnostics should count
+per-refresh cell/strip/tab/menu visits and measure refresh and
+position-stream posting-to-handler service age and backlog with
+entry/ack for F8, using off-UI collection and no realtime instrumentation.
+No production fix in this commit.
 
 ## Private workload controls (UI1-T8)
 
