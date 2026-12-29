@@ -36,6 +36,7 @@ using Heresy.Playback;
 using Heresy.Render.Configuration;
 using Heresy.Render.File;
 using Heresy.Render.Realtime;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.Dialogs;
 using Heresy.UserInterface.Documents;
 using Heresy.UserInterface.Exporting;
@@ -239,6 +240,7 @@ public sealed class MainWindow : Window
 		AudioOutputWaveformCapture? scopeCapture = null,
 		MidiDeviceService? midi = null)
 	{
+		Ui1Diagnostics.Initialize();
 		_scopeHost = new OutputScopeDockHost(_mainContent,
 			scopeCapture ?? new AudioOutputWaveformCapture());
 		_dragAutoScrollTimer.Tick += (_, _) => TickTreeDragAutoScroll();
@@ -4413,6 +4415,7 @@ public sealed class MainWindow : Window
 	private async Task HandlePlaybackKeyAsync(
 		Key key, bool forceRestart = false, bool standalonePattern = false)
 	{
+		using var ui1Key = Ui1Diagnostics.BeginPlaybackKey((int)key);
 		if (_playbackTransport is null)
 		{
 			SetStatus(
@@ -4493,6 +4496,7 @@ public sealed class MainWindow : Window
 	// attached automatic head until the stop has been acknowledged.
 	private async Task StopPlaybackAndInvalidateInputAsync()
 	{
+		using var ui1Stop = Ui1Diagnostics.BeginStop();
 		if (_playbackTransport is null) return;
 		var stoppingEditor = _mainContent.Content as PatternEditorControl;
 		stoppingEditor?.BeginGlobalPlaybackStop();
@@ -4500,7 +4504,9 @@ public sealed class MainWindow : Window
 		{
 			_midiPreview.InvalidateTransport();
 			stoppingEditor?.CancelInitialPlaybackFollow();
+			Ui1Diagnostics.StopTransportBegin(ui1Stop.Id);
 			await _playbackTransport.StopAsync();
+			Ui1Diagnostics.StopTransportReturn(ui1Stop.Id);
 		}
 		finally
 		{
@@ -4706,11 +4712,14 @@ public sealed class MainWindow : Window
 		_ = sender;
 		PlaybackPatternPosition? position =
 			e.Position;
+		long ui1Ticket = Ui1Diagnostics.Post(position);
 		Dispatcher.UIThread.Post(
 			() =>
 			{
+				using var ui1Position = Ui1Diagnostics.BeginPosition(ui1Ticket);
 				if (!CanPresentPlaybackPosition())
 					position = null;
+				Ui1Diagnostics.Route(ui1Ticket, position);
 				if (_mainContent.Content is PatternEditorControl editor)
 					editor.SetPlaybackPosition(position);
 				else if (_mainContent.Content is SequenceEditorControl sequence)
