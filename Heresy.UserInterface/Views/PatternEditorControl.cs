@@ -372,6 +372,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
 		Func<Task>? stopOrdinaryPlayback = null, Func<Task>? panicPlayback = null)
 	{
+		using var diagnosticConstruct = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Construct);
+		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Constructing, context?.DiagnosticId ?? 0);
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
 		_context = context ?? throw new ArgumentNullException(nameof(context));
@@ -590,6 +592,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		UpdateStatusViewportHeight();
 		AttachedToVisualTree += (_, _) =>
 		{
+			using var diagnosticAttach = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Attached);
+			Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Attached, _diagnosticGridRevision);
 			UpdateStatusViewportHeight();
 			RequestPlaybackFollow();
 			// The constructor's grid is not attached when it first asks
@@ -598,12 +602,20 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			var initialFocus = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
 			Dispatcher.UIThread.Post(() =>
 			{
+				using var diagnosticLoaded = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.LoadedFocus);
 				if (TopLevel.GetTopLevel(this) is { } top
 					&& !GridHasKeyboardFocus
 					&& (top.FocusManager?.GetFocusedElement() is null
 						|| ReferenceEquals(top.FocusManager.GetFocusedElement(), initialFocus)))
 					FocusCursorCell();
 				RefreshCursorVisuals();
+				if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled
+					&& !_historyEnded && TopLevel.GetTopLevel(this) is not null)
+				{
+					Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Loaded, _diagnosticGridRevision);
+					ObserveViewport();
+					Ui1Diagnostics.EditorMemory(DiagnosticId, Ui1Diagnostics.EditorLife.Loaded);
+				}
 			}, DispatcherPriority.Loaded);
 		};
 		UpdateChordStatus();
@@ -620,6 +632,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				HandleRecordingShortcut(e);
 		}, RoutingStrategies.Tunnel);
 		RefreshGrid();
+		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Constructed, _context.DiagnosticId);
 	}
 
 	// F7 is explicit request intent, not a coordinate or ordered clear.
@@ -876,6 +889,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private void OnGridScrollChanged(object? sender, ScrollChangedEventArgs e)
 	{
 		if (!ReferenceEquals(e.Source, _scroll) || _historyEnded) return;
+		using var diagnosticScroll = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Scroll);
+		ObserveViewport();
 		double height = _scroll.Viewport.Height;
 		double oldHeight = _resizeViewportHeight;
 		double oldOffset = _resizeViewportOffset;
@@ -1481,109 +1496,137 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	internal void RefreshGrid()
 	{
-		// Display indices can change when the context is rebuilt.
-		_lastFollowedDisplayRow = null;
-		_volumeInput.Reset();
-		_volumePreviewAddress = null;
-		CollapseVisualEffects(collapseCursor: true);
-		RetireEffectMenus();
-		InvalidateVisualBaseline();
-		_cellBorders.Clear();
-		_unavailableCells.Clear();
-		_cellTintLayers.Clear();
-		_rangeOverlayLayers.Clear();
-		_rowHeaders.Clear();
-		_noteFields.Clear();
-		_noteTexts.Clear();
-		_octaveFields.Clear();
-		_octaveTexts.Clear();
-		_noteSuffixTexts.Clear();
-		_sourceFields.Clear();
-		_sourceTexts.Clear();
-		_sourceNameBadges.Clear();
-		_volumeFields.Clear();
-		_volumeTexts.Clear();
-		_effectStrips.Clear();
-		_scriptRecordingDisplays.Clear();
-		_realizedRows.Clear();
-		_prefixLayouts.Clear();
-		_nextHiddenRow = 0;
+		using var diagnosticGrid = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Grid);
+		if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
+		{
+			if (_patternGrid is not null)
+				Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.GridReplacement,
+					_diagnosticGridRevision, _cellBorders.Count, _rowHeaders.Count);
+			_diagnosticGridRevision++;
+			LayoutUpdated -= ObserveFirstLayout;
+			LayoutUpdated += ObserveFirstLayout;
+		}
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.RetireGrid))
+		{
+			// Display indices can change when the context is rebuilt.
+			_lastFollowedDisplayRow = null;
+			_volumeInput.Reset();
+			_volumePreviewAddress = null;
+			CollapseVisualEffects(collapseCursor: true);
+			RetireEffectMenus();
+			InvalidateVisualBaseline();
+			_cellBorders.Clear();
+			_unavailableCells.Clear();
+			_cellTintLayers.Clear();
+			_rangeOverlayLayers.Clear();
+			_rowHeaders.Clear();
+			_noteFields.Clear();
+			_noteTexts.Clear();
+			_octaveFields.Clear();
+			_octaveTexts.Clear();
+			_noteSuffixTexts.Clear();
+			_sourceFields.Clear();
+			_sourceTexts.Clear();
+			_sourceNameBadges.Clear();
+			_volumeFields.Clear();
+			_volumeTexts.Clear();
+			_effectStrips.Clear();
+			_scriptRecordingDisplays.Clear();
+			_realizedRows.Clear();
+			_prefixLayouts.Clear();
+			_nextHiddenRow = 0;
+		}
 
 		// Analyze displayed Sequence occurrences once per grid rebuild.
 		// Repeated Patterns can carry different inherited Sources.
-		_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
-			_workspace.Document, _context);
-		_seekIndications = ReplayRequiredSeekWarnings.Analyze(
-			_workspace.Document, _context);
-		_flattenedRanges = FlattenedSourceRangeProjection.Analyze(
-			_workspace.Document, _context);
-		_sourceTints = _flattenedRanges.ApplyConflictTints(
-			PatternSourceTintResolver.Analyze(_workspace.Document, _context));
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Warnings))
+			_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
+				_workspace.Document, _context);
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Seek))
+			_seekIndications = ReplayRequiredSeekWarnings.Analyze(
+				_workspace.Document, _context);
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Ranges))
+			_flattenedRanges = FlattenedSourceRangeProjection.Analyze(
+				_workspace.Document, _context);
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Tints))
+			_sourceTints = _flattenedRanges.ApplyConflictTints(
+				PatternSourceTintResolver.Analyze(_workspace.Document, _context));
 		RemapPlaybackDisplayRows();
 
-		Grid grid = new();
-		_patternGrid = grid;
-		grid.PropertyChanged += (_, e) =>
+		Grid grid;
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Realize))
 		{
-			if (e.Property == InputElement.IsKeyboardFocusWithinProperty
-				&& ReferenceEquals(_patternGrid, grid))
+			grid = new();
+			_patternGrid = grid;
+			grid.PropertyChanged += (_, e) =>
 			{
-				if (!grid.IsKeyboardFocusWithin) InterruptPatternHistory();
-				RefreshCursorVisuals();
-			}
-		};
-		int channelCount = _context.MaxChannelCount;
-		_realizedChannelCount = channelCount;
-		grid.ColumnDefinitions.Add(
-			new ColumnDefinition(new GridLength(RowHeaderWidth)));
-		for (int channel = 0; channel < channelCount; channel++)
-			grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(CellWidth)));
-
-		grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-		AddText(grid, "Row", 0, 0, FontWeight.SemiBold);
-		for (int channel = 0; channel < channelCount; channel++)
-		{
-			AddText(
-				grid,
-				$"Channel {channel + 1}",
-				0,
-				channel + 1,
-				FontWeight.SemiBold);
-		}
-
-		int gridRow = 1;
-		foreach (PatternEditorSegment segment in _context.Segments)
-		{
-			if (_context.IsSequence)
-			{
-				grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-				if (!AddScriptRecordingHeader(grid, segment, gridRow, channelCount + 1))
-					AddSegmentHeader(grid, segment, gridRow, channelCount + 1);
-				gridRow++;
-			}
-
-			if (segment.Pattern is not null && segment.DisplayRowCount > 0
-				&& segment.StartRow > 0 && segment.SequenceEntryIndex is int order)
-			{
-				AddPrefixAndSuffix(grid, segment, order, channelCount, ref gridRow);
-			}
-			else
-			{
-				for (int offset = 0; offset < segment.DisplayRowCount; offset++)
+				if (e.Property == InputElement.IsKeyboardFocusWithinProperty
+					&& ReferenceEquals(_patternGrid, grid))
 				{
-					int displayRow = segment.FirstDisplayRow + offset;
-					AddRealizedRow(grid, gridRow++, channelCount, displayRow, _context.GetRow(displayRow));
+					if (!grid.IsKeyboardFocusWithin) InterruptPatternHistory();
+					RefreshCursorVisuals();
+				}
+			};
+			int channelCount = _context.MaxChannelCount;
+			_realizedChannelCount = channelCount;
+			grid.ColumnDefinitions.Add(
+				new ColumnDefinition(new GridLength(RowHeaderWidth)));
+			for (int channel = 0; channel < channelCount; channel++)
+				grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(CellWidth)));
+
+			grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			AddText(grid, "Row", 0, 0, FontWeight.SemiBold);
+			for (int channel = 0; channel < channelCount; channel++)
+			{
+				AddText(
+					grid,
+					$"Channel {channel + 1}",
+					0,
+					channel + 1,
+					FontWeight.SemiBold);
+			}
+
+			int gridRow = 1;
+			foreach (PatternEditorSegment segment in _context.Segments)
+			{
+				if (_context.IsSequence)
+				{
+					grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+					if (!AddScriptRecordingHeader(grid, segment, gridRow, channelCount + 1))
+						AddSegmentHeader(grid, segment, gridRow, channelCount + 1);
+					gridRow++;
+				}
+
+				if (segment.Pattern is not null && segment.DisplayRowCount > 0
+					&& segment.StartRow > 0 && segment.SequenceEntryIndex is int order)
+				{
+					AddPrefixAndSuffix(grid, segment, order, channelCount, ref gridRow);
+				}
+				else
+				{
+					for (int offset = 0; offset < segment.DisplayRowCount; offset++)
+					{
+						int displayRow = segment.FirstDisplayRow + offset;
+						AddRealizedRow(grid, gridRow++, channelCount, displayRow, _context.GetRow(displayRow));
+					}
 				}
 			}
 		}
-
-		_scroll.Content = grid;
-		RefreshScriptRecordingDisplays();
-		UpdateCurrentPatternControls();
-		InvalidateVisualBaseline();
-		RefreshCursorVisuals();
-		FocusCursorCell();
-		if (!_historyReplaying) RequestPlaybackFollow();
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.GridAttach))
+			_scroll.Content = grid;
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.InitialPresentation))
+		{
+			RefreshScriptRecordingDisplays();
+			UpdateCurrentPatternControls();
+			InvalidateVisualBaseline();
+			RefreshCursorVisuals();
+		}
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.InitialFocus))
+		{
+			FocusCursorCell();
+			if (!_historyReplaying) RequestPlaybackFollow();
+		}
+		ObserveRealization();
 	}
 
 	/// <summary>
@@ -1594,6 +1637,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// </summary>
 	internal bool ApplyRowMutation(PatternRowMutationKind kind, bool allChannels)
 	{
+		using var diagnosticMutation = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.RowMutation);
 		long started = Stopwatch.GetTimestamp();
 		PatternEditorRow current = _context.GetRow(_cursor.Row);
 		int? affectedChannel = allChannels ? null : _cursor.Channel;
@@ -1667,6 +1711,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		IBrush? rowBackground)
 	{
 		int displayRow = address.DisplayRow;
+		Ui1Diagnostics.EditorDescriptor();
 		PatternCellViewModel view =
 			PatternCellViewModel.Create(
 				_workspace.Document,
@@ -3132,7 +3177,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		}
 		else _ = ReleaseAllHeldPreviewsAsync();
 		_ = StopMidiAsync();
+		if (DiagnosticId != 0) LayoutUpdated -= ObserveFirstLayout;
 		base.OnDetachedFromVisualTree(e);
+		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Detached, _diagnosticGridRevision);
+		Ui1Diagnostics.EditorMemory(DiagnosticId, Ui1Diagnostics.EditorLife.Detached);
 	}
 
 	private async Task ReleaseAllHeldPreviewsAsync()
@@ -4970,7 +5018,9 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return;
 		}
 
+		Ui1Diagnostics.EditorRepaint();
 		PatternEditorRow editorRow = _context.GetRow(row);
+		Ui1Diagnostics.EditorDescriptor();
 		PatternCellViewModel view =
 			PatternCellViewModel.Create(
 				_workspace.Document,
@@ -5010,6 +5060,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		FlattenedSourceEditorIndication? indication,
 		ReplayRequiredSeekIndication? seek, string? pitchDetail)
 	{
+		Ui1Diagnostics.EditorIndication();
 		if (!_configuration.ShowReplayRequiredSeekHints)
 			seek = null;
 		string? tip = indication is null ? seek?.Message
@@ -5129,11 +5180,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void RefreshFlattenedIndications(HashSet<(int Row, int Channel)>? changedCells = null)
 	{
+		using var diagnosticIndications = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.IndicationsRefresh);
 		var previousIndications = _flattenedIndications;
 		var previousSeek = _seekIndications;
-		_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Warnings))
+			_flattenedIndications = FlattenedSourceEffectWarnings.Analyze(
 			_workspace.Document, _context);
-		_seekIndications = ReplayRequiredSeekWarnings.Analyze(
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Seek))
+			_seekIndications = ReplayRequiredSeekWarnings.Analyze(
 			_workspace.Document, _context);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
@@ -5153,6 +5207,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					out PatternEffectStripControl? effects))
 				continue;
 			PatternEditorRow editorRow = _context.GetRow(row);
+			Ui1Diagnostics.EditorDescriptor();
 			PatternCellViewModel view = PatternCellViewModel.Create(
 				_workspace.Document, editorRow.Pattern,
 				editorRow.PatternRow, channel);
@@ -5175,6 +5230,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		int patternRow,
 		int channel)
 	{
+		using var diagnosticEdit = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.UnderlyingEdit);
 		foreach (int displayRow in
 			_context.FindDisplayRows(pattern, patternRow))
 		{
@@ -5202,7 +5258,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			bool previously = _sourceTints.TryGetValue((row, channel), out uint oldTint);
 			bool now = updated.TryGetValue((row, channel), out uint newTint);
 			if (previously != now || (now && oldTint != newTint))
+			{
 				tintLayer.Background = now ? TintBrush(newTint) : Brushes.Transparent;
+				Ui1Diagnostics.EditorTintWrite();
+			}
 		}
 		_sourceTints = updated;
 	}
@@ -5212,6 +5271,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// memory) is derived once; no individual cell searches other Patterns.</summary>
 	private void RefreshFlattenedRanges()
 	{
+		using var diagnosticRanges = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.RangesRefresh);
 		FlattenedSourceRangeProjection updated =
 			FlattenedSourceRangeProjection.Analyze(_workspace.Document, _context);
 		// Conflict detection uses these exact new rectangles. Repaint their
@@ -5250,6 +5310,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Grid layer, FlattenedSourceRangeProjection projection,
 		(int Row, int Channel) address)
 	{
+		Ui1Diagnostics.EditorRangeLayer();
 		layer.Children.Clear();
 		if (!projection.Cells.TryGetValue(address, out var pieces))
 			return;
@@ -5533,6 +5594,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void FocusCursorCell()
 	{
+		using var diagnosticFocus = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Focus);
 		if (_context.Rows.Count == 0)
 			return;
 
@@ -5550,6 +5612,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	/// including Auto-height Sequence headers between Patterns.</summary>
 	private void ScrollCursorIntoView()
 	{
+		using var diagnosticReveal = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.CursorReveal);
 		if (_patternGrid is not Grid grid
 			|| !_cellBorders.TryGetValue(
 				(_cursor.Row, _cursor.Channel), out Border? border)

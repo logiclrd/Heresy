@@ -1474,6 +1474,10 @@ public sealed class MainWindow : Window
 
 	internal bool TrySetEditorContent(Control editor, Action? retry = null)
 	{
+		var previousPattern = _mainContent.Content as PatternEditorControl;
+		long diagnosticEditor = (editor as PatternEditorControl)?.DiagnosticId ?? previousPattern?.DiagnosticId ?? 0;
+		using var diagnosticHost = Ui1Diagnostics.BeginEditorPhase(diagnosticEditor, Ui1Diagnostics.EditorPhase.Host);
+		bool sameEditor = ReferenceEquals(_mainContent.Content, editor);
 		// Invalidate any deferred Pattern open when navigation intervenes.
 		_editorNavigationEpoch++;
 		// New/Open have already preflighted and installed their new
@@ -1585,6 +1589,14 @@ public sealed class MainWindow : Window
 				incomingHistory.HistoryStateChanged += OnEditorHistoryStateChanged;
 		}
 		UpdateSongUndoActions();
+		if (editor is PatternEditorControl installed)
+			Ui1Diagnostics.EditorMilestone(installed.DiagnosticId, sameEditor
+				? Ui1Diagnostics.EditorLife.Reused : Ui1Diagnostics.EditorLife.Installed);
+		if (!sameEditor && previousPattern is not null)
+		{
+			Ui1Diagnostics.EditorMilestone(previousPattern.DiagnosticId, Ui1Diagnostics.EditorLife.HostDetached);
+			Ui1Diagnostics.EditorMemory(previousPattern.DiagnosticId, Ui1Diagnostics.EditorLife.HostDetached);
+		}
 		return true;
 	}
 
@@ -3124,6 +3136,9 @@ public sealed class MainWindow : Window
 		PatternEditorOpenState? initialState = null)
 	{
 		long request = ++_patternOpenRequest;
+		long diagnosticRequest = Ui1Diagnostics.NewEditorId();
+		Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Request,
+			context.DiagnosticId, request);
 		int elevatedMs = int.TryParse(Environment.GetEnvironmentVariable("HERESY_SDL_EDITOR_BUFFER_MS"),
 			out int configured) && configured is >= 20 and <= 2000 ? configured : 200;
 		// The selected backend decides whether protection is supported
@@ -3132,15 +3147,15 @@ public sealed class MainWindow : Window
 			(_playbackTransport as IPlaybackBufferReservationTransport)?.ReserveBuffer(elevatedMs);
 		if (reserve is null)
 		{
-			OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState);
+			OpenPatternEditorMeasured(diagnosticRequest, context, close, backLabel, status, switchPattern, initialState);
 			return;
 		}
-		_ = OpenPatternEditorProtectedAsync(reserve, request, context, close,
+		_ = OpenPatternEditorProtectedAsync(reserve, request, diagnosticRequest, context, close,
 			backLabel, status, switchPattern, initialState);
 	}
 
 	private async Task OpenPatternEditorProtectedAsync(
-		IAudioBufferReservation reserve, long request, PatternEditorContext context,
+		IAudioBufferReservation reserve, long request, long diagnosticRequest, PatternEditorContext context,
 		Action close, string backLabel, string status,
 		Action<PatternEditorSwitchRequest>? switchPattern,
 		PatternEditorOpenState? initialState)
@@ -3164,7 +3179,10 @@ public sealed class MainWindow : Window
 				if (!Current() || epoch != _editorNavigationEpoch
 					|| !ReferenceEquals(previousContent, _mainContent.Content)
 					|| !ReferenceEquals(previousSelection, _selectedItem?.Node))
+				{
+					Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Cancelled);
 					return;
+				}
 				double prefillMs = Stopwatch.GetElapsedTime(began).TotalMilliseconds;
 				long pauseBegan = Stopwatch.GetTimestamp();
 				bool paused = false, recovered = false, gcReady = false;
@@ -3177,7 +3195,7 @@ public sealed class MainWindow : Window
 				using (IDisposable? pauseScope = prefilled ? null : reserve.PauseScope())
 				{
 					paused = pauseScope is not null;
-					if (!OpenPatternEditorCore(context, close, backLabel, status, switchPattern, initialState))
+					if (!OpenPatternEditorMeasured(diagnosticRequest, context, close, backLabel, status, switchPattern, initialState))
 						return;
 					var editor = _mainContent.Content;
 					long installedEpoch = _editorNavigationEpoch;
@@ -3186,7 +3204,11 @@ public sealed class MainWindow : Window
 					// Best effort layout/render settling, not a compositor fence.
 					await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 					await Task.Delay(25);
-					if (!StillInstalled()) return;
+					if (!StillInstalled())
+					{
+						Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Cancelled, detail: 1);
+						return;
+					}
 
 					// Always give the producer a second bounded chance, including
 					// during a physical pause. A timeout still releases the pause.
@@ -3201,6 +3223,8 @@ public sealed class MainWindow : Window
 						recovered = await reserve.WaitUntilFilledAsync(timeout);
 					}
 				}
+				Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.ProtectionComplete,
+					detail: prefilled ? 1 : 0, extra: recovered ? 1 : 0);
 				if (!string.IsNullOrWhiteSpace(
 					Environment.GetEnvironmentVariable("HERESY_SDL_PUSH_CSV")))
 					Console.Error.WriteLine($"Elastic Pattern: prefill={prefilled} ({prefillMs:F1} ms), "
@@ -3211,22 +3235,39 @@ public sealed class MainWindow : Window
 			}
 			catch (Exception error)
 			{
+				Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.ProtectionFailed);
 				Console.Error.WriteLine($"Elastic Pattern editor open failed: {error}");
 				if (Current()) SetStatus($"Could not open Pattern editor: {error.Message}");
 			}
 		}
 	}
 
+	private bool OpenPatternEditorMeasured(long diagnosticRequest,
+		PatternEditorContext context, Action close, string backLabel, string status,
+		Action<PatternEditorSwitchRequest>? switchPattern, PatternEditorOpenState? initialState)
+	{
+		try
+		{
+			return OpenPatternEditorCore(diagnosticRequest, context, close, backLabel, status, switchPattern, initialState);
+		}
+		catch
+		{
+			Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Failed);
+			throw;
+		}
+	}
+
 	private bool OpenPatternEditorCore(
-		PatternEditorContext context,
+		long diagnosticRequest, PatternEditorContext context,
 		Action close,
 		string backLabel,
 		string status,
 		Action<PatternEditorSwitchRequest>? switchPattern,
 		PatternEditorOpenState? initialState)
 	{
-		PatternEditorControl editor =
-			new(
+		PatternEditorControl editor;
+		using (Ui1Diagnostics.BeginEditorPhase(diagnosticRequest, Ui1Diagnostics.EditorPhase.HostConstruct))
+			editor = new(
 				this,
 				_workspace,
 				context,
@@ -3291,10 +3332,20 @@ public sealed class MainWindow : Window
 				startOrdinaryPlayback: _playbackTransport is null ? null : PlayFromCurrentRowAsync,
 				stopOrdinaryPlayback: _playbackTransport is null ? null : () => _playbackTransport.StopAsync(),
 				panicPlayback: _playbackTransport is null ? null : () => HandlePlaybackKeyAsync(Key.F8));
+		Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Constructed,
+			editor.DiagnosticId);
 		if (!TrySetEditorContent(editor))
+		{
+			// A normal deferred history/recording transition can install this
+			// same instance later; the host's Installed event is authoritative.
+			Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.NotInstalled,
+				editor.DiagnosticId);
 			return false;
+		}
 		UpdateWindowTitle();
 		SetStatus(status);
+		Ui1Diagnostics.EditorMilestone(diagnosticRequest, Ui1Diagnostics.EditorLife.Installed,
+			editor.DiagnosticId);
 		return true;
 	}
 

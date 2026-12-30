@@ -688,6 +688,16 @@ public sealed class PatternEffectStripControl : UserControl
 		return menu;
 	}
 
+	internal (int Tabs, int Shells, int Populated) DiagnosticCounts()
+	{
+		int tabs = 0, populated = 0;
+		foreach (Control child in _canvas.Children)
+			if (child.ContextMenu is not null) tabs++;
+		foreach (ContextMenu menu in _menus)
+			if (menu.ItemsSource is not null) populated++;
+		return (tabs, _menus.Count, populated);
+	}
+
 	internal void RetireMenus()
 	{
 		_menuGeneration++;

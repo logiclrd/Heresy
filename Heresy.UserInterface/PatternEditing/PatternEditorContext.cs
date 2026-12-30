@@ -5,6 +5,7 @@ using System.Linq;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.Core.Sequences;
+using Heresy.UserInterface.Diagnostics;
 
 namespace Heresy.UserInterface.PatternEditing;
 
@@ -51,6 +52,7 @@ public sealed record PatternEditorPlaybackCursor(
 /// </summary>
 public sealed class PatternEditorContext
 {
+	internal long DiagnosticId { get; } = Ui1Diagnostics.NewEditorId();
 	private readonly SongDocument _document;
 	private readonly DataPatternDefinition? _singlePattern;
 	private readonly DataSequenceDefinition? _sequence;
@@ -67,6 +69,8 @@ public sealed class PatternEditorContext
 		_singlePattern = pattern;
 		ValidateLiveObject(document, pattern);
 		_initialEntryIndex = 0;
+		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Context, 0, IsSequence ? 1 : 0);
+		Ui1Diagnostics.EditorMemory(DiagnosticId, Ui1Diagnostics.EditorLife.Context);
 		Build();
 	}
 
@@ -81,6 +85,8 @@ public sealed class PatternEditorContext
 		if ((uint)initialEntryIndex >= (uint)sequence.Entries.Count)
 			throw new ArgumentOutOfRangeException(nameof(initialEntryIndex));
 		_initialEntryIndex = initialEntryIndex;
+		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Context, 0, IsSequence ? 1 : 0);
+		Ui1Diagnostics.EditorMemory(DiagnosticId, Ui1Diagnostics.EditorLife.Context);
 		Build();
 	}
 
@@ -381,6 +387,15 @@ public sealed class PatternEditorContext
 	}
 
 	private void Build()
+	{
+		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Projection))
+			BuildRows();
+		if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
+			Ui1Diagnostics.EditorProjection(DiagnosticId, _rows.Count, _segments.Count,
+				MaxChannelCount, _segments.Count(s => s.DisplayRowCount > 0), InitialDisplayRow);
+	}
+
+	private void BuildRows()
 	{
 		_rows.Clear();
 		_segments.Clear();

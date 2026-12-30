@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 
 using Heresy.Core.Objects;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.PatternEditing;
 
 namespace Heresy.UserInterface.Views;
@@ -109,6 +110,7 @@ public sealed partial class PatternEditorControl
 		if (order is not int index || !_prefixLayouts.TryGetValue(index, out var layout)
 			|| layout.Prefix.IsVisible)
 			return false;
+		using var diagnosticPrefix = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.PrefixReveal);
 		long started = Stopwatch.GetTimestamp();
 		if (!_context.RevealPrefix(pattern, row, sequence, order))
 			return false;
@@ -182,6 +184,7 @@ public sealed partial class PatternEditorControl
 		_patternGrid?.InvalidateMeasure();
 		TopLevel.GetTopLevel(this)?.UpdateLayout();
 		LastPrefixRevealTimeForTesting = Stopwatch.GetElapsedTime(started);
+		ObserveRealization();
 		return true;
 	}
 

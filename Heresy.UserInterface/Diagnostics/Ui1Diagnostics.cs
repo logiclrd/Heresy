@@ -12,7 +12,7 @@ namespace Heresy.UserInterface.Diagnostics;
 /// presentation subscriber and UI never wait for or write to the CSV.
 /// Initialize from MainWindow before subscribing to position events.
 /// </summary>
-internal static class Ui1Diagnostics
+internal static partial class Ui1Diagnostics
 {
     internal enum EventKind
     {
@@ -23,6 +23,8 @@ internal static class Ui1Diagnostics
         HeadersBegin, HeadersEnd, PlaybackKeyBegin, PlaybackKeyEnd,
         StopBegin, StopTransportBegin, StopTransportReturn, StopEnd,
         VisualWork, MenuOpenBegin, MenuOpenEnd,
+        EditorLife, EditorPhaseBegin, EditorPhaseEnd, EditorPhaseWork,
+        EditorProjection, EditorControls, EditorStrips, EditorViewport, EditorMemory,
     }
 
     internal readonly record struct Entry(
@@ -112,7 +114,7 @@ internal static class Ui1Diagnostics
         {
             using (writer)
             {
-                writer.WriteLine(FormattableString.Invariant($"# schema=3,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine(FormattableString.Invariant($"# schema=4,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
                 writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
                 long start = Stopwatch.GetTimestamp();
                 int index = 0;
@@ -283,7 +285,7 @@ internal static class Ui1Diagnostics
 
     [ThreadStatic] private static long _headers, _propertyWrites, _stateNoOps, _menuShells;
     [ThreadStatic] private static bool _observeWork;
-    private static bool CountWork => Enabled || _observeWork;
+    private static bool CountWork => Enabled || _observeWork || _editorTestLog is not null;
 
     internal readonly record struct WorkCounts(long Cells, long Headers, long States,
         long Rebuilds, long Tabs, long Menus, long Choices, long PropertyWrites, long StateNoOps, long MenuShells)

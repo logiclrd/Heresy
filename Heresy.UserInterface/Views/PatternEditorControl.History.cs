@@ -10,6 +10,7 @@ using Avalonia.Input;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
 
@@ -149,6 +150,7 @@ public sealed partial class PatternEditorControl
     private T EditPattern<T>(Func<T> mutation, EditorEditBoundary boundary = EditorEditBoundary.Inactivity,
         HistoryLocation? location = null)
     {
+        using var diagnosticEdit = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryEdit);
         if (_historyEnded || _historyReplaying || !ReferenceEquals(_historyDocument, _workspace.Document))
             throw new InvalidOperationException("The Pattern editing session is no longer current.");
         var target = location ?? CurrentHistoryLocation();
@@ -233,6 +235,7 @@ public sealed partial class PatternEditorControl
 
     public void ReplayHistory(bool redo)
     {
+        using var diagnosticReplay = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryReplay);
         if (_historyEnded || _historyReplaying) return;
         try
         {
@@ -375,6 +378,7 @@ public sealed partial class PatternEditorControl
     internal void EndHistorySession()
     {
         if (_historyEnded) return;
+        using var diagnosticClose = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryClose);
         FlushPatternHistory();
         _historyEnded = true;
         RetireEffectMenus();
@@ -384,5 +388,6 @@ public sealed partial class PatternEditorControl
         _history?.Dispose();
         _history = null;
         NotifyPatternHistory();
+        Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.HistoryEnded);
     }
 }
