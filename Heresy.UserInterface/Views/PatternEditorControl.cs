@@ -5764,18 +5764,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		};
 
 	private static string SegmentHeaderText(PatternEditorSegment segment)
-	{
-		string order =
-			segment.SequenceEntryIndex.HasValue
-				? segment.SequenceEntryIndex.Value.ToString("D2", CultureInfo.InvariantCulture)
-				: "--";
-		string text =
-			$"Order {order} — {segment.DisplayName} <{segment.PatternId.Value}> — start row {segment.StartRow}";
-		if (!string.IsNullOrWhiteSpace(segment.Status))
-			text += $" — {segment.Status}";
-
-		return text;
-	}
+		=> PatternGridSegmentHeaders.Format(segment);
 
 	private static void AddSegmentHeader(
 		Grid grid,

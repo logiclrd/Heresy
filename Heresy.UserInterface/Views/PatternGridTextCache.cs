@@ -9,9 +9,10 @@ namespace Heresy.UserInterface.Views;
 /// <summary>
 /// Per-surface, UI-thread-only cache of actual Avalonia shaped text. No cell or
 /// occurrence identities are retained here: a pitch/volume/command shared
-/// between locations shares the same layout. Both count and total retained
-/// UTF-16 units are bounded. Ordinary hits neither shape nor allocate nodes.
-/// The owner clears the cache on theme/font/scale changes and retirement.
+/// between locations shares the same layout. The historical LRU has bounded
+/// count and total UTF-16 units; a current measured geometry explicitly owns
+/// its prepared layouts until retired. Ordinary hits neither shape nor
+/// allocate nodes. Retire the geometry and clear the cache on style changes.
 /// </summary>
 internal sealed class PatternGridTextCache : IDisposable
 {
@@ -21,7 +22,141 @@ internal sealed class PatternGridTextCache : IDisposable
 
     private readonly record struct Key(string Text, Style Style, double Width, TextWrapping Wrapping,
         TextTrimming Trimming);
-    private readonly record struct Entry(Key Key, TextLayout Layout);
+    private readonly record struct Entry(Key Key, PreparedText Text);
+
+    // One shaped result, shared by the LRU and any current geometry scopes.
+    // A scope must outlive every geometry or drawing operation derived from it.
+    internal sealed class PreparedText
+    {
+        private readonly TextLayout _layout;
+        private int _owners = 1;
+        private LineBounds[]? _lines;
+
+        private readonly record struct LineBounds(double Y, Rect Ink, double PrefixBottom, double SuffixTop);
+
+        internal PreparedText(TextLayout layout) => _layout = layout;
+        public Metrics Measurement
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(_owners == 0, this);
+                return new(_layout.Width, _layout.Height, _layout.WidthIncludingTrailingWhitespace);
+            }
+        }
+
+        public void Draw(DrawingContext context, Point origin)
+        {
+            ObjectDisposedException.ThrowIf(_owners == 0, this);
+            _layout.Draw(context, origin);
+        }
+
+        /// <summary>
+        /// Draw the already shaped lines that can contribute to the clip.
+        /// A partially visible line is drawn once with final clipping.
+        /// Bounds include font ink overhang, not just nominal line advances.
+        /// </summary>
+        public int DrawVisible(DrawingContext context, Point origin, Rect clip)
+        {
+            ObjectDisposedException.ThrowIf(_owners == 0, this);
+            if (clip.Width <= 0 || clip.Height <= 0) return 0;
+            var lines = _layout.TextLines;
+            // Compute the line index only once, lazily, on actual drawing.
+            // This is part of this shaped result, not per-occurrence state.
+            var bounds = _lines ??= IndexLines(lines);
+            var local = new Rect(clip.X - origin.X, clip.Y - origin.Y, clip.Width, clip.Height);
+            int lo = 0, hi = bounds.Length;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (bounds[mid].PrefixBottom <= local.Top) lo = mid + 1;
+                else hi = mid;
+            }
+            int count = 0;
+            for (int i = lo; i < bounds.Length && bounds[i].SuffixTop < local.Bottom; i++)
+            {
+                var line = bounds[i];
+                Rect intersection = line.Ink.Intersect(local);
+                if (intersection.Width <= 0 || intersection.Height <= 0) continue;
+                using var clipping = context.PushClip(clip);
+                lines[i].Draw(context, new Point(origin.X, origin.Y + line.Y));
+                count++;
+            }
+            return count;
+        }
+
+        private static LineBounds[] IndexLines(IReadOnlyList<TextLine> lines)
+        {
+            var result = new LineBounds[lines.Count];
+            double y = 0, bottom = double.NegativeInfinity;
+            for (int i = 0; i < result.Length; i++)
+            {
+                var line = lines[i];
+                // OverhangLeading is negative for ink before the start.
+                // Taking the absolute trailing overhang is conservative
+                // across the sign conventions of layout backends.
+                double left = line.Start - Math.Abs(line.OverhangLeading);
+                double right = line.Start + line.WidthIncludingTrailingWhitespace + Math.Abs(line.OverhangTrailing);
+                double inkBottom = y + line.Height + line.OverhangAfter;
+                double top = Math.Min(y, inkBottom - line.Extent);
+                double end = Math.Max(y + line.Height, inkBottom);
+                Rect ink = new(left, top, Math.Max(0, right - left), Math.Max(0, end - top));
+                bottom = Math.Max(bottom, ink.Bottom);
+                result[i] = new(y, ink, bottom, 0);
+                y += line.Height;
+            }
+            double suffixTop = double.PositiveInfinity;
+            for (int i = result.Length - 1; i >= 0; i--)
+            {
+                suffixTop = Math.Min(suffixTop, result[i].Ink.Top);
+                result[i] = result[i] with { SuffixTop = suffixTop };
+            }
+            return result;
+        }
+
+        internal void Retain() => _owners++;
+        internal void Release()
+        {
+            if (--_owners == 0) _layout.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Owns shaped layouts for live measured geometry, not historical cells.
+    /// The LRU cannot dispose or replace them while the geometry is alive.
+    /// Equal keys within the scope share one result even after LRU eviction.
+    /// </summary>
+    internal sealed class LayoutScope : IDisposable
+    {
+        private readonly PatternGridTextCache _cache;
+        private readonly Dictionary<Key, PreparedText> _prepared = new();
+        private bool _disposed;
+
+        internal LayoutScope(PatternGridTextCache cache) => _cache = cache;
+        public int Count => _prepared.Count;
+
+        public PreparedText Prepare(string text, Style style, double width = double.PositiveInfinity,
+            TextWrapping wrapping = TextWrapping.NoWrap, TextTrimming? trimming = null)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Key key = new(text, style, width, wrapping, trimming ?? TextTrimming.None);
+            if (_prepared.TryGetValue(key, out var prepared)) return prepared;
+            prepared = _cache.Get(key, out bool transient);
+            if (!transient) prepared.Retain();
+            // A transient result transfers its original ownership to this scope.
+            _prepared.Add(key, prepared);
+            return prepared;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            foreach (var prepared in _prepared.Values) prepared.Release();
+            _prepared.Clear();
+        }
+    }
+
+    public LayoutScope BeginLayoutScope() => new(this);
 
     private readonly Dictionary<Key, LinkedListNode<Entry>> _entries = new();
     private readonly LinkedList<Entry> _recency = new();
@@ -46,14 +181,14 @@ internal sealed class PatternGridTextCache : IDisposable
     public Metrics Measure(string text, Style style, double width = double.PositiveInfinity,
         TextWrapping wrapping = TextWrapping.NoWrap, TextTrimming? trimming = null)
     {
-        var layout = Get(text, style, width, wrapping, trimming, out bool transient);
+        var prepared = Get(new Key(text, style, width, wrapping, trimming ?? TextTrimming.None), out bool transient);
         try
         {
-            return new Metrics(layout.Width, layout.Height, layout.WidthIncludingTrailingWhitespace);
+            return prepared.Measurement;
         }
         finally
         {
-            if (transient) layout.Dispose();
+            if (transient) prepared.Release();
         }
     }
 
@@ -61,24 +196,22 @@ internal sealed class PatternGridTextCache : IDisposable
         double width = double.PositiveInfinity, TextWrapping wrapping = TextWrapping.NoWrap,
         TextTrimming? trimming = null)
     {
-        var layout = Get(text, style, width, wrapping, trimming, out bool transient);
+        var prepared = Get(new Key(text, style, width, wrapping, trimming ?? TextTrimming.None), out bool transient);
         try
         {
-            layout.Draw(context, origin);
+            prepared.Draw(context, origin);
         }
         finally
         {
-            if (transient) layout.Dispose();
+            if (transient) prepared.Release();
         }
     }
 
-    // Layout ownership never escapes the cache. A drawing or measurement
-    // consumes it synchronously, permitting immediate disposal on eviction.
-    private TextLayout Get(string text, Style style, double width,
-        TextWrapping wrapping, TextTrimming? trimming, out bool transient)
+    // The cache owns its entries; a current geometry scope can additionally
+    // retain the exact measured layout even after eviction from the LRU.
+    private PreparedText Get(Key key, out bool transient)
     {
         transient = false;
-        Key key = new(text, style, width, wrapping, trimming ?? TextTrimming.None);
         if (_entries.TryGetValue(key, out var node))
         {
             if (node != _recency.First)
@@ -86,38 +219,39 @@ internal sealed class PatternGridTextCache : IDisposable
                 _recency.Remove(node);
                 _recency.AddFirst(node);
             }
-            return node.Value.Layout;
+            return node.Value.Text;
         }
 
         // TextLayout provides width, height and baseline as well as Draw.
         // Consequently paint and hit geometry can use the same exact layout.
-        var layout = new TextLayout(text, style.Typeface, style.FontSize, style.Foreground,
-            textAlignment: style.Alignment, textWrapping: wrapping, textTrimming: key.Trimming,
-            flowDirection: style.Flow, maxWidth: width, lineHeight: style.LineHeight,
-            letterSpacing: style.LetterSpacing);
+        var style = key.Style;
+        var layout = new PreparedText(new TextLayout(key.Text, style.Typeface, style.FontSize, style.Foreground,
+            textAlignment: style.Alignment, textWrapping: key.Wrapping, textTrimming: key.Trimming,
+            flowDirection: style.Flow, maxWidth: key.Width, lineHeight: style.LineHeight,
+            letterSpacing: style.LetterSpacing));
         LayoutCreations++;
-        if (text.Length > _maxTextUnits)
+        if (key.Text.Length > _maxTextUnits)
         {
             transient = true;
             return layout;
         }
-        while (_entries.Count >= _maxEntries || _textUnits > _maxTextUnits - text.Length)
+        while (_entries.Count >= _maxEntries || _textUnits > _maxTextUnits - key.Text.Length)
         {
             var last = _recency.Last!;
             _entries.Remove(last.Value.Key);
             _textUnits -= last.Value.Key.Text.Length;
             _recency.RemoveLast();
-            last.Value.Layout.Dispose();
+            last.Value.Text.Release();
         }
 
         _entries.Add(key, _recency.AddFirst(new Entry(key, layout)));
-        _textUnits += text.Length;
+        _textUnits += key.Text.Length;
         return layout;
     }
 
     public void Clear()
     {
-        foreach (var entry in _recency) entry.Layout.Dispose();
+        foreach (var entry in _recency) entry.Text.Release();
         _entries.Clear();
         _recency.Clear();
         _textUnits = 0;

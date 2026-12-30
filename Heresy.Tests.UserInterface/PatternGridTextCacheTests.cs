@@ -60,4 +60,53 @@ public sealed class PatternGridTextCacheTests
         Assert.That(cache.LayoutCreations, Is.EqualTo(8));
         Assert.That(cache.Count, Is.EqualTo(1));
     }
+
+    [AvaloniaTest]
+    public void GeometryScopeRetainsExactLayoutThroughEvictionAndClear()
+    {
+        using var cache = new PatternGridTextCache(1, 20);
+        var style = new PatternGridTextCache.Style(new Typeface(FontFamily.Default), 12, Brushes.White);
+        using var geometry = cache.BeginLayoutScope();
+        var first = geometry.Prepare("C#4", style);
+        var measure = first.Measurement;
+        // Force a different shaped layout to evict the first.
+        cache.Measure("D-4", style);
+        Assert.That(cache.Count, Is.EqualTo(1));
+        Assert.That(geometry.Prepare("C#4", style), Is.SameAs(first));
+        Assert.That(cache.LayoutCreations, Is.EqualTo(2));
+
+        // Even an oversized layout (not eligible for LRU retention) is
+        // retained by its live geometry, rather than re-shaped on drawing.
+        var large = geometry.Prepare("012345678901234567890", style);
+        Assert.That(geometry.Prepare("012345678901234567890", style), Is.SameAs(large));
+        cache.Clear();
+        Assert.That(cache.Count, Is.Zero);
+        Assert.That(first.Measurement, Is.EqualTo(measure));
+        using (var bitmap = new RenderTargetBitmap(new PixelSize(200, 64), new Vector(96, 96)))
+        using (var drawing = bitmap.CreateDrawingContext())
+        {
+            first.Draw(drawing, new Point(0, 0));
+            large.Draw(drawing, new Point(0, 20));
+        }
+        Assert.That(cache.LayoutCreations, Is.EqualTo(3));
+        geometry.Dispose();
+        Assert.That(() => first.Measurement, Throws.TypeOf<System.ObjectDisposedException>());
+        Assert.That(() => large.Measurement, Throws.TypeOf<System.ObjectDisposedException>());
+    }
+
+    [AvaloniaTest]
+    public void PreparedLinesDrawOnlyWhenTheirInkIntersects()
+    {
+        using var cache = new PatternGridTextCache();
+        using var scope = cache.BeginLayoutScope();
+        var style = new PatternGridTextCache.Style(new Typeface(FontFamily.Default), 12, Brushes.White);
+        var text = scope.Prepare("A\nB", style);
+        using var bitmap = new RenderTargetBitmap(new PixelSize(256, 64), new Vector(96, 96));
+        using var context = bitmap.CreateDrawingContext();
+        Assert.That(text.DrawVisible(context, default, new Rect(0, 0, 256, 64)), Is.EqualTo(2));
+        Assert.That(text.DrawVisible(context, default, new Rect(200, 0, 50, 64)), Is.Zero);
+        Assert.That(text.DrawVisible(context, default, new Rect(0, 0, 25, 1)), Is.EqualTo(1));
+        Assert.That(cache.LayoutCreations, Is.EqualTo(1));
+    }
+
 }

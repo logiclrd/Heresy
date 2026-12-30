@@ -49,14 +49,32 @@ touching edges and zero-sized views are excluded. A hit in ghost space must
 still be rejected by the caller's occurrence channel validity check. Existing
 tracker DIPs are shared with the legacy grid while transitioning.
 
-One detail requiring owner clarification: old normal Sequence segment
-headers word-wrap at full logical grid width. Exact scroll extent and row
-bounds therefore need their heights even if unseen. Proposed: when topology,
-logical width or font/scale changes, measure distinct header strings for this
-purpose only, retain scalar heights in segment metadata and do not issue
-offscreen draw operations or retain offscreen layouts. Script banner height
-is fixed. This distinguishes necessary logical extent work from paint work.
-Do not replace wrapping with a fixed height without approval.
+Owner clarification, 2026-12-30: normal Sequence segment headers retain
+their existing word-wrapping. Exact scroll extent and row bounds require
+measurement of even unseen normal banners. The shaped layout that supplies
+each height must also supply the actual draw when the banner enters view;
+a second independent flow calculation is not permitted. This is an explicit
+exception to the viewport-only layout-creation bound, solely for the necessary
+geometry of variable-height segment headers. Fixed-height Script banners
+do not need such measurement. No offscreen drawing is issued.
+
+`PatternGridSegmentHeaders` owns the current generation's measured normal
+banner layouts, derives the indexed geometry directly from those heights,
+and draws the same prepared text through its measured line index. Shared
+keys are shaped once per scope, including when the historical cache is too
+small to hold them. Line bounds incorporate ink overhang; the visible subset
+of lines is found from the retained prefix/suffix vertical extent index and
+only intersecting lines are submitted, with clipping as the final guard.
+Normal banner furniture is clipped before submission. The fixed-height
+Script banner still needs its own live-state painter.
+
+This necessarily retains one shaped layout per distinct normal banner key
+for the current topology/width/style generation. Order numbers can make
+even repeated Pattern banners distinct. This is O(segments plus banner text
+and glyphs), not O(rows × channels); it is an intentional resource cost of
+the owner's exact-measurement and no-reflow requirement. It is not a history
+of scrolled-through locations. Dispose this generation when replaced; clear
+obsolete cached styles when font/theme/scale changes.
 
 `PatternNoteLabelParts` shares exact splitting of pitch, octave, microtonal
 direction, [mix], speed, warnings and tooltip. `PatternGridCellGeometry`
@@ -65,15 +83,19 @@ width, and the full octave column (not fitted cursor) remains the input stop.
 The legacy grid currently still provides its arranged measurements.
 
 `PatternGridTextCache` keys actual Avalonia TextLayout by string, typeface,
-size, brush, flow/alignment/line height/spacing, width, trim and wrap;
-LRU retention defaults to at most 2,048 entries and 65,536 UTF-16 units,
-oversized individual text is not retained. A layout is disposed upon eviction,
-clear or a transient oversized measurement/draw; its ownership never escapes
-the cache. Hits reuse shaped layout without
-allocating cache nodes. This is a glyph/text-content bound, not an exact
-native-memory or allocation guarantee. The cache does not assume that
-Draw itself is allocation free. The integrated owner must reset on
-font/theme/scale/lifetime changes.
+size, brush, flow/alignment/line height/spacing, width, trim and wrap.
+Its historical LRU defaults to at most 2,048 entries and 65,536 UTF-16 units.
+A geometry-owned `LayoutScope` retains the original prepared result even
+after LRU eviction, including an individual string too large for the LRU.
+Ordinary cell scopes must be bounded by current visible geometry, plus at
+most explicitly retained active interaction targets; the normal-banner
+exception above is accounted for separately. A shape is disposed once
+neither a live scope nor the LRU owns it. The UI thread consumes the already
+shaped handle directly; neither the hit-test geometry nor the Draw call
+repeats shaping. `PatternGridNoteLayout` demonstrates this for the
+content-sized note, octave and indicator fields, preserving the shared
+pitch stop and Source allocation even across eviction. The cache does not
+assume drawing itself is allocation-free.
 
 `PatternGridSurface` is a genuine focusable Avalonia Control, using the
 existing ScrollViewer as host. Its measure returns the logical extent;

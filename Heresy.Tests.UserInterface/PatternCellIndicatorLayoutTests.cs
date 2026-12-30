@@ -420,7 +420,9 @@ public sealed class PatternCellIndicatorLayoutTests
         TextBlock note = editor.NoteTextsForTesting[(0, 0)];
         TextBlock octave = editor.OctaveTextsForTesting[(0, 0)];
         TextBlock suffix = editor.NoteSuffixTextsForTesting[(0, 0)];
-        using var cache = new PatternGridTextCache();
+        // A one-entry LRU deliberately evicts the previously shaped note
+        // and octave before the whole label has been measured.
+        using var cache = new PatternGridTextCache(1);
         PatternGridTextCache.Style Style(TextBlock block) => new(
             new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch),
             block.FontSize, block.Foreground ?? Brushes.Black, block.FlowDirection,
@@ -431,18 +433,20 @@ public sealed class PatternCellIndicatorLayoutTests
             PatternEditorControl.SetNoteParts(note, octave, suffix, text, prefix);
             ArrangeCell(editor, 0);
             var parts = PatternNoteLabelParts.Split(text, prefix);
-            var suffixLayout = cache.Measure(parts.Indicator, Style(suffix),
-                PatternGridCellGeometry.MaximumIndicatorTextWidth, trimming: TextTrimming.CharacterEllipsis);
-            // TextBlock's Auto column is layout-rounded in the headless
-            // 1x host; pitch labels explicitly disable rounding.
-            var geometry = PatternGridCellGeometry.Create(parts,
-                cache.Measure(parts.Note, Style(note)).WidthIncludingTrailingWhitespace,
-                cache.Measure(parts.Octave, Style(octave)).WidthIncludingTrailingWhitespace,
-                Math.Ceiling(suffixLayout.WidthIncludingTrailingWhitespace));
+            using var scope = cache.BeginLayoutScope();
+            var label = new PatternGridNoteLayout(scope, parts, Style(note), Style(octave), Style(suffix), 1);
+            var geometry = label.Geometry;
             Assert.That(geometry.Source.Left, Is.EqualTo(SourceLeft(editor, 0)).Within(0.001),
-                text + " with " + prefix + $" (layout {suffixLayout.WidthIncludingTrailingWhitespace}, actual {suffix.Bounds.Width}, desired {suffix.DesiredSize.Width})");
+                text + " with " + prefix + $" (actual {suffix.Bounds.Width}, desired {suffix.DesiredSize.Width})");
             Assert.That(geometry.HitTest(geometry.Source.Left + 0.1, 0, true), Is.EqualTo(PatternCellField.Source));
             Assert.That(geometry.HitTest(geometry.Octave.Right - 0.1, 0, true), Is.EqualTo(PatternCellField.Octave));
+            long beforeDraw = cache.LayoutCreations;
+            cache.Clear();
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(308, 28), new Vector(96, 96));
+            using var drawing = bitmap.CreateDrawingContext();
+            label.Draw(drawing, default, new Rect(0, 0, 308, 28));
+            Assert.That(cache.LayoutCreations, Is.EqualTo(beforeDraw));
+
         }
     }
 
