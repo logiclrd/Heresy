@@ -19,9 +19,9 @@ namespace Heresy.UserInterface.Views;
 
 public sealed class PatternEffectStripControl : UserControl
 {
-	private const double TabWidth = 52;
-	private const double RevealWidth = 5;
-	private const double EdgeWidth = 16;
+	internal const double TabWidth = 52;
+	internal const double RevealWidth = 5;
+	internal const double EdgeWidth = 16;
 	private const double ScrollStep = 12;
 	private const double DragThreshold = 4;
 
@@ -66,7 +66,7 @@ public sealed class PatternEffectStripControl : UserControl
 	private bool _rebuilding;
 	private bool _rebuildAgain;
 	private Border? _emptyPlaceholder;
-	private static readonly IBrush UnselectedTabBrush = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
+	internal static readonly IBrush UnselectedTabBrush = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0));
 	private static readonly IBrush[] PaletteBrushes = Palette.Select(color => (IBrush)new SolidColorBrush(color)).ToArray();
 
 	private IReadOnlyList<PatternEffectViewModel> _effects =
@@ -969,51 +969,14 @@ public sealed class PatternEffectStripControl : UserControl
 		_canvas.Children.Add(placeholder);
 	}
 
-	private bool IsWholeTabSelected(
-		int index,
-		PatternEffectViewModel effect)
-	{
-		if (!_keyboardActive)
-			return false;
+	private EffectStripDecoration SelectionDecoration => new(_expanded, _keyboardActive, _collapsedField,
+		_selectedEffectIndex, _selectedExpandedField, _gridFocused);
 
-		if (_expanded)
-		{
-			return index == _selectedEffectIndex
-				&& _selectedExpandedField == ExpandedEffectField.Native;
-		}
+	private bool IsWholeTabSelected(int index, PatternEffectViewModel effect)
+		=> SelectionDecoration.WholeTab(_effects.Count, index, effect.IsTrackerStyle);
 
-		if (_effects.Count > 1)
-			return _collapsedField is
-				PatternCellField.EffectCommand
-				or PatternCellField.EffectParameter;
-
-		return !effect.IsTrackerStyle
-			&& _collapsedField is
-				PatternCellField.EffectCommand
-					or PatternCellField.EffectParameter;
-	}
-
-	private bool IsTrackerSegmentSelected(
-		int index,
-		ExpandedEffectField field)
-	{
-		if (!_keyboardActive)
-			return false;
-
-		if (_expanded)
-		{
-			return index == _selectedEffectIndex
-				&& _selectedExpandedField == field;
-		}
-
-		if (_effects.Count != 1)
-			return false;
-
-		return (_collapsedField == PatternCellField.EffectCommand
-				&& field == ExpandedEffectField.Command)
-			|| (_collapsedField == PatternCellField.EffectParameter
-				&& field == ExpandedEffectField.Parameter);
-	}
+	private bool IsTrackerSegmentSelected(int index, ExpandedEffectField field)
+		=> SelectionDecoration.Segment(_effects.Count, index, field);
 
 	private void AddScrollEdge(bool isLeft)
 	{
@@ -1072,6 +1035,6 @@ public sealed class PatternEffectStripControl : UserControl
 		return Math.Clamp(value, 0, max);
 	}
 
-	private static IBrush BrushFor(int key)
+	internal static IBrush BrushFor(int key)
 		=> PaletteBrushes[Math.Abs(key % Palette.Length)];
 }

@@ -382,6 +382,7 @@ public sealed partial class PatternEditorControl
         using var diagnosticClose = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryClose);
         FlushPatternHistory();
         _historyEnded = true;
+        RetireDrawingSurface();
         RetireEffectMenus();
         CancelInitialPlaybackFollow();
         _invalidateOrdinaryPresentation = null;

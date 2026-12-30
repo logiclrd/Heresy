@@ -115,6 +115,7 @@ public sealed partial class PatternEditorControl
 		if (!_context.RevealPrefix(pattern, row, sequence, order))
 			return false;
 		_logicalTargetGeneration++;
+		RetireDrawingSurface();
 
 		// Every map is keyed by the same display index. Translate them as
 		// one transaction; hidden rows belonging to other occurrences remain

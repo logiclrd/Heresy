@@ -9,9 +9,9 @@ PR #159 remains draft. The private Q1 fixture was verified against the
 specified length and digest; it and all derived evidence remain outside Git.
 
 UI4a's reference evidence remains in [the realization report](pattern-editor-realization-cost.md).
-This checkpoint introduces reusable geometry, text shaping and actual
-surface collection primitives but **does not switch the production Pattern
-editor to the surface yet**. There is no claim of a native performance gain
+This checkpoint introduces reusable geometry, text shaping, actual
+surface collection and a retained layer painter backed by live editor state,
+but **does not switch the production Pattern editor to the surface yet**. There is no claim of a native performance gain
 or UI4b acceptance at this checkpoint.
 
 ## Existing authority and realization inventory
@@ -66,7 +66,7 @@ small to hold them. Line bounds incorporate ink overhang; the visible subset
 of lines is found from the retained prefix/suffix vertical extent index and
 only intersecting lines are submitted, with clipping as the final guard.
 Normal banner furniture is clipped before submission. The fixed-height
-Script banner still needs its own live-state painter.
+Script banner is drawn by the editor painter from the current Script state.
 
 This necessarily retains one shaped layout per distinct normal banner key
 for the current topology/width/style generation. Order numbers can make
@@ -114,9 +114,60 @@ responsibilities are responsible for primitive-level culling and clipping;
 this root alone is not a proof of full production operation bounds.
 The transparent input backdrop is clipped to the visible rect.
 
-The next integration needs the full layer painter and cache, native transient
-menu and interaction routing, shared cursor/history/reveal geometry,
-prefix/lifetime retirement, and translation of the existing test seams.
-The current grid remains intact during this staging; no performance
-qualification should be run against these primitives as though the renderer
-conversion were complete.
+## Retained layer painter and live editor adapter
+
+The editor-backed `PatternGridEditorPainter` supplies row and column
+captions, fixed Script banners (identity, icon and progress),
+prefix-separator dashes and the real cell layers. `PatternGridCellPainter`
+uses the same prepared note layout for field stops and text drawing, with
+source badge, volume, provisional volume digits, source/range tints,
+selection/playback/active-cell decorations and ghost treatment. Creating
+shaped note text is deferred if only the effect region intersects the
+viewport. Cell label descriptors retain their text and measured layout
+scope across stationary repaint and cursor/playback changes. Column
+caption height uses retained prepared Row and Channel 1 layouts, which also
+draw those captions. Offscreen furniture and effect tabs do not issue
+drawing operations; primitive-level intersection and clipping is performed
+before submission.
+
+`EffectStripLayout` now exposes arithmetic compact/expanded placement,
+visible intervals and frontmost-tab hit lookup without allocating an
+entire stack's layout. The native strip uses the same placement and
+selection rules. `PatternGridEffectPainter` draws the compact and expanded
+strips from this placement, including empty placeholder, field selection,
+scroll edges and drag outline. Only intersecting effect identities have
+formatted descriptors; the frame retires identities no longer submitted.
+The descriptor cache is independent of the bounded historical text LRU.
+
+At every collection, the painter stamps retained cells and furniture and
+retires the remainder (including empty collections). A hit before a
+collection can prepare at most one additional pending cell descriptor;
+the next draw can adopt that exact descriptor and text layout. The
+editor adapter reads current authored cells, occurrence-specific
+indications, ranges and presentation state directly rather than querying
+realized controls. Existing edit paths invalidate affected retained
+labels, whereas decoration-only changes repaint without rebuilding
+descriptors. Geometry/projection replacement and editor retirement
+release the painter and its shape scopes.
+
+### Qualification of this checkpoint
+
+The structured renderer tests exercise a 1,000-effect stack, equal-sized
+viewports over 128×8 and 4,096×32 projections, partial edge visibility,
+stationary repaint, cursor movement, single-cell label invalidation,
+offscreen reentry, and actual logical editor-state label/measurement reuse.
+The arithmetic placement tests compare the indexed path with the legacy
+array path. A local offline Release UI test-project dependency build
+succeeded with zero warnings/errors. These are renderer/adapter tests and
+do not qualify native visual parity, actual integrated UI input, or
+performance of the production editor.
+
+### Remaining integration
+
+The next integration needs native transient menus/anchors and input
+routing (including effect capture/reorder/edge scroll), shared
+cursor/history/reveal geometry, production surface installation and
+the removal of the legacy realized control maps and obsolete test seams.
+The current grid remains intact during this staging; no native
+performance qualification should be run against these primitives as
+though the renderer conversion were complete.

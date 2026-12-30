@@ -88,6 +88,7 @@ public sealed partial class PatternEditorControl
 
 	private void RefreshScriptRecordingDisplays()
 	{
+		InvalidateDrawingPresentation();
 		foreach (var (order, display) in _scriptRecordingDisplays)
 		{
 			RootRowVisit? current = _presentedRecordingVisit is { IsDataPattern: false } visit

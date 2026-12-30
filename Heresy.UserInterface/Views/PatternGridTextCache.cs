@@ -207,6 +207,38 @@ internal sealed class PatternGridTextCache : IDisposable
         }
     }
 
+    /// <summary>Measure, position and draw a label against one prepared result.
+    /// For fixed furniture/fields the result need not be retained by a
+    /// geometry scope: measurement and draw consume it synchronously.</summary>
+    public int DrawInRect(DrawingContext context, string text, Style style, Rect bounds, Rect visible,
+        TextAlignment placement = TextAlignment.Left, TextTrimming? trimming = null)
+    {
+        var clip = bounds.Intersect(visible);
+        if (text.Length == 0 || clip.Width <= 0 || clip.Height <= 0) return 0;
+        var prepared = Get(new Key(text, style, bounds.Width, TextWrapping.NoWrap,
+            trimming ?? TextTrimming.None), out bool transient);
+        try
+        {
+            return DrawPreparedInRect(context, prepared, bounds, clip, placement);
+        }
+        finally { if (transient) prepared.Release(); }
+    }
+
+    public static int DrawPreparedInRect(DrawingContext context, PreparedText text,
+        Rect bounds, Rect visible, TextAlignment placement = TextAlignment.Left)
+    {
+        var clip = bounds.Intersect(visible);
+        if (clip.Width <= 0 || clip.Height <= 0) return 0;
+        var metrics = text.Measurement;
+        double x = placement switch
+        {
+            TextAlignment.Center => bounds.Left + (bounds.Width - metrics.WidthIncludingTrailingWhitespace) / 2,
+            TextAlignment.Right => bounds.Right - metrics.WidthIncludingTrailingWhitespace,
+            _ => bounds.Left,
+        };
+        return text.DrawVisible(context, new Point(x, bounds.Y + (bounds.Height - metrics.Height) / 2), clip);
+    }
+
     // The cache owns its entries; a current geometry scope can additionally
     // retain the exact measured layout even after eviction from the LRU.
     private PreparedText Get(Key key, out bool transient)

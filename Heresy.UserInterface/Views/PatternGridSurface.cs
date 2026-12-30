@@ -16,6 +16,11 @@ namespace Heresy.UserInterface.Views;
 /// </summary>
 internal interface IPatternGridPainter
 {
+    // Collection lifetime bounds retained descriptors, including pure
+    // scroll/resize invalidations and an empty effective viewport.
+    void BeginCollection(Rect viewport) { }
+    void EndCollection() { }
+    void ResetGeometry() { }
     void ColumnHeader(DrawingContext context, int channel, Rect bounds, Rect visible);
     void SegmentHeader(DrawingContext context, int segment, Rect bounds, Rect visible);
     void PrefixSeparator(DrawingContext context, Rect bounds, Rect visible);
@@ -60,6 +65,8 @@ internal sealed class PatternGridSurface : Control, IDisposable
         _measuredHeaders = headers;
     }
 
+    internal event Action? Retired;
+
     public PatternGridGeometry Geometry => _geometry;
 
     public void ReplaceGeometry(PatternGridSegmentHeaders headers)
@@ -71,6 +78,7 @@ internal sealed class PatternGridSurface : Control, IDisposable
         _measuredHeaders?.Dispose();
         _measuredHeaders = headers;
         _geometry = headers.Geometry;
+        _painter.ResetGeometry();
         InvalidateMeasure();
         InvalidateVisual();
     }
@@ -83,8 +91,12 @@ internal sealed class PatternGridSurface : Control, IDisposable
         EffectiveViewportChanged -= OnEffectiveViewportChanged;
         _measuredHeaders?.Dispose();
         _measuredHeaders = null;
+        if (_painter is IDisposable disposable) disposable.Dispose();
         _effectiveViewport = default;
         InvalidateVisual();
+        var retired = Retired;
+        Retired = null;
+        retired?.Invoke();
     }
 
     protected override Size MeasureOverride(Size availableSize) => _geometry.Extent;
@@ -103,6 +115,7 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         _scroll.ScrollChanged -= OnScrollChanged;
         _effectiveViewport = default;
+        if (!_retired) _painter.ResetGeometry();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -135,8 +148,17 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         if (_retired) return;
         Rect clip = _geometry.ClipViewport(viewport);
-        if (clip.Width <= 0 || clip.Height <= 0) return;
+        _painter.BeginCollection(clip);
+        try
+        {
+            if (clip.Width <= 0 || clip.Height <= 0) return;
+            CollectVisible(context, clip);
+        }
+        finally { _painter.EndCollection(); }
+    }
 
+    private void CollectVisible(DrawingContext context, Rect clip)
+    {
         // A transparent visible-only backdrop provides the same native input
         // hit surface over blank/ghost regions, without a full-size rectangle.
         using var clipping = context.PushClip(clip);

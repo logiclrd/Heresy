@@ -1496,6 +1496,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	internal void RefreshGrid()
 	{
+		RetireDrawingSurface();
 		_logicalTargetGeneration++;
 		using var diagnosticGrid = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Grid);
 		if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
@@ -5004,6 +5005,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	internal void RefreshCell(int row, int channel)
 	{
+		_drawingPainter?.InvalidateCell(row, channel);
+		InvalidateDrawingPresentation(force: true);
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
 			out TextBlock? note)
@@ -5063,26 +5066,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		ReplayRequiredSeekIndication? seek, string? pitchDetail)
 	{
 		Ui1Diagnostics.EditorIndication();
-		if (!_configuration.ShowReplayRequiredSeekHints)
-			seek = null;
-		string? tip = indication is null ? seek?.Message
-			: seek is null ? indication.Message
-			: indication.Message + " " + seek.Message;
-		string? pitchTip = pitchDetail is null ? tip
-			: tip is null ? pitchDetail : pitchDetail + "\n" + tip;
-		ToolTip.SetTip(noteField, pitchTip);
-		ToolTip.SetTip(octaveField, pitchTip);
-		ToolTip.SetTip(volumeField, tip);
-		ToolTip.SetTip(effects, tip);
-		// '⚠' describes incompatible flattened operations; '↳'
-		// describes valid lifecycle control. An optional '⏱' is only
-		// a performance hint, not a rejected effect.
-		string prefix = indication is null ? string.Empty
-			: indication.IsConditional ? "? "
-			: indication.HasVoiceSpecificEffects ? "⚠ " : "↳ ";
-		if (seek is not null)
-			prefix += seek.IsConditional ? "? " : "⏱ ";
-		SetNoteParts(note, octave, suffix, noteText, prefix);
+		var labels = PatternGridIndicationLabels.Create(indication, seek, pitchDetail,
+			_configuration.ShowReplayRequiredSeekHints);
+		ToolTip.SetTip(noteField, labels.PitchTooltip);
+		ToolTip.SetTip(octaveField, labels.PitchTooltip);
+		ToolTip.SetTip(volumeField, labels.WarningTooltip);
+		ToolTip.SetTip(effects, labels.WarningTooltip);
+		SetNoteParts(note, octave, suffix, noteText, labels.Prefix);
 	}
 
 	/// <summary>Keep the combined Note/Octave width fixed and place indicators,
@@ -5146,7 +5136,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	}
 
 	/// <summary>Reapply the session preference without rebuilding cells.</summary>
-	public void RefreshSeekHints() => RefreshFlattenedIndications();
+	public void RefreshSeekHints()
+	{
+		_drawingPainter?.InvalidateLabels();
+		RefreshFlattenedIndications();
+	}
 
 	private void RefreshFlattenedIndications(HashSet<(int Row, int Channel)>? changedCells = null)
 	{
@@ -5159,6 +5153,16 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Seek))
 			_seekIndications = ReplayRequiredSeekWarnings.Analyze(
 			_workspace.Document, _context);
+		_drawingPainter?.InvalidateLabelsWhere(address =>
+		{
+			if (changedCells?.Contains(address) == true) return true;
+			previousIndications.TryGetValue(address, out var oldIndication);
+			_flattenedIndications.TryGetValue(address, out var newIndication);
+			previousSeek.TryGetValue(address, out var oldSeek);
+			_seekIndications.TryGetValue(address, out var newSeek);
+			return !Equals(oldIndication, newIndication) || !Equals(oldSeek, newSeek);
+		});
+		InvalidateDrawingPresentation(force: true);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
 		{
 			if (row < 0) continue;
@@ -5257,6 +5261,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				PopulateRangeOverlays(layer, updated, address);
 		}
 		_flattenedRanges = updated;
+		InvalidateDrawingPresentation(force: true);
 	}
 
 	private static bool SameRangePieces(
@@ -5498,6 +5503,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 					|| first.Text != digits[..1] || second.Text != digits[1..]
 					|| !ReferenceEquals(first.Foreground, field.BorderBrush))
 					PatternVolumePreviewRenderer.ShowPending(display, digit, committed, field.BorderBrush!);
+				InvalidateDrawingPresentation();
 				return;
 			}
 			PatternVolumePreviewRenderer.Restore(display, committed);
@@ -5507,6 +5513,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_volumeInput.Reset();
 			_volumePreviewAddress = null;
 		}
+		InvalidateDrawingPresentation();
 	}
 
 	private void RefreshEffectHint()
@@ -5532,6 +5539,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private void RefreshCellEffectState(int row, int channel)
 	{
+		InvalidateDrawingPresentation();
 		if (!_effectStrips.TryGetValue(
 			(row, channel),
 			out PatternEffectStripControl? strip))
