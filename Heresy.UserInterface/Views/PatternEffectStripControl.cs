@@ -657,8 +657,8 @@ public sealed class PatternEffectStripControl : UserControl
 			long generation = _menuGeneration;
 			bool Valid() => session == opened && generation == _menuGeneration && IsTargetCurrent();
 			menu.ItemsSource = index is int i
-				? BuildContextMenuItems(i, _effects[i], Valid)
-				: BuildEmptyContextMenuItems(Valid);
+				? PatternEffectMenuItems.BuildContextMenuItems(MenuActions, i, _effects[i], Valid)
+				: PatternEffectMenuItems.BuildEmptyContextMenuItems(MenuActions, Valid);
 		}
 
 		menu.Opening += (_, args) =>
@@ -705,160 +705,13 @@ public sealed class PatternEffectStripControl : UserControl
 			if (menu.IsOpen) menu.Close();
 	}
 
-	private object[] BuildContextMenuItems(
-		int index,
-		PatternEffectViewModel effect, Func<bool> valid)
-	{
-		Ui1Diagnostics.Menu();
-		MenuItem insertTrackerBefore =
-			new() { Header = "Insert Tracker Slot Before" };
-		insertTrackerBefore.Click += (_, _) => { if (valid()) _requestInsert(index, false); };
-
-		MenuItem insertTrackerAfter =
-			new() { Header = "Insert Tracker Slot After" };
-		insertTrackerAfter.Click += (_, _) => { if (valid()) _requestInsert(index, true); };
-
-		MenuItem insertNativeBefore =
-			new() { Header = "Insert Native Effect Before..." };
-		insertNativeBefore.Click += (_, _) => { if (valid()) _requestInsertNative(index, false); };
-
-		MenuItem insertNativeAfter =
-			new() { Header = "Insert Native Effect After..." };
-		insertNativeAfter.Click += (_, _) => { if (valid()) _requestInsertNative(index, true); };
-
-		MenuItem copyStack = new() { Header = "Copy Effect Stack" };
-		copyStack.Click += (_, _) => { if (valid()) _requestCopyStack(); };
-
-		MenuItem pasteStack = new() { Header = "Paste Effect Stack" };
-		pasteStack.Click += (_, _) => { if (valid()) _requestPasteStack(); };
-
-		MenuItem delete = new() { Header = "Delete" };
-		delete.Click += (_, _) => { if (valid()) _requestDelete(index); };
-
-		List<object> items = [];
-		if (!effect.IsTrackerStyle)
-		{
-			MenuItem edit =
-				new()
-				{
-					Header = "Edit Parameters...",
-				};
-			edit.Click += (_, _) =>
-			{
-				if (!valid()) return;
-				_requestSelection(index, ExpandedEffectField.Native);
-				_requestEditNative(index);
-			};
-			items.Add(edit);
-			items.Add(new Separator());
-		}
-		items.Add(copyStack);
-		items.Add(pasteStack);
-		items.Add(new Separator());
-		items.Add(BuildPopulatedTrackerPicker(index, valid));
-		items.Add(insertTrackerBefore);
-		items.Add(insertTrackerAfter);
-		items.Add(insertNativeBefore);
-		items.Add(insertNativeAfter);
-		items.Add(new Separator());
-		items.Add(delete);
-
-		return items.ToArray();
-	}
-
-	private object[] BuildEmptyContextMenuItems(Func<bool> valid)
-	{
-		Ui1Diagnostics.Menu();
-		MenuItem pasteStack = new() { Header = "Paste Effect Stack" };
-		pasteStack.Click += (_, _) => { if (valid()) _requestPasteStack(); };
-		MenuItem insertNative = new() { Header = "Insert Native Effect..." };
-		insertNative.Click += (_, _) => { if (valid()) _requestInsertNativeEmpty(); };
-		return
-		[
-			pasteStack,
-			new Separator(),
-			BuildTrackerPicker(command => { if (valid()) _requestInsertTracker(null, false, command); }),
-			insertNative,
-		];
-	}
-
-	/// <summary>
-	/// In a populated stack, menu placement is relative to the *clicked*
-	/// sticker, never whichever item last held the keyboard cursor. Keep
-	/// the existing blank-slot and native-effect actions alongside it.
-	/// </summary>
-	private MenuItem BuildPopulatedTrackerPicker(int effectIndex, Func<bool> valid)
-		=> new()
-		{
-			Header = "Insert Tracker Effect...",
-			ItemsSource = new[]
-			{
-				BuildTrackerPicker(
-					command => { if (valid()) _requestInsertTracker(effectIndex, false, command); },
-					"Before selected"),
-				BuildTrackerPicker(
-					command => { if (valid()) _requestInsertTracker(effectIndex, true, command); },
-					"After selected"),
-			},
-		};
-
-	private static MenuItem BuildTrackerCommandChoice(
-		TrackerEffectCommand descriptor, Action<char> onChosen)
-	{
-		Ui1Diagnostics.Choice();
-		MenuItem item = new()
-		{
-			Header = descriptor.DisplayName,
-			// The swatch uses exactly the same palette and key as the
-			// effect sticker, without compromising menu text contrast.
-			Icon = new Border
-			{
-				Width = 12,
-				Height = 12,
-				CornerRadius = new CornerRadius(2),
-				Background = BrushFor(PatternEffectCodec.TrackerColorKey(
-					descriptor.Letter)),
-			},
-		};
-		item.Click += (_, _) => onChosen(descriptor.Letter);
-		return item;
-	}
-
-	private static MenuItem BuildTrackerPicker(
-		Action<char> onChosen, string header = "Insert Tracker Effect...")
-		=> new()
-		{
-			Header = header,
-			ItemsSource = PatternEffectCodec.TrackerCommands
-				.Select(descriptor => BuildTrackerCommandChoice(descriptor, onChosen))
-				.ToArray(),
-		};
+	private EffectMenuActions MenuActions => new(_requestSelection, _requestEditNative,
+		_requestInsertNative, _requestInsertNativeEmpty, _requestCopyStack, _requestPasteStack,
+		_requestDelete, _requestInsert, _requestInsertTracker);
 
 	private int GetDragTargetIndex(double canvasX)
-	{
-		if (_effects.Count == 0)
-			return 0;
-
-		double maxScroll =
-			EffectStripLayout.GetMaximumExpandedScroll(
-				_effects.Count,
-				_viewportWidth,
-				TabWidth,
-				EdgeWidth);
-		double edge = maxScroll > 0
-			? Math.Min(EdgeWidth, _viewportWidth / 2)
-			: 0;
-		double contentWidth = _effects.Count * TabWidth;
-		double firstX = maxScroll > 0
-			? edge
-			: Math.Max(0, _viewportWidth - contentWidth);
-		double contentX =
-			canvasX + _scrollOffset - firstX;
-		// The destination is the tab containing the drop point, not
-		// the next tab when the pointer is in a tab's right half.
-		int index = (int)Math.Floor(contentX / TabWidth);
-		return Math.Clamp(index, 0, _effects.Count - 1);
-	}
+		=> EffectStripLayout.ExpandedPlacement(_effects.Count, _viewportWidth,
+			TabWidth, EdgeWidth, _scrollOffset).DragTarget(canvasX);
 
 	private Control BuildTrackerContent(
 		int index,

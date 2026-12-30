@@ -10,7 +10,8 @@ specified length and digest; it and all derived evidence remain outside Git.
 
 UI4a's reference evidence remains in [the realization report](pattern-editor-realization-cost.md).
 This checkpoint introduces reusable geometry, text shaping, actual
-surface collection and a retained layer painter backed by live editor state,
+surface collection, a retained layer painter backed by live editor state,
+and surface input, native transient interaction and focus/navigation wiring,
 but **does not switch the production Pattern editor to the surface yet**. There is no claim of a native performance gain
 or UI4b acceptance at this checkpoint.
 
@@ -162,12 +163,76 @@ succeeded with zero warnings/errors. These are renderer/adapter tests and
 do not qualify native visual parity, actual integrated UI input, or
 performance of the production editor.
 
+## Installed surface interaction checkpoint
+
+The internal editor constructor can now select the drawing implementation
+from initial construction, without realizing the legacy grid at all. The
+existing structured switch also retires the legacy grid when explicitly
+used by a test. The selected renderer is the sole ScrollViewer content for
+the editor and all subsequent topology refreshes. The public constructors
+still select the legacy renderer at this checkpoint; the remaining
+production cutover and legacy observation migration are deliberately
+separate from proving these native input routes.
+
+The root surface receives pointer, keyboard, text-input and focus events.
+Indexed row/channel lookup rejects furniture and invalid ghost channels;
+cell field hits use the painter's retained measured geometry and effect
+tabs use the painter's arithmetic placement (including frontmost overlap
+and scroll edge precedence). Ordinary field selection and existing
+keyboard/edit commands remain the same editor commands as before. Losing
+surface focus commits a pending Volume digit, while logical navigation
+commits it before leaving the field; plain scrollbar movement does
+neither. Root preview-key release, Ctrl+Tab and recording routes remain
+on the existing editor boundary.
+
+Effect hover is driven only by actual pointer movement. There is one
+expanded address, scroll offset, hover-edge timer and captured drag;
+the four-DIP radial threshold and containing-tab drop rule are shared
+with the legacy semantics. Capture loss, changed target, collapse,
+projection replacement and detachment cancel the gesture. The exact
+effect-stack identity is captured on press and checked on drop, not
+traversed on pointer moves. Keyboard selection explicitly reveals the
+selected tab if it falls behind an overflow edge. A single logical
+tooltip target and reusable timer handle field/indicator/effect hover.
+
+Native Source flyouts, Source Clear and effect context menus create one
+real anchor on invocation, positioned from the same field/tab bounds
+used by the painter. The anchor has no hit surface and does not alter
+logical extent. Menu items are created on invocation, not in ordinary
+rendering, and the native strip and surface use one common menu-item
+builder. Each popup action is fenced by the actual current editor
+generation, occurrence and target identity; menu sessions expire at
+dismissal. Anchor and menu resources are retired on dismissal, scrolling
+entirely out of view, geometry replacement and editor retirement.
+Existing awaited effect action guards continue to apply.
+
+Cursor reveal, playback follow and history-region reveal use indexed
+logical bounds even when no descriptor exists for the target. The root
+retains focus across logical cell moves. Prefix reveal remaps cursor,
+selection and the followed row by occurrence/authored row and replaces
+the surface geometry/header generation in place, without pre-realizing
+concealed rows. Font/foreground or monitor scale changes replace the
+painter and measured generation together on the existing focus host;
+the old shapes are disposed.
+
+Headless tests use actual routed Avalonia events on the installed
+surface and assert that the old realized maps are empty, that no native
+child exists during idle operation, and that the single popup anchor
+retires. They cover input field stops, distant two-axis navigation,
+manual scroll versus pending Volume, offscreen history reveal,
+clicked-tab menu validity and stale-item rejection, Source flyout
+placement and stale selection rejection, effect hover/edge scrolling,
+keyboard-selected overflow reveal, press/drag/capture-loss, prefix
+reveal for one of two aliases, and font-change retirement.
+
 ### Remaining integration
 
-The next integration needs native transient menus/anchors and input
-routing (including effect capture/reorder/edge scroll), shared
-cursor/history/reveal geometry, production surface installation and
-the removal of the legacy realized control maps and obsolete test seams.
-The current grid remains intact during this staging; no native
-performance qualification should be run against these primitives as
-though the renderer conversion were complete.
+The next integration is production cutover: remove the obsolete
+realized-cell/furniture/menu maps, legacy control construction and
+identity-based test observations; migrate existing diagnostics to
+actual surface draw/retention/interaction metrics and bound any
+remaining per-edit presentation traversal. The installed headless
+surface is the actual renderer/input path, not a mock, but this does
+not yet qualify native platform visual, focus and popup parity, nor
+the specified Q1 performance/retained-memory workloads. No physical
+acceptance is requested until the production conversion is complete.

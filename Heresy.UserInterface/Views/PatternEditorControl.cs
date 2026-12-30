@@ -371,9 +371,34 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		IRecordingHeadTransport? recordingTransport = null,
 		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
 		Func<Task>? stopOrdinaryPlayback = null, Func<Task>? panicPlayback = null)
+		: this(false, owner, workspace, context, close, changed, backLabel, configuration, audition,
+			liveAudition, switchPattern, initialState, manualRowAudition, inputAudition, midiConnected,
+			recordingTransport, isSchedulingAutomaticRows, startOrdinaryPlayback, stopOrdinaryPlayback, panicPlayback)
+	{
+	}
+
+	internal PatternEditorControl(
+		bool useDrawingSurface,
+		Window owner,
+		DocumentWorkspace workspace,
+		PatternEditorContext context,
+		Action close,
+		Action<string> changed,
+		string backLabel = "← Document",
+		UserInterfaceConfiguration? configuration = null,
+		Func<NoteSchedule, Task>? audition = null,
+		PatternLiveAuditionActions? liveAudition = null,
+		Action<PatternEditorSwitchRequest>? switchPattern = null,
+		PatternEditorOpenState? initialState = null,
+		Func<PatternEditorPlaybackCursor, long, int?, DataPatternDefinition.CapturedRow?, Task>? manualRowAudition = null,
+		PatternInputAuditionActions? inputAudition = null, bool midiConnected = false,
+		IRecordingHeadTransport? recordingTransport = null,
+		Func<bool>? isSchedulingAutomaticRows = null, Func<Task>? startOrdinaryPlayback = null,
+		Func<Task>? stopOrdinaryPlayback = null, Func<Task>? panicPlayback = null)
 	{
 		using var diagnosticConstruct = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Construct);
 		Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Constructing, context?.DiagnosticId ?? 0);
+		_useDrawingSurface = useDrawingSurface;
 		_owner = owner ?? throw new ArgumentNullException(nameof(owner));
 		_workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
 		_context = context ?? throw new ArgumentNullException(nameof(context));
@@ -568,6 +593,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		// measured from the actual status font in both situations.
 		_message.PropertyChanged += (_, args) =>
 		{
+			if (args.Property == TextBlock.FontSizeProperty || args.Property == TextBlock.FontFamilyProperty
+				|| args.Property == TextBlock.FontStyleProperty || args.Property == TextBlock.FontStretchProperty
+				|| args.Property == TextBlock.ForegroundProperty)
+				RefreshDrawingTypography();
 			if (args.Property == TextBlock.FontSizeProperty
 				|| args.Property == TextBlock.FontFamilyProperty
 				|| args.Property == TextBlock.FontWeightProperty
@@ -589,12 +618,14 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_titleEditor.LostFocus += (_, _) => CloseTitleEdit(commit: true);
 
 		Content = BuildContent();
+		_owner.ScalingChanged += OnDrawingScaleChanged;
 		UpdateStatusViewportHeight();
 		AttachedToVisualTree += (_, _) =>
 		{
 			using var diagnosticAttach = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Attached);
 			Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.Attached, _diagnosticGridRevision);
 			UpdateStatusViewportHeight();
+			RefreshDrawingTypography();
 			RequestPlaybackFollow();
 			// The constructor's grid is not attached when it first asks
 			// for focus. Give the real cursor cell focus after attachment.
@@ -833,6 +864,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private PatternPlaybackFollowScroll.RowBounds? PlaybackRowBounds(int displayRow)
 	{
+		if (IsDrawingSurfaceInstalled && _drawingSurface!.Geometry.TryGetRowBounds(displayRow, out Rect logical))
+			return new PatternPlaybackFollowScroll.RowBounds(logical.Top, logical.Bottom);
 		if (_patternGrid is not Grid grid
 			|| !_rowHeaders.TryGetValue(displayRow, out Border? header)
 			|| header.Bounds.Height <= 0)
@@ -846,7 +879,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	private bool ScrollPlaybackRowIntoView()
 	{
-		if (_patternGrid is null || _playbackDisplayRows.Count == 0
+		if ((!IsDrawingSurfaceInstalled && _patternGrid is null) || _playbackDisplayRows.Count == 0
 			|| _scroll.Viewport.Height <= 0 || _scroll.Extent.Height <= 0)
 			return false;
 
@@ -891,6 +924,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (!ReferenceEquals(e.Source, _scroll) || _historyEnded) return;
 		using var diagnosticScroll = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Scroll);
 		ObserveViewport();
+		OnDrawingViewportChanged();
 		double height = _scroll.Viewport.Height;
 		double oldHeight = _resizeViewportHeight;
 		double oldOffset = _resizeViewportOffset;
@@ -1555,6 +1589,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				PatternSourceTintResolver.Analyze(_workspace.Document, _context));
 		RemapPlaybackDisplayRows();
 
+		if (_useDrawingSurface)
+		{
+			InstallDrawingSurface();
+			return;
+		}
+
 		Grid grid;
 		using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Realize))
 		{
@@ -2066,10 +2106,6 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		Point point = e.GetPosition(cell);
 		PatternCell? patternCell =
 			editorRow.Pattern.Grid[editorRow.PatternRow, channel];
-		bool sourceWasActive =
-			_cursor.Row == row
-				&& _cursor.Channel == channel
-				&& _cursor.Field == PatternCellField.Source;
 		int effectCount = patternCell?.Effects.Count ?? 0;
 		bool singleTrackerStyle =
 			effectCount != 1
@@ -2105,27 +2141,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				octaveLeft: octaveLeft,
 				octaveWidth: octaveWidth);
 
-		if (_expandedCell == (row, channel))
-			CollapseVisualEffects(collapseCursor: true);
-
-		if (_volumePreviewAddress is (int pendingRow, int pendingChannel)
-			&& (pendingRow != row || pendingChannel != channel
-				|| field != PatternCellField.Volume))
-			CommitPendingVolumeOnFocusLoss(pendingRow, pendingChannel);
-		_volumeInput.Reset();
-		_cursor.SetPosition(row, channel, field);
-		UpdateCurrentPatternControls();
-		// A just-committed partial volume may have rebuilt the old cell.
-		// Focus the current control in the rebuilt grid, not a stale Border.
-		FocusCursorCell();
-		RefreshCursorVisuals();
-		if (field == PatternCellField.Source
-			&& sourceWasActive
-			&& e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed
-			&& _sourceFields.TryGetValue((row, channel), out Border? sourceField))
-		{
-			OpenSourcePopup(row, channel, sourceField);
-		}
+		NavigatePointerCell(row, channel, field, e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed);
 		e.Handled = true;
 	}
 
@@ -2659,11 +2675,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 			if ((e.KeyModifiers & KeyModifiers.Alt) != 0
 				&& e.Key == Key.Down
-				&& _sourceFields.TryGetValue(
-					(row, channel),
-					out Border? sourceField))
+				&& OpenSourceAt(row, channel))
 			{
-				OpenSourcePopup(row, channel, sourceField);
 				e.Handled = true;
 				return;
 			}
@@ -3170,6 +3183,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		CommitPendingVolumeOnLeavingEditor();
 		EndHistorySession();
 		_owner.Deactivated -= OnOwnerDeactivated;
+		_owner.ScalingChanged -= OnDrawingScaleChanged;
 		_cursor.ChannelChanging -= OnHistoryChannelChanging;
 		_followRepeatKeys.Clear();
 		_previewRepeatKeys.Clear();
@@ -4665,6 +4679,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return;
 
 		var previous = _expandedCell;
+		if (previous != (row, channel)) ResetSurfaceExpansion();
 		_expandedCell = (row, channel);
 		if (previous is (int oldRow, int oldChannel) && previous != _expandedCell)
 			RefreshCellEffectState(oldRow, oldChannel);
@@ -4686,6 +4701,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return;
 
 		_expandedCell = null;
+		ResetSurfaceExpansion();
 		if (collapseCursor
 			&& _cursor.IsExpanded
 			&& _cursor.Row == row
@@ -4701,6 +4717,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		object? sender,
 		PointerPressedEventArgs e)
 	{
+		if (IsDrawingSurfaceInstalled && _drawingSurface is { } surface)
+		{
+			if (e.Source is not Visual visual || !ReferenceEquals(visual, surface)
+				&& !visual.GetVisualAncestors().Any(a => ReferenceEquals(a, surface)))
+				InterruptPatternHistory();
+			if (_expandedCell is { } address
+				&& surface.Geometry.TryGetCellBounds(address.Row, address.Channel, out Rect surfaceBounds)
+				&& !PatternGridEffectPainter.Bounds(surfaceBounds, true).Contains(e.GetPosition(surface)))
+				CollapseVisualEffects(collapseCursor: true);
+			return;
+		}
 		if (_patternGrid is not Grid grid || e.Source is not Visual source
 			|| (!ReferenceEquals(source, grid)
 				&& !source.GetVisualAncestors().Any(ancestor => ReferenceEquals(ancestor, grid))))
@@ -4733,6 +4760,13 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		object? sender,
 		PointerEventArgs e)
 	{
+		if (IsDrawingSurfaceInstalled && _drawingSurface is { } surface)
+		{
+			// Inside the root surface, its own route already handled hover.
+			if (!ReferenceEquals(e.Source, surface) && _surfaceDragPointer is null)
+				CollapseSurfaceForDistance(e.GetPosition(surface));
+			return;
+		}
 		Point pointer = e.GetPosition(this);
 		if (_lastEffectPointerPosition == pointer)
 			return;
@@ -4948,7 +4982,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	internal void OpenSourcePopup(
 		int row,
 		int channel,
-		Border placementTarget)
+		Border placementTarget, Func<bool>? valid = null, Action? closed = null)
 	{
 		PatternEditorRow editorRow = _context.GetRow(row);
 		PatternSourceOption[] options =
@@ -4987,15 +5021,17 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			if (list.SelectedItem is not PatternSourceOption selected)
 				return;
 
-			SetSource(row, channel, selected.Id);
+			if (valid?.Invoke() != false)
+				SetSource(row, channel, selected.Id);
 			flyout.Hide();
 		};
 		flyout.Closed += (_, _) =>
 		{
+			closed?.Invoke();
 			if (!ReferenceEquals(_sourceFlyout, flyout))
 				return;
 			_sourceFlyout = null;
-			FocusCursorCell();
+			if (!_retiringSurfacePopup) FocusCursorCell();
 		};
 		_sourceFlyout?.Hide();
 		_sourceFlyout = flyout;
@@ -5006,6 +5042,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	internal void RefreshCell(int row, int channel)
 	{
 		_drawingPainter?.InvalidateCell(row, channel);
+		if (_surfaceDragPointer is not null && _surfaceDragAddress == (row, channel)) CancelSurfaceDrag();
+		if (IsDrawingSurfaceInstalled && _expandedCell == (row, channel)) ScrollSurfaceEffects(0);
+		if (_surfaceTooltipTarget is { } tooltip && (tooltip.Row, tooltip.Channel) == (row, channel))
+			SetSurfaceTooltip(null, null);
 		InvalidateDrawingPresentation(force: true);
 		if (!_noteTexts.TryGetValue(
 			(row, channel),
@@ -5160,7 +5200,10 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			_flattenedIndications.TryGetValue(address, out var newIndication);
 			previousSeek.TryGetValue(address, out var oldSeek);
 			_seekIndications.TryGetValue(address, out var newSeek);
-			return !Equals(oldIndication, newIndication) || !Equals(oldSeek, newSeek);
+			bool changed = !Equals(oldIndication, newIndication) || !Equals(oldSeek, newSeek);
+			if (changed && _surfaceTooltipTarget is { } tooltip && (tooltip.Row, tooltip.Channel) == address)
+				SetSurfaceTooltip(null, null);
+			return changed;
 		});
 		InvalidateDrawingPresentation(force: true);
 		foreach (((int row, int channel), TextBlock note) in _noteTexts)
@@ -5323,7 +5366,8 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		return brush;
 	}
 
-	private bool GridHasKeyboardFocus => _patternGrid?.IsKeyboardFocusWithin == true;
+	private bool GridHasKeyboardFocus => IsDrawingSurfaceInstalled
+		? _drawingSurface!.IsKeyboardFocusWithin : _patternGrid?.IsKeyboardFocusWithin == true;
 
 	private void PaintCellVisual(int row, int channel)
 	{
@@ -5576,6 +5620,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		if (_context.Rows.Count == 0)
 			return;
 
+		if (IsDrawingSurfaceInstalled)
+		{
+			FocusDrawingCursor();
+			return;
+		}
 		if (_cellBorders.TryGetValue(
 			(_cursor.Row, _cursor.Channel),
 			out Border? border))
@@ -5591,6 +5640,11 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 	private void ScrollCursorIntoView()
 	{
 		using var diagnosticReveal = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.CursorReveal);
+		if (IsDrawingSurfaceInstalled)
+		{
+			RevealDrawingCursor(horizontal: false);
+			return;
+		}
 		if (_patternGrid is not Grid grid
 			|| !_cellBorders.TryGetValue(
 				(_cursor.Row, _cursor.Channel), out Border? border)

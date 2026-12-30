@@ -923,6 +923,52 @@ public sealed class PatternMovingRecordingTests
 	}
 
 	[AvaloniaTest]
+	public async Task DrawingSurfacePrefixRevealKeepsSurfaceAndOnlyRevealsPresentedOccurrence()
+	{
+		var workspace = new DocumentWorkspace();
+		const int rows = 256;
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long prefix", rows, 2);
+		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Orders");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		workspace.Document.Add(sequence);
+		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			editor.UseDrawingSurfaceForTesting();
+			window.UpdateLayout();
+			var surface = editor.DrawingSurfaceForTesting!;
+			var geometry = surface.Geometry;
+			Assert.That(context.Rows.Count, Is.EqualTo(2));
+			Assert.That(editor.CellBordersForTesting, Is.Empty);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.PresentedOverride = new RootRowVisit(8, 42, 100, pattern.Id,
+				sequence.Id, 0, 0, rows, rows - 1, true, TimeSpan.Zero, null);
+			editor.ObserveRecordingForTesting();
+			window.UpdateLayout();
+			Assert.That(context.Rows.Count, Is.EqualTo(rows + 1));
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+			Assert.That(editor.DrawingSurfaceForTesting, Is.SameAs(surface));
+			Assert.That(surface.Geometry, Is.Not.SameAs(geometry));
+			Assert.That(surface.Geometry.Extent.Height - geometry.Extent.Height,
+				Is.EqualTo((rows - 1) * PatternGridGeometry.RowHeight + PatternGridGeometry.PrefixSeparatorHeight).Within(.01));
+			Assert.That(context.Segments[0].VisibleStartRow, Is.Zero);
+			Assert.That(context.Segments[1].VisibleStartRow, Is.EqualTo(rows - 1));
+			Assert.That(context.GetRow(rows).SequenceEntryIndex, Is.EqualTo(1));
+			Assert.That(editor.CellBordersForTesting, Is.Empty);
+			Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(rows - 1));
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
 	public async Task ScriptStatusFollowsOnlyTheExactPresentedOccurrence()
 	{
 		var workspace = new DocumentWorkspace();

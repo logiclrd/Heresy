@@ -41,6 +41,12 @@ internal readonly record struct EffectStripPlacement(int Count, double FirstX, d
         return (start, end);
     }
 
+    // Unlike HitTab, a captured drag can finish outside either edge.
+    // Clamp to the containing slot, without jumping at half-tab width.
+    public int DragTarget(double x)
+        => Count == 0 || Step <= 0 ? 0
+            : (int)Math.Clamp(Math.Floor((x - FirstX) / Step), 0, Count - 1);
+
     // Tabs paint in ascending order, so overlapped compact tabs hit the
     // last (frontmost) tab. Scroll edge controls sit above every tab.
     public int HitTab(double x)

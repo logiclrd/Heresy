@@ -82,6 +82,13 @@ public sealed partial class PatternEditorControl
 
     private void ReconcileCellVisuals()
     {
+        if (IsDrawingSurfaceInstalled)
+        {
+            RefreshVolumePreview();
+            RefreshEffectHint();
+            InvalidateDrawingPresentation();
+            return;
+        }
         using var refresh = Ui1Diagnostics.BeginRefresh(_context.Rows.Count, _cellBorders.Count);
         VisualInputs current = CurrentVisualInputs();
         if (_paintedVisuals == current && _paintedPlaybackRows.SetEquals(_playbackDisplayRows))
@@ -294,6 +301,7 @@ public sealed partial class PatternEditorControl
 
     private void RetireEffectMenus()
     {
+        if (_drawingSurface is { } surface) RetireSurfacePopup(surface);
         foreach (var strip in _effectStrips.Values) strip.RetireMenus();
     }
 }

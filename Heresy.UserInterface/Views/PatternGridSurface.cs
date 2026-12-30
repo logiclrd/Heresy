@@ -37,11 +37,43 @@ internal interface IPatternGridPainter
 internal sealed class PatternGridSurface : Control, IDisposable
 {
     private readonly ScrollViewer _scroll;
-    private readonly IPatternGridPainter _painter;
+    private IPatternGridPainter _painter;
     private PatternGridGeometry _geometry;
     private Rect _effectiveViewport;
     private PatternGridSegmentHeaders? _measuredHeaders;
     private bool _retired;
+    private Border? _anchor;
+    private Rect _anchorBounds;
+
+    // This is the only native child of the surface, present solely while
+    // an interaction needs a real placement target. It never receives hits
+    // or contributes to the measured logical extent.
+    internal Border AcquireAnchor(Rect bounds)
+    {
+        ObjectDisposedException.ThrowIf(_retired, this);
+        if (_anchor is not null) ReleaseAnchor(_anchor);
+        _anchorBounds = bounds;
+        _anchor = new Border { Focusable = false, IsHitTestVisible = false };
+        LogicalChildren.Add(_anchor);
+        VisualChildren.Add(_anchor);
+        InvalidateMeasure();
+        TopLevel.GetTopLevel(this)?.UpdateLayout();
+        return _anchor;
+    }
+
+    internal void ReleaseAnchor(Border target)
+    {
+        if (!ReferenceEquals(_anchor, target)) return;
+        _anchor = null;
+        VisualChildren.Remove(target);
+        LogicalChildren.Remove(target);
+        _anchorBounds = default;
+        InvalidateMeasure();
+    }
+
+    internal int AnchorCount => _anchor is null ? 0 : 1;
+    internal bool IsRetired => _retired;
+    internal Rect AnchorBounds => _anchorBounds;
 
     public PatternGridSurface(ScrollViewer scroll, PatternGridGeometry geometry, IPatternGridPainter painter)
     {
@@ -83,6 +115,22 @@ internal sealed class PatternGridSurface : Control, IDisposable
         InvalidateVisual();
     }
 
+    // A typography or device-scale change invalidates both the calculated
+    // extent and the prepared draw data. Swap the complete generation in
+    // place; retaining the native focus/scroll host does not retain shapes
+    // calculated with the old metrics.
+    public void ReplacePresentation(PatternGridSegmentHeaders headers, IPatternGridPainter painter)
+    {
+        ObjectDisposedException.ThrowIf(_retired, this);
+        _measuredHeaders?.Dispose();
+        if (_painter is IDisposable disposable) disposable.Dispose();
+        _measuredHeaders = headers;
+        _painter = painter;
+        _geometry = headers.Geometry;
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
     public void Dispose()
     {
         if (_retired) return;
@@ -97,9 +145,30 @@ internal sealed class PatternGridSurface : Control, IDisposable
         var retired = Retired;
         Retired = null;
         retired?.Invoke();
+        if (_anchor is not null) ReleaseAnchor(_anchor);
     }
 
-    protected override Size MeasureOverride(Size availableSize) => _geometry.Extent;
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _anchor?.Measure(_anchorBounds.Size);
+        return _geometry.Extent;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        _anchor?.Arrange(_anchorBounds);
+        return finalSize;
+    }
+
+    internal Rect CurrentViewport
+    {
+        get
+        {
+            var offset = _scroll.Offset;
+            return _geometry.ClipViewport(_effectiveViewport.Intersect(
+                new Rect(new Point(offset.X, offset.Y), _scroll.Viewport)));
+        }
+    }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -136,10 +205,7 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         base.Render(context);
         if (_retired || !this.IsAttachedToVisualTree()) return;
-        var offset = _scroll.Offset;
-        var extentViewport = new Rect(new Point(offset.X, offset.Y), _scroll.Viewport);
-        Rect visible = _geometry.ClipViewport(_effectiveViewport.Intersect(extentViewport));
-        Collect(context, visible);
+        Collect(context, CurrentViewport);
     }
 
     // This is the actual Render traversal, exposed to deterministic headless

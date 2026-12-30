@@ -345,17 +345,27 @@ public sealed partial class PatternEditorControl
 
     private void ScrollHistoryRegion(HashSet<(int Row, int Channel)> addresses, Vector previous)
     {
-        if (_patternGrid is not Grid grid) return;
+        var grid = _patternGrid;
+        if (!IsDrawingSurfaceInstalled && grid is null) return;
         Rect? region = null;
         // Layout-only/name-only replay falls back to the logical cell.
         if (addresses.Count == 0 && _context.Rows.Count != 0)
             addresses.Add((_cursor.Row, _cursor.Channel));
         foreach (var address in addresses)
         {
-            if (!_cellBorders.TryGetValue(address, out Border? border)
-                || border.TranslatePoint(default, grid) is not Point topLeft)
-                continue;
-            Rect bounds = new(topLeft, border.Bounds.Size);
+            Rect bounds;
+            if (IsDrawingSurfaceInstalled)
+            {
+                if (!_drawingSurface!.Geometry.TryGetCellBounds(address.Row, address.Channel, out bounds))
+                    continue;
+            }
+            else
+            {
+                if (!_cellBorders.TryGetValue(address, out Border? border)
+                    || border.TranslatePoint(default, grid!) is not Point topLeft)
+                    continue;
+                bounds = new(topLeft, border.Bounds.Size);
+            }
             region = region is Rect existing ? existing.Union(bounds) : bounds;
         }
         if (region is not Rect area) return;

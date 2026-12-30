@@ -95,6 +95,8 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
     }
 
     public double ColumnHeaderHeight { get; }
+    public PatternGridSegmentHeaders CreateHeaders(Func<PatternEditorSegment, bool> isScript)
+        => new(_source.Context, ColumnHeaderHeight, _text, _header, _scale, isScript);
     internal int RetainedCells => _cells.Count;
     internal int RetainedInteractionCells => _pendingHit.HasValue ? 1 : 0;
     internal int RetainedLabels => _labels.Count + _scripts.Count;
@@ -199,18 +201,24 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
     // between scroll invalidation and Render may prepare one descriptor,
     // which the next collection either retains or retires.
     public bool TryGetCellGeometry(int row, int channel, out PatternGridCellGeometry geometry)
+        => TryGetCellLabels(row, channel, out geometry, out _);
+
+    public bool TryGetCellLabels(int row, int channel, out PatternGridCellGeometry geometry,
+        out PatternGridCellLabels labels)
     {
         var context = _source.Context;
         if ((uint)row >= (uint)context.Rows.Count
             || (uint)channel >= (uint)context.GetRow(row).Pattern.ChannelCount)
         {
             geometry = default;
+            labels = default;
             return false;
         }
         var address = (row, channel);
         if (_cells.TryGetValue(address, out var entry))
         {
             geometry = entry.Painter.Geometry;
+            labels = entry.Painter.Labels;
             return true;
         }
         if (_pendingHit is not { } pending || pending.Address != address)
@@ -219,6 +227,7 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
             _pendingHit = (address, CreateCell(row, channel));
         }
         geometry = _pendingHit.Value.Entry.Painter.Geometry;
+        labels = _pendingHit.Value.Entry.Painter.Labels;
         return true;
     }
 
