@@ -175,9 +175,10 @@ causes, not timing assertions. See the native qualification results below.
 
 Implementation revision `8d012b127ab8902f259ca9a743c6438016940f20`,
 parent `492cdba5f6f22041f1efcd0e9cebd5e10792c68c`.
-Owner reports all UI3-T7 tests passed on Linux. Exact tested revision and
-reference configuration are separately requested for the Completion Report;
-the traces do not embed either identity. All seven supplied schema-3
+Owner confirms all UI3-T7 tests passed using a Release build of that exact
+implementation revision, with the same Linux/KDE X11 viewport and audio
+configuration as UI2 (the reference settings in the runbook above).
+Revision and settings are owner-confirmed, not embedded in the traces. All seven supplied schema-3
 journals (9,877 records) have contiguous indices, final reserved = flushed,
 and zero drops. Private source fixture/variants and raw traces are not published.
 
