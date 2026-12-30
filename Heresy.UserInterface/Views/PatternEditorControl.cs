@@ -41,19 +41,19 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 {
 	// 10% wider than the original 280-DIP cell. All 28 extra DIPs are
 	// allocated to Source, not the Note/Octave or Volume/Effect stops.
-	private const double CellWidth = 308;
-	private const double RowHeaderWidth = 54;
-	private const double RowHeight = 28;
+	private const double CellWidth = PatternGridGeometry.CellWidth;
+	private const double RowHeaderWidth = PatternGridGeometry.RowHeaderWidth;
+	private const double RowHeight = PatternGridGeometry.RowHeight;
 	// Source consumes whatever remains after Note, Octave and the
 	// content-sized indicator. Keep room for its coloured name badge
 	// even if a combined speed/status suffix is unusually long.
-	private const double MinimumSourceWidth = 64;
-	private const double VolumeWidth = 34;
-	private const double EffectWidth = 54;
-	private const double NoteNameWidth = 44;
-	private const double NoteOctaveWidth = 22;
-	private const double PitchedNoteNameWidth = 26;
-	private const double PitchedNoteOctaveWidth = NoteNameWidth + NoteOctaveWidth - PitchedNoteNameWidth;
+	private const double MinimumSourceWidth = PatternGridCellGeometry.MinimumSourceWidth;
+	private const double VolumeWidth = PatternGridCellGeometry.VolumeWidth;
+	private const double EffectWidth = PatternGridCellGeometry.EffectWidth;
+	private const double NoteNameWidth = PatternGridCellGeometry.NoteNameWidth;
+	private const double NoteOctaveWidth = PatternGridCellGeometry.NoteOctaveWidth;
+	private const double PitchedNoteNameWidth = PatternGridCellGeometry.PitchedNoteNameWidth;
+	private const double PitchedNoteOctaveWidth = PatternGridCellGeometry.PitchedNoteOctaveWidth;
 
 	// The input stops remain Grid columns; the cursor is an overlay fitted
 	// after the labels are arranged. No cursor measurement changes the text.
@@ -1496,6 +1496,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 
 	internal void RefreshGrid()
 	{
+		_logicalTargetGeneration++;
 		using var diagnosticGrid = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Grid);
 		if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
 		{
@@ -1659,6 +1660,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 			return false;
 		}
 
+		_logicalTargetGeneration++;
 		// An expanded effect cursor can reference a cell shifted to another
 		// row or discarded by Insert/Delete. Collapse it before repainting.
 		CollapseVisualEffects(collapseCursor: true);
@@ -5091,44 +5093,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		TextBlock note, TextBlock octave, TextBlock suffix,
 		string noteText, string prefix)
 	{
-		// The status glyphs stay separate from the fixed-width Note name,
-		// so CUT and OFF cannot be clipped by their indication prefix.
-		// Put [mix] before optional speed details so it cannot be hidden
-		// by a long nondefault speed suffix.
-		const string mixdownSuffix = " [mix]";
-		bool isMixdown = noteText.EndsWith(
-			mixdownSuffix, StringComparison.Ordinal);
-		string fullText = noteText;
-		if (isMixdown)
-			noteText = noteText[..^mixdownSuffix.Length];
-		string indicators = prefix.Replace(" ", string.Empty);
-		ToolTip.SetTip(suffix, string.IsNullOrEmpty(indicators)
-			? fullText : indicators + " " + fullText);
-		string mixdown = isMixdown ? mixdownSuffix : string.Empty;
-		int octaveStart = noteText.Length > 2 && noteText[2] == '-' ? 3 : 2;
-		bool pitched = noteText.Length > octaveStart
-			&& noteText[0] is >= 'A' and <= 'G'
-			&& noteText[1] is '-' or '#'
-			&& char.IsDigit(noteText[octaveStart]);
-		if (pitched)
-		{
-			int end = octaveStart;
-			while (end < noteText.Length && char.IsDigit(noteText[end]))
-				end++;
-			// Keep a pitch's superscript direction with its octave glyphs,
-			// immediately after the note rather than in the indicator column.
-			if (end < noteText.Length && noteText[end] is '⁺' or '⁻')
-				end++;
-			note.Text = noteText[..2];
-			octave.Text = noteText[2..end];
-			suffix.Text = indicators + mixdown + noteText[end..];
-		}
-		else
-		{
-			note.Text = noteText;
-			octave.Text = string.Empty;
-			suffix.Text = indicators + mixdown;
-		}
+		PatternNoteLabelParts parts = PatternNoteLabelParts.Split(noteText, prefix);
+		ToolTip.SetTip(suffix, parts.Tooltip);
+		note.Text = parts.Note;
+		octave.Text = parts.Octave;
+		suffix.Text = parts.Indicator;
+		bool pitched = parts.Pitched;
 		// Align the glyph advances at their shared boundary with no
 		// artificial inter-field margin. The separate cursor overlays
 		// never change the measured glyph positions as focus moves.

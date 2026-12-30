@@ -256,20 +256,40 @@ public sealed partial class PatternEditorControl
         return true;
     }
 
-    private Func<bool> CaptureEffectActionTarget(int row, int channel)
-    {
-        if (!_realizedRows.TryGetValue(row, out var address)
-            || !CanAcceptCellInput || (uint)row >= (uint)_context.Rows.Count
-            || (uint)channel >= (uint)address.Row.Pattern.ChannelCount)
-            return () => false;
+    // Structural edits retire outstanding coordinate-based actions. This
+    // generation does not change on ordinary scrolling or visual repaint.
+    private long _logicalTargetGeneration;
 
-        PatternCell? cell = address.Row.Pattern.Grid[address.Row.PatternRow, channel];
-        var stack = cell?.Effects.Select(PatternEffectViewModel.Create).ToArray()
-            ?? Array.Empty<PatternEffectViewModel>();
-        // A dialog or clipboard await must not apply to the next editor,
-        // a shifted occurrence, or another stack now occupying the slot.
-        return () => address.DisplayRow == row
-            && IsCurrentEffectMenuTarget(address, channel, stack);
+    internal Func<bool> CaptureEffectActionTarget(int row, int channel)
+    {
+        if (!CanAcceptCellInput || (uint)row >= (uint)_context.Rows.Count)
+            return static () => false;
+        PatternEditorRow address = _context.GetRow(row);
+        if ((uint)channel >= (uint)address.Pattern.ChannelCount)
+            return static () => false;
+
+        long generation = _logicalTargetGeneration;
+        PatternCell? cell = address.Pattern.Grid[address.PatternRow, channel];
+        var stack = cell?.Effects.ToArray() ?? Array.Empty<PatternEffect>();
+
+        // Capture the logical binding, not a realized row/control.
+        // Reference identity also distinguishes equal-valued effect instances.
+        // Empty targets must be invalidated by structural shifts even when
+        // both the old and new cells happen to be null.
+        return () =>
+        {
+            if (!CanAcceptCellInput || _logicalTargetGeneration != generation
+                || (uint)row >= (uint)_context.Rows.Count
+                || !ReferenceEquals(_context.GetRow(row), address)
+                || (uint)channel >= (uint)address.Pattern.ChannelCount)
+                return false;
+            PatternCell? current = address.Pattern.Grid[address.PatternRow, channel];
+            if (!ReferenceEquals(cell, current) || (current?.Effects.Count ?? 0) != stack.Length)
+                return false;
+            for (int i = 0; i < stack.Length; i++)
+                if (!ReferenceEquals(current!.Effects[i], stack[i])) return false;
+            return true;
+        };
     }
 
     private void RetireEffectMenus()

@@ -411,4 +411,39 @@ public sealed class PatternCellIndicatorLayoutTests
         Assert.That(SourceLeft(editor, 0), Is.EqualTo(baselineSource).Within(1.1));
     }
 
+    [AvaloniaTest]
+    public void MeasuredGeometryMatchesExistingContentSizedInputStops()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 1, 1);
+        PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
+        TextBlock note = editor.NoteTextsForTesting[(0, 0)];
+        TextBlock octave = editor.OctaveTextsForTesting[(0, 0)];
+        TextBlock suffix = editor.NoteSuffixTextsForTesting[(0, 0)];
+        using var cache = new PatternGridTextCache();
+        PatternGridTextCache.Style Style(TextBlock block) => new(
+            new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch),
+            block.FontSize, block.Foreground ?? Brushes.Black, block.FlowDirection,
+            block.TextAlignment, block.LineHeight, block.LetterSpacing);
+        foreach (var (text, prefix) in new[] { ("C-4", ""), ("G#12 s×0.75 [mix]", "↳ ⏱ "),
+            ("OFF", "⚠ "), ("CUT", ""), ("—", "") })
+        {
+            PatternEditorControl.SetNoteParts(note, octave, suffix, text, prefix);
+            ArrangeCell(editor, 0);
+            var parts = PatternNoteLabelParts.Split(text, prefix);
+            var suffixLayout = cache.Measure(parts.Indicator, Style(suffix),
+                PatternGridCellGeometry.MaximumIndicatorTextWidth, trimming: TextTrimming.CharacterEllipsis);
+            // TextBlock's Auto column is layout-rounded in the headless
+            // 1x host; pitch labels explicitly disable rounding.
+            var geometry = PatternGridCellGeometry.Create(parts,
+                cache.Measure(parts.Note, Style(note)).WidthIncludingTrailingWhitespace,
+                cache.Measure(parts.Octave, Style(octave)).WidthIncludingTrailingWhitespace,
+                Math.Ceiling(suffixLayout.WidthIncludingTrailingWhitespace));
+            Assert.That(geometry.Source.Left, Is.EqualTo(SourceLeft(editor, 0)).Within(0.001),
+                text + " with " + prefix + $" (layout {suffixLayout.WidthIncludingTrailingWhitespace}, actual {suffix.Bounds.Width}, desired {suffix.DesiredSize.Width})");
+            Assert.That(geometry.HitTest(geometry.Source.Left + 0.1, 0, true), Is.EqualTo(PatternCellField.Source));
+            Assert.That(geometry.HitTest(geometry.Octave.Right - 0.1, 0, true), Is.EqualTo(PatternCellField.Octave));
+        }
+    }
+
 }

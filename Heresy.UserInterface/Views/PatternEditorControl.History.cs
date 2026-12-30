@@ -269,6 +269,7 @@ public sealed partial class PatternEditorControl
                     _ = PublishMovingRevisionAsync();
                 }
                 _historyRevision = _historyDocument.DocumentRevision;
+                _logicalTargetGeneration++;
                 var focus = movingFocus ?? _historyLocation ?? CurrentHistoryLocation();
                 var changes = _historyChanges!;
                 int row = changes.RequiresGridRebuild ? _context.Refresh(focus.Row)

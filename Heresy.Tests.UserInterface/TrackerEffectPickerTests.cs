@@ -282,6 +282,33 @@ public sealed class TrackerEffectPickerTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public void AwaitedEffectActionIsBoundToLogicalOccurrenceAndGeneration()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 4, 1);
+        var cell = pattern.Grid.GetOrCreateCell(2, 0);
+        cell.Effects.Add(new TonePortamentoPatternEffect(0x17));
+        var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "AA");
+        sequence.Entries.Add(new SequenceEntry(pattern.Id));
+        sequence.Entries.Add(new SequenceEntry(pattern.Id));
+        var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+        var editor = new PatternEditorControl(new Window(), workspace, context, () => { }, _ => { });
+
+        var original = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(original(), Is.True);
+        cell.Effects[0] = new TonePortamentoPatternEffect(0x17);
+        Assert.That(original(), Is.False, "equal-looking replacement is a different effect");
+        var beforeRebuild = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(beforeRebuild(), Is.True);
+        editor.RefreshGrid();
+        Assert.That(beforeRebuild(), Is.False);
+        var beforeClose = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(beforeClose(), Is.True);
+        editor.EndHistorySession();
+        Assert.That(beforeClose(), Is.False);
+    }
+
     private static PatternEffectStripControl NewStrip(
         Action<int?, bool, char> insert)
         => new(

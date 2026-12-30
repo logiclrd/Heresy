@@ -114,6 +114,7 @@ public sealed partial class PatternEditorControl
 		long started = Stopwatch.GetTimestamp();
 		if (!_context.RevealPrefix(pattern, row, sequence, order))
 			return false;
+		_logicalTargetGeneration++;
 
 		// Every map is keyed by the same display index. Translate them as
 		// one transaction; hidden rows belonging to other occurrences remain
