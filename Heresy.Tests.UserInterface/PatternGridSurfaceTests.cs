@@ -128,4 +128,37 @@ public sealed class PatternGridSurfaceTests
         finally { window.Close(); }
     }
 
+
+    [AvaloniaTest]
+    public void SurfaceConsumesMeasuredBannerGeometryAndRetiresItsGeneration()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Banner", 4, 1);
+        var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "Sequence");
+        sequence.Entries.Add(new Heresy.Core.Sequences.SequenceEntry(pattern.Id));
+        var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+        using var cache = new PatternGridTextCache(1);
+        var style = new PatternGridTextCache.Style(new Typeface(FontFamily.Default), 12, Brushes.Black);
+        var first = new PatternGridSegmentHeaders(context, 20, cache, style, 1, _ => false);
+        var painter = new Painter();
+        using var surface = new PatternGridSurface(new ScrollViewer(), first, painter);
+        var band = first.Geometry.GetBand(1);
+        Rect view = new(0, band.Top, first.Geometry.Extent.Width, band.Height);
+        cache.Clear();
+        Assert.That(cache.LayoutCreations, Is.EqualTo(1));
+        using var bitmap = new RenderTargetBitmap(new PixelSize(362, 100), new Vector(96, 96));
+        using var drawing = bitmap.CreateDrawingContext();
+        surface.Collect(drawing, view);
+        Assert.That(painter.Operations, Is.Empty, "Normal banner uses the measured renderer, not the fallback painter.");
+        Assert.That(cache.LayoutCreations, Is.EqualTo(1));
+        var replacement = new PatternGridSegmentHeaders(context, 20, cache, style with { FontSize = 18 }, 1, _ => false);
+        surface.ReplaceGeometry(replacement);
+        Assert.That(surface.Geometry, Is.SameAs(replacement.Geometry));
+        Assert.That(surface.Geometry.GetBand(1).Height, Is.GreaterThan(band.Height));
+        Assert.That(() => first.Draw(drawing, 0, view, view), Throws.TypeOf<System.ObjectDisposedException>());
+        surface.Dispose();
+        surface.Collect(drawing, view);
+        Assert.That(() => replacement.Draw(drawing, 0, view, view), Throws.TypeOf<System.ObjectDisposedException>());
+    }
+
 }

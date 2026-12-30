@@ -29,12 +29,14 @@ internal interface IPatternGridPainter
 /// clipping and changes of parent geometry. No fallback full-extent rendering
 /// when detached or before the first usable viewport.
 /// </summary>
-internal sealed class PatternGridSurface : Control
+internal sealed class PatternGridSurface : Control, IDisposable
 {
     private readonly ScrollViewer _scroll;
     private readonly IPatternGridPainter _painter;
     private PatternGridGeometry _geometry;
     private Rect _effectiveViewport;
+    private PatternGridSegmentHeaders? _measuredHeaders;
+    private bool _retired;
 
     public PatternGridSurface(ScrollViewer scroll, PatternGridGeometry geometry, IPatternGridPainter painter)
     {
@@ -49,16 +51,40 @@ internal sealed class PatternGridSurface : Control
         EffectiveViewportChanged += OnEffectiveViewportChanged;
     }
 
-    public PatternGridGeometry Geometry
+    // For actual Sequence content this overload couples the header layout
+    // lifetime to the very geometry it determined. The geometry-only form
+    // above is useful for deterministic traversal tests and plain Patterns.
+    public PatternGridSurface(ScrollViewer scroll, PatternGridSegmentHeaders headers, IPatternGridPainter painter)
+        : this(scroll, headers.Geometry, painter)
     {
-        get => _geometry;
-        set
-        {
-            if (ReferenceEquals(_geometry, value)) return;
-            _geometry = value;
-            InvalidateMeasure();
-            InvalidateVisual();
-        }
+        _measuredHeaders = headers;
+    }
+
+    public PatternGridGeometry Geometry => _geometry;
+
+    public void ReplaceGeometry(PatternGridSegmentHeaders headers)
+    {
+        ObjectDisposedException.ThrowIf(_retired, this);
+        if (ReferenceEquals(_measuredHeaders, headers)) return;
+        // Transfer ownership atomically on the UI thread: never collect
+        // the new geometry using the old measured text or vice versa.
+        _measuredHeaders?.Dispose();
+        _measuredHeaders = headers;
+        _geometry = headers.Geometry;
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    public void Dispose()
+    {
+        if (_retired) return;
+        _retired = true;
+        _scroll.ScrollChanged -= OnScrollChanged;
+        EffectiveViewportChanged -= OnEffectiveViewportChanged;
+        _measuredHeaders?.Dispose();
+        _measuredHeaders = null;
+        _effectiveViewport = default;
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize) => _geometry.Extent;
@@ -66,8 +92,11 @@ internal sealed class PatternGridSurface : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _scroll.ScrollChanged += OnScrollChanged;
-        InvalidateVisual();
+        if (!_retired)
+        {
+            _scroll.ScrollChanged += OnScrollChanged;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -93,7 +122,7 @@ internal sealed class PatternGridSurface : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        if (!this.IsAttachedToVisualTree()) return;
+        if (_retired || !this.IsAttachedToVisualTree()) return;
         var offset = _scroll.Offset;
         var extentViewport = new Rect(new Point(offset.X, offset.Y), _scroll.Viewport);
         Rect visible = _geometry.ClipViewport(_effectiveViewport.Intersect(extentViewport));
@@ -104,6 +133,7 @@ internal sealed class PatternGridSurface : Control
     // tests that provide a drawing context and an independently known view.
     internal void Collect(DrawingContext context, Rect viewport)
     {
+        if (_retired) return;
         Rect clip = _geometry.ClipViewport(viewport);
         if (clip.Width <= 0 || clip.Height <= 0) return;
 
@@ -136,7 +166,9 @@ internal sealed class PatternGridSurface : Control
                     break;
 
                 case PatternGridGeometry.BandKind.Segment:
-                    _painter.SegmentHeader(context, band.SegmentIndex, bounds, bounds.Intersect(clip));
+                    var visible = bounds.Intersect(clip);
+                    if (_measuredHeaders?.Draw(context, band.SegmentIndex, bounds, visible) != true)
+                        _painter.SegmentHeader(context, band.SegmentIndex, bounds, visible);
                     break;
 
                 case PatternGridGeometry.BandKind.PrefixSeparator:

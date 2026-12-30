@@ -102,9 +102,14 @@ existing ScrollViewer as host. Its measure returns the logical extent;
 effective viewport is in the surface's content DIPs, and is intersected with
 the current ScrollViewer offset/viewport. ScrollChanged and
 EffectiveViewportChanged explicitly invalidate, not enqueue historical
-work. Detached/empty view draws nothing. The actual Render collection
-directly seeks visible bands/channels and dispatches each intersecting
-header/row/cell once to a specialized painter. Individual painter
+work. Detached/empty view draws nothing. The actual Render collection directly seeks visible bands/channels and
+dispatches each intersecting header/row/cell once to a specialized painter.
+The surface can own a `PatternGridSegmentHeaders` generation and take its
+geometry and prepared text together; replacing that geometry retires the
+previous measured generation atomically on the UI thread. The surface
+itself draws normal banners using this generation; only fixed-height
+Script banners dispatch to their dedicated painter. Explicit surface
+retirement releases the prepared headers and scroll subscriptions. Individual painter
 responsibilities are responsible for primitive-level culling and clipping;
 this root alone is not a proof of full production operation bounds.
 The transparent input backdrop is clipped to the visible rect.

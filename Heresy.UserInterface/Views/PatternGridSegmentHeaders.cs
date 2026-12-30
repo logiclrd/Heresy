@@ -20,6 +20,7 @@ internal sealed class PatternGridSegmentHeaders : IDisposable
 
     private readonly PatternGridTextCache.LayoutScope _scope;
     private readonly PatternGridTextCache.PreparedText?[] _labels;
+    private bool _disposed;
     public PatternGridGeometry Geometry { get; }
     internal int DistinctMeasuredLayouts => _scope.Count;
 
@@ -67,6 +68,7 @@ internal sealed class PatternGridSegmentHeaders : IDisposable
     // painter. Normal text is never looked up/re-shaped during drawing.
     public bool Draw(DrawingContext context, int segmentIndex, Rect bounds, Rect visible)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var label = _labels[segmentIndex];
         if (label is null) return false;
         Rect clip = bounds.Intersect(visible);
@@ -88,5 +90,11 @@ internal sealed class PatternGridSegmentHeaders : IDisposable
         return true;
     }
 
-    public void Dispose() => _scope.Dispose();
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _scope.Dispose();
+        Array.Clear(_labels);
+    }
 }
