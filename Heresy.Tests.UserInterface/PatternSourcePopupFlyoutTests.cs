@@ -21,9 +21,10 @@ namespace Heresy.Tests.UserInterface;
 public sealed class PatternSourcePopupFlyoutTests
 {
     private static Flyout OpenSource(
-        PatternEditorControl editor, Border placementTarget)
+        PatternEditorControl editor)
     {
-        editor.OpenSourcePopup(0, 0, placementTarget);
+        editor.SetCursorPositionForTesting(0, 0, PatternCellField.Source);
+        editor.OnCellKeyDownAsync(0, 0, new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.Down, KeyModifiers = Avalonia.Input.KeyModifiers.Alt }).GetAwaiter().GetResult();
         return editor.SourceFlyoutForTesting!;
     }
 
@@ -32,7 +33,6 @@ public sealed class PatternSourcePopupFlyoutTests
         DocumentWorkspace Workspace,
         DataPatternDefinition Pattern,
         PatternEditorControl Editor,
-        Border Target,
         ObjectId First,
         ObjectId Second) Setup()
     {
@@ -52,9 +52,7 @@ public sealed class PatternSourcePopupFlyoutTests
         owner.Content = editor;
         owner.Show();
         owner.UpdateLayout();
-        Border target =
-            editor.SourceFieldsForTesting[(0, 0)];
-        return (owner, workspace, pattern, editor, target, first, second);
+        return (owner, workspace, pattern, editor, first, second);
     }
 
     [AvaloniaTest]
@@ -63,7 +61,7 @@ public sealed class PatternSourcePopupFlyoutTests
         var test = Setup();
         try
         {
-            Flyout flyout = OpenSource(test.Editor, test.Target);
+            Flyout flyout = OpenSource(test.Editor);
             Assert.Multiple(() =>
             {
                 Assert.That(flyout.IsOpen, Is.True);
@@ -101,7 +99,7 @@ public sealed class PatternSourcePopupFlyoutTests
         var test = Setup();
         try
         {
-            Flyout first = OpenSource(test.Editor, test.Target);
+            Flyout first = OpenSource(test.Editor);
             Border container = (Border)first.Content!;
             ListBox list = (ListBox)container.Child!;
             PatternSourceOption[] options =
@@ -115,9 +113,7 @@ public sealed class PatternSourcePopupFlyoutTests
 
             // A new popup preselects the committed Source, and cancelling
             // with light-dismiss/Hide must not edit the document again.
-            Border target =
-                test.Editor.SourceFieldsForTesting[(0, 0)];
-            Flyout second = OpenSource(test.Editor, target);
+            Flyout second = OpenSource(test.Editor);
             ListBox secondList = (ListBox)((Border)second.Content!).Child!;
             Assert.That(((PatternSourceOption)secondList.SelectedItem!).Id,
                 Is.EqualTo(test.Second));

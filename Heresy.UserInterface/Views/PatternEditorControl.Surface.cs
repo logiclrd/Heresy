@@ -10,6 +10,7 @@ using Heresy.Core.Patterns;
 using Heresy.Core.Sequencing;
 using Heresy.Core.Sequences;
 using Heresy.UserInterface.PatternEditing;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.Styling;
 using Heresy.UserInterface.ViewModels;
 using Heresy.Playback;
@@ -21,10 +22,6 @@ public sealed partial class PatternEditorControl
     private PatternGridSurface? _drawingSurface;
     private PatternGridEditorPainter? _drawingPainter;
 
-    // Integration seam used for qualification until the remaining legacy
-    // test observations have been migrated. The selected renderer owns
-    // the ScrollViewer exclusively, including subsequent topology rebuilds.
-    private bool _useDrawingSurface;
     private CursorVisual? _lastSurfaceFocus;
     private readonly record struct DrawingTypography(PatternGridTextCache.Style Regular,
         PatternGridTextCache.Style Pitch, PatternGridTextCache.Style Header, double Scale);
@@ -34,13 +31,6 @@ public sealed partial class PatternEditorControl
         && ReferenceEquals(_scroll.Content, _drawingSurface);
     internal PatternGridSurface? DrawingSurfaceForTesting => _drawingSurface;
     internal PatternGridEditorPainter? DrawingPainterForTesting => _drawingPainter;
-
-    internal void UseDrawingSurfaceForTesting()
-    {
-        if (_useDrawingSurface) return;
-        _useDrawingSurface = true;
-        RefreshGrid();
-    }
 
     private DrawingTypography ReadDrawingTypography()
     {
@@ -57,18 +47,25 @@ public sealed partial class PatternEditorControl
     private void InstallDrawingSurface()
     {
         var typography = ReadDrawingTypography();
-        var (surface, _) = CreateDrawingSurface(_scroll, typography.Regular, typography.Pitch,
-            typography.Header, typography.Scale);
+        PatternGridSurface surface;
+        using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Realize))
+            (surface, _) = CreateDrawingSurface(_scroll, typography.Regular, typography.Pitch,
+                typography.Header, typography.Scale);
         _drawingTypography = typography;
-        _patternGrid = null;
-        _realizedChannelCount = _context.MaxChannelCount;
-        _scroll.Content = surface;
-        RefreshScriptRecordingDisplays();
-        UpdateCurrentPatternControls();
-        InvalidateVisualBaseline();
-        RefreshCursorVisuals();
-        FocusCursorCell();
-        if (!_historyReplaying) RequestPlaybackFollow();
+        using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.GridAttach))
+            _scroll.Content = surface;
+        using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.InitialPresentation))
+        {
+            RefreshScriptRecordingDisplays();
+            UpdateCurrentPatternControls();
+            InvalidateVisualBaseline();
+            RefreshCursorVisuals();
+        }
+        using (Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.InitialFocus))
+        {
+            FocusCursorCell();
+            if (!_historyReplaying) RequestPlaybackFollow();
+        }
         ObserveRealization();
     }
 
@@ -177,10 +174,15 @@ public sealed partial class PatternEditorControl
             _volumePreviewAddress, _volumeInput.PendingTensDigit, _inputMode.Mode, _presentedRecordingVisit, _playbackPosition);
         if (!force && _drawingInputs == current && _drawingPlaybackRows.SetEquals(_playbackDisplayRows))
             return;
+        bool accessibleChange = _drawingInputs is not { } previous
+            || previous.Visuals.Cursor != current.Visuals.Cursor
+            || previous.PendingVolume != current.PendingVolume
+            || previous.VolumeAddress != current.VolumeAddress;
         _drawingInputs = current;
         _drawingPlaybackRows.Clear();
         _drawingPlaybackRows.UnionWith(_playbackDisplayRows);
         surface.InvalidateVisual();
+        if (accessibleChange) surface.RefreshAccessibleName();
     }
 
     private void RetireDrawingSurface()
@@ -195,13 +197,45 @@ public sealed partial class PatternEditorControl
         _drawingPlaybackRows.Clear();
         old?.Dispose();
     }
+    internal (PatternGridCellGeometry Geometry, PatternGridCellLabels Labels, PatternGridCellPaintState State) ObserveCell(int row, int channel)
+        => _drawingPainter!.ObserveCell(row, channel);
+    internal IBrush? ObserveRowBackground(int row) => _drawingPainter!.ObserveRowBackground(row);
+    internal PatternGridScriptPaintState ObserveScript(int order)
+    {
+        for (int i = 0; i < _context.Segments.Count; i++)
+            if (_context.Segments[i].SequenceEntryIndex == order) return _drawingPainter!.ObserveScript(i);
+        throw new ArgumentOutOfRangeException(nameof(order));
+    }
+    internal string ScriptProgressForTesting(int order)
+    {
+        var state = ObserveScript(order);
+        return state.Moving && state.Row is int row ? $"Row: {row + 1} / {state.Count}" : "";
+    }
+
+    // Only called by an actual automation peer, not by ordinary input
+    // or playback. Describe the logical focus even if the cell is offscreen.
+    private string DescribeAccessibleCursor()
+    {
+        if (!ValidSurfaceAddress(_cursor.Row, _cursor.Channel)) return "Pattern grid";
+        var row = _context.GetRow(_cursor.Row);
+        var cell = row.Pattern.Grid[row.PatternRow, _cursor.Channel];
+        string note = PatternCellViewModel.FormatNote(cell?.Note, out _);
+        string source = PatternCellViewModel.FormatSource(_workspace.Document, cell?.EffectiveSourceColumnId ?? ObjectId.None);
+        string volume = PatternCellViewModel.FormatVolume(cell?.Volume);
+        if (_volumePreviewAddress == (_cursor.Row, _cursor.Channel) && _volumeInput.PendingTensDigit is int digit)
+            volume = PatternVolumePreviewRenderer.PendingText(digit, volume);
+        string occurrence = row.SequenceEntryIndex is int order ? $"order {order + 1}, " : "";
+        string field = _cursor.IsExpanded ? $"effect {_cursor.ExpandedEffectIndex + 1} {_cursor.ExpandedField}" : _cursor.Field.ToString();
+        string effect = PatternEffectStatusHints.ForSelection(_cursor, cell) ?? "";
+        return $"Pattern grid, {occurrence}{row.Pattern.Name}, row {row.PatternRow:X2}, channel {_cursor.Channel + 1}, {field}: {note}, {source}, volume {volume}. {effect}";
+    }
+
     private bool IsDrawingScriptSegment(PatternEditorSegment segment)
         => segment.SequenceEntryIndex.HasValue && segment.Pattern is null
             && _workspace.Document.TryGet(segment.PatternId, out var value) && value is ScriptPatternDefinition;
 
     // The adapter deliberately reads the current logical editor state, not
-    // any realized row/field/strip dictionary. The surface can be driven by
-    // the same editor after its input/anchor routing is migrated.
+    // any realized row/field/strip dictionary.
     private sealed class SurfaceVisualSource(PatternEditorControl editor,
         Func<bool> focused, Func<double> effectScroll, Func<int> dragSource) : IPatternGridVisualSource
     {
@@ -218,6 +252,7 @@ public sealed partial class PatternEditorControl
                 editor._configuration.ShowReplayRequiredSeekHints);
             ObjectId sourceId = cell?.EffectiveSourceColumnId ?? ObjectId.None;
             string source = PatternCellViewModel.FormatSource(editor._workspace.Document, sourceId);
+            string sourceTooltip = source;
             IBrush? badge = null;
             if (!sourceId.IsNone && editor._workspace.Document.TryGet(sourceId, out SongObject? value)
                 && value is not null && SongObjectTypePalette.ForObject(value) is Color colour)
@@ -227,7 +262,7 @@ public sealed partial class PatternEditorControl
                     | (uint)colour.G << 8 | colour.B);
             }
             return new(PatternNoteLabelParts.Split(note, warnings.Prefix), source, badge,
-                PatternCellViewModel.FormatVolume(cell?.Volume), warnings.PitchTooltip, warnings.WarningTooltip);
+                PatternCellViewModel.FormatVolume(cell?.Volume), warnings.PitchTooltip, warnings.WarningTooltip, sourceTooltip);
         }
 
         public PatternGridCellPaintState ReadPaintState(int row, int channel)
@@ -289,11 +324,8 @@ public sealed partial class PatternEditorControl
         }
     }
 
-    // This is the actual renderer factory and the current structured test
-    // seam. It makes no child grid controls and owns the text generation.
-    // Input/anchor integration still needs to take ownership of this
-    // surface in RefreshGrid before the legacy grid can be removed.
-    internal (PatternGridSurface Surface, PatternGridEditorPainter Painter) CreateDrawingSurface(
+    // The renderer factory creates one focusable surface and its owned text generation.
+    private (PatternGridSurface Surface, PatternGridEditorPainter Painter) CreateDrawingSurface(
         ScrollViewer scroll, PatternGridTextCache.Style regular, PatternGridTextCache.Style pitch,
         PatternGridTextCache.Style header, double scale, Func<double>? effectScroll = null,
         Func<int>? dragSource = null)
@@ -311,7 +343,32 @@ public sealed partial class PatternEditorControl
             surface = new PatternGridSurface(scroll, headers, painter);
             _drawingSurface = surface;
             _drawingPainter = painter;
+            surface.AccessibleName = DescribeAccessibleCursor;
             WireDrawingInput(surface);
+            if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
+            {
+                surface.DiagnosticId = DiagnosticId;
+                bool first = true;
+                surface.Collected += () =>
+                {
+                    if (!ReferenceEquals(_drawingSurface, surface) || _drawingPainter is not { } current) return;
+                    var counts = surface.LastCollection;
+                    Ui1Diagnostics.EditorDraw(DiagnosticId, _diagnosticGridRevision, counts.Cells, counts.Columns,
+                        counts.RowHeaders, counts.Segments, counts.Separators, current.TabSubmissions,
+                        current.LayoutCreations, current.CellCreations, current.EffectCreations);
+                    var submissions = surface.LastSubmissions;
+                    Ui1Diagnostics.EditorPrimitives(DiagnosticId, _diagnosticGridRevision, submissions.Fills,
+                        submissions.Rounded, submissions.Lines, submissions.Icons);
+                    if (first && submissions.Fills > 0)
+                    {
+                        first = false;
+                        Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.FirstCollection,
+                            _diagnosticGridRevision);
+                        Ui1Diagnostics.EditorMemory(DiagnosticId, Ui1Diagnostics.EditorLife.FirstCollection);
+                    }
+                    ObserveRealization();
+                };
+            }
             surface.PropertyChanged += (_, args) =>
             {
                 if (args.Property == InputElement.IsKeyboardFocusWithinProperty

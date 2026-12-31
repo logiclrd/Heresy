@@ -403,8 +403,7 @@ public sealed partial class PatternEditorControl
 		int display = _context.FindPlaybackDisplayRows(pattern, row, sequence, order).FirstOrDefault(-1);
 		if (display < 0) return;
 		int channel = Math.Min(_cursor.Channel, _context.GetRow(display).Pattern.ChannelCount - 1);
-		bool hadFocus = _cellBorders.TryGetValue((_cursor.Row, _cursor.Channel), out var old)
-			&& old.IsKeyboardFocusWithin;
+		bool hadFocus = GridHasKeyboardFocus;
 		_cursor.SetPosition(display, channel, PatternCellField.Note);
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();

@@ -1,4 +1,4 @@
-# UI4b: Pattern grid surface — implementation checkpoint
+# UI4b: Pattern grid surface — production implementation
 
 ## Base and scope
 
@@ -9,11 +9,16 @@ PR #159 remains draft. The private Q1 fixture was verified against the
 specified length and digest; it and all derived evidence remain outside Git.
 
 UI4a's reference evidence remains in [the realization report](pattern-editor-realization-cost.md).
-This checkpoint introduces reusable geometry, text shaping, actual
-surface collection, a retained layer painter backed by live editor state,
-and surface input, native transient interaction and focus/navigation wiring,
-but **does not switch the production Pattern editor to the surface yet**. There is no claim of a native performance gain
-or UI4b acceptance at this checkpoint.
+The staged geometry, rendering, and routed-input checkpoints are now the
+production editor. Public constructors install the surface directly; topology
+replacement retires and replaces that surface. The old all-cell native grid,
+hidden-prefix realization, per-field dictionaries, and native effect strip
+control have been removed. Only real toolbar/status controls, native popup
+anchors and menus/dialogs remain. The initial cutover parent is
+`438316f05f1a7bba2f5b5f9dba3ccc0d5ca4c88e`; its CI run 52862420643
+passed all six jobs. Native performance and visual parity remain to be qualified
+at the new head. The inventory below describes the *historical* source coupling
+and its replacement, not a parallel production renderer.
 
 ## Existing authority and realization inventory
 
@@ -48,7 +53,7 @@ the band containing a content-space Y or logical row, then arithmetic finds
 half-open visible row/channel intervals. Partial edge intersections are included;
 touching edges and zero-sized views are excluded. A hit in ghost space must
 still be rejected by the caller's occurrence channel validity check. Existing
-tracker DIPs are shared with the legacy grid while transitioning.
+tracker DIPs are unchanged from the legacy grid.
 
 Owner clarification, 2026-12-30: normal Sequence segment headers retain
 their existing word-wrapping. Exact scroll extent and row bounds require
@@ -81,7 +86,7 @@ obsolete cached styles when font/theme/scale changes.
 direction, [mix], speed, warnings and tooltip. `PatternGridCellGeometry`
 accepts measured advances; the user-facing Source stop follows the indicator
 width, and the full octave column (not fitted cursor) remains the input stop.
-The legacy grid currently still provides its arranged measurements.
+The production surface now owns the measured geometry, without any arranged per-field controls.
 
 `PatternGridTextCache` keys actual Avalonia TextLayout by string, typeface,
 size, brush, flow/alignment/line height/spacing, width, trim and wrap.
@@ -133,8 +138,7 @@ before submission.
 
 `EffectStripLayout` now exposes arithmetic compact/expanded placement,
 visible intervals and frontmost-tab hit lookup without allocating an
-entire stack's layout. The native strip uses the same placement and
-selection rules. `PatternGridEffectPainter` draws the compact and expanded
+entire stack's layout. Painting and input use the same placement and selection rules. `PatternGridEffectPainter` draws the compact and expanded
 strips from this placement, including empty placeholder, field selection,
 scroll edges and drag outline. Only intersecting effect identities have
 formatted descriptors; the frame retires identities no longer submitted.
@@ -165,14 +169,10 @@ performance of the production editor.
 
 ## Installed surface interaction checkpoint
 
-The internal editor constructor can now select the drawing implementation
-from initial construction, without realizing the legacy grid at all. The
-existing structured switch also retires the legacy grid when explicitly
-used by a test. The selected renderer is the sole ScrollViewer content for
-the editor and all subsequent topology refreshes. The public constructors
-still select the legacy renderer at this checkpoint; the remaining
-production cutover and legacy observation migration are deliberately
-separate from proving these native input routes.
+All editor constructors now create one drawing surface as the ScrollViewer
+content, without realizing an alternative tree or selecting a test-only
+renderer. Tests use that same production host; synthetic geometry/painter
+tests remain independent of editor construction.
 
 The root surface receives pointer, keyboard, text-input and focus events.
 Indexed row/channel lookup rejects furniture and invalid ghost channels;
@@ -199,8 +199,8 @@ Native Source flyouts, Source Clear and effect context menus create one
 real anchor on invocation, positioned from the same field/tab bounds
 used by the painter. The anchor has no hit surface and does not alter
 logical extent. Menu items are created on invocation, not in ordinary
-rendering, and the native strip and surface use one common menu-item
-builder. Each popup action is fenced by the actual current editor
+rendering, and the native popup uses the common menu-item
+builder and the shared sticker palette. Each popup action is fenced by the actual current editor
 generation, occurrence and target identity; menu sessions expire at
 dismissal. Anchor and menu resources are retired on dismissal, scrolling
 entirely out of view, geometry replacement and editor retirement.
@@ -216,7 +216,7 @@ painter and measured generation together on the existing focus host;
 the old shapes are disposed.
 
 Headless tests use actual routed Avalonia events on the installed
-surface and assert that the old realized maps are empty, that no native
+surface and assert that no native
 child exists during idle operation, and that the single popup anchor
 retires. They cover input field stops, distant two-axis navigation,
 manual scroll versus pending Volume, offscreen history reveal,
@@ -225,14 +225,66 @@ placement and stale selection rejection, effect hover/edge scrolling,
 keyboard-selected overflow reveal, press/drag/capture-loss, prefix
 reveal for one of two aliases, and font-change retirement.
 
-### Remaining integration
+### Production observations and qualification
 
-The next integration is production cutover: remove the obsolete
-realized-cell/furniture/menu maps, legacy control construction and
-identity-based test observations; migrate existing diagnostics to
-actual surface draw/retention/interaction metrics and bound any
-remaining per-edit presentation traversal. The installed headless
-surface is the actual renderer/input path, not a mock, but this does
-not yet qualify native platform visual, focus and popup parity, nor
-the specified Q1 performance/retained-memory workloads. No physical
-acceptance is requested until the production conversion is complete.
+Tests that used row, cell, field or strip controls now observe actual indexed
+bounds, retained measured labels, paint-state layers, selection semantics,
+native popup anchors, or routed input on the production surface. A logical
+cell observation can acquire at most one pending hit descriptor, never a fake
+native control. Old tests asserting two per-cell property writes are replaced
+with unchanged visible descriptor and effect creation counts plus actual
+viewport collection counts; a root invalidation can collect all currently
+visible cells. A retained surface is checked independently of local label
+invalidation and logical edit/undo outcomes. This is not a claim that the
+compositor uses a two-cell dirty rectangle.
+
+One on-demand real Avalon-ia automation peer reports the logical focused
+row, channel, occurrence, field and current values, including an offscreen
+cursor. Ordinary painting does not instantiate this peer or format an
+accessibility name; an existing automation peer updates the name when focus
+content/selection changes. Native assistive technology behavior and any
+limitations of the bounded focus representation require T5/T6 confirmation.
+The surface accepts the existing native key/text input path; actual text
+editing/dialogs continue to be real controls. Source tooltip includes the
+same full source description used before, not just the visible name badge.
+
+## Journal schema 5
+
+The existing opt-in UI1 journal stays bounded and asynchronous, with existing
+schema 1–4 events and phase numbers reserved for historical traces. Schema
+5 adds the following surface events. `tools/ui4_analyze.py` accepts both old
+and new versions without changing their event meanings.
+
+- `EditorSurface` id = editor, a = grid revision, b = logical projected rows,
+  c = logical channels, d = indexed band count, e = actual live native anchor
+  count, f = retained visible editable cell descriptors, g = pending interaction
+  cell descriptor count, h = retained visible furniture labels, i = retained
+  visible effect instance descriptors, j = historical text-cache UTF-16 units.
+  The surface is one native control; anchor count is normally 0 and at most
+  1. Header extent shapes are separately owned by the current generation
+  as described above and are not included by counting cached text units.
+- `EditorDraw` id = editor, a = revision, b = submitted cell sites (including
+  ghosts), c = submitted column-header sites, d = row-header sites,
+  e = segment-header sites, f = prefix-separator sites; g = cumulative tab
+  submissions, h = cumulative shaped-layout creations, i = cumulative cell
+  descriptor creations, j = cumulative effect descriptor creations in the
+  current painter generation. Use differences between consecutive
+  observations of the same painter, not differences across typography or
+  topology changes.
+- `EditorPrimitives` id = editor, a = revision, b = actual grid fill rectangle
+  requests (includes one transparent viewport backdrop and clipped border
+  sides), c = rounded rectangle requests, d = shaped text **line** draw
+  requests, e = Script icon geometry requests. These are instrumented at
+  submission sites, not estimated slots or exact downstream compositor
+  object counts. Clips, transforms and opacity scopes are not counted as
+  primitives. One text line can expand into multiple backend draw objects.
+- `EditorPhase` 31 = DrawCollection (indexed viewport traversal and painting,
+  including retained descriptor retirement). The old Realize phase now
+  constructs only the surface/measured generation. `EditorLife` 19 =
+  FirstCollection (first nonempty draw request for a newly installed surface,
+  not a calibrated screen presentation). GridReplacement c/d now reports
+  outgoing retained cells/furniture labels rather than native cell/header
+  controls. No fake zero-valued old inventory events are emitted.
+
+The physical T4–T6 gates have not been run in scratch. See the
+[UI4b native runbook](pattern-grid-surface-qualification.md).

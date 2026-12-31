@@ -15,7 +15,7 @@ namespace Heresy.UserInterface.Views;
 /// and selection logic, including the scroll-edge and drag-target rules.</summary>
 internal sealed class PatternGridEffectPainter
 {
-    private static readonly Pen NormalPen = new(PatternEffectStripControl.UnselectedTabBrush, 1);
+    private static readonly Pen NormalPen = new(PatternEffectAppearance.UnselectedTabBrush, 1);
     private static readonly Pen SelectedPen = new(Brushes.White, 2);
     private static readonly Pen UnfocusedPen = new(Brushes.Gray, 2);
     private static readonly Pen EmptyPen = new(Brushes.White, 1);
@@ -81,10 +81,10 @@ internal sealed class PatternGridEffectPainter
     }
 
     public static EffectStripPlacement Placement(int count, double width, bool expanded, double scrollOffset)
-        => expanded ? EffectStripLayout.ExpandedPlacement(count, width, PatternEffectStripControl.TabWidth,
-            PatternEffectStripControl.EdgeWidth, scrollOffset)
-            : EffectStripLayout.CompactPlacement(count, width, PatternEffectStripControl.TabWidth,
-            PatternEffectStripControl.RevealWidth);
+        => expanded ? EffectStripLayout.ExpandedPlacement(count, width, PatternEffectAppearance.TabWidth,
+            PatternEffectAppearance.EdgeWidth, scrollOffset)
+            : EffectStripLayout.CompactPlacement(count, width, PatternEffectAppearance.TabWidth,
+            PatternEffectAppearance.RevealWidth);
 
     public static (int Index, ExpandedEffectField Field, int EdgeDirection) Hit(
         IReadOnlyList<PatternEffect> effects, Rect strip, Point point, bool expanded, double scrollOffset)
@@ -119,8 +119,8 @@ internal sealed class PatternGridEffectPainter
         if (effects.Count == 0)
         {
             if (!selection.HasEffectField) return;
-            Rect empty = new(strip.Right - Math.Min(PatternEffectStripControl.TabWidth, strip.Width),
-                strip.Top + 1, Math.Min(PatternEffectStripControl.TabWidth, strip.Width), tabHeight);
+            Rect empty = new(strip.Right - Math.Min(PatternEffectAppearance.TabWidth, strip.Width),
+                strip.Top + 1, Math.Min(PatternEffectAppearance.TabWidth, strip.Width), tabHeight);
             if (empty.Intersect(clip).Width <= 0 || empty.Intersect(clip).Height <= 0) return;
             using var opacity = context.PushOpacity(0.65);
             PatternGridDraw.Rounded(context, null, selection.Focused ? EmptyPen : EmptyUnfocusedPen, empty, clip, 3);
@@ -147,7 +147,7 @@ internal sealed class PatternGridEffectPainter
             var effect = descriptor.View;
             bool whole = selection.WholeTab(effects.Count, index, effect.IsTrackerStyle);
             IPen pen = whole ? selection.Focused ? SelectedPen : UnfocusedPen : NormalPen;
-            if (!PatternGridDraw.Rounded(context, PatternEffectStripControl.BrushFor(effect.ColorKey), pen, tab, tabClip, 3))
+            if (!PatternGridDraw.Rounded(context, PatternEffectAppearance.BrushFor(effect.ColorKey), pen, tab, tabClip, 3))
                 continue;
             TabSubmissions++;
             Rect inside = PatternGridDraw.Inset(tab, pen.Thickness);

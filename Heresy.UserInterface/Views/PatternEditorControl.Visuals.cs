@@ -27,10 +27,6 @@ public sealed partial class PatternEditorControl
         PatternSelectionRegion? Selection, bool Focused,
         Color Major, Color Minor, Color Playback, Color Selected);
 
-    private VisualInputs? _paintedVisuals;
-    private readonly HashSet<int> _paintedPlaybackRows = [];
-    private readonly Dictionary<(int Row, int Channel), Border> _unavailableCells = [];
-    private int _realizedChannelCount;
     private bool _refreshingVisuals;
     private bool _refreshVisualsAgain;
     private SolidColorBrush? _majorRowBrush, _minorRowBrush, _playbackRowBrush;
@@ -41,8 +37,8 @@ public sealed partial class PatternEditorControl
 
     private void InvalidateVisualBaseline()
     {
-        _paintedVisuals = null;
-        _paintedPlaybackRows.Clear();
+        _drawingInputs = null;
+        _drawingPlaybackRows.Clear();
     }
 
     private VisualInputs CurrentVisualInputs() => new(
@@ -82,127 +78,9 @@ public sealed partial class PatternEditorControl
 
     private void ReconcileCellVisuals()
     {
-        if (IsDrawingSurfaceInstalled)
-        {
-            RefreshVolumePreview();
-            RefreshEffectHint();
-            InvalidateDrawingPresentation();
-            return;
-        }
-        using var refresh = Ui1Diagnostics.BeginRefresh(_context.Rows.Count, _cellBorders.Count);
-        VisualInputs current = CurrentVisualInputs();
-        if (_paintedVisuals == current && _paintedPlaybackRows.SetEquals(_playbackDisplayRows))
-        {
-            RefreshVolumePreview();
-            RefreshEffectHint();
-            return;
-        }
-        if (_paintedVisuals is not VisualInputs previous
-            || previous.Major != current.Major || previous.Minor != current.Minor)
-        {
-            foreach (var address in _cellBorders.Keys)
-                if (address.Row >= 0) PaintCellVisual(address.Row, address.Channel);
-            foreach (var address in _unavailableCells.Keys)
-                if (address.Row >= 0) PaintCellVisual(address.Row, address.Channel);
-            using var headers = Ui1Diagnostics.BeginHeaders(_rowHeaders.Count);
-            foreach (int row in _rowHeaders.Keys)
-                PaintRowHeader(row);
-        }
-        else
-        {
-            HashSet<(int Row, int Channel)> dirty = [];
-            HashSet<int> dirtyRows = [];
-            if (previous.Cursor != current.Cursor || previous.Focused != current.Focused)
-            {
-                dirty.Add((previous.Cursor.Row, previous.Cursor.Channel));
-                dirty.Add((current.Cursor.Row, current.Cursor.Channel));
-            }
-            if (previous.ExpandedCell != current.ExpandedCell)
-            {
-                if (previous.ExpandedCell is { } old) dirty.Add(old);
-                if (current.ExpandedCell is { } next) dirty.Add(next);
-            }
-
-            // Membership symmetric difference, not a walk of all cells.
-            foreach (int row in _paintedPlaybackRows)
-                if (!_playbackDisplayRows.Contains(row)) dirtyRows.Add(row);
-            foreach (int row in _playbackDisplayRows)
-                if (!_paintedPlaybackRows.Contains(row) || previous.Playback != current.Playback)
-                    dirtyRows.Add(row);
-
-            void AddSelectionRect(int top, int left, int bottom, int right)
-            {
-                if (left > right || top > bottom) return;
-                top = Math.Max(0, top);
-                bottom = Math.Min(bottom, _context.Rows.Count - 1);
-                for (int row = top; row <= bottom; row++)
-                {
-                    // Playback shading takes precedence over selection.
-                    if (_playbackDisplayRows.Contains(row)) continue;
-                    int channels = _context.GetRow(row).Pattern.ChannelCount;
-                    for (int channel = Math.Max(0, left); channel <= Math.Min(right, channels - 1); channel++)
-                        dirty.Add((row, channel));
-                }
-            }
-
-            void AddDifference(PatternSelectionRegion? from, PatternSelectionRegion? except)
-            {
-                if (from is not { } a) return;
-                if (except is not { } b || b.BottomRow < a.TopRow || b.TopRow > a.BottomRow
-                    || b.RightChannel < a.LeftChannel || b.LeftChannel > a.RightChannel)
-                {
-                    AddSelectionRect(a.TopRow, a.LeftChannel, a.BottomRow, a.RightChannel);
-                    return;
-                }
-                // Four disjoint bands around the intersection. In particular,
-                // growing a tall selection by one row never walks its interior.
-                int top = Math.Max(a.TopRow, b.TopRow);
-                int bottom = Math.Min(a.BottomRow, b.BottomRow);
-                AddSelectionRect(a.TopRow, a.LeftChannel, top - 1, a.RightChannel);
-                AddSelectionRect(bottom + 1, a.LeftChannel, a.BottomRow, a.RightChannel);
-                AddSelectionRect(top, a.LeftChannel, bottom, Math.Max(a.LeftChannel, b.LeftChannel) - 1);
-                AddSelectionRect(top, Math.Min(a.RightChannel, b.RightChannel) + 1, bottom, a.RightChannel);
-            }
-
-            if (previous.Selection != current.Selection)
-            {
-                AddDifference(previous.Selection, current.Selection);
-                AddDifference(current.Selection, previous.Selection);
-            }
-            if ((previous.Selected != current.Selected || previous.Focused != current.Focused)
-                && current.Selection is { } selection)
-                AddSelectionRect(selection.TopRow, selection.LeftChannel, selection.BottomRow, selection.RightChannel);
-
-            foreach (int row in dirtyRows)
-                if ((uint)row < (uint)_context.Rows.Count)
-                    for (int channel = 0; channel < _realizedChannelCount; channel++)
-                        dirty.Add((row, channel));
-
-            foreach (var address in dirty)
-                PaintCellVisual(address.Row, address.Channel);
-
-            if (dirtyRows.Count != 0)
-            {
-                using var headers = Ui1Diagnostics.BeginHeaders(_rowHeaders.Count);
-                foreach (int row in dirtyRows) PaintRowHeader(row);
-            }
-        }
-
-        _paintedVisuals = current;
-        _paintedPlaybackRows.Clear();
-        _paintedPlaybackRows.UnionWith(_playbackDisplayRows);
         RefreshVolumePreview();
         RefreshEffectHint();
-    }
-
-    private void PaintRowHeader(int row)
-    {
-        if ((uint)row >= (uint)_context.Rows.Count || !_rowHeaders.TryGetValue(row, out Border? header))
-            return;
-        Ui1Diagnostics.VisitHeader();
-        PatternEditorRow mapped = _context.GetRow(row);
-        SetBackground(header, GetDisplayRowBackground(row, mapped.Pattern, mapped.PatternRow)
-            ?? Brushes.Transparent);
+        InvalidateDrawingPresentation();
     }
 
     private static IBrush CachedRowBrush(ref SolidColorBrush? brush, Color color)
@@ -219,48 +97,6 @@ public sealed partial class PatternEditorControl
         if (focused) return CachedRowBrush(ref _selectionBrush, color);
         byte gray = (byte)Math.Round(0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B);
         return CachedRowBrush(ref _unfocusedSelectionBrush, Color.FromArgb(color.A, gray, gray, gray));
-    }
-
-    private static void SetBackground(Border border, IBrush value)
-    {
-        if (ReferenceEquals(border.Background, value)) return;
-        border.Background = value;
-        Ui1Diagnostics.PropertyWrite();
-    }
-
-    private static void SetBorderBrush(Border border, IBrush value)
-    {
-        if (ReferenceEquals(border.BorderBrush, value)) return;
-        border.BorderBrush = value;
-        Ui1Diagnostics.PropertyWrite();
-    }
-
-    private static void SetBorderThickness(Border border, Thickness value)
-    {
-        if (border.BorderThickness == value) return;
-        border.BorderThickness = value;
-        Ui1Diagnostics.PropertyWrite();
-    }
-
-    private bool IsCurrentEffectMenuTarget(RealizedRowAddress address, int channel,
-        IReadOnlyList<PatternEffectViewModel> stack)
-    {
-        int row = address.DisplayRow;
-        if (!CanAcceptCellInput || (uint)row >= (uint)_context.Rows.Count
-            || !_realizedRows.TryGetValue(row, out var realized)
-            || !ReferenceEquals(address, realized))
-            return false;
-        PatternEditorRow mapped = _context.GetRow(row);
-        if (!ReferenceEquals(mapped.Pattern, address.Row.Pattern)
-            || mapped.PatternRow != address.Row.PatternRow
-            || mapped.SequenceEntryIndex != address.Row.SequenceEntryIndex
-            || (uint)channel >= (uint)mapped.Pattern.ChannelCount)
-            return false;
-        var effects = mapped.Pattern.Grid[mapped.PatternRow, channel]?.Effects;
-        if ((effects?.Count ?? 0) != stack.Count) return false;
-        for (int i = 0; i < stack.Count; i++)
-            if (!ReferenceEquals(effects![i], stack[i].Effect)) return false;
-        return true;
     }
 
     // Structural edits retire outstanding coordinate-based actions. This
@@ -302,6 +138,5 @@ public sealed partial class PatternEditorControl
     private void RetireEffectMenus()
     {
         if (_drawingSurface is { } surface) RetireSurfacePopup(surface);
-        foreach (var strip in _effectStrips.Values) strip.RetireMenus();
     }
 }

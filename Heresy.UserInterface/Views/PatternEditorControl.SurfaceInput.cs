@@ -84,16 +84,18 @@ public sealed partial class PatternEditorControl
         bool Current() => ReferenceEquals(_drawingSurface, surface) && !surface.IsRetired && CanAcceptCellInput;
         surface.KeyDown += async (_, e) =>
         {
-            if (Current() && ValidSurfaceAddress(_cursor.Row, _cursor.Channel))
+            if (!Current()) { e.Handled = true; return; }
+            if (ValidSurfaceAddress(_cursor.Row, _cursor.Channel))
                 await OnCellKeyDownAsync(_cursor.Row, _cursor.Channel, e);
         };
-        surface.KeyUp += (_, e) => { if (Current()) OnCellKeyUp(e); };
+        surface.KeyUp += (_, e) => { if (Current()) OnCellKeyUp(e); else e.Handled = true; };
         surface.TextInput += (_, e) =>
         {
-            if (Current() && ValidSurfaceAddress(_cursor.Row, _cursor.Channel))
+            if (!Current()) { e.Handled = true; return; }
+            if (ValidSurfaceAddress(_cursor.Row, _cursor.Channel))
                 OnCellTextInput(_cursor.Row, _cursor.Channel, e);
         };
-        surface.PointerPressed += (_, e) => { if (Current()) OnSurfacePressed(surface, e); };
+        surface.PointerPressed += (_, e) => { if (Current()) OnSurfacePressed(surface, e); else e.Handled = true; };
         surface.PointerMoved += (_, e) => { if (Current()) OnSurfaceMoved(surface, e); };
         surface.PointerReleased += (_, e) => { if (Current()) OnSurfaceReleased(surface, e); };
         surface.PointerCaptureLost += (_, e) =>
@@ -105,7 +107,7 @@ public sealed partial class PatternEditorControl
             if (_surfaceDragPointer is null) StopSurfaceEdge();
             SetSurfaceTooltip(null, null);
         };
-        surface.ContextRequested += (_, e) => { if (Current()) OnSurfaceContextRequested(surface, e); };
+        surface.ContextRequested += (_, e) => { if (Current()) OnSurfaceContextRequested(surface, e); else e.Handled = true; };
         surface.LostFocus += (_, _) =>
         {
             if (!Current()) return;
@@ -235,7 +237,7 @@ public sealed partial class PatternEditorControl
             tip = hit.Field switch
             {
                 PatternCellField.Note or PatternCellField.Octave => labels.PitchTooltip,
-                PatternCellField.Source => labels.Source,
+                PatternCellField.Source => labels.SourceTooltip ?? labels.Source,
                 _ => labels.WarningTooltip
             };
         SetSurfaceTooltip(key, tip);
@@ -357,7 +359,7 @@ public sealed partial class PatternEditorControl
         if (_expandedCell is not { } address || !ValidSurfaceAddress(address.Row, address.Channel)
             || _drawingSurface is not { } surface) return;
         double max = EffectStripLayout.GetMaximumExpandedScroll(SurfaceEffects(address.Row, address.Channel).Count,
-            CellWidth - 2, PatternEffectStripControl.TabWidth, PatternEffectStripControl.EdgeWidth);
+            CellWidth - 2, PatternEffectAppearance.TabWidth, PatternEffectAppearance.EdgeWidth);
         double next = Math.Clamp(_surfaceEffectScroll + delta, 0, max);
         if (next == _surfaceEffectScroll) return;
         _surfaceEffectScroll = next;
@@ -388,11 +390,6 @@ public sealed partial class PatternEditorControl
             _surfaceAnchor = anchor;
             var valid = CaptureSurfaceSourceTarget(surface, row, channel);
             OpenSourcePopup(row, channel, anchor, valid, () => ReleaseSurfaceAnchor(surface, anchor));
-            return true;
-        }
-        if (_sourceFields.TryGetValue((row, channel), out Border? legacy))
-        {
-            OpenSourcePopup(row, channel, legacy);
             return true;
         }
         return false;

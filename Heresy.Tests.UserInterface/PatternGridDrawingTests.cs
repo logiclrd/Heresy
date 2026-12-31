@@ -111,7 +111,8 @@ public sealed class PatternGridDrawingTests
     [AvaloniaTest]
     public void RealPainterRetainsOnlyTheIntersectingCellsAcrossLogicalScaleAndScroll()
     {
-        foreach (var (rows, channels) in new[] { (128, 8), (4096, 32) })
+        PatternGridDraw.Submissions? reference = null;
+        foreach (var (rows, channels) in new[] { (128, 8), (400, 8), (4096, 32) })
         {
             DocumentWorkspace workspace = new();
             var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Test", rows, channels);
@@ -125,7 +126,16 @@ public sealed class PatternGridDrawingTests
             // Half of row 3, then rows 4, 5 and half of 6. One-and-a-half
             // channels, beginning halfway through channel 1.
             var view = new Rect(54 + 308 + 154, painter.ColumnHeaderHeight + 3 * 28 + 14, 462, 84);
+            surface.CountSubmissionsForTesting = true;
             surface.Collect(drawing, view);
+            Assert.That(surface.LastCollection.Cells, Is.EqualTo(8));
+            Assert.That(surface.LastCollection.Columns, Is.Zero);
+            Assert.That(surface.LastCollection.RowHeaders, Is.Zero);
+            Assert.That(surface.LastSubmissions.Fills, Is.GreaterThan(0));
+            Assert.That(surface.LastSubmissions.Lines, Is.GreaterThan(0));
+            reference ??= surface.LastSubmissions;
+            Assert.That(surface.LastSubmissions, Is.EqualTo(reference.Value));
+            TestContext.Out.WriteLine($"{rows}x{channels}: {surface.LastCollection.Cells} cell sites; {surface.LastSubmissions}");
             Assert.That(source.LabelReads, Is.EqualTo(8));
             Assert.That(painter.RetainedCells, Is.EqualTo(8));
             Assert.That(painter.CellCreations, Is.EqualTo(8));
@@ -153,6 +163,11 @@ public sealed class PatternGridDrawingTests
             Assert.That(painter.RetainedInteractionCells, Is.EqualTo(1));
             surface.Collect(drawing, default);
             Assert.That(painter.RetainedInteractionCells, Is.Zero);
+            surface.Collect(drawing, new Rect(view.X, view.Y, view.Width / 2, view.Height));
+            Assert.That(surface.LastCollection.Cells, Is.EqualTo(8)); // still intersects two channels
+            surface.Collect(drawing, new Rect(view.X, view.Y, 100, view.Height));
+            Assert.That(surface.LastCollection.Cells, Is.EqualTo(4));
+            Assert.That(painter.RetainedCells, Is.EqualTo(4));
         }
     }
 
@@ -163,7 +178,8 @@ public sealed class PatternGridDrawingTests
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Test", 2, 2);
         pattern.Grid[0, 0] = new PatternCell { Note = new PatternNoteOff(), Volume = 0.5 };
         var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { });
-        var (surface, painter) = editor.CreateDrawingSurface(new ScrollViewer(), TextStyle, TextStyle, TextStyle, 1);
+        var surface = editor.Surface();
+        var painter = editor.DrawingPainterForTesting!;
         using (surface)
         using (var bitmap = new RenderTargetBitmap(new PixelSize(670, 100), new Vector(96, 96)))
         using (var drawing = bitmap.CreateDrawingContext())

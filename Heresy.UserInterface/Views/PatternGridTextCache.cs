@@ -79,6 +79,7 @@ internal sealed class PatternGridTextCache : IDisposable
                 if (intersection.Width <= 0 || intersection.Height <= 0) continue;
                 using var clipping = context.PushClip(clip);
                 lines[i].Draw(context, new Point(origin.X, origin.Y + line.Y));
+                PatternGridDraw.CountTextLine();
                 count++;
             }
             return count;

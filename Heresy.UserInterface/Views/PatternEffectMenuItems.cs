@@ -135,7 +135,7 @@ internal static class PatternEffectMenuItems
 				Width = 12,
 				Height = 12,
 				CornerRadius = new CornerRadius(2),
-				Background = PatternEffectStripControl.BrushFor(PatternEffectCodec.TrackerColorKey(
+				Background = PatternEffectAppearance.BrushFor(PatternEffectCodec.TrackerColorKey(
 					descriptor.Letter)),
 			},
 		};

@@ -25,6 +25,7 @@ internal static partial class Ui1Diagnostics
         VisualWork, MenuOpenBegin, MenuOpenEnd,
         EditorLife, EditorPhaseBegin, EditorPhaseEnd, EditorPhaseWork,
         EditorProjection, EditorControls, EditorStrips, EditorViewport, EditorMemory,
+        EditorSurface, EditorDraw, EditorPrimitives,
     }
 
     internal readonly record struct Entry(
@@ -114,7 +115,7 @@ internal static partial class Ui1Diagnostics
         {
             using (writer)
             {
-                writer.WriteLine(FormattableString.Invariant($"# schema=4,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine(FormattableString.Invariant($"# schema=5,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
                 writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
                 long start = Stopwatch.GetTimestamp();
                 int index = 0;

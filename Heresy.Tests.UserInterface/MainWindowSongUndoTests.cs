@@ -370,8 +370,8 @@ public sealed class MainWindowSongUndoTests
             SetEditor(window, editor);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var cells = editor.CellBordersForTesting;
-            Assert.That(cells[(0,0)].Focus(), Is.True);
+
+            Assert.That(editor.FocusSurface(), Is.True);
             window.KeyPress(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
             Assert.That(work.IsModified, Is.True);

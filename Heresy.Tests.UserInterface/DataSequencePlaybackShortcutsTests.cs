@@ -369,25 +369,24 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             async Task Settle()
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Center(int row) => Top(row) + headers[row].Bounds.Height / 2;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Center(int row) => Top(row) + editor.RowBounds(row).Height / 2;
             await Settle();
-            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * headers[0].Bounds.Height));
+            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * editor.RowBounds(0).Height));
             const int first = 35;
             editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
             scroll.Offset = new Vector(50, Center(first) - scroll.Viewport.Height * 0.65);
             await Settle();
             Vector before = scroll.Offset;
             Assert.That(Center(first) - before.Y, Is.GreaterThan(scroll.Viewport.Height / 2));
-            Assert.That(Top(first + 1) + headers[first + 1].Bounds.Height,
+            Assert.That(Top(first + 1) + editor.RowBounds(first + 1).Height,
                 Is.LessThanOrEqualTo(before.Y + scroll.Viewport.Height));
             Assert.That(Press(editor, Key.F7).Handled, Is.True);
             Assert.That(transport.PlayPatternId, Is.EqualTo(pattern.Id));
@@ -424,7 +423,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
             transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first + 2, null, null));
             await Settle();
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
             Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first + 2) - scroll.Viewport.Height).Within(0.5),
                 "policy A reveals the current row, not the skipped requested start");
             for (int row = first + 3; row <= first + 5; row++)
@@ -466,9 +465,9 @@ public sealed class DataSequencePlaybackShortcutsTests
             editor.SetCursorPositionForTesting(row, 0, PatternCellField.Note);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var header = editor.RowHeadersForTesting[row];
-            double top = header.TranslatePoint(default, editor.PatternGridForTesting!)!.Value.Y;
-            double center = top + header.Bounds.Height / 2;
+            var header = editor.RowBounds(row);
+            double top = header.Top;
+            double center = header.Center.Y;
             var scroll = editor._scroll;
             scroll.Offset = new Vector(0, top - scroll.Viewport.Height - 5);
             Assert.That(Press(editor, Key.F7).Handled, Is.True);
@@ -486,7 +485,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             transport.PublishPosition(new(pattern.Id, row, null, null));
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(scroll.Offset.Y,
-                Is.EqualTo(top + header.Bounds.Height - scroll.Viewport.Height).Within(0.5));
+                Is.EqualTo(top + header.Height - scroll.Viewport.Height).Within(0.5));
         }
         finally
         {
@@ -512,16 +511,15 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             async Task Settle()
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
             await Settle();
             const int first = 35;
             editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
@@ -596,8 +594,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             var follow = editor._followCheckbox;
             async Task Settle()
             {
@@ -605,8 +602,8 @@ public sealed class DataSequencePlaybackShortcutsTests
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
             double Center(int row) => (Top(row) + Bottom(row)) / 2;
             await Settle();
             const int playing = 35;

@@ -9,12 +9,26 @@ namespace Heresy.UserInterface.Views;
 /// furniture retains its original shape, with an explicit visible clip.</summary>
 internal static class PatternGridDraw
 {
+    internal readonly record struct Submissions(int Fills, int Rounded, int Lines, int Icons);
+    [ThreadStatic] private static bool _counting;
+    [ThreadStatic] private static int _fills, _rounded, _lines, _icons;
+    internal static void BeginCount() { _counting = true; _fills = _rounded = _lines = _icons = 0; }
+    internal static Submissions EndCount()
+    {
+        _counting = false;
+        return new(_fills, _rounded, _lines, _icons);
+    }
+    internal static void CountFill() { if (_counting) _fills++; }
+    internal static void CountTextLine() { if (_counting) _lines++; }
+    internal static void CountIcon() { if (_counting) _icons++; }
+
     public static bool Fill(DrawingContext context, IBrush? brush, Rect bounds, Rect visible)
     {
         if (brush is null || ReferenceEquals(brush, Brushes.Transparent)) return false;
         Rect clip = bounds.Intersect(visible);
         if (clip.Width <= 0 || clip.Height <= 0) return false;
         context.FillRectangle(brush, clip);
+        CountFill();
         return true;
     }
 
@@ -51,6 +65,7 @@ internal static class PatternGridDraw
         if (shape.Width <= 0 || shape.Height <= 0) return false;
         double corner = Math.Max(0, radius - inset);
         context.DrawRectangle(fill, border, shape, corner, corner);
+        if (_counting) _rounded++;
         return true;
     }
 

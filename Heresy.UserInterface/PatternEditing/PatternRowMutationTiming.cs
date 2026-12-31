@@ -5,8 +5,9 @@ namespace Heresy.UserInterface.PatternEditing;
 /// <summary>
 /// Instrumentation for an Insert/Delete from the native Pattern grid.
 /// Times include live UI work, not only the underlying sparse data shift.
-/// An operation is also bounded by CellsRepainted and RealizedCells: unlike
-/// a full RefreshGrid, it never recreates the latter's Avalonia controls.
+/// LogicalCellsInvalidated describes the edited occurrence suffixes, not draw
+/// submissions. RetainedCellDescriptors is the actual post-invalidation
+/// presentation inventory; the same drawing surface remains installed.
 /// This transient diagnostic record is never part of song persistence.
 /// </summary>
 public sealed record PatternRowMutationTiming(
@@ -15,5 +16,5 @@ public sealed record PatternRowMutationTiming(
 	TimeSpan Decorations,
 	TimeSpan CursorAndFocus,
 	TimeSpan Total,
-	int CellsRepainted,
-	int RealizedCells);
+	long LogicalCellsInvalidated,
+	int RetainedCellDescriptors);

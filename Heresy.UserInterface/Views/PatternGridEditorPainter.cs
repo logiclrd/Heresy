@@ -101,6 +101,8 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
     internal int RetainedInteractionCells => _pendingHit.HasValue ? 1 : 0;
     internal int RetainedLabels => _labels.Count + _scripts.Count;
     internal int RetainedEffects => _effects.RetainedDescriptors;
+    internal int RetainedTextUnits => _text.RetainedTextUnits;
+    internal long LayoutCreations => _text.LayoutCreations;
     internal long CellCreations { get; private set; }
     internal long EffectCreations => _effects.DescriptorCreations;
     internal long TabSubmissions => _effects.TabSubmissions;
@@ -231,6 +233,16 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
         return true;
     }
 
+    internal (PatternGridCellGeometry Geometry, PatternGridCellLabels Labels, PatternGridCellPaintState State) ObserveCell(int row, int channel)
+    {
+        if (!TryGetCellLabels(row, channel, out var geometry, out var labels))
+            throw new ArgumentOutOfRangeException(nameof(row));
+        return (geometry, labels, _source.ReadPaintState(row, channel));
+    }
+
+    internal IBrush? ObserveRowBackground(int row) => _source.RowBackground(row);
+    internal PatternGridScriptPaintState ObserveScript(int segment) => _source.ScriptState(segment);
+
     private string LabelText(int kind, int id)
     {
         var key = (kind, id);
@@ -325,6 +337,7 @@ internal sealed class PatternGridEditorPainter : IPatternGridPainter, IDisposabl
             using var clipping = context.PushClip(iconClip);
             using var transform = context.PushTransform(Matrix.CreateScale(16.0 / 12, 16.0 / 12)
                 * Matrix.CreateTranslation(icon.X, icon.Y));
+            PatternGridDraw.CountIcon();
             context.DrawGeometry(state.Moving && state.Row.HasValue ? Brushes.Green : Brushes.Black,
                 null, !state.Moving ? StopShape : state.Row.HasValue ? PlayShape : PauseShape);
         }

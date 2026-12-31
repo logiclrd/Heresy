@@ -29,19 +29,11 @@ public sealed partial class PatternEditorControl
     {
         if (DiagnosticId == 0 || !Ui1Diagnostics.EditorEnabled) return;
         using var observation = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.Inventory);
-        long tabs = 0, shells = 0, populated = 0;
-        foreach (var strip in _effectStrips.Values)
-        {
-            var count = strip.DiagnosticCounts();
-            tabs += count.Tabs;
-            shells += count.Shells;
-            populated += count.Populated;
-        }
-        Ui1Diagnostics.EditorControls(DiagnosticId, _diagnosticGridRevision,
-            _context.Rows.Count, _realizedChannelCount, _realizedRows.Count, _realizedRows.Keys.Count(key => key < 0),
-            _cellBorders.Count, _unavailableCells.Count, _rowHeaders.Count, _effectStrips.Count,
-            _patternGrid?.Children.Count ?? 0);
-        Ui1Diagnostics.EditorStripCounts(DiagnosticId, _diagnosticGridRevision, tabs, shells, populated);
+        if (_drawingSurface is not { } surface || _drawingPainter is not { } painter) return;
+        Ui1Diagnostics.EditorSurface(DiagnosticId, _diagnosticGridRevision, _context.Rows.Count,
+            _context.MaxChannelCount, surface.Geometry.BandCount, surface.AnchorCount,
+            painter.RetainedCells, painter.RetainedInteractionCells, painter.RetainedLabels,
+            painter.RetainedEffects, painter.RetainedTextUnits);
     }
 
     private void ObserveViewport()

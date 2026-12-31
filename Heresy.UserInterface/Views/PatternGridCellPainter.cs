@@ -8,7 +8,7 @@ using Heresy.UserInterface.PatternEditing;
 namespace Heresy.UserInterface.Views;
 
 internal readonly record struct PatternGridCellLabels(PatternNoteLabelParts Note, string Source,
-    IBrush? SourceBadge, string Volume, string? PitchTooltip = null, string? WarningTooltip = null);
+    IBrush? SourceBadge, string Volume, string? PitchTooltip = null, string? WarningTooltip = null, string? SourceTooltip = null);
 
 internal readonly record struct PatternGridCellPaintState(IBrush? Background, IBrush? Tint,
     IReadOnlyList<FlattenedSourceRangeCell>? Ranges, bool Active, IBrush CursorBrush,

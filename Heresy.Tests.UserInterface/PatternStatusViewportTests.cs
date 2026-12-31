@@ -136,7 +136,7 @@ public sealed class PatternStatusViewportTests
 		try
 		{
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = editor.CellBordersForTesting;
+
 			var status = editor._statusScroll;
 			var grid = editor._scroll;
 			var diagnostic = editor._message;
@@ -148,7 +148,7 @@ public sealed class PatternStatusViewportTests
 			editor.SetCursorPositionForTesting(20, 1, PatternCellField.Note);
 			grid.Offset = new Vector(0, Math.Max(0, grid.ScrollBarMaximum.Y));
 			window.UpdateLayout();
-			Assert.That(cells[(20, 1)].Focus(), Is.True);
+			Assert.That(editor.FocusSurface(), Is.True);
 			void Press(Key key, KeyModifiers modifiers)
 			{
 				var source = (Control)window.FocusManager!.GetFocusedElement()!;
@@ -163,7 +163,7 @@ public sealed class PatternStatusViewportTests
 			}
 			Press(Key.Tab, KeyModifiers.Control | KeyModifiers.Shift);
 			Assert.That(apply.IsKeyboardFocusWithin, Is.True);
-			Assert.That(cells[(20, 1)].Focus(), Is.True);
+			Assert.That(editor.FocusSurface(), Is.True);
 			Press(Key.Tab, KeyModifiers.Control);
 			Assert.That(status.IsKeyboardFocusWithin, Is.True);
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(20));

@@ -38,7 +38,7 @@ public sealed class PatternEditorHistoryTests
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var cell = editor.CellBordersForTesting[(0,0)];
+                var cell = editor.Surface();
                 Assert.That(cell.Focus(), Is.True);
                 // Model both the end-before-detach boundary and replacement
                 // of the document while an old routed event is in flight.
@@ -89,11 +89,11 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            Border Cell(int row, int channel) => editor.CellBordersForTesting[(row,channel)];
-            Assert.That(Cell(0,0).Focus(), Is.True);
-            var originalGrid = editor.PatternGridForTesting!;
-            Border unchanged = Cell(7,1);
-            Border changed = Cell(0,0);
+
+            Assert.That(editor.FocusSurface(), Is.True);
+            var originalGrid = editor.Surface();
+            var unchanged = editor.CellBounds(7,1);
+            var changed = editor.CellBounds(0,0);
             var scroll = editor._scroll;
             var originalOffset = scroll.Offset;
             uint revision = work.Document.AudioRevision;
@@ -122,16 +122,16 @@ public sealed class PatternEditorHistoryTests
             Assert.That(Starts(entered), Is.EqualTo(2));
             Assert.That(editor.CanUndo, Is.False);
             Assert.That(editor.CanRedo, Is.True);
-            Assert.That(Cell(0,0).IsKeyboardFocusWithin, Is.True);
-            Assert.That(editor.PatternGridForTesting!, Is.SameAs(originalGrid));
-            Assert.That(Cell(0,0), Is.SameAs(changed));
-            Assert.That(Cell(7,1), Is.SameAs(unchanged));
+            Assert.That(editor.FocusedAt(0, 0), Is.True);
+            Assert.That(editor.Surface(), Is.SameAs(originalGrid));
+            Assert.That(editor.CellBounds(0,0), Is.EqualTo(changed));
+            Assert.That(editor.CellBounds(7,1), Is.EqualTo(unchanged));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Press(Key.Z, PhysicalKey.Z, "z", (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier | RawInputModifiers.Shift);
             Assert.That(pattern.Grid[0,0]!.Note, Is.TypeOf<StartPatternNote>());
             Assert.That(pattern.Grid[1,0]!.Note, Is.TypeOf<StartPatternNote>());
-            Assert.That(Cell(1,0).IsKeyboardFocusWithin, Is.True);
-            Assert.That(editor.PatternGridForTesting!, Is.SameAs(originalGrid));
+            Assert.That(editor.FocusedAt(1, 0), Is.True);
+            Assert.That(editor.Surface(), Is.SameAs(originalGrid));
             Assert.That(scroll.Offset, Is.EqualTo(originalOffset));
             Assert.That(work.Document.AudioRevision, Is.EqualTo(revision + 4));
             var redone = work.Document.CaptureManualSongRevision();
@@ -170,10 +170,10 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(key, mods, physical, text);
                 window.UpdateLayout();
             }
-            Border Cell(int row, int channel) => editor.CellBordersForTesting[(row,channel)];
+
             var octave = editor._noteOctave;
             var skip = editor._skipEditor;
-            Assert.That(Cell(0,0).Focus(), Is.True);
+            Assert.That(editor.FocusSurface(), Is.True);
             Press(Key.Z, PhysicalKey.Z, "z");
             Press(Key.X, PhysicalKey.X, "x");
             octave.SelectedItem = 5;
@@ -222,11 +222,11 @@ public sealed class PatternEditorHistoryTests
                 window.KeyRelease(Key.Z, RawInputModifiers.None, PhysicalKey.Z, "z");
                 window.UpdateLayout();
             }
-            var cells = editor.CellBordersForTesting;
-            Assert.That(cells[(0,0)].Focus(), Is.True);
+
+            Assert.That(editor.FocusSurface(), Is.True);
             Note();
             Assert.That(editor._rowCount.Focus(), Is.True);
-            Assert.That(cells[(1,0)].Focus(), Is.True);
+            Assert.That(editor.FocusSurface(), Is.True);
             Note();
             editor.ReplayHistory(false);
             Assert.That(pattern.Grid[1,0], Is.Null);

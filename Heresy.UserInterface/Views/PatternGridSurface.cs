@@ -1,6 +1,8 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -48,6 +50,31 @@ internal sealed class PatternGridSurface : Control, IDisposable
     // This is the only native child of the surface, present solely while
     // an interaction needs a real placement target. It never receives hits
     // or contributes to the measured logical extent.
+    // One bounded, real automation representation for the logical cursor.
+    // Do not materialize offscreen rows just to provide accessibility text.
+    internal Func<string>? AccessibleName { get; set; }
+    private SurfaceAutomationPeer? _automationPeer;
+
+    protected override AutomationPeer OnCreateAutomationPeer()
+        => _automationPeer ??= new SurfaceAutomationPeer(this);
+
+    internal void RefreshAccessibleName() => _automationPeer?.RefreshName();
+
+    private sealed class SurfaceAutomationPeer(PatternGridSurface owner) : ControlAutomationPeer(owner)
+    {
+        private string? _lastName;
+        protected override string GetClassNameCore() => "PatternGrid";
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataGrid;
+        protected override string GetNameCore() => _lastName = owner.AccessibleName?.Invoke() ?? "Pattern grid";
+        public void RefreshName()
+        {
+            string? previous = _lastName;
+            string next = GetNameCore();
+            if (previous != next)
+                RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, previous ?? "", next);
+        }
+    }
+
     internal Border AcquireAnchor(Rect bounds)
     {
         ObjectDisposedException.ThrowIf(_retired, this);
@@ -98,6 +125,13 @@ internal sealed class PatternGridSurface : Control, IDisposable
     }
 
     internal event Action? Retired;
+    internal event Action? Collected;
+    internal long DiagnosticId { get; set; }
+    internal PatternGridDraw.Submissions LastSubmissions { get; private set; }
+    internal bool CountSubmissionsForTesting { get; set; }
+
+    internal (int Cells, int Columns, int RowHeaders, int Segments, int Separators) LastCollection { get; private set; }
+
 
     public PatternGridGeometry Geometry => _geometry;
 
@@ -135,6 +169,7 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         if (_retired) return;
         _retired = true;
+        AccessibleName = null;
         _scroll.ScrollChanged -= OnScrollChanged;
         EffectiveViewportChanged -= OnEffectiveViewportChanged;
         _measuredHeaders?.Dispose();
@@ -214,13 +249,24 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         if (_retired) return;
         Rect clip = _geometry.ClipViewport(viewport);
+        using var draw = Heresy.UserInterface.Diagnostics.Ui1Diagnostics.BeginEditorPhase(DiagnosticId,
+            Heresy.UserInterface.Diagnostics.Ui1Diagnostics.EditorPhase.DrawCollection);
+        bool count = CountSubmissionsForTesting || DiagnosticId != 0;
+        if (count) PatternGridDraw.BeginCount();
+        LastCollection = default;
+        LastSubmissions = default;
         _painter.BeginCollection(clip);
         try
         {
             if (clip.Width <= 0 || clip.Height <= 0) return;
             CollectVisible(context, clip);
         }
-        finally { _painter.EndCollection(); }
+        finally
+        {
+            _painter.EndCollection();
+            if (count) LastSubmissions = PatternGridDraw.EndCount();
+            Collected?.Invoke();
+        }
     }
 
     private void CollectVisible(DrawingContext context, Rect clip)
@@ -229,10 +275,12 @@ internal sealed class PatternGridSurface : Control, IDisposable
         // hit surface over blank/ghost regions, without a full-size rectangle.
         using var clipping = context.PushClip(clip);
         context.FillRectangle(Brushes.Transparent, clip);
+        PatternGridDraw.CountFill();
         var bands = _geometry.VisibleBands(clip);
         var channels = _geometry.VisibleChannels(clip);
         bool rowHeaders = _geometry.RowHeadersVisible(clip);
 
+        int cells = 0, columns = 0, rowHeaderCount = 0, segments = 0, separators = 0;
         for (int index = bands.Start; index < bands.End; index++)
         {
             var band = _geometry.GetBand(index);
@@ -243,23 +291,27 @@ internal sealed class PatternGridSurface : Control, IDisposable
                     if (rowHeaders)
                     {
                         Rect header = new(0, band.Top, PatternGridGeometry.RowHeaderWidth, band.Height);
+                        columns++;
                         _painter.ColumnHeader(context, -1, header, header.Intersect(clip));
                     }
                     for (int channel = channels.Start; channel < channels.End; channel++)
                     {
                         Rect header = new(PatternGridGeometry.RowHeaderWidth + channel * PatternGridGeometry.CellWidth,
                             band.Top, PatternGridGeometry.CellWidth, band.Height);
+                        columns++;
                         _painter.ColumnHeader(context, channel, header, header.Intersect(clip));
                     }
                     break;
 
                 case PatternGridGeometry.BandKind.Segment:
+                    segments++;
                     var visible = bounds.Intersect(clip);
                     if (_measuredHeaders?.Draw(context, band.SegmentIndex, bounds, visible) != true)
                         _painter.SegmentHeader(context, band.SegmentIndex, bounds, visible);
                     break;
 
                 case PatternGridGeometry.BandKind.PrefixSeparator:
+                    separators++;
                     _painter.PrefixSeparator(context, bounds, bounds.Intersect(clip));
                     break;
 
@@ -273,17 +325,20 @@ internal sealed class PatternGridSurface : Control, IDisposable
                         if (rowHeaders)
                         {
                             Rect header = new(0, y, PatternGridGeometry.RowHeaderWidth, PatternGridGeometry.RowHeight);
+                            rowHeaderCount++;
                             _painter.RowHeader(context, row, header, header.Intersect(clip));
                         }
                         for (int channel = channels.Start; channel < channels.End; channel++)
                         {
                             Rect cell = new(PatternGridGeometry.RowHeaderWidth + channel * PatternGridGeometry.CellWidth,
                                 y, PatternGridGeometry.CellWidth, PatternGridGeometry.RowHeight);
+                            cells++;
                             _painter.Cell(context, row, channel, cell, cell.Intersect(clip));
                         }
                     }
                     break;
             }
         }
+        LastCollection = (cells, columns, rowHeaderCount, segments, separators);
     }
 }

@@ -64,19 +64,18 @@ public sealed class TrackerEffectPickerTests
     public void EmptyEffectMenuOffersDirectInPlacePickerWithStickerColours()
     {
         List<(int? Index, bool After, char Command)> called = [];
-        PatternEffectStripControl strip = NewStrip((i, after, command) =>
-            called.Add((i, after, command)));
-        strip.SetEffects([]);
-        Window window = new() { Width = 500, Height = 300, Content = strip };
+        Border anchor = new();
+        ContextMenu menu = new();
+        Window window = new() { Width = 500, Height = 300, Content = anchor };
         window.Show();
         try
         {
-            window.UpdateLayout();
-            ContextMenu menu = strip.ContextMenu!;
             Assert.That(menu.ItemsSource, Is.Null);
             using (var work = Ui1Diagnostics.ObserveWorkForTesting())
             {
-                Assert.That(strip.OpenKeyboardMenu(0), Is.True);
+                menu.ItemsSource = PatternEffectMenuItems.BuildEmptyContextMenuItems(
+                    MenuActions((i, after, command) => called.Add((i, after, command))), () => true);
+                menu.Open(anchor);
                 Assert.That(menu.IsOpen, Is.True);
                 Assert.That(work.Counts.Menus, Is.EqualTo(1));
                 Assert.That(work.Counts.Choices, Is.EqualTo(26));
@@ -113,25 +112,19 @@ public sealed class TrackerEffectPickerTests
     public void PopulatedEffectMenuRetainsLegacyActionsAndTargetsClickedIndex()
     {
         List<(int? Index, bool After, char Command)> called = [];
-        PatternEffectStripControl strip = NewStrip((i, after, command) =>
-            called.Add((i, after, command)));
-        PatternEffectViewModel tracker = PatternEffectViewModel.Create(
-            new TonePortamentoPatternEffect(0x11));
-        PatternEffectViewModel native = PatternEffectViewModel.Create(
-            new SetPlaybackFrequencyPatternEffect(440));
-        strip.SetEffects(new[] { tracker, native });
-
-        Window window = new() { Width = 500, Height = 300, Content = strip };
+        var native = PatternEffectViewModel.Create(new SetPlaybackFrequencyPatternEffect(440));
+        Border anchor = new();
+        ContextMenu menu = new();
+        Window window = new() { Width = 500, Height = 300, Content = anchor };
         window.Show();
         try
         {
-            window.UpdateLayout();
-            Border tab = (Border)strip._canvas.Children[1];
-            ContextMenu menu = tab.ContextMenu!;
             Assert.That(menu.ItemsSource, Is.Null);
             using (var work = Ui1Diagnostics.ObserveWorkForTesting())
             {
-                menu.Open(tab);
+                menu.ItemsSource = PatternEffectMenuItems.BuildContextMenuItems(
+                    MenuActions((i, after, command) => called.Add((i, after, command))), 1, native, () => true);
+                menu.Open(anchor);
                 Assert.That(menu.IsOpen, Is.True);
                 Assert.That(work.Counts.Menus, Is.EqualTo(1));
                 Assert.That(work.Counts.Choices, Is.EqualTo(52));
@@ -159,7 +152,7 @@ public sealed class TrackerEffectPickerTests
                 PatternEffectCodec.TrackerCommands[7].DisplayName));
             if (!menu.IsOpen)
             {
-                menu.Open(tab);
+                menu.Open(anchor);
                 after = Items(Items(menu).Single(x => (string?)x.Header == "Insert Tracker Effect..."))
                     .Single(x => (string?)x.Header == "After selected");
             }
@@ -251,18 +244,15 @@ public sealed class TrackerEffectPickerTests
         window.Show();
         try
         {
-            editor.CellBordersForTesting[(2, 0)].Focus();
+            editor.FocusSurface();
             window.UpdateLayout();
-            var strip = editor.EffectStripsForTesting[(4, 0)];
-            Border tab = (Border)strip._canvas.Children[1];
-            Point point = tab.TranslatePoint(new Point(tab.Bounds.Width - 3, tab.Bounds.Height / 2), window)!.Value;
+            Point point = editor.TabPoint(window, 4, 0, 2, 1, 10);
             // Open through Avalonia's real context request (right button).
             window.MouseDown(point, MouseButton.Right);
             window.MouseUp(point, MouseButton.Right);
             window.UpdateLayout();
             // Moving the pointer may expand the stack before the request.
-            tab = (Border)strip._canvas.Children[1];
-            ContextMenu menu = tab.ContextMenu!;
+            ContextMenu menu = editor.SurfaceMenuForTesting!;
             Assert.That(menu.IsOpen, Is.True);
             Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
             var picker = Items(menu).Single(x => (string?)x.Header == "Insert Tracker Effect...");
@@ -309,21 +299,9 @@ public sealed class TrackerEffectPickerTests
         Assert.That(beforeClose(), Is.False);
     }
 
-    private static PatternEffectStripControl NewStrip(
-        Action<int?, bool, char> insert)
-        => new(
-            viewportWidth: 280, collapsedWidth: 54, rowHeight: 26,
-            requestExpansion: () => { },
-            requestSelection: (_, _) => { },
-            requestEditNative: _ => { },
-            requestInsertNative: (_, _) => { },
-            requestInsertNativeEmpty: () => { },
-            requestCopyStack: () => { },
-            requestPasteStack: () => { },
-            requestDelete: _ => { },
-            requestInsert: (_, _) => { },
-            requestReorder: (_, _) => { },
-            requestInsertTracker: insert);
+    private static EffectMenuActions MenuActions(Action<int?, bool, char> insert)
+        => new((_, _) => { }, _ => { }, (_, _) => { }, () => { }, () => { },
+            () => { }, _ => { }, (_, _) => { }, insert);
 
     private static MenuItem[] Items(ContextMenu menu)
         => menu.ItemsSource!.Cast<object>().OfType<MenuItem>().ToArray();
@@ -336,7 +314,7 @@ public sealed class TrackerEffectPickerTests
 
     private static Avalonia.Media.Color StickerColor(int key)
     {
-        var palette = PatternEffectStripControl.PaletteForTesting;
+        var palette = PatternEffectAppearance.PaletteForTesting;
         return palette[Math.Abs(key % palette.Count)];
     }
 

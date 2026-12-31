@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
@@ -37,7 +39,7 @@ public sealed class PatternGridSurfaceInputTests
         Open(DocumentWorkspace workspace, DataPatternDefinition pattern)
     {
         Window window = new() { Width = 1100, Height = 800 };
-        PatternEditorControl editor = new(true, window, workspace,
+        PatternEditorControl editor = new(window, workspace,
             PatternEditorContext.ForPattern(workspace.Document, pattern), () => { }, _ => { });
         window.Content = editor;
         window.Show();
@@ -45,9 +47,7 @@ public sealed class PatternGridSurfaceInputTests
         var surface = editor.DrawingSurfaceForTesting!;
         Assert.That(surface.Focus(), Is.True);
         Frame(window);
-        Assert.That(editor.PatternGridForTesting, Is.Null);
-        Assert.That(editor.CellBordersForTesting, Is.Empty);
-        Assert.That(editor.EffectStripsForTesting, Is.Empty);
+
         Assert.That(surface.GetVisualChildren(), Is.Empty);
         Assert.That(surface.IsKeyboardFocusWithin, Is.True);
         return (window, editor, surface, surface.GetVisualAncestors().OfType<ScrollViewer>().First());
@@ -76,6 +76,28 @@ public sealed class PatternGridSurfaceInputTests
         window.KeyPress(key, modifiers, physical, text);
         window.KeyRelease(key, modifiers, physical, text);
         Frame(window);
+    }
+
+    [AvaloniaTest]
+    public void AutomationPeerDescribesLogicalFocusWithoutRealizingOffscreenCells()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Accessible", 128, 8);
+        pattern.Grid.GetOrCreateCell(127, 7).Note = new PatternNoteOff();
+        var test = Open(workspace, pattern);
+        try
+        {
+            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(test.Surface)!;
+            Assert.That(peer.GetAutomationControlType(), Is.EqualTo(AutomationControlType.DataGrid));
+            Assert.That(peer.GetName(), Does.Contain("row 00, channel 1"));
+            int count = test.Editor.DrawingPainterForTesting!.RetainedCells;
+            test.Editor.SetCursorPositionForTesting(127,7,PatternCellField.Octave);
+            test.Editor.RefreshCursorVisuals();
+            Assert.That(peer.GetName(), Does.Contain("row 7F, channel 8, Octave: OFF"));
+            Assert.That(test.Editor.DrawingPainterForTesting!.RetainedCells, Is.EqualTo(count));
+            Assert.That(test.Surface.GetVisualChildren(), Is.Empty);
+        }
+        finally { test.Window.Close(); }
     }
 
     [AvaloniaTest]
@@ -112,7 +134,7 @@ public sealed class PatternGridSurfaceInputTests
             Frame(window);
             Assert.That(editor.CursorForTesting.Row, Is.EqualTo(127), "manual scroll is not navigation");
             Assert.That(surface.IsKeyboardFocusWithin, Is.True);
-            Assert.That(editor.CellBordersForTesting, Is.Empty);
+
         }
         finally { window.Close(); }
     }
@@ -319,7 +341,7 @@ public sealed class PatternGridSurfaceInputTests
             Assert.That(editor.DrawingSurfaceForTesting, Is.SameAs(surface));
             Assert.That(scroll.Offset.Y, Is.LessThanOrEqualTo(cell.Top + .01),
                 "history reveals the edited logical region, even when no cell descriptor was retained");
-            Assert.That(editor.CellBordersForTesting, Is.Empty);
+
         }
         finally { window.Close(); }
     }
@@ -385,7 +407,7 @@ public sealed class PatternGridSurfaceInputTests
             Assert.That(surface.Geometry.GetBand(0).Height, Is.GreaterThan(oldHeight));
             Assert.That(oldPainter.RetainedCells, Is.Zero);
             Assert.That(surface.IsKeyboardFocusWithin, Is.True);
-            Assert.That(editor.CellBordersForTesting, Is.Empty);
+
         }
         finally { window.Close(); }
     }

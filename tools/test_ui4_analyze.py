@@ -33,6 +33,15 @@ class AnalyzeTests(unittest.TestCase):
         self.assertFalse(result["complete_flush"])
         self.assertEqual(len(result["unfinished_phases"]), 1)
 
+    def test_surface_schema_and_historical_event_meanings(self):
+        result = self.parse("0,10,1,EditorSurface,4,1,128,8,2,0,20,1,10,8,128\n"
+                            "1,11,1,EditorDraw,4,1,20,3,10,0,0,8,10,20,8\n"
+                            "2,12,1,EditorPrimitives,4,1,120,8,40,0,0,0,0,0,0\n", schema=5)
+        self.assertTrue(result["complete_flush"])
+        self.assertEqual([r["kind"] for r in result["events"]],
+                         ["EditorSurface", "EditorDraw", "EditorPrimitives"])
+        self.assertEqual(result["events"][0]["f"], 20)
+
     def test_mismatched_thread(self):
         with self.assertRaises(ValueError):
             self.parse("0,10,1,EditorPhaseBegin,20,4,9,0,0,0,0,0,0,0,0\n"

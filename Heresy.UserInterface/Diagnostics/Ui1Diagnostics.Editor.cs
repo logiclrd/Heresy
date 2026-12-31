@@ -15,7 +15,7 @@ internal static partial class Ui1Diagnostics
         Host = 13, Attached = 14, LoadedFocus = 15, Scroll = 16,
         UnderlyingEdit = 17, IndicationsRefresh = 18, RangesRefresh = 19,
         HistoryEdit = 20, HistoryReplay = 21, RowMutation = 22,
-        PrefixReveal = 23, Focus = 24, CursorReveal = 25, HistoryClose = 26, HostConstruct = 27, Inventory = 28, Measure = 29, Arrange = 30,
+        PrefixReveal = 23, Focus = 24, CursorReveal = 25, HistoryClose = 26, HostConstruct = 27, Inventory = 28, Measure = 29, Arrange = 30, DrawCollection = 31,
     }
 
     internal enum EditorLife
@@ -24,7 +24,7 @@ internal static partial class Ui1Diagnostics
         NotInstalled = 5, Cancelled = 6, Failed = 7, Reused = 8,
         HistoryEnded = 9, Detached = 10, Attached = 11, Loaded = 12,
         FirstLayout = 13, ProtectionComplete = 14, GridReplacement = 15, Constructing = 16,
-        HostDetached = 17, ProtectionFailed = 18,
+        HostDetached = 17, ProtectionFailed = 18, FirstCollection = 19,
     }
 
     // Test-only bounded collector, on the calling UI thread. Never changes
@@ -114,6 +114,20 @@ internal static partial class Ui1Diagnostics
     internal static void EditorStripCounts(long editor, int revision, long tabs, long shells,
         long populated)
         => EditorWrite(EventKind.EditorStrips, editor, revision, tabs, shells, populated);
+
+    internal static void EditorSurface(long editor, int revision, int rows, int channels,
+        int bands, int anchors, int cells, int interactionCells, int labels, int effects, int textUnits)
+        => EditorWrite(EventKind.EditorSurface, editor, revision, rows, channels, bands,
+            anchors, cells, interactionCells, labels, effects, textUnits);
+
+    internal static void EditorDraw(long editor, int revision, int cells, int columns, int rowHeaders,
+        int segments, int separators, long tabs, long layouts, long cellCreations, long effectCreations)
+        => EditorWrite(EventKind.EditorDraw, editor, revision, cells, columns, rowHeaders,
+            segments, separators, tabs, layouts, cellCreations, effectCreations);
+
+    internal static void EditorPrimitives(long editor, int revision, int fills, int rounded,
+        int lines, int icons)
+        => EditorWrite(EventKind.EditorPrimitives, editor, revision, fills, rounded, lines, icons);
 
     internal static void EditorViewport(long editor, int revision, double width, double height,
         double extentWidth, double extentHeight, double offsetX, double offsetY, bool focused,

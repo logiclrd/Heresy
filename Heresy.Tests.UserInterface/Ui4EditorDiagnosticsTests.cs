@@ -28,7 +28,7 @@ public sealed class Ui4EditorDiagnosticsTests
         }).ToArray();
 
     [AvaloniaTest]
-    public void RealizationCountsHiddenAliasesGhostsAndReplacementIndependentlyOfLogicalProjection()
+    public void SurfaceInventorySeparatesLogicalProjectionFromActualRetainedPresentation()
     {
         DocumentWorkspace workspace = new();
         var a = PatternDocumentEditor.CreateDataPattern(workspace, "A", 4, 2);
@@ -42,12 +42,12 @@ public sealed class Ui4EditorDiagnosticsTests
         using var observation = new EditorObservation();
         var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
         PatternEditorControl editor = new(new Window(), workspace, context, () => { }, _ => { });
-        var grid = editor.PatternGridForTesting;
-        var hidden = editor.RealizedOccurrenceCellForTesting(0, 0, 0);
+        var grid = editor.Surface();
+        Assert.That(grid.Geometry.BandCount, Is.GreaterThan(0));
         Assert.That(editor.PrefixVisibleForTesting(0), Is.False);
         editor.RefreshGrid();
-        Assert.That(editor.PatternGridForTesting, Is.Not.SameAs(grid));
-        Assert.That(editor.RealizedOccurrenceCellForTesting(0, 0, 0), Is.Not.SameAs(hidden));
+        Assert.That(editor.Surface(), Is.Not.SameAs(grid));
+        Assert.That(grid.IsRetired, Is.True);
         editor.EndHistorySession();
         editor.EndHistorySession(); // idempotent lifetime boundary
 
@@ -55,19 +55,15 @@ public sealed class Ui4EditorDiagnosticsTests
         var projection = entries.Single(e => e.Kind == EventKind.EditorProjection);
         Assert.That(projection.Id, Is.EqualTo(context.DiagnosticId));
         Assert.That((projection.A, projection.B, projection.C, projection.D), Is.EqualTo((9L, 3L, 2L, 3L)));
-        var controls = entries.Where(e => e.Kind == EventKind.EditorControls).ToArray();
+        var controls = entries.Where(e => e.Kind == EventKind.EditorSurface).ToArray();
         Assert.That(controls.Select(e => e.A), Is.EqualTo(new[] { 1L, 2L }));
         foreach (var c in controls)
-            Assert.Multiple(() =>
-            {
-                Assert.That(c.Id, Is.EqualTo(editor.DiagnosticId));
-                Assert.That((c.B, c.C, c.D, c.E), Is.EqualTo((9L, 2L, 10L, 1L)));
-                Assert.That((c.F, c.G, c.H, c.I), Is.EqualTo((18L, 2L, 10L, 18L)));
-            });
-        var strips = entries.Where(e => e.Kind == EventKind.EditorStrips).ToArray();
-        Assert.That(strips, Has.Length.EqualTo(2));
-        foreach (var item in strips)
-            Assert.That((item.B, item.C, item.D), Is.EqualTo((2L, 18L, 0L)));
+        {
+            Assert.That(c.Id, Is.EqualTo(editor.DiagnosticId));
+            Assert.That((c.B, c.C), Is.EqualTo((9L, 2L)));
+            Assert.That(c.D, Is.GreaterThan(0));
+            Assert.That((c.E, c.F, c.G, c.H, c.I), Is.EqualTo((0L, 0L, 0L, 0L, 0L)));
+        }
         Assert.That(entries.Count(e => e.Kind == EventKind.EditorLife
             && e.A == (long)EditorLife.GridReplacement), Is.EqualTo(1));
         Assert.That(entries.Count(e => e.Kind == EventKind.EditorLife
@@ -86,6 +82,30 @@ public sealed class Ui4EditorDiagnosticsTests
         Assert.That(entries.Where(e => e.Kind == EventKind.EditorPhaseWork)
             .All(e => e.D == 0 && e.E == 0), Is.True);
         Assert.That(observation.Journal.Dropped, Is.Zero);
+    }
+
+    [AvaloniaTest]
+    public void CollectionReportsActualVisibleFurnitureCellsAndPrimitiveCounts()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Dense", 400, 8);
+        using var observation = new EditorObservation();
+        var editor = new PatternEditorControl(new Window(), workspace, pattern, () => { }, _ => { });
+        var surface = editor.Surface();
+        using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new Avalonia.PixelSize(670, 300), new Avalonia.Vector(96,96));
+        using var drawing = bitmap.CreateDrawingContext();
+        surface.Collect(drawing, new Avalonia.Rect(0,0,670,300));
+        var entries = Entries(observation.Journal);
+        var draw = entries.Single(e => e.Kind == EventKind.EditorDraw);
+        Assert.That(draw.B, Is.EqualTo(surface.LastCollection.Cells));
+        Assert.That(draw.B, Is.GreaterThan(0).And.LessThan(32));
+        Assert.That(draw.C, Is.EqualTo(3));
+        Assert.That(draw.D, Is.GreaterThan(0));
+        var primitives = entries.Single(e => e.Kind == EventKind.EditorPrimitives);
+        Assert.That(primitives.B, Is.GreaterThan(0));
+        Assert.That(primitives.D, Is.GreaterThan(0));
+        Assert.That(entries.Count(e => e.Kind == EventKind.EditorLife && e.A == (long)EditorLife.FirstCollection), Is.EqualTo(1));
+        editor.EndHistorySession();
     }
 
     [AvaloniaTest]
@@ -108,7 +128,7 @@ public sealed class Ui4EditorDiagnosticsTests
         Assert.That(first.Count(e => e.A == (long)EditorLife.Reused), Is.EqualTo(1));
         Assert.That(first.Count(e => e.A == (long)EditorLife.Installed), Is.EqualTo(1));
         Assert.That(first.Count(e => e.A == (long)EditorLife.HostDetached), Is.EqualTo(1));
-        Assert.That(entries.Count(e => e.Kind == EventKind.EditorControls), Is.EqualTo(2));
+        Assert.That(entries.Count(e => e.Kind == EventKind.EditorSurface), Is.EqualTo(2));
         var request = entries.Single(e => e.Kind == EventKind.EditorLife && e.A == (long)EditorLife.Request);
         var constructed = entries.Single(e => e.Kind == EventKind.EditorLife && e.Id == request.Id
             && e.A == (long)EditorLife.Constructed);
@@ -119,7 +139,7 @@ public sealed class Ui4EditorDiagnosticsTests
     }
 
     [AvaloniaTest]
-    public void DisabledObservationStillRealizesAndRetainsCellIdentityOnNavigation()
+    public void DisabledObservationRetainsOnlyTheSurfaceOnNavigation()
     {
         if (Environment.GetEnvironmentVariable("HERESY_UI1_CSV") is { Length: > 0 })
             Assert.Ignore("Explicit diagnostic run; default-disabled case requires no journal.");
@@ -127,11 +147,11 @@ public sealed class Ui4EditorDiagnosticsTests
         var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 2);
         PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
         Assert.That(editor.DiagnosticId, Is.Zero);
-        var first = editor.CellBordersForTesting[(0, 0)];
+        var first = editor.Surface();
         editor.SetCursorPositionForTesting(1, 1, PatternCellField.Source);
         editor.RefreshCursorVisuals();
-        Assert.That(editor.CellBordersForTesting[(0, 0)], Is.SameAs(first));
-        Assert.That(editor.CellBordersForTesting, Has.Count.EqualTo(16));
+        Assert.That(editor.Surface(), Is.SameAs(first));
+        Assert.That(editor.DrawingPainterForTesting!.RetainedCells, Is.Zero);
         Assert.That(editor.CursorForTesting.Row, Is.EqualTo(1));
         editor.EndHistorySession();
     }

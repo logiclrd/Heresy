@@ -189,16 +189,16 @@ public sealed class PatternOctaveKeyboardTests
 		pattern.Grid.GetOrCreateCell(0, 0).Note = new StartPatternNote();
 		PatternEditorControl editor = new(
 			new Window(), workspace, pattern, () => { }, _ => { });
-		var octaveFields =
-			editor.OctaveFieldsForTesting;
-		var noteFields =
-			editor.NoteFieldsForTesting;
+
+
 
 		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Octave);
 		editor.RefreshCursorVisuals();
-		octaveFields[(0, 0)].BorderBrush.Should().Be(Brushes.Gray,
-			"this detached editor has a logical cursor but no keyboard focus");
-		noteFields[(0, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		var initial = editor.ObserveCell(0, 0);
+		initial.State.Active.Should().BeTrue();
+		initial.State.Field.Should().Be(PatternCellField.Octave);
+		initial.State.CursorBrush.Should().Be(Brushes.Gray);
+		initial.Labels.Note.Lifecycle.Should().BeFalse();
 		uint revision = workspace.Document.AudioRevision;
 		foreach (var (physical, key, symbol) in new[]
 		{
@@ -244,9 +244,9 @@ public sealed class PatternOctaveKeyboardTests
 		pattern.Grid.GetOrCreateCell(2, 0).Note = new StartPatternNote();
 		pattern.Grid.GetOrCreateCell(3, 0).Note = new PatternNoteCut();
 		PatternEditorControl editor = new(new Window(), workspace, pattern, () => { }, _ => { });
-		var noteFields = editor.NoteFieldsForTesting;
-		var octaveFields = editor.OctaveFieldsForTesting;
-		var cells = editor.CellBordersForTesting;
+
+
+
 		editor.SetInputSourceForTesting(source.Id);
 		editor.SetCursorPositionForTesting(0, 0, PatternCellField.Octave);
 		editor.RefreshCursorVisuals();
@@ -256,18 +256,17 @@ public sealed class PatternOctaveKeyboardTests
 				await Press(editor, row - 1, 0, PhysicalKey.ArrowDown, Key.Down, "");
 			editor.CursorForTesting.Row.Should().Be(row);
 			editor.CursorForTesting.Field.Should().Be(PatternCellField.Octave);
-			noteFields[(row, 0)].BorderBrush.Should().Be(
-				row % 2 == 0 ? Brushes.Transparent : Brushes.Gray);
-			octaveFields[(row, 0)].BorderBrush.Should().Be(
-				row % 2 == 0 ? Brushes.Gray : Brushes.Transparent);
-			cells[(row, 0)].BorderBrush.Should().Be(Brushes.Gray);
+			var cell = editor.ObserveCell(row, 0);
+			cell.State.Active.Should().BeTrue();
+			cell.State.CursorBrush.Should().Be(Brushes.Gray);
+			cell.Labels.Note.Lifecycle.Should().Be(row % 2 != 0);
+			if (cell.Labels.Note.Lifecycle) cell.Geometry.NoteCursor.Width.Should().Be(66);
 		}
 		// Either pitch focus stop draws the full pitch-region border on CUT.
 		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Note);
 		editor.RefreshCursorVisuals();
-		noteFields[(3, 0)].BorderBrush.Should().Be(Brushes.Gray);
-		octaveFields[(3, 0)].BorderBrush.Should().Be(Brushes.Transparent);
-		Grid.GetColumnSpan(noteFields[(3, 0)]).Should().Be(2);
+		editor.ObserveCell(3, 0).Geometry.NoteCursor.Width.Should().Be(66);
+		editor.ObserveCell(3, 0).State.Field.Should().Be(PatternCellField.Note);
 		editor.SetCursorPositionForTesting(3, 0, PatternCellField.Octave);
 		editor.RefreshCursorVisuals();
 		editor.SetInputSkipRowsForTesting(2);
@@ -290,8 +289,8 @@ public sealed class PatternOctaveKeyboardTests
 		pattern.Grid[1, 0]!.Note.Should().BeOfType<StartPatternNote>();
 		editor.CursorForTesting.Row.Should().Be(1);
 		editor.CursorForTesting.Field.Should().Be(PatternCellField.Note);
-		noteFields[(1, 0)].BorderBrush.Should().Be(Brushes.Gray);
-		octaveFields[(1, 0)].BorderBrush.Should().Be(Brushes.Transparent);
+		editor.ObserveCell(1, 0).State.Field.Should().Be(PatternCellField.Note);
+		editor.ObserveCell(1, 0).Labels.Note.Lifecycle.Should().BeFalse();
 	}
 
 

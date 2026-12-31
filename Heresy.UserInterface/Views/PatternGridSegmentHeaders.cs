@@ -78,7 +78,7 @@ internal sealed class PatternGridSegmentHeaders : IDisposable
         {
             var contribution = rectangle.Intersect(clip);
             if (contribution.Width > 0 && contribution.Height > 0)
-                context.FillRectangle(Brushes.Gray, contribution);
+                PatternGridDraw.Fill(context, Brushes.Gray, contribution, clip);
         }
 
         FillVisible(new Rect(bounds.Left, bounds.Top, bounds.Width, Border));

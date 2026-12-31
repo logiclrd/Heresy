@@ -16,7 +16,7 @@ PHASES = dict(enumerate(("Projection", "Construct", "Grid", "RetireGrid", "Warni
     "InitialFocus", "Host", "Attached", "LoadedFocus", "Scroll", "UnderlyingEdit",
     "IndicationsRefresh", "RangesRefresh", "HistoryEdit", "HistoryReplay",
     "RowMutation", "PrefixReveal", "Focus", "CursorReveal", "HistoryClose",
-    "HostConstruct", "Inventory", "Measure", "Arrange"), 1))
+    "HostConstruct", "Inventory", "Measure", "Arrange", "DrawCollection"), 1))
 
 
 def analyze(path):
@@ -39,14 +39,14 @@ def analyze(path):
             if len(fields) != len(header):
                 raise ValueError("Incomplete or malformed CSV row (use flushed prefix)")
             records.append({k: v if k == "kind" else int(v) for k, v in zip(header, fields)})
-    if schema not in (1, 2, 3, 4) or not frequency:
+    if schema not in (1, 2, 3, 4, 5) or not frequency:
         raise ValueError("Unrecognized journal schema or frequency")
     if any(r["index"] != i for i, r in enumerate(records)):
         raise ValueError("Noncontiguous journal index")
     pending = {}
     samples = []
     kinds = {"EditorLife", "EditorProjection", "EditorControls", "EditorStrips",
-             "EditorViewport", "EditorMemory"}
+             "EditorViewport", "EditorMemory", "EditorSurface", "EditorDraw", "EditorPrimitives"}
     events = []
     work = {}
     for row in records:
