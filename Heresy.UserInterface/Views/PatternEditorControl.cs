@@ -1695,10 +1695,12 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				FocusCursorCell();
 				return;
 			}
-			if (e.PhysicalKey is PhysicalKey.Comma or PhysicalKey.Period
-				|| PatternNoteKeyboard.TryGetTrackerCharacter(
-					e.PhysicalKey, out _))
+			if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0
+				&& (e.PhysicalKey is PhysicalKey.Comma or PhysicalKey.Period
+					|| PatternNoteKeyboard.TryGetTrackerCharacter(
+						e.PhysicalKey, out _)))
 			{
+				// Suppress bare tracker input, not application/editing shortcuts.
 				// Also suppress TextInput from physically handled keys.
 				// In particular comma and period must never edit/advance.
 				_suppressHandledTrackerKeyTextInput = true;
@@ -4298,15 +4300,45 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				Child = list,
 			},
 		};
-		list.SelectionChanged += (_, _) =>
+		// List selection is provisional: arrow keys must be able to travel
+		// through the catalogue without modifying the authored Source.
+		void Commit(PatternSourceOption selected)
 		{
-			if (list.SelectedItem is not PatternSourceOption selected)
+			if (!flyout.IsOpen || !ReferenceEquals(_sourceFlyout, flyout))
 				return;
-
 			if (valid?.Invoke() != false)
 				SetSource(row, channel, selected.Id);
 			flyout.Hide();
-		};
+		}
+		list.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (e.KeyModifiers != KeyModifiers.None) return;
+			if (e.Key == Key.Escape)
+			{
+				e.Handled = true;
+				flyout.Hide();
+			}
+			else if (e.Key == Key.Enter)
+			{
+				e.Handled = true;
+				if (list.SelectedItem is PatternSourceOption selected)
+					Commit(selected);
+			}
+		}, RoutingStrategies.Tunnel);
+		// Commit the actual clicked item (even if already selected), not
+		// the selection change raised by keyboard navigation or scrolling.
+		list.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+		{
+			if (e.InitialPressMouseButton != MouseButton.Left || e.Source is not Visual visual)
+				return;
+			var item = visual as ListBoxItem ?? visual.GetVisualAncestors().OfType<ListBoxItem>().FirstOrDefault();
+			if (item?.Content is not PatternSourceOption selected
+				|| !item.GetVisualAncestors().Any(ancestor => ReferenceEquals(ancestor, list))
+				|| !new Rect(item.Bounds.Size).Contains(e.GetPosition(item)))
+				return;
+			e.Handled = true;
+			Commit(selected);
+		}, RoutingStrategies.Bubble, handledEventsToo: true);
 		flyout.Closed += (_, _) =>
 		{
 			closed?.Invoke();
@@ -4319,6 +4351,16 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 		_sourceFlyout = flyout;
 		flyout.ShowAt(placementTarget);
 		list.Focus();
+		// Avalonia's directional list navigation starts at the focused
+		// item, not necessarily the selected item. Focus the current
+		// choice so the first arrow press advances from the highlight.
+		if (list.SelectedItem is PatternSourceOption initial)
+		{
+			list.ScrollIntoView(initial);
+			TopLevel.GetTopLevel(list)?.UpdateLayout();
+			if (list.ContainerFromItem(initial) is Control item)
+				item.Focus();
+		}
 	}
 
 	internal void RefreshCell(int row, int channel)

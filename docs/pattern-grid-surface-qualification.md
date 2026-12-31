@@ -166,3 +166,148 @@ Keep PR #159 draft. Report automated head/CI, T4/T5/T6 results separately,
 known limitations, comparable data and measured residuals. UI4b is not
 complete until native qualification and any explicit acceptance exceptions
 are resolved; UI5 and #160/#161 remain independent.
+
+## T4a–d receipts — 2026-12-31 (production cutover)
+
+Owner built the exact cutover revision
+`48d7c19af1a4ea9b261a6a44cbe5842b8b9df832` in Release, all fourteen
+projects succeeded in 100.3 s. Verified original Q1 SHA-256 and all
+variant/generator hashes match the intended fixture manifests. Owner
+reports "It really is very fast now". The twelve supplied schema-5 CSVs
+contain 32,775 records in total, each contiguous with final reserved =
+flushed, zero drops and balanced synchronous editor phases. All twelve
+stdout files were empty; absence of stderr/diagnostic warnings is not
+proof of audio continuity. All first collections and Loaded milestones are
+present; most processes do **not** have an observed final HostDetached
+and the A/no-effect/400-row trials contain one opening each, not warm
+reopens. These are flushed prefixes, not proof of normal shutdown.
+Trace and RSS files remain private. Source revision and initial
+1920×904 DIP scroll viewport confirmed by journal; other machine/audio
+settings assumed comparable pending owner confirmation.
+
+### First-process opening, matched UI4a definitions
+
+Times in milliseconds; each UI4b entry for T4a–c is a median of three
+separate first-process instances with observed min–max in parentheses.
+UI4a comparisons are its one first-process observation per condition,
+not a ratio between matched repeated distributions. P→Load begins at
+Projection scope entry and ends at Loaded, not a physical presentation
+timestamp. Principal UI MiB is the disjoint Projection + HostConstruct +
+install Host + initial Measure/Arrange + LoadedFocus allocation delta,
+as in UI4a. DrawCollection is explicitly accounted for separately;
+the first draw occurs before Loaded.
+
+| Reference | UI4a P→Load | UI4b P→Load | UI4a Realize | UI4b Realize | UI4a principal MiB | UI4b principal MiB | UI4b first collect ms / MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| T4a original A (128×8) | 1523.405 | 299.26 (292.32–303.11) | 365.272 | 8.29 (8.16–8.44) | 201.778 | 6.44 (6.42–6.44) | 35.14 / 1.24 |
+| T4b no effects A (128×8) | 1447.130 | 306.18 (281.20–326.93) | 318.390 | 8.81 (8.22–10.95) | 163.472 | 6.34 (6.33–6.34) | 21.36 / 0.81 |
+| T4c A/B/A/B/A (400×8) | 3745.350 | 272.32 (262.84–279.37) | 990.295 | 9.42 (9.12–9.54) | 627.665 | 12.81 | 37.88 / 1.02 |
+
+P→I / P→FirstLayout / P→FirstCollection medians respectively: original
+137.90 / 248.21 / 296.94; no-effects 144.57 / 260.40 / 303.64; expanded
+165.70 / 217.39 / 256.60. Initial Measure+Arrange medians 98.89, 104.48,
+49.38 ms vs 663.659, 651.098, 1730.701 ms in UI4a. Measured opening
+improvement is about 5.1×, 4.7×, 13.8×; disjoint principal allocations
+31×, 26×, 49× lower (first drawing adds 0.81–1.24 MiB, not hundreds of
+MiB). Realize allocations 0.02, 0.01, 0.04 MiB vs 95.723, 77.480,
+297.513 MiB respectively. Projection ~0.87, 0.72, 1.46 ms; existing
+warnings/seek/ranges/tints collectively ~12.61, 11.51, 19.59 ms.
+Context→Loaded process GC deltas 1/0/0, 1/0/0, 3/2/1 in every
+corresponding run, versus UI4a 32/22/4, 25/15/3, 89/63/5. This is
+process-wide, not an attribution of individual collections to a thread.
+
+First-Loaded managed estimates 26.7–26.8, 22.1–22.3, 25.7–25.8 MiB vs
+UI4a 174.75, 141.33, 526.38 MiB. External peak HWM ranges
+251.99–304.44, 243.44–271.88, 258.14–299.64 MiB vs historical 500.60,
+394.88, 858.13 MiB; different trial durations/actions and sampled HWM
+make these coarse, not isolated retained grid bytes. Only T4a-1 and
+T4d-1/T4d-3 demonstrated observed host detachment followed by further
+state; no forced GC or inferred post-close reclamation.
+
+### Actual native paint work
+
+Initial collection (same across all three repeats of each condition):
+
+| Condition | Logical cells | Extent (DIP) | Cell sites | Column / row / banner sites | Retained cell / effect descriptors | Fill / rounded / text line submissions |
+|---|---:|---|---:|---:|---:|---:|
+| T4a | 1024 | 2518×3612 | 224 | 8 / 32 / 0 | 224 / 161 | 1160 / 210 / 1162 |
+| T4b | 1024 | 2518×3612 | 224 | 8 / 32 / 0 | 224 / 0 | 1160 / 49 / 839 |
+| T4c | 3200 | 2518×11378 | 217 | 8 / 31 / 1 | 217 / 156 | 1120 / 205 / 1117 |
+| T4d dense 8 | 1024 | 2518×3642 | 217 | 8 / 31 / 1 | 217 / 186 | 1122 / 372 / 1175 |
+| T4d dense 4 | 512 | 1286×3642 | 124 | 5 / 31 / 1 | 124 / 124 | 667 / 248 / 773 |
+
+The Sequence banner consumes some view height, hence 217 rather than 224
+visible cells for T4c; there is no 3.125× increase from unseen extent.
+Column-header sites include the row-number corner where applicable.
+Across T4a–c scroll/other activity, maximum retained cell descriptors
+264/238/256; maximum retained effect descriptors 238/0/238, historical
+cache UTF-16 units 495/459/693 (not all glyph/layout memory), indexed
+bands 2/2/11. Native anchor observations 0 except max 1 in T4c-3.
+A single logically required generation of normal-banner shapes is
+separately retained. No real off-view cell controls are present.
+Submission counts are instrumentation at actual call sites, not exact
+Avalonia compositor object counts.
+
+Excluding first collection, per-trial median DrawCollection time ranged
+1.06–1.17 ms (original), 0.66–1.66 ms (no effects), 0.87–2.91 ms
+(expanded), with respectively 49–135, 60–272, 68–445 samples. Largest
+individual warm collection 10.69/17.49/14.36 ms. Median UI allocation
+per warm collection ranged 155,872–167,592; 78,712–103,676;
+154,944–170,128 bytes. Even a stationary render collects visible Avalonia
+drawing work; this is not an allocation-free rendering claim. The shape
+and descriptor counters frequently remain unchanged between successive
+collections, but scrolling/new content can create descriptors; cumulative
+total is not retained inventory. Existing cursor handler timing is
+separate: T4b-3 Down samples n=20 median 0.144 ms; T4c-3 combined
+Up/Down n=17 median 0.113 ms, max 25.762 ms, with no calibrated input
+or display latency claim. Further phase/gesture comparison in T4e.
+
+T4d-1 and -2 both initially opened the 128×8 dense root at full
+1920×904 DIP (Loaded 239.59/225.38 ms). T4d-1 later opened dense 128×4
+(23.58 ms, different fixture in already-running process). T4d-3 opened
+128×4 cold (222.77 ms), then its topology changed to six channels, then
+opened 128×8 while warm (44.07 ms). These later openings are not matched
+same-fixture warm-reopen trials. **No trace records a 960-DIP width**;
+owner confirms T4d-2 was intended to be half-width and will repeat.
+Dense four-channel extent differs from UI4a's reported 1920-DIP minimum
+because the new surface extent is the actual 1286-DIP content; ScrollViewer
+viewport is still 1920. No native tiers beyond 400 rows attempted.
+
+### Outstanding
+
+T4a–c first-process comparisons and T4d full-width logical width control
+provide strong evidence of removed realization cost and bounded visible
+work. T4d half-width, matched quiet warm reopens (one per condition
+sufficient as a follow-up), explicit diagnostics-disabled smoke and
+T4e gesture/retirement coverage still pending. No calibrated physical
+latency, audio-underrun or absolute memory claim. T5/T6 physical
+qualification pending.
+
+Owner reported intermittent Ctrl+Q routing failure outside Source,
+Alt+D/Alt+L on Octave, and Source keyboard arrow selection immediately
+closing the list. Previous native grid had the same octave tracker-key
+suppression and Source selection-change commit; Ctrl+Q and Alt+D can
+be swallowed by unqualified physical-key suppression on Octave. Alt+L has
+no direct matching suppressed piano key on US-QWERTY, but on Dvorak
+logical L is physical P, which the tracker does suppress. The routed
+regression checks both physical identities; actual native keyboard
+layout remains to be confirmed.
+Owner authorized correcting Source selection to provisional navigation,
+Enter acceptance, Escape cancellation and immediate mouse click
+acceptance. Physical recheck required, including Ctrl+Q from all field
+stops and if intermittent issue recurs opt-in `HERESY_KEYBOARD_TRACE=1`.
+
+The follow-up restricts octave suppression to actual tracker input
+(no Ctrl/Alt/Meta) and preserves the physical note/digit behavior.
+The Source flyout focuses its preselected realized list item on opening,
+treats list selection as provisional, accepts Enter or an actual left
+click on an item (including an already highlighted item), and cancels on
+Escape/light dismiss. Explicit commit still validates the current popup
+and logical target identity. Headless coverage uses actual routed ListBox
+navigation from the selected item established by popup focus, and raw
+headless pointer clicks; raw simulated keyboard ingress at the separate
+headless popup root did not reliably deliver events, so physical keyboard
+navigation must be retested. Preceding cutover CI run 52875791531 passed
+Release build/tests, Linux ARM64 and three other native jobs, with
+macOS ARM64 cancelled (overall run marked failure, no failing executed
+job observed). Follow-up CI remains required.

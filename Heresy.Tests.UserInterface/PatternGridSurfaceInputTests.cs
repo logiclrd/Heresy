@@ -140,6 +140,66 @@ public sealed class PatternGridSurfaceInputTests
     }
 
     [AvaloniaTest]
+    public void OctaveSelectionShortcutsReachLogicalSelectionInsteadOfPianoSuppression()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Surface", 64, 3);
+        pattern.Grid.GetOrCreateCell(2, 1).Note = new StartPatternNote();
+        var (window, editor, surface, _) = Open(workspace, pattern);
+        try
+        {
+            editor.SetCursorPositionForTesting(2, 1, PatternCellField.Octave);
+            editor.RefreshCursorVisuals();
+            uint revision = workspace.Document.AudioRevision;
+            KeyPress(window, Key.D, PhysicalKey.D, modifiers: RawInputModifiers.Alt);
+            Assert.That(editor.SelectionRegionForTesting, Is.EqualTo(
+                new PatternSelectionRegion(2, 1, 2 + pattern.MajorHighlightRows - 1, 1)));
+            // Layout-dependent logical L may occupy a tracker piano key
+            // position (e.g. Dvorak L at QWERTY P).
+            KeyPress(window, Key.L, PhysicalKey.P, modifiers: RawInputModifiers.Alt);
+            Assert.That(editor.SelectionRegionForTesting, Is.EqualTo(new PatternSelectionRegion(0, 1, 63, 1)));
+            KeyPress(window, Key.L, PhysicalKey.L, modifiers: RawInputModifiers.Alt);
+            Assert.That(editor.SelectionRegionForTesting, Is.EqualTo(new PatternSelectionRegion(0, 0, 63, 2)));
+            Assert.That(editor.CursorForTesting.Field, Is.EqualTo(PatternCellField.Octave));
+            Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision));
+            Assert.That(surface.IsKeyboardFocusWithin, Is.True);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void FileExitShortcutBubblesFromEveryLogicalField()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Surface", 8, 1);
+        var (window, editor, surface, _) = Open(workspace, pattern);
+        try
+        {
+            int count = 0;
+            window.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+            {
+                if (ApplicationShortcutKeys.Matches(e, Key.Q))
+                {
+                    count++;
+                    e.Handled = true; // observe the same route MainWindow uses, without closing
+                }
+            }, RoutingStrategies.Bubble);
+            foreach (var field in new[] { PatternCellField.Note, PatternCellField.Octave,
+                PatternCellField.Source, PatternCellField.Volume, PatternCellField.EffectCommand,
+                PatternCellField.EffectParameter })
+            {
+                editor.SetCursorPositionForTesting(0, 0, field);
+                editor.RefreshCursorVisuals();
+                int before = count;
+                KeyPress(window, Key.Q, PhysicalKey.Q, modifiers: (RawInputModifiers)ApplicationShortcutKeys.PrimaryModifier);
+                Assert.That(count, Is.EqualTo(before + 1), $"Exit shortcut from {field}");
+                Assert.That(surface.IsKeyboardFocusWithin, Is.True);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public void SurfaceCaptureDistinguishesClickDragAndCaptureLoss()
     {
         DocumentWorkspace workspace = new();
@@ -234,6 +294,8 @@ public sealed class PatternGridSurfaceInputTests
             var list = (ListBox)((Border)popup.Content!).Child!;
             var options = (PatternSourceOption[])list.ItemsSource!;
             list.SelectedItem = options.Single(x => x.Id == second);
+            Assert.That(pattern.Grid[0, 0]!.SourceId, Is.EqualTo(first), "highlight is provisional");
+            list.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             Frame(window);
             Assert.That(pattern.Grid[0, 0]!.SourceId, Is.EqualTo(second));
             Assert.That(surface.AnchorCount, Is.Zero);
@@ -249,6 +311,7 @@ public sealed class PatternGridSurfaceInputTests
             Assert.That(surface.IsRetired, Is.True);
             Assert.That(surface.AnchorCount, Is.Zero);
             staleList.SelectedItem = options.Single(x => x.Id == first);
+            staleList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             Assert.That(pattern.Grid[0, 0]!.SourceId, Is.EqualTo(second), "retired list cannot edit");
         }
         finally { window.Close(); }
