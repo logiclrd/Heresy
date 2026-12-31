@@ -311,3 +311,101 @@ navigation must be retested. Preceding cutover CI run 52875791531 passed
 Release build/tests, Linux ARM64 and three other native jobs, with
 macOS ARM64 cancelled (overall run marked failure, no failing executed
 job observed). Follow-up CI remains required.
+
+## T4a–d follow-up receipts — 2026-12-31
+
+The owner confirmed that the three reported interaction fixes work
+natively after pulling `1a0e19e2877c6fc098d78dcedd921a5089993e9e`.
+The earlier intermittent Ctrl+Q was plausibly on the Octave focus stop;
+no remaining failure reported. This is a physical recheck of those
+specific findings, not the full T5/T6 acceptance. CI run
+[53028200800](https://github.com/logiclrd/Heresy/actions/runs/53028200800)
+on that implementation revision passed all six jobs, including full
+Release build/test and macOS ARM64.
+
+Four additional schema-5 journals (13,538 total contiguous records,
+all reserved = flushed, zero drops, fully balanced editor phases) and
+four RSS monitor logs were supplied privately. The half-width trial was
+performed on the original cutover
+`48d7c19af1a4ea9b261a6a44cbe5842b8b9df832` (the upload failed on the
+preceding turn and was resubmitted), the three warm-opening trials on
+`1a0e19e2877c6fc098d78dcedd921a5089993e9e`. No renderer changes were
+made between those revisions. These close the missing T4a–d measurements.
+
+### Same-process warm reopen
+
+Each of the three journals at 1920×904 DIP contains one cold-process
+opening and **two** subsequent new editor instances of the same
+reference, with FirstLayout, FirstCollection, Loaded, history end,
+detach and host detach observed for all nine openings. No exact
+same-instance reuse event is present; this is reconstruction in a warm
+process, not reuse of one editor object. No raw traces committed.
+
+| Reference | UI4a warm P→Loaded (ms, n=1) | UI4b first (ms) | UI4b warm 1 / 2 (ms) | Warm principal UI allocation 1 / 2 (MiB) | Warm first draw 1 / 2 (ms) |
+|---|---:|---:|---:|---:|---:|
+| T4a original A | 881.028 | 275.882 | 24.391 / 24.906 | 5.589 / 5.579 | 1.449 / 1.387 |
+| T4b no effects | 873.010 | 271.203 | 34.966 / 18.052 | 5.509 / 5.496 | 1.230 / 1.079 |
+| T4c A/B/A/B/A | 3240.761 | 285.658 | 43.676 / 69.319 | 12.106 / 12.094 | 1.925 / 2.487 |
+
+Ratios of the one historical warm P→Loaded value to the median of the
+two present warm observations: 35.7×/32.9×/57.4×. Tiny n, not a
+distribution or physical latency measurement. First drawing adds
+0.921/0.736/0.900–0.901 MiB respectively in the warm observations;
+historical principal warm allocations were 195.273/157.175/603.411 MiB.
+Warm Realize itself is 0.052–0.094/0.048–0.079/0.185–0.193 ms with
+0.0128/0.0128/0.0288–0.0289 MiB allocated. Initial Measure+Arrange warm
+10.652/15.875, 23.657/10.124, 15.928/11.855 ms; the expanded trial
+still has logical analysis and GC/scheduling variation. Context→Loaded
+GC deltas on the two reopens respectively: 0/0/0 and 1/0/0 for A;
+1/0/0 and 0/0/0 for no effects; 1/0/0 and 2/1/0 for expanded.
+All three openings per reference produce the identical first collection
+site/primitive counts previously recorded. During warm scroll activity
+maximum retained cell count across these nine instances is 264;
+maximum effect count 171; scroll offsets differ by trial. No virtual
+descriptor accumulation with logical height is observed.
+
+External sampled HWM 262.55/253.30/281.39 MiB for the respective whole
+process runs; HostDetached WS after first, second and third openings
+252.46/257.60/262.38, 240.75/248.25/253.16, 257.19/266.28/281.16 MiB.
+Managed estimates vary with collections and ongoing allocations.
+Observation is finite and process-wide; neither immediate RSS return
+nor indefinite absence of leaks is proven. Do not force GC.
+
+### T4d true half-width
+
+The half-width journal reports exclusively 960×904 DIP. The 128×8
+dense root opened cold (P→Loaded 269.511 ms), then 128×4 opened within
+the already-warm process (55.564 ms); these timing samples are not a
+controlled cold-vs-warm width comparison. Full extent remained
+2518×3642 and 1286×3642 DIP respectively. Native initial work:
+
+| Fixture / viewport | Cell sites | Column / row / segment sites | Retained cell / effect | Fill / rounded / line submissions |
+|---|---:|---:|---:|---:|
+| 128×8, 1920×904 (earlier trials) | 217 | 8 / 31 / 1 | 217 / 186 | 1122 / 372 / 1175 |
+| 128×8, 960×904 | 93 | 4 / 31 / 1 | 93 / 93 | 474 / 186 / 588 |
+| 128×4, 960×904 | 93 | 4 / 31 / 1 | 93 / 93 | 474 / 186 / 588 |
+
+The width cut reduces visited cells 57.1%, visible effect/rounded
+submissions 50%, and text-line submissions 50.0%. At identical
+half-width, 512 vs 1024 logical cells produces *identical* initial
+collection work, including shaped-layout creation count 42. For both
+half-width instances the maximum retained cells/effects across the
+observed scroll activity is 99/99, despite total logical cell count
+differing twofold; full vertical scrollbar range 2738 DIP was reached
+in both. Horizontal offsets observed 0–18/0 DIP only (not far extent
+coverage). First collect allocation for dense 8 is 0.494 MiB versus
+~0.85 MiB in earlier full-width cold opens. Warm draw collection median
+0.481 ms/68,472 allocated UI bytes (238 samples, max 2.263 ms) versus
+1.079–1.137 ms/142,656–164,416 bytes in earlier dense-8 initial editor
+runs at full width (75–127 samples). Density and viewport match; actual
+gestures, process/JIT state and schedule differ, so these are useful
+observations, not a controlled latency ratio. The dense-4 half-width
+warm median is 0.413 ms/80,136 bytes (152 samples, max 1.466 ms).
+External sampled HWM 300.08 MiB for the two-fixture process; second
+detach was not captured. No extrapolation beyond tested tiers.
+
+**T4a–d passed.** Continue T4e gesture/retirement and
+diagnostics-disabled smoke (prior traces include considerable scrolling
+but not explicit evidence of every specified gesture, particularly
+resize, drag to far horizontal extent, prefix/ghost and focus/reveal);
+T5 Linux and T6 Windows/macOS native acceptance remain outstanding.
