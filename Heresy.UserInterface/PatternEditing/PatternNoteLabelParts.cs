@@ -24,7 +24,7 @@ internal readonly record struct PatternNoteLabelParts(
         int octaveStart = noteText.Length > 2 && noteText[2] == '-' ? 3 : 2;
         bool pitched = noteText.Length > octaveStart
             && noteText[0] is >= 'A' and <= 'G'
-            && noteText[1] is '-' or '#'
+            && noteText[1] is '-' or '#' or '♯'
             && char.IsDigit(noteText[octaveStart]);
         if (!pitched)
             return new(noteText, string.Empty, indicators + mixdown, tooltip, false);
