@@ -5,6 +5,9 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -135,6 +138,44 @@ public sealed class PatternGridSurfaceInputTests
             Assert.That(editor.CursorForTesting.Row, Is.EqualTo(127), "manual scroll is not navigation");
             Assert.That(surface.IsKeyboardFocusWithin, Is.True);
 
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void CursorRevealAvoidsFluentOverlayScrollBars()
+    {
+        var workspace = new DocumentWorkspace();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Overlay", 128, 16);
+        var (window, editor, surface, scroll) = Open(workspace, pattern);
+        try
+        {
+            var presenter = scroll.GetVisualDescendants().OfType<ScrollContentPresenter>().First();
+            var bars = scroll.GetVisualDescendants().OfType<ScrollBar>().ToArray();
+            var h = bars.Single(b => b.Orientation == Orientation.Horizontal);
+            var v = bars.Single(b => b.Orientation == Orientation.Vertical);
+            var viewport = scroll.Viewport;
+            var extent = scroll.Extent;
+            var usable = new Rect(viewport);
+            double right = new Rect(v.TranslatePoint(default, presenter)!.Value, v.Bounds.Size).Left;
+            double bottom = new Rect(h.TranslatePoint(default, presenter)!.Value, h.Bounds.Size).Top;
+            Assert.That(right, Is.LessThan(usable.Right), "Fluent vertical scrollbar overlays viewport");
+            Assert.That(bottom, Is.LessThan(usable.Bottom), "Fluent horizontal scrollbar overlays viewport");
+
+            var target = Cell(surface, 40, 10);
+            editor.SetCursorPositionForTesting(39, 10, PatternCellField.Note);
+            editor.RefreshCursorVisuals();
+            var initial = new Vector(target.Right - viewport.Width, target.Bottom - viewport.Height);
+            scroll.Offset = initial;
+            Frame(window);
+            Assert.That(scroll.Offset, Is.EqualTo(initial), "manual scroll is not revelation");
+
+            KeyPress(window, Key.Down, PhysicalKey.ArrowDown);
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(40));
+            Assert.That(target.Right, Is.EqualTo(scroll.Offset.X + right).Within(.01));
+            Assert.That(target.Bottom, Is.EqualTo(scroll.Offset.Y + bottom).Within(.01));
+            Assert.That(scroll.Viewport, Is.EqualTo(viewport));
+            Assert.That(scroll.Extent, Is.EqualTo(extent));
         }
         finally { window.Close(); }
     }

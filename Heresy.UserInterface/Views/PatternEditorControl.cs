@@ -452,6 +452,7 @@ public sealed partial class PatternEditorControl : UserControl, IEditorHistoryCo
 				HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			};
+		_scroll.TemplateApplied += OnDrawingScrollTemplateApplied;
 		// ScrollChanged is raised after layout settles. Remember offset
 		// changes immediately while the previous viewport is still valid:
 		// F7 can reveal its initial row just before the preparation bar

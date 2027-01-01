@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.VisualTree;
 using Avalonia.Media;
 using Avalonia.Input;
@@ -23,6 +25,8 @@ public sealed partial class PatternEditorControl
     private PatternGridEditorPainter? _drawingPainter;
 
     private CursorVisual? _lastSurfaceFocus;
+    private ScrollContentPresenter? _drawingScrollPresenter;
+    private ScrollBar? _drawingHorizontalScrollBar, _drawingVerticalScrollBar;
     private readonly record struct DrawingTypography(PatternGridTextCache.Style Regular,
         PatternGridTextCache.Style Pitch, PatternGridTextCache.Style Header, double Scale);
     private DrawingTypography? _drawingTypography;
@@ -119,13 +123,40 @@ public sealed partial class PatternEditorControl
         if (_scroll.Viewport.Height > 0) _lastSurfaceFocus = current;
     }
 
+    private void OnDrawingScrollTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        // Resolve once per template, never walk the scrollbar visual tree
+        // on cursor moves. A custom theme may omit either part.
+        _drawingScrollPresenter = e.NameScope.Find("PART_ContentPresenter") as ScrollContentPresenter;
+        _drawingHorizontalScrollBar = e.NameScope.Find("PART_HorizontalScrollBar") as ScrollBar;
+        _drawingVerticalScrollBar = e.NameScope.Find("PART_VerticalScrollBar") as ScrollBar;
+    }
+
+    private double DrawingRevealTrailingOcclusion(ScrollBar? bar, bool horizontal)
+    {
+        // Fluent auto-hiding scrollbars retain a hit-testable strip even
+        // while their thumb is visually collapsed. Use their outer bounds,
+        // not opacity or the bounds of the animated thumb. A non-overlay
+        // scrollbar lies outside the actual viewport and costs nothing.
+        if (_drawingScrollPresenter is not { } presenter
+            || bar is not { IsVisible: true }
+            || bar.TranslatePoint(default, presenter) is not Point origin)
+            return 0;
+        var viewport = new Rect(_scroll.Viewport);
+        var overlap = viewport.Intersect(new Rect(origin, bar.Bounds.Size));
+        if (overlap.Width <= 0 || overlap.Height <= 0) return 0;
+        return horizontal ? viewport.Right - overlap.Left : viewport.Bottom - overlap.Top;
+    }
+
     private void RevealDrawingCursor(bool horizontal)
     {
         if (_drawingSurface?.Geometry.TryGetCellBounds(_cursor.Row, _cursor.Channel, out Rect bounds) != true) return;
         double y = PatternPageNavigation.OffsetToKeepVisible(bounds.Y, bounds.Height, _scroll.Offset.Y,
-            _scroll.Viewport.Height, _scroll.Extent.Height);
+            _scroll.Viewport.Height, _scroll.Extent.Height,
+            DrawingRevealTrailingOcclusion(_drawingHorizontalScrollBar, horizontal: false));
         double x = horizontal ? PatternPageNavigation.OffsetToKeepVisible(bounds.X, bounds.Width, _scroll.Offset.X,
-            _scroll.Viewport.Width, _scroll.Extent.Width) : _scroll.Offset.X;
+            _scroll.Viewport.Width, _scroll.Extent.Width,
+            DrawingRevealTrailingOcclusion(_drawingVerticalScrollBar, horizontal: true)) : _scroll.Offset.X;
         if (Math.Abs(x - _scroll.Offset.X) > .001 || Math.Abs(y - _scroll.Offset.Y) > .001)
             _scroll.Offset = new Vector(x, y);
     }

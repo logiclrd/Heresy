@@ -65,7 +65,8 @@ public static class PatternPageNavigation
 		double cellHeight,
 		double currentOffset,
 		double viewportHeight,
-		double extentHeight)
+		double extentHeight,
+		double trailingOcclusion = 0)
 	{
 		if (!double.IsFinite(cellTop)
 			|| !double.IsFinite(cellHeight)
@@ -78,14 +79,21 @@ public static class PatternPageNavigation
 			return currentOffset;
 		}
 
+		// Only the reveal target uses the unobstructed viewport. Scroll
+		// range, painting and page navigation retain the actual viewport.
+		double visibleHeight = viewportHeight;
+		if (double.IsFinite(trailingOcclusion) && trailingOcclusion > 0)
+			visibleHeight -= Math.Min(trailingOcclusion, visibleHeight);
+		if (visibleHeight <= 0) return currentOffset;
+
 		double requested = currentOffset;
 		if (cellTop < currentOffset)
 			requested = cellTop;
-		else if (cellTop + cellHeight > currentOffset + viewportHeight)
+		else if (cellTop + cellHeight > currentOffset + visibleHeight)
 		{
-			requested = cellHeight > viewportHeight
+			requested = cellHeight > visibleHeight
 				? cellTop
-				: cellTop + cellHeight - viewportHeight;
+				: cellTop + cellHeight - visibleHeight;
 		}
 
 		return Math.Clamp(requested, 0,
