@@ -447,7 +447,7 @@ public sealed class PatternChordInputTests
 			.PitchMultiplier.Should().BeApproximately(1.0, 1e-12);
 		chordState.GetStatusTones()
 			.Select(tone => tone.NoteText)
-			.Should().Equal("C-4", "D#4", "G-4");
+			.Should().Equal("C-4", "D♯4", "G-4");
 	}
 
 	private static SampleDefinition AddSample(

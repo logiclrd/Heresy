@@ -12,8 +12,8 @@ namespace Heresy.UserInterface.InstrumentEditing;
 public static class InstrumentToneNoteNotation
 {
 	private static readonly string[] Names =
-		["C", "C#", "D", "D#", "E", "F", "F#", "G",
-		 "G#", "A", "A#", "B"];
+		["C", "C♯", "D", "D♯", "E", "F", "F♯", "G",
+		 "G♯", "A", "A♯", "B"];
 
 	public static string Format(int index, double divisions, int offset)
 	{
@@ -24,7 +24,7 @@ public static class InstrumentToneNoteNotation
 			|| semitones >= int.MaxValue - 48.0)
 			throw new ArgumentOutOfRangeException(nameof(index));
 
-		// Chromatic ties favor the lower note: C++ rather than C#--.
+		// Chromatic ties favor the lower note: C++ rather than C♯--.
 		int nearest = checked((int)Math.Ceiling(semitones - 0.5));
 		int nominal = checked((int)Math.Round(
 			offset + nearest * divisions / 12.0,

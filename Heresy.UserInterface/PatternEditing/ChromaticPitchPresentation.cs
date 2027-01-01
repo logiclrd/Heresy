@@ -15,7 +15,7 @@ internal readonly record struct ChromaticPitchPresentation(int Semitone, double 
     private const double BoundaryRoundoffCents = 1e-9;
 
     private static readonly string[] Names =
-        ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 
     public bool IsUnmarked
         => Math.Abs(DetuningCents) <= UnmarkedToleranceCents + BoundaryRoundoffCents;
