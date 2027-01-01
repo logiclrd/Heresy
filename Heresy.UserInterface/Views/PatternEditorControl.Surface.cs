@@ -207,6 +207,7 @@ public sealed partial class PatternEditorControl
             return;
         bool accessibleChange = _drawingInputs is not { } previous
             || previous.Visuals.Cursor != current.Visuals.Cursor
+            || previous.Visuals.Focused != current.Visuals.Focused
             || previous.PendingVolume != current.PendingVolume
             || previous.VolumeAddress != current.VolumeAddress;
         _drawingInputs = current;
@@ -245,20 +246,13 @@ public sealed partial class PatternEditorControl
 
     // Only called by an actual automation peer, not by ordinary input
     // or playback. Describe the logical focus even if the cell is offscreen.
-    private string DescribeAccessibleCursor()
+    private PatternGridAccessibleCursor? DescribeAccessibleCursor()
     {
-        if (!ValidSurfaceAddress(_cursor.Row, _cursor.Channel)) return "Pattern grid";
+        if (!ValidSurfaceAddress(_cursor.Row, _cursor.Channel)) return null;
         var row = _context.GetRow(_cursor.Row);
-        var cell = row.Pattern.Grid[row.PatternRow, _cursor.Channel];
-        string note = PatternCellViewModel.FormatNote(cell?.Note, out _);
-        string source = PatternCellViewModel.FormatSource(_workspace.Document, cell?.EffectiveSourceColumnId ?? ObjectId.None);
-        string volume = PatternCellViewModel.FormatVolume(cell?.Volume);
-        if (_volumePreviewAddress == (_cursor.Row, _cursor.Channel) && _volumeInput.PendingTensDigit is int digit)
-            volume = PatternVolumePreviewRenderer.PendingText(digit, volume);
-        string occurrence = row.SequenceEntryIndex is int order ? $"order {order + 1}, " : "";
-        string field = _cursor.IsExpanded ? $"effect {_cursor.ExpandedEffectIndex + 1} {_cursor.ExpandedField}" : _cursor.Field.ToString();
-        string effect = PatternEffectStatusHints.ForSelection(_cursor, cell) ?? "";
-        return $"Pattern grid, {occurrence}{row.Pattern.Name}, row {row.PatternRow:X2}, channel {_cursor.Channel + 1}, {field}: {note}, {source}, volume {volume}. {effect}";
+        int? pending = _volumePreviewAddress == (_cursor.Row, _cursor.Channel)
+            ? _volumeInput.PendingTensDigit : null;
+        return PatternGridAccessibleCursor.Capture(_workspace.Document, row, _cursor, pending);
     }
 
     private bool IsDrawingScriptSegment(PatternEditorSegment segment)
@@ -374,7 +368,7 @@ public sealed partial class PatternEditorControl
             surface = new PatternGridSurface(scroll, headers, painter);
             _drawingSurface = surface;
             _drawingPainter = painter;
-            surface.AccessibleName = DescribeAccessibleCursor;
+            surface.AccessibleCursor = DescribeAccessibleCursor;
             WireDrawingInput(surface);
             if (DiagnosticId != 0 && Ui1Diagnostics.EditorEnabled)
             {

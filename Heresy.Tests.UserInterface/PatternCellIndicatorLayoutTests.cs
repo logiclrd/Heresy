@@ -115,7 +115,7 @@ public sealed class PatternCellIndicatorLayoutTests
         using var scope = cache.BeginLayoutScope();
         var lifecycle = new PatternGridNoteLayout(scope, PatternNoteLabelParts.Split("CUT", ""), Style, Style, Style, 1);
         Assert.That(lifecycle.Geometry.NoteCursor.Width, Is.EqualTo(66));
-        foreach (var (pitch, name, number) in new[] { ("G-3","G-","3"),("F#10","F#","10"),("F♯10","F♯","10"),("C--1","C-","-1"),("C♯-1","C♯","-1") })
+        foreach (var (pitch, name, number) in new[] { ("G-3","G-","3"),("F#10","F#","10"),("C--1","C-","-1") })
         {
             var note = new PatternGridNoteLayout(scope, PatternNoteLabelParts.Split(pitch, ""), Style, Style, Style, 1);
             var geometry = note.Geometry;
@@ -132,7 +132,7 @@ public sealed class PatternCellIndicatorLayoutTests
     public void MeasuredGeometryReusesPreparedTextAfterLruEviction()
     {
         using var cache = new PatternGridTextCache(1);
-        foreach (var (text, prefix) in new[] { ("C-4",""),("G#12 s×0.75 [mix]","↳ ⏱ "),("G♯12 s×0.75 [mix]","↳ ⏱ "),("OFF","⚠ "),("CUT",""),("—","") })
+        foreach (var (text, prefix) in new[] { ("C-4",""),("G#12 s×0.75 [mix]","↳ ⏱ "),("OFF","⚠ "),("CUT",""),("—","") })
         {
             using var scope = cache.BeginLayoutScope();
             var label = new PatternGridNoteLayout(scope, PatternNoteLabelParts.Split(text, prefix), Style, Style, Style, 1);

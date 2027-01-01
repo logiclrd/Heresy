@@ -15,23 +15,23 @@ public sealed class PatternGridTextCacheTests
     {
         using var cache = new PatternGridTextCache();
         var style = new PatternGridTextCache.Style(new Typeface(FontFamily.Default), 12, Brushes.White);
-        var first = cache.Measure("C♯4", style);
-        Assert.That(cache.Measure("C♯4", style), Is.EqualTo(first));
+        var first = cache.Measure("C#4", style);
+        Assert.That(cache.Measure("C#4", style), Is.EqualTo(first));
         Assert.That(cache.LayoutCreations, Is.EqualTo(1));
         Assert.That(first.Width, Is.GreaterThan(0));
         Assert.That(first.Height, Is.GreaterThan(0));
         using (var bitmap = new RenderTargetBitmap(new PixelSize(128, 64), new Vector(96, 96)))
         using (var drawing = bitmap.CreateDrawingContext())
-            cache.Draw(drawing, new Point(0, 0), "C♯4", style);
+            cache.Draw(drawing, new Point(0, 0), "C#4", style);
         Assert.That(cache.LayoutCreations, Is.EqualTo(1));
-        cache.Measure("C♯4", style with { FontSize = 16 });
-        cache.Measure("C♯4", style, 8, trimming: TextTrimming.CharacterEllipsis);
-        cache.Measure("C♯4", style with { Foreground = Brushes.Gray });
+        cache.Measure("C#4", style with { FontSize = 16 });
+        cache.Measure("C#4", style, 8, trimming: TextTrimming.CharacterEllipsis);
+        cache.Measure("C#4", style with { Foreground = Brushes.Gray });
         Assert.That(cache.LayoutCreations, Is.EqualTo(4));
         cache.Clear();
         Assert.That(cache.Count, Is.Zero);
         Assert.That(cache.RetainedTextUnits, Is.Zero);
-        cache.Measure("C♯4", style);
+        cache.Measure("C#4", style);
         Assert.That(cache.LayoutCreations, Is.EqualTo(5));
     }
 
@@ -67,12 +67,12 @@ public sealed class PatternGridTextCacheTests
         using var cache = new PatternGridTextCache(1, 20);
         var style = new PatternGridTextCache.Style(new Typeface(FontFamily.Default), 12, Brushes.White);
         using var geometry = cache.BeginLayoutScope();
-        var first = geometry.Prepare("C♯4", style);
+        var first = geometry.Prepare("C#4", style);
         var measure = first.Measurement;
         // Force a different shaped layout to evict the first.
         cache.Measure("D-4", style);
         Assert.That(cache.Count, Is.EqualTo(1));
-        Assert.That(geometry.Prepare("C♯4", style), Is.SameAs(first));
+        Assert.That(geometry.Prepare("C#4", style), Is.SameAs(first));
         Assert.That(cache.LayoutCreations, Is.EqualTo(2));
 
         // Even an oversized layout (not eligible for LRU retention) is

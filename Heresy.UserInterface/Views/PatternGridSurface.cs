@@ -52,7 +52,7 @@ internal sealed class PatternGridSurface : Control, IDisposable
     // or contributes to the measured logical extent.
     // One bounded, real automation representation for the logical cursor.
     // Do not materialize offscreen rows just to provide accessibility text.
-    internal Func<string>? AccessibleName { get; set; }
+    internal Func<PatternGridAccessibleCursor?>? AccessibleCursor { get; set; }
     private SurfaceAutomationPeer? _automationPeer;
 
     protected override AutomationPeer OnCreateAutomationPeer()
@@ -62,16 +62,76 @@ internal sealed class PatternGridSurface : Control, IDisposable
 
     private sealed class SurfaceAutomationPeer(PatternGridSurface owner) : ControlAutomationPeer(owner)
     {
-        private string? _lastName;
+        private bool _initialized, _focused;
+        private PatternGridAccessibleCursor? _cursor;
+        private string _name = "Pattern grid", _description = "Pattern grid";
+
         protected override string GetClassNameCore() => "PatternGrid";
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataGrid;
-        protected override string GetNameCore() => _lastName = owner.AccessibleName?.Invoke() ?? "Pattern grid";
+
+        protected override string GetNameCore()
+        {
+            EnsureInitialized();
+            return _name;
+        }
+
+        protected override string GetHelpTextCore()
+        {
+            EnsureInitialized();
+            return _description;
+        }
+
+        private void EnsureInitialized()
+        {
+            if (_initialized) return;
+            _initialized = true;
+            _focused = owner.IsKeyboardFocusWithin;
+            _cursor = owner.AccessibleCursor?.Invoke();
+            _name = _cursor?.FullName ?? "Pattern grid";
+            _description = _cursor?.Description ?? "Pattern grid";
+        }
+
+        public void Retire()
+        {
+            _cursor = null;
+            _name = _description = "Pattern grid";
+            _focused = false;
+            _initialized = true;
+        }
+
         public void RefreshName()
         {
-            string? previous = _lastName;
-            string next = GetNameCore();
-            if (previous != next)
-                RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, previous ?? "", next);
+            if (!_initialized)
+            {
+                EnsureInitialized();
+                return;
+            }
+
+            bool focused = owner.IsKeyboardFocusWithin;
+            var current = owner.AccessibleCursor?.Invoke();
+            if (current == _cursor && focused == _focused) return;
+            string oldName = _name, oldDescription = _description;
+            // Keep the last announced name on focus loss, so the full
+            // name is actually republished on return (even if the cursor
+            // did not move). HelpText remains current while unfocused.
+            if (focused)
+            {
+                if (!_focused || current is null || _cursor is null)
+                    _name = current?.FullName ?? "Pattern grid";
+                else if (current.Value.ChangeFrom(_cursor.Value) is string change)
+                    _name = change;
+            }
+
+            _description = current?.Description ?? "Pattern grid";
+            _cursor = current;
+            _focused = focused;
+
+            // Publish the state before raising either notification: native
+            // bridges can synchronously query the peer during an event.
+            if (focused && oldName != _name)
+                RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, oldName, _name);
+            if (oldDescription != _description)
+                RaisePropertyChangedEvent(AutomationElementIdentifiers.HelpTextProperty, oldDescription, _description);
         }
     }
 
@@ -169,7 +229,8 @@ internal sealed class PatternGridSurface : Control, IDisposable
     {
         if (_retired) return;
         _retired = true;
-        AccessibleName = null;
+        AccessibleCursor = null;
+        _automationPeer?.Retire();
         _scroll.ScrollChanged -= OnScrollChanged;
         EffectiveViewportChanged -= OnEffectiveViewportChanged;
         _measuredHeaders?.Dispose();

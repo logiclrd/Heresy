@@ -92,15 +92,128 @@ public sealed class PatternGridSurfaceInputTests
         {
             var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(test.Surface)!;
             Assert.That(peer.GetAutomationControlType(), Is.EqualTo(AutomationControlType.DataGrid));
-            Assert.That(peer.GetName(), Does.Contain("row 00, channel 1"));
+            Assert.That(peer.GetName(), Is.EqualTo("Pattern Accessible, Row 0, Channel 1: empty"));
             int count = test.Editor.DrawingPainterForTesting!.RetainedCells;
             test.Editor.SetCursorPositionForTesting(127,7,PatternCellField.Octave);
             test.Editor.RefreshCursorVisuals();
-            Assert.That(peer.GetName(), Does.Contain("row 7F, channel 8, Octave: OFF"));
+            Assert.That(peer.GetName(), Is.EqualTo("Row 127 Channel 8: OFF"));
+            Assert.That(peer.GetHelpText(), Is.EqualTo("Pattern Accessible, Row 127, Channel 8: OFF. Octave: not set"));
             Assert.That(test.Editor.DrawingPainterForTesting!.RetainedCells, Is.EqualTo(count));
             Assert.That(test.Surface.GetVisualChildren(), Is.Empty);
         }
         finally { test.Window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void AccessibilityAnnouncesContextWithoutLosingCompleteDescription()
+    {
+        DocumentWorkspace workspace = new();
+        var source = workspace.Document.AllocateObjectId();
+        workspace.Document.Add(new SampleDefinition(source, "Supersaw #3",
+            new ExternalAssetReference(Path.GetFullPath("supersaw.wav"))));
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Accessible", 128, 8);
+        var cell = pattern.Grid.GetOrCreateCell(0, 0);
+        cell.Note = new StartPatternNote(pitchMultiplier: Math.Pow(2, 3.0 / 12));
+        cell.SourceId = source;
+        cell.Volume = .5;
+        cell.Effects.Add(new TrackerSpeedPatternEffect(8));
+        cell.Effects.Add(new TonePortamentoPatternEffect(0x18));
+        cell.Effects.Add(new SetTempoPatternEffect(128));
+        pattern.Grid.GetOrCreateCell(12, 0).Note = cell.Note;
+        pattern.Grid.GetOrCreateCell(12, 2).Note = new StartPatternNote(pitchMultiplier: Math.Pow(2, 5.0 / 12));
+
+        var (window, editor, surface, scroll) = Open(workspace, pattern);
+        try
+        {
+            var peer = ControlAutomationPeer.CreatePeerForElement(surface)!;
+            const string full = "Pattern Accessible, Row 0, Channel 1: D♯4 Supersaw #3 Volume 32 with effects";
+            Assert.That(peer.GetName(), Is.EqualTo(full));
+            Assert.That(Heresy.UserInterface.ViewModels.PatternCellViewModel.Create(
+                workspace.Document, pattern, 0, 0).NoteText, Is.EqualTo("D#4"));
+
+            var names = new System.Collections.Generic.List<string>();
+            peer.PropertyChanged += (_, change) =>
+            {
+                if (change.Property != AutomationElementIdentifiers.NameProperty) return;
+                Assert.That(peer.GetName(), Is.EqualTo(change.NewValue), "native requery sees published state");
+                names.Add((string)change.NewValue!);
+            };
+            void Move(int row, int channel, PatternCellField field, string expected)
+            {
+                int before = names.Count;
+                editor.SetCursorPositionForTesting(row, channel, field);
+                editor.RefreshCursorVisuals();
+                Assert.That(peer.GetName(), Is.EqualTo(expected));
+                Assert.That(names.Count, Is.EqualTo(before + 1));
+                Assert.That(names[^1], Is.EqualTo(expected));
+            }
+
+            Move(0, 0, PatternCellField.Octave, "Octave: 4");
+            Assert.That(peer.GetHelpText(), Is.EqualTo(full + ". Octave: 4"));
+            Move(0, 0, PatternCellField.Source, "Source: Supersaw #3");
+            Move(0, 0, PatternCellField.Volume, "Volume: 32");
+            cell.Volume = .75;
+            editor.RefreshCell(0, 0);
+            Assert.That(peer.GetName(), Is.EqualTo("Volume: 48"));
+            Assert.That(peer.GetHelpText(), Does.Contain("Volume 48 with effects. Volume: 48"));
+
+            Move(0, 0, PatternCellField.EffectCommand, "3 effects: A 08, G 18 and Set tempo");
+            editor.SetExpandedCursorSelectionForTesting(cell, 0, ExpandedEffectField.Command);
+            editor.RefreshCursorVisuals();
+            Assert.That(peer.GetName(), Is.EqualTo("First effect: A 08"));
+            editor.SetExpandedCursorSelectionForTesting(cell, 0, ExpandedEffectField.Parameter);
+            editor.RefreshCursorVisuals();
+            Assert.That(peer.GetName(), Is.EqualTo("Parameter: 08"));
+            editor.SetExpandedCursorSelectionForTesting(cell, 1, ExpandedEffectField.Command);
+            editor.RefreshCursorVisuals();
+            Assert.That(peer.GetName(), Is.EqualTo("Effect 2: G 18"));
+            editor.SetExpandedCursorSelectionForTesting(cell, 2, ExpandedEffectField.Native);
+            editor.RefreshCursorVisuals();
+            Assert.That(peer.GetName(), Is.EqualTo("Effect 3, last effect: Set tempo"));
+
+            Move(12, 0, PatternCellField.Note, "Row 12: D♯4");
+            Move(12, 2, PatternCellField.Note, "Channel 3: F-4");
+            Move(19, 3, PatternCellField.Note, "Row 19 Channel 4: empty");
+            Move(19, 3, PatternCellField.EffectCommand, "No effects");
+            int before = names.Count;
+            editor.RefreshCursorVisuals();
+            editor.SetSelectionRegionForTesting(new PatternSelectionRegion(19, 3, 20, 4));
+            editor.RefreshCursorVisuals();
+            scroll.Offset = new Vector(0, scroll.Extent.Height - scroll.Viewport.Height);
+            Frame(window);
+            Assert.That(peer.GetName(), Is.EqualTo("No effects"));
+            Assert.That(names.Count, Is.EqualTo(before));
+
+            Assert.That(editor._noteSource.Focus(), Is.True);
+            Frame(window);
+            Assert.That(names.Count, Is.EqualTo(before), "leaving the grid does not announce its full name");
+            Assert.That(surface.Focus(), Is.True);
+            Frame(window);
+            Assert.That(peer.GetName(), Is.EqualTo("Pattern Accessible, Row 19, Channel 4: empty"));
+            Assert.That(names.Count, Is.EqualTo(before + 1), "focus return republishes the full name");
+            Assert.That(peer.GetHelpText(), Is.EqualTo("Pattern Accessible, Row 19, Channel 4: empty. No effects"));
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void AccessibleOccurrenceAndLargeStackAreUnambiguousAndBounded()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Repeat", 32, 2);
+        var cell = pattern.Grid.GetOrCreateCell(12, 0);
+        for (int index = 0; index < 1000; index++)
+            cell.Effects.Add(new TrackerSpeedPatternEffect(8));
+        var cursor = new PatternEffectCursor(12, 0, PatternCellField.EffectCommand);
+        var first = PatternGridAccessibleCursor.Capture(workspace.Document, new PatternEditorRow(pattern, 12, 0, false), cursor, null);
+        var second = PatternGridAccessibleCursor.Capture(workspace.Document, new PatternEditorRow(pattern, 12, 2, false), cursor, null);
+        Assert.That(second.ChangeFrom(first), Is.EqualTo("Pattern Repeat, order 3, Row 12, Channel 1: with effects"));
+        Assert.That(second.FieldSummary, Does.StartWith("1000 effects: A 08"));
+        Assert.That(second.FieldSummary, Does.EndWith("and 992 more"));
+        cursor.SetExpandedSelection(cell, 999, ExpandedEffectField.Parameter);
+        var last = PatternGridAccessibleCursor.Capture(workspace.Document, new PatternEditorRow(pattern, 12, 2, false), cursor, null);
+        Assert.That(last.ChangeFrom(second), Is.EqualTo("Effect 1000, last effect: A 08"));
+        Assert.That(last.Description, Does.EndWith("Parameter: 08"));
     }
 
     [AvaloniaTest]
