@@ -22,6 +22,11 @@ namespace Heresy;
 
 public sealed class App : Application
 {
+	public App()
+	{
+		this.Name = "Heresy";
+	}
+
 	public override void Initialize()
 		=> RegisterStyles(Styles);
 
