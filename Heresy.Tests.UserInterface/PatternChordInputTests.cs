@@ -125,9 +125,9 @@ public sealed class PatternChordInputTests
 		state.GetStatusTones()
 			.Select(tone => tone.NoteText)
 			.Should().Equal(
-				"C#4",
+				"C♯4",
 				"F-4",
-				"G#4",
+				"G♯4",
 				"C-5");
 	}
 
@@ -276,7 +276,7 @@ public sealed class PatternChordInputTests
 		restored.RootRelativeSemitone.Should().Be(2);
 		restored.GetStatusTones()
 			.Select(tone => tone.NoteText)
-			.Should().Equal("F#4", "A-4", "D-5", "F#5");
+			.Should().Equal("F♯4", "A-4", "D-5", "F♯5");
 	}
 
 	[Test]

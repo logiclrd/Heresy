@@ -28,7 +28,7 @@ public sealed class PatternGenerationTracePresentationTests
     [TestCase(0.5, "C3")]
     [TestCase(2.0, "C5")]
     [TestCase(1.4983070768766815, "G4")]
-    [TestCase(0.396240625180289, "G#2⁻ (×0.39624)")]
+    [TestCase(0.396240625180289, "G♯2⁻ (×0.39624)")]
     [TestCase(2.7479072949161782, "~F5 (×2.7479)")]
     [TestCase(0.25, "C2")]
     public void PitchUsesChromaticNamesAndCompactMicrotonalRatios(double multiplier, string expected)
@@ -46,7 +46,7 @@ public sealed class PatternGenerationTracePresentationTests
         {
             model.SetOrder(order);
             Assert.That(model.Rows.Single(r => r.OccurrenceId.HasValue).Text,
-                Does.Contain("pitch G#2⁻ (×0.39624)"));
+                Does.Contain("pitch G♯2⁻ (×0.39624)"));
         }
         var command = (StartNoteCommand)model.Trace.Events.Single().Note.Commands.Single();
         Assert.That(command.PitchMultiplier, Is.EqualTo(0.396240625180289));

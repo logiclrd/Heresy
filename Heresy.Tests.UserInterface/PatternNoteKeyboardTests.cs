@@ -424,7 +424,7 @@ public sealed class PatternNoteKeyboardTests
 				0,
 				0);
 
-		view.NoteText.Should().Be("C#4");
+		view.NoteText.Should().Be("C♯4");
 		view.SourceText.Should().Contain("Snare");
 		view.SourceText.Should().Contain($"<{sample.Id.Value}>");
 	}
@@ -480,7 +480,7 @@ public sealed class PatternNoteKeyboardTests
 	[TestCase(0, 5, "C-4⁺")]
 	[TestCase(2, -3.125, "D-4⁻")] // actual EK490+ upper wheel endpoint
 	[TestCase(-1, 1.5, "B-3⁺")]
-	[TestCase(1, -1.5, "C#4⁻")]
+	[TestCase(1, -1.5, "C♯4⁻")]
 	[TestCase(-60, 2, "C--1⁺")]
 	[TestCase(0, -5.01, null)]
 	[TestCase(0, 5.01, null)]
