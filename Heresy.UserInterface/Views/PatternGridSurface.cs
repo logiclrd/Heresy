@@ -67,7 +67,17 @@ internal sealed class PatternGridSurface : Control, IDisposable
         private string _name = "Pattern grid", _description = "Pattern grid";
 
         protected override string GetClassNameCore() => "PatternGrid";
-        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataGrid;
+        // The Win32 UIA bridge does not expose the Grid pattern. Advertising
+        // DataGrid makes Narrator announce a fictitious empty grid after every
+        // cursor change. Custom + LocalizedControlType describes the actual
+        // keyboard-driven, single-peer surface without claiming grid items.
+        // Retain the verified DataGrid role on the other platforms: their
+        // bridges map Custom to an unknown role rather than a named control.
+        protected override AutomationControlType GetAutomationControlTypeCore()
+            => OperatingSystem.IsWindows() ? AutomationControlType.Custom : AutomationControlType.DataGrid;
+
+        protected override string GetLocalizedControlTypeCore()
+            => OperatingSystem.IsWindows() ? "pattern grid" : base.GetLocalizedControlTypeCore();
 
         protected override string GetNameCore()
         {

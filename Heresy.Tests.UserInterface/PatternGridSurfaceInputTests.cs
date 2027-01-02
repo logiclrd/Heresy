@@ -91,7 +91,10 @@ public sealed class PatternGridSurfaceInputTests
         try
         {
             var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(test.Surface)!;
-            Assert.That(peer.GetAutomationControlType(), Is.EqualTo(AutomationControlType.DataGrid));
+            Assert.That(peer.GetAutomationControlType(), Is.EqualTo(OperatingSystem.IsWindows()
+                ? AutomationControlType.Custom : AutomationControlType.DataGrid));
+            Assert.That(peer.GetLocalizedControlType(), Is.EqualTo(OperatingSystem.IsWindows()
+                ? "pattern grid" : "data grid"));
             Assert.That(peer.GetName(), Is.EqualTo("Pattern Accessible, Row 0, Channel 1: empty"));
             int count = test.Editor.DrawingPainterForTesting!.RetainedCells;
             test.Editor.SetCursorPositionForTesting(127,7,PatternCellField.Octave);
@@ -126,7 +129,7 @@ public sealed class PatternGridSurfaceInputTests
         try
         {
             var peer = ControlAutomationPeer.CreatePeerForElement(surface)!;
-            const string full = "Pattern Accessible, Row 0, Channel 1: D♯4 Supersaw #3 Volume 32 with effects";
+            const string full = "Pattern Accessible, Row 0, Channel 1: D sharp 4 Supersaw #3 Volume 32 with effects";
             Assert.That(peer.GetName(), Is.EqualTo(full));
             Assert.That(Heresy.UserInterface.ViewModels.PatternCellViewModel.Create(
                 workspace.Document, pattern, 0, 0).NoteText, Is.EqualTo("D#4"));
@@ -171,7 +174,7 @@ public sealed class PatternGridSurfaceInputTests
             editor.RefreshCursorVisuals();
             Assert.That(peer.GetName(), Is.EqualTo("Effect 3, last effect: Set tempo"));
 
-            Move(12, 0, PatternCellField.Note, "Row 12: D♯4");
+            Move(12, 0, PatternCellField.Note, "Row 12: D sharp 4");
             Move(12, 2, PatternCellField.Note, "Channel 3: F-4");
             Move(19, 3, PatternCellField.Note, "Row 19 Channel 4: empty");
             Move(19, 3, PatternCellField.EffectCommand, "No effects");

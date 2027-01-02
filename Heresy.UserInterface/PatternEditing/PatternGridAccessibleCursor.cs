@@ -63,9 +63,10 @@ internal readonly record struct PatternGridAccessibleCursor(
         var cell = row.Pattern.Grid[row.PatternRow, cursor.Channel];
         string note = PatternCellViewModel.FormatNote(cell?.Note, out _);
         var parts = PatternNoteLabelParts.Split(note, "");
-        // Use a sharp glyph only for speech, not in the tracker font or in
-        // arbitrary strings (a Source name containing '#' is not a pitch).
-        string? spokenNote = cell?.Note is null ? null : note.Replace('#', '♯');
+        // Speak the word rather than depending on a screen reader's
+        // pronunciation of either the ASCII or musical sharp glyph.
+        // Do not change visual pitch labels or arbitrary Source names.
+        string? spokenNote = cell?.Note is null ? null : note.Replace("#", " sharp ", StringComparison.Ordinal);
         string? source = SourceName(document, cell?.EffectiveSourceColumnId ?? ObjectId.None);
         string? volume = cell?.Volume is null ? null : PatternCellViewModel.FormatVolume(cell.Volume);
         if (pendingVolume is int digit)
