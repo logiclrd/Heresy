@@ -158,6 +158,19 @@ public sealed class PatternPageNavigationTests
 			.Should().Be(300);
 	}
 
+	[Test]
+	public void RevealAvoidsOverlayButDoesNotExtendScrollRange()
+	{
+		PatternPageNavigation.OffsetToKeepVisible(150, 28, 100, 200, 1000, 12)
+			.Should().Be(100);
+		PatternPageNavigation.OffsetToKeepVisible(272, 28, 100, 200, 1000, 12)
+			.Should().Be(112);
+		PatternPageNavigation.OffsetToKeepVisible(99, 28, 100, 200, 1000, 12)
+			.Should().Be(99);
+		PatternPageNavigation.OffsetToKeepVisible(972, 28, 800, 200, 1000, 12)
+			.Should().Be(800);
+	}
+
 	[AvaloniaTest]
 	public async Task PageKeyMovesFocusedGridCursorRatherThanPagingScrollViewer()
 	{

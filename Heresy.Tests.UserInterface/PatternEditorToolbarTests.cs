@@ -41,20 +41,18 @@ public sealed class PatternEditorToolbarTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = editor.CellBordersForTesting;
-			var notes = editor.NoteFieldsForTesting;
-			var first = cells[(0, 0)];
+			var first = editor.Surface();
 			Assert.That(first.IsKeyboardFocusWithin, Is.True);
-			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
-			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.DeepSkyBlue));
 			var rows = editor._rowCount;
 			Assert.That(rows.Focus(), Is.True);
 			Assert.That(first.IsKeyboardFocusWithin, Is.False);
-			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.Gray));
-			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.Gray));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.Gray));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.Gray));
 			Assert.That(first.Focus(), Is.True);
-			Assert.That(first.BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
-			Assert.That(notes[(0, 0)].BorderBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.DeepSkyBlue));
+			Assert.That(editor.ObserveCell(0, 0).State.CursorBrush, Is.EqualTo(Brushes.DeepSkyBlue));
 		}
 		finally { window.Close(); }
 	}

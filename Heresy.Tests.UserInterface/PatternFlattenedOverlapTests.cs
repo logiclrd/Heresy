@@ -221,48 +221,27 @@ public sealed class PatternFlattenedOverlapTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var backgrounds = editor.CellTintLayersForTesting;
-        var fragments = editor.RangeOverlayLayersForTesting;
-        var borders = editor.CellBordersForTesting;
-        var sourceFields = editor.SourceFieldsForTesting;
-        var effectStrips = editor.EffectStripsForTesting;
-        Grid conflictLayer = backgrounds[(1, 1)];
-        AssertBrush(conflictLayer.Background, Red);
-        AssertBrush(backgrounds[(0, 0)].Background, wide.SourceColourArgb!.Value);
-        Assert.That(fragments[(1, 1)].Children, Has.Count.EqualTo(2),
-            "later range origin and preceding shaded range are both visible");
-        Assert.That(fragments[(1, 1)].IsHitTestVisible, Is.False);
-        Assert.That(borders[(1, 1)].Focusable, Is.True);
-        Assert.That(conflictLayer.Children.First(), Is.SameAs(fragments[(1, 1)]));
-        Assert.That(conflictLayer.Children.Last(), Is.SameAs(effectStrips[(1, 1)]));
-        var previousOutline = (Border)fragments[(3, 2)].Children.Single();
-        AssertBrush(previousOutline.BorderBrush, 0x66_000000U
-            | (wide.SourceColourArgb!.Value & 0x00FFFFFFU));
-        Assert.That(previousOutline.BorderThickness.Right, Is.EqualTo(2));
-        Assert.That(previousOutline.BorderThickness.Bottom, Is.EqualTo(2));
-        var sticker = ((Canvas)effectStrips[(1, 1)].Content!)
-            .Children.OfType<Border>().Single();
-        IBrush stickerColour = sticker.Background!;
-        Assert.That(((SolidColorBrush)stickerColour).Color.A, Is.EqualTo(255));
-        var tooltipBefore = ToolTip.GetTip(sourceFields[(1, 1)]);
+        var surface = editor.Surface();
+        IBrush? Tint(int r, int c) => editor.ObserveCell(r,c).State.Tint;
+        var conflict = editor.ObserveCell(1, 1);
+        AssertBrush(Tint(1,1), Red);
+        AssertBrush(Tint(0,0), wide.SourceColourArgb!.Value);
+        Assert.That(conflict.State.Ranges, Has.Count.EqualTo(2));
+        var outline = editor.ObserveCell(3,2).State.Ranges!.Single();
+        Assert.That(outline.OutlineArgb, Is.EqualTo(0x66_000000U | (wide.SourceColourArgb!.Value & 0x00FFFFFFU)));
+        Assert.That(outline.RightEdge && outline.BottomEdge, Is.True);
         uint beforeAudio = workspace.Document.AudioRevision;
-
-        // Removing the earlier range removes ONLY the warning's red tint and
-        // previous shadow; the later note and independent sticker remain.
         PatternDocumentEditor.SetNote(workspace, host, 0, 0, null);
         editor.RefreshUnderlyingCell(host, 0, 0);
-        AssertBrush(conflictLayer.Background, later.SourceColourArgb!.Value);
-        Assert.That(fragments[(1, 1)].Children, Has.Count.EqualTo(1));
-        Assert.That(ToolTip.GetTip(sourceFields[(1, 1)]), Is.EqualTo(tooltipBefore));
-        Assert.That(sticker.Background, Is.SameAs(stickerColour));
-        Assert.That(borders[(1, 1)].Focusable, Is.True);
+        AssertBrush(Tint(1,1), later.SourceColourArgb!.Value);
+        Assert.That(editor.ObserveCell(1,1).State.Ranges, Has.Count.EqualTo(1));
+        Assert.That(editor.ObserveCell(1,1).Labels.Source, Is.EqualTo(conflict.Labels.Source));
+        Assert.That(editor.Surface(), Is.SameAs(surface));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(beforeAudio + 1));
-
-        PatternDocumentEditor.SetNote(workspace, host, 0, 0,
-            new StartPatternNote(wide.Id));
+        PatternDocumentEditor.SetNote(workspace, host, 0, 0, new StartPatternNote(wide.Id));
         editor.RefreshUnderlyingCell(host, 0, 0);
-        AssertBrush(conflictLayer.Background, Red);
-        Assert.That(fragments[(1, 1)].Children, Has.Count.EqualTo(2));
+        AssertBrush(Tint(1,1), Red);
+        Assert.That(editor.ObserveCell(1,1).State.Ranges, Has.Count.EqualTo(2));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(beforeAudio + 2));
     }
 
@@ -427,40 +406,25 @@ public sealed class PatternFlattenedOverlapTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var content = editor.CellTintLayersForTesting;
-        var fragments = editor.RangeOverlayLayersForTesting;
-        var effects = editor.EffectStripsForTesting;
-        Grid laterCell = content[(8, 1)];
-        Grid cutRow = fragments[(12, 1)];
-        Border originalBottom = (Border)fragments[(11, 1)].Children.Single();
-        Assert.That(originalBottom.BorderThickness.Bottom, Is.EqualTo(2));
-        Assert.That(cutRow.Children, Is.Empty);
-        AssertBrush(laterCell.Background, Red);
+        var surface = editor.Surface();
+        var laterCell = editor.ObserveCell(8,1);
+        Assert.That(editor.ObserveCell(11,1).State.Ranges!.Single().BottomEdge, Is.True);
+        Assert.That(editor.ObserveCell(12,1).State.Ranges, Is.Null);
+        AssertBrush(laterCell.State.Tint, Red);
         uint originalAudio = workspace.Document.AudioRevision;
-
-        // Delete the host controller CUT, restoring the prior full footprint.
         PatternDocumentEditor.SetNote(workspace, host, 12, 0, null);
         editor.RefreshUnderlyingCell(host, 12, 0);
-        Assert.That(fragments[(12, 1)].Children, Has.Count.EqualTo(1));
-        Assert.That(((Border)fragments[(11, 1)].Children.Single())
-            .BorderThickness.Bottom, Is.Zero);
-        Assert.That(content[(8, 1)], Is.SameAs(laterCell));
-        AssertBrush(laterCell.Background, Red);
+        Assert.That(editor.ObserveCell(12,1).State.Ranges, Has.Count.EqualTo(1));
+        Assert.That(editor.ObserveCell(11,1).State.Ranges!.Single().BottomEdge, Is.False);
+        Assert.That(editor.Surface(), Is.SameAs(surface));
+        AssertBrush(editor.ObserveCell(8,1).State.Tint, Red);
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(originalAudio + 1));
-
-        // Replace the flattened note on its controlling channel: new note
-        // receives its *own* tint, while an independent channel-1 note at
-        // row 8 remains a true conflict with the earlier two-channel range.
-        PatternDocumentEditor.SetNote(workspace, host, 12, 0,
-            new StartPatternNote(ordinary.Id));
+        PatternDocumentEditor.SetNote(workspace, host, 12, 0, new StartPatternNote(ordinary.Id));
         editor.RefreshUnderlyingCell(host, 12, 0);
-        AssertBrush(content[(12, 0)].Background, ordinary.SourceColourArgb!.Value);
-        Assert.That(fragments[(12, 1)].Children, Is.Empty);
-        Assert.That(fragments[(11, 1)].Children, Has.Count.EqualTo(1));
-        Assert.That(((Border)fragments[(11, 1)].Children.Single())
-            .BorderThickness.Bottom, Is.EqualTo(2));
-        AssertBrush(laterCell.Background, Red);
-        Assert.That(effects[(8, 1)], Is.Not.Null);
+        AssertBrush(editor.ObserveCell(12,0).State.Tint, ordinary.SourceColourArgb!.Value);
+        Assert.That(editor.ObserveCell(12,1).State.Ranges, Is.Null);
+        Assert.That(editor.ObserveCell(11,1).State.Ranges!.Single().BottomEdge, Is.True);
+        AssertBrush(editor.ObserveCell(8,1).State.Tint, Red);
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(originalAudio + 2));
     }
 

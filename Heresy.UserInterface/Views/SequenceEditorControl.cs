@@ -257,8 +257,21 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 	/// the Pattern ID (which can occur in several orders). A standalone
 	/// Pattern audition or a different Sequence clears this indicator.
 	/// </summary>
-	public void SetPlaybackPosition(PlaybackPatternPosition? position)
+	private long _presentationTimelineId;
+
+	internal void SetPlaybackPresentation(PlaybackPatternPosition? position, long timelineId)
 	{
+		bool changedTimeline = _presentationTimelineId != timelineId;
+		_presentationTimelineId = timelineId;
+		SetPlaybackPositionCore(position, changedTimeline);
+	}
+
+	public void SetPlaybackPosition(PlaybackPatternPosition? position)
+		=> SetPlaybackPositionCore(position, changedTimeline: false);
+
+	private void SetPlaybackPositionCore(PlaybackPatternPosition? position, bool changedTimeline)
+	{
+		if (_historyEnded) return;
 		int? order = null;
 		if (position is not null
 			&& position.SequenceId == _sequence.Id
@@ -267,7 +280,7 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 			&& _sequence.Entries[index].PatternId == position.PatternId)
 			order = index;
 
-		if (_playingOrder == order)
+		if (_playingOrder == order && !changedTimeline)
 			return;
 		_playingOrder = order;
 		UpdatePlaybackHighlight();
@@ -292,7 +305,7 @@ public sealed class SequenceEditorControl : UserControl, IEditorHistoryCommands
 		Dispatcher.UIThread.Post(() =>
 		{
 			_followScrollPosted = false;
-			if (_playingOrder is not int order
+			if (_historyEnded || _playingOrder is not int order
 				|| !_entryRows.TryGetValue(order, out Border? row)
 				|| _scroll.Viewport.Height <= 0)
 				return;

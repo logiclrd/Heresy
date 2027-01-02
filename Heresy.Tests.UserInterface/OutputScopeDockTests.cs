@@ -86,14 +86,14 @@ public sealed class OutputScopeDockTests
 		{
 			window.UpdateLayout();
 			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-			var cells = editor.CellBordersForTesting;
+
 			void Press(Key key, PhysicalKey physical, string text = "",
 				RawInputModifiers modifiers = RawInputModifiers.None)
 			{
 				window.KeyPress(key, modifiers, physical, text);
 				window.KeyRelease(key, modifiers, physical, text);
 			}
-			Assert.That(cells[(0, 0)].Focus(), Is.True);
+			Assert.That(editor.FocusSurface(), Is.True);
 			Press(Key.Z, PhysicalKey.Z, "z");
 			Assert.That(pattern.Grid[0, 0]!.Note, Is.TypeOf<StartPatternNote>());
 			Assert.That(editor.CanUndo, Is.True);
@@ -114,7 +114,7 @@ public sealed class OutputScopeDockTests
 				Assert.That(Grid.GetColumn(host.ScopePane),
 					Is.EqualTo(edge == OutputScopeDockEdge.Right ? 2 : 0));
 			}
-			Assert.That(cells[(1, 0)].Focus(), Is.True);
+			Assert.That(editor.FocusSurface(), Is.True);
 			Press(Key.Down, PhysicalKey.ArrowDown);
 			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
 			Press(Key.X, PhysicalKey.X, "x");

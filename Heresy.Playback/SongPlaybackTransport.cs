@@ -148,6 +148,23 @@ public interface IPlaybackPositionTransport
 	event EventHandler<PlaybackPositionChangedEventArgs>? PlaybackPositionChanged;
 
 	PlaybackPatternPosition? CurrentPlaybackPosition { get; }
+
+	// Visual invalidation includes lifetime/trace changes even when the
+	// position is equal or null. No UI subscriber should consume historical
+	// EventArgs.Position. Snapshot notifications retain their own semantics.
+	// If a transport has no separate IPlaybackSnapshotTransport notification,
+	// it must invalidate here whenever its coherent snapshot changes.
+	event EventHandler? PlaybackPresentationInvalidated;
+	PlaybackPresentationState CurrentPlaybackPresentation { get; }
+}
+
+/// <summary>Optional exact identity for an explicit cursor-start request.
+/// A host without this capability still plays F7, but cannot grant its
+/// provenance-dependent initial Follow exception.</summary>
+public interface IPlaybackCursorStartTransport
+{
+	Task PlayFromCursorAsync(SongDocument document, PlaybackStartLocation start,
+		long cursorStartId);
 }
 
 /// <summary>Optional reservation on existing playback only; never creates
@@ -160,6 +177,7 @@ public interface IPlaybackBufferReservationTransport
 public sealed partial class SongPlaybackTransport
 	: ISongPlaybackTransport,
 		IPlaybackPositionTransport,
+		IPlaybackCursorStartTransport,
 		IPlaybackRuntimeDiagnosticsTransport,
 		IPlaybackAudioHealthTransport,
 		IPlaybackSnapshotTransport,
@@ -247,6 +265,11 @@ public sealed partial class SongPlaybackTransport
 	private PlaybackPositionTimeline? _positionTimeline;
 	private PlaybackRequest? _diagnosticRequest;
 	private PlaybackPatternPosition? _currentPlaybackPosition;
+	private long _positionTimelineId, _positionVersion, _positionTimestamp;
+	private long? _cursorStartId;
+	// Captured with the installed timeline. A replacement owner can be
+	// published before StopPositionTracking gets the position gate.
+	private AutomaticOwner? _positionAutomaticOwner;
 	// Owned by the serialized command gate. The linked input token
 	// also observes Stop/explicit playback invalidation before the gate
 	// becomes available, including during cold source preparation.
@@ -316,6 +339,20 @@ public sealed partial class SongPlaybackTransport
 
 	public event EventHandler<PlaybackPositionChangedEventArgs>?
 		PlaybackPositionChanged;
+	public event EventHandler? PlaybackPresentationInvalidated;
+
+	public PlaybackPresentationState CurrentPlaybackPresentation
+	{
+		get
+		{
+			lock (_positionGate)
+				return new(_currentPlaybackSnapshot, _currentPlaybackPosition,
+					_positionTimelineId, _cursorStartId,
+					_positionTimeline is { EditorCallsiteTracingEnabled: true } timeline
+						? timeline.EditorCallsiteSession : null,
+					_positionVersion, _positionTimestamp);
+		}
+	}
 	public event EventHandler<PlaybackRuntimeDiagnosticsEventArgs>?
 		RuntimeDiagnostics;
 
@@ -347,7 +384,12 @@ public sealed partial class SongPlaybackTransport
 	public bool DeactivateEditorCallsiteTrace(long session)
 	{
 		lock (_positionGate)
-			return _positionTimeline?.DisableEditorCallsiteTracing(session) == true;
+		{
+			if (_positionTimeline?.DisableEditorCallsiteTracing(session) != true)
+				return false;
+			InvalidatePresentationLocked();
+			return true;
+		}
 	}
 
 	public async Task PlaySongAsync(SongDocument document)
@@ -419,6 +461,21 @@ public sealed partial class SongPlaybackTransport
 	{
 		var request = PatternPlaybackRequest.Create(document, patternId, startRow, repeat);
 		return PlayRequestAsync(request, document);
+	}
+
+	public Task PlayFromCursorAsync(SongDocument document, PlaybackStartLocation start,
+		long cursorStartId)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cursorStartId);
+		PlaybackRequest request = start switch
+		{
+			SequencePlaybackStartLocation sequence => SequencePlaybackRequest.Create(
+				document, sequence.SequenceId, new SequencePlaybackPosition(sequence.Order, sequence.Row)),
+			PatternPlaybackStartLocation pattern => PatternPlaybackRequest.Create(
+				document, pattern.PatternId, pattern.Row, repeat: false),
+			_ => throw new ArgumentException("Unsupported cursor start.", nameof(start)),
+		};
+		return PlayRequestAsync(request, document, cursorStartId);
 	}
 
 	public Task PlayAdHocAsync(
@@ -952,7 +1009,7 @@ public sealed partial class SongPlaybackTransport
 
 	private async Task PlayRequestAsync(
 		PlaybackRequest request,
-		SongDocument sourceDocument)
+		SongDocument sourceDocument, long? cursorStartId = null)
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		InvalidateLiveInput();
@@ -985,7 +1042,7 @@ public sealed partial class SongPlaybackTransport
 					out PlaybackPositionTimeline? timeline)
 				&& timeline is not null)
 			{
-				StartPositionTracking(timeline);
+				StartPositionTracking(timeline, cursorStartId: cursorStartId);
 			}
 			else
 				_positionTimer.Change(dueTime: 5, period: 20);
@@ -1230,18 +1287,21 @@ public sealed partial class SongPlaybackTransport
 	}
 
 	private void StartPositionTracking(
-		PlaybackPositionTimeline timeline, TimeSpan offset = default)
+		PlaybackPositionTimeline timeline, TimeSpan offset = default, long? cursorStartId = null)
 	{
 		ArgumentNullException.ThrowIfNull(timeline);
 
 		lock (_positionGate)
 		{
 			_positionTimeline = timeline;
+			_positionTimelineId++;
+			_cursorStartId = cursorStartId;
+			_positionAutomaticOwner = Volatile.Read(ref _automaticOwner);
 			_positionOffset = offset;
 			_positionStopwatch.Restart();
 			SetCurrentPlaybackPositionLocked(
-				Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true
-						? null : timeline.GetPositionAt(offset));
+				_positionAutomaticOwner?.UsesPresentationClock == true
+						? null : timeline.GetPositionAt(offset), lifetimeChanged: true);
 			_positionTimer.Change(
 				dueTime: 5,
 				period: 5);
@@ -1255,11 +1315,23 @@ public sealed partial class SongPlaybackTransport
 			if (!keepAudioMonitoring)
 				_positionTimer.Change(Timeout.Infinite, Timeout.Infinite);
 			_positionStopwatch.Reset();
-			_positionTimeline = null;
+			bool retired = RetirePositionTimelineLocked();
 			if (!keepAudioMonitoring)
 				_diagnosticRequest = null;
-			SetCurrentPlaybackPositionLocked(null);
+			SetCurrentPlaybackPositionLocked(null, lifetimeChanged: retired);
 		}
+	}
+
+	// Caller holds the position gate. In particular, an unavailable lookup
+	// is NOT retirement: only a detached/finished timeline loses its start ID.
+	private bool RetirePositionTimelineLocked()
+	{
+		if (_positionTimeline is null) return false;
+		_positionTimeline = null;
+		_positionAutomaticOwner = null;
+		_cursorStartId = null;
+		_positionTimelineId++;
+		return true;
 	}
 
 	private void PollRuntimeDiagnostics()
@@ -1366,19 +1438,23 @@ public sealed partial class SongPlaybackTransport
 				return;
 
 			TimeSpan elapsed = _positionStopwatch.Elapsed + _positionOffset;
-			if (_diagnosticRequest is { } request && Volatile.Read(ref _automaticOwner) is not null)
+			if (_diagnosticRequest is { } request && _positionAutomaticOwner is { } owner)
 			{
+				// Do not sample a retiring timeline against a replacement head,
+				// nor fall back to the stopwatch during the ownership handoff.
+				if (!ReferenceEquals(owner, Volatile.Read(ref _automaticOwner)))
+					return;
 				if (ReferenceEquals(_controller.LastCompletedRequest, request))
 				{
-					_positionTimeline = null;
+					bool retired = RetirePositionTimelineLocked();
 					_positionStopwatch.Stop();
-					SetCurrentPlaybackPositionLocked(null);
+					SetCurrentPlaybackPositionLocked(null, lifetimeChanged: retired);
 					return;
 				}
-				if (Volatile.Read(ref _automaticOwner)?.UsesPresentationClock == true)
+				if (owner.UsesPresentationClock)
 				{
 					var presentation = _controller.LookupLatestPresentation(request);
-					int rate = Volatile.Read(ref _automaticOwner)?.SampleRate ?? 0;
+					int rate = owner.SampleRate;
 					if (presentation.Availability != AudioPresentationAvailability.Available || rate <= 0)
 					{
 						SetCurrentPlaybackPositionLocked(null);
@@ -1388,31 +1464,46 @@ public sealed partial class SongPlaybackTransport
 						+ presentation.FractionNumerator / (double)presentation.FractionDenominator) / rate);
 				}
 			}
-			SetCurrentPlaybackPositionLocked(
-				timeline.GetPositionAt(elapsed));
-
 			if (timeline.IsComplete(elapsed))
 			{
-				_positionTimeline = null;
+				bool retired = RetirePositionTimelineLocked();
+				SetCurrentPlaybackPositionLocked(null, lifetimeChanged: retired);
 				_positionStopwatch.Stop();
 				// Musical position is finished, but an output worker may
 				// still render tails, fault or underrun before Stop.
 				_positionTimer.Change(dueTime: 100, period: 100);
 			}
+			else
+				SetCurrentPlaybackPositionLocked(timeline.GetPositionAt(elapsed));
 		}
 	}
 
 	private void SetCurrentPlaybackPositionLocked(
-		PlaybackPatternPosition? position)
+		PlaybackPatternPosition? position, bool lifetimeChanged = false)
 	{
-		if (_currentPlaybackPosition == position)
-			return;
+		bool changed = _currentPlaybackPosition != position;
+		if (!changed && !lifetimeChanged) return;
 
 		_currentPlaybackPosition = position;
-		PlaybackPositionChanged?.Invoke(
-			this,
-			new PlaybackPositionChangedEventArgs(
-				position));
+		InvalidatePresentationLocked();
+		// Preserve the existing position event for non-visual observers.
+		if (changed)
+			PlaybackPositionChanged?.Invoke(this, new PlaybackPositionChangedEventArgs(position));
+	}
+
+	private void InvalidatePresentationLocked()
+	{
+		_positionVersion++;
+		_positionTimestamp = Stopwatch.GetTimestamp();
+		// Subscribers may only mark invalidation and schedule non-inline
+		// dispatcher work. Neither UI reconciliation nor reading the lazy
+		// facade is allowed here (the transport lock is held).
+		try { PlaybackPresentationInvalidated?.Invoke(this, EventArgs.Empty); }
+		catch (Exception)
+		{
+			// A rejecting/shutting-down UI scheduler retires its obligation.
+			// Do not turn visual notification failure into a timer/audio fault.
+		}
 	}
 
 	public void Dispose()

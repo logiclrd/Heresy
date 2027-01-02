@@ -74,7 +74,7 @@ public sealed class PatternCellViewModel
 			display);
 	}
 
-	private static string FormatVolume(double? volume)
+	internal static string FormatVolume(double? volume)
 	{
 		if (!volume.HasValue)
 			return "..";
@@ -87,7 +87,7 @@ public sealed class PatternCellViewModel
 		return volume.Value.ToString("0.###", CultureInfo.InvariantCulture);
 	}
 
-	private static string FormatNote(PatternNoteEntry? note, out string? pitchDetail)
+	internal static string FormatNote(PatternNoteEntry? note, out string? pitchDetail)
 	{
 		pitchDetail = null;
 		return note switch
@@ -127,7 +127,7 @@ public sealed class PatternCellViewModel
 		return $"p×{start.PitchMultiplier.ToString("G4", CultureInfo.InvariantCulture)}{speed}{mixdown}";
 	}
 
-	private static string FormatSource(
+	internal static string FormatSource(
 		SongDocument document,
 		ObjectId id)
 	{

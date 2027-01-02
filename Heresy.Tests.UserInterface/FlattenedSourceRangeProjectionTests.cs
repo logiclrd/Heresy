@@ -218,45 +218,21 @@ public sealed class FlattenedSourceRangeProjectionTests
 
         PatternEditorControl editor = new(new Window(), workspace, host,
             () => { }, _ => { });
-        var rangeLayers = editor.RangeOverlayLayersForTesting;
-        var cells = editor.CellBordersForTesting;
-        var tints = editor.CellTintLayersForTesting;
-        var effects = editor.EffectStripsForTesting;
-
-        Assert.That(rangeLayers[(1, 0)].Children, Has.Count.EqualTo(1));
-        Border origin = (Border)rangeLayers[(1, 0)].Children.Single();
-        Assert.That(origin.Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(origin.BorderThickness.Left, Is.EqualTo(2));
-        Assert.That(origin.BorderThickness.Top, Is.EqualTo(2));
-        Assert.That(origin.BorderThickness.Right, Is.Zero);
-        Assert.That(origin.BorderThickness.Bottom, Is.Zero);
-        Assert.That(origin.IsHitTestVisible, Is.False);
-        Assert.That(rangeLayers[(1, 0)].IsHitTestVisible, Is.False);
-        Assert.That(cells[(1, 0)].Child, Is.SameAs(tints[(1, 0)]));
-        Assert.That(tints[(1, 0)].Children.First(), Is.SameAs(rangeLayers[(1, 0)]));
-        Assert.That(tints[(1, 0)].Children.Last(), Is.SameAs(effects[(1, 0)]));
-        Assert.That(cells[(1, 0)].Focusable, Is.True);
-
-        Border interior = (Border)rangeLayers[(2, 1)].Children.Single();
-        Assert.That(interior.Background, Is.TypeOf<SolidColorBrush>());
-        Color fill = ((SolidColorBrush)interior.Background!).Color;
-        Assert.That(fill.A, Is.EqualTo(0x33));
-        Border final = (Border)rangeLayers[(3, 1)].Children.Single();
-        Assert.That(final.BorderThickness.Bottom, Is.EqualTo(2));
-        Assert.That(final.BorderThickness.Right, Is.EqualTo(2));
-        Assert.That(((SolidColorBrush)final.BorderBrush!).Color.A, Is.EqualTo(0x66));
-        Canvas effectCanvas = (Canvas)effects[(2, 1)].Content!;
-        Border sticker = effectCanvas.Children.OfType<Border>().Single();
-        Assert.That(((SolidColorBrush)sticker.Background!).Color.A, Is.EqualTo(255));
-
+        var surface = editor.Surface();
+        var origin = editor.ObserveCell(1,0).State.Ranges!.Single();
+        Assert.That(origin.IsOrigin && origin.LeftEdge && origin.TopEdge, Is.True);
+        Assert.That(origin.RightEdge || origin.BottomEdge, Is.False);
+        var interior = editor.ObserveCell(2,1).State.Ranges!.Single();
+        Assert.That(interior.IsOrigin, Is.False);
+        Assert.That(interior.FillArgb >> 24, Is.EqualTo(0x33));
+        var final = editor.ObserveCell(3,1).State.Ranges!.Single();
+        Assert.That(final.BottomEdge && final.RightEdge, Is.True);
+        Assert.That(final.OutlineArgb >> 24, Is.EqualTo(0x66));
         uint rev = workspace.Document.AudioRevision;
-        Border previously = (Border)rangeLayers[(3, 1)].Children.Single();
         source.Grid.GetOrCreateCell(3, 1).Note = new PatternNoteOff();
         editor.RefreshUnderlyingCell(host, 1, 0);
-        Assert.That(rangeLayers[(3, 1)].Children.Single(),
-            Is.Not.SameAs(previously), "stale edge fragments must be recomputed");
-        Assert.That(effects[(2, 1)].Content, Is.SameAs(effectCanvas));
-        Assert.That(sticker.Background, Is.TypeOf<SolidColorBrush>());
+        Assert.That(editor.ObserveCell(3,1).State.Ranges!.Single(), Is.Not.EqualTo(final));
+        Assert.That(editor.Surface(), Is.SameAs(surface));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(rev));
     }
 

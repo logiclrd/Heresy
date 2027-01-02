@@ -42,6 +42,22 @@ Do not reintroduce completed-task checklists here.
   physical listening/UI checks. See [effect operators](effect-operators.md)
   and [UI workflow](user-interface-workflows.md).
 
+- [ ] **Make Pattern Editor toolbar controls accessible to screen readers.**
+  The owner observed during UI4b that tabbing into toolbar inputs can
+  announce only their current text/value, without the corresponding label
+  or semantic purpose. Give each focusable toolbar input and other
+  actionable control a meaningful accessible name (and associated label
+  where applicable), so e.g. a numeric edit announces what the number
+  represents as well as its value. Include selection controls, toggle
+  buttons and dynamically enabled/visible controls; preserve native
+  editing, tab navigation, focus return and existing grid accessibility.
+  Verify that an actual screen reader announces each control's purpose,
+  editable value or state when reached by keyboard, rather than relying
+  solely on an automation inspector. Qualify Linux, Windows and macOS
+  where practical; distinguish framework-dependent limitations from
+  missing toolbar semantics. This is separate from grid cursor
+  announcements tracked in #162.
+
 ### Filters
 
 - [ ] **Finish physical filter-feature listening and desktop acceptance.**
@@ -86,19 +102,24 @@ Do not reintroduce completed-task checklists here.
 
 ### macOS desktop integration
 
-- [ ] **Show the Heresy application icon in the macOS Dock.** The owner
-  observed the wrong/missing Dock icon when switching applications during
-  M3 acceptance. Preserve the current standalone executable-directory
-  release format; do not require a .app bundle solely for the icon.
-  Investigate using the existing Heresy icon asset to create an AppKit
-  `NSImage` and setting `[NSApp setApplicationIconImage:nsImage]` via
-  macOS-specific interop on the application main thread after AppKit
-  initialization. This approach and the absence of an Avalonia API are
-  owner hypotheses, not yet verified. Handle native image lifetime and
-  platform gating safely. Verify the proper icon in the Dock and
-  application switcher from a normal standalone launch on macOS, and
-  preserve current Windows and Linux icon behavior. See
-  [release packaging](release-packaging.md).
+- [ ] **Package macOS releases as a native Heresy application bundle
+  (`Heresy.app`).** Supersedes the earlier proposal to set only the Dock
+  icon using an AppKit API while retaining standalone-directory releases:
+  Finder must identify the application and show its icon before launch.
+  During UI4b the owner created `Heresy.Debug.MacOSBundle`, which generates
+  a debug bundle and an icon with a black/yellow caution-tape border from
+  the existing high-resolution Heresy icon. The owner verified that Finder
+  displays the correct bundle icon, double-click launches Heresy, and the
+  running application displays its icon in the Dock. Use this working
+  precedent to design production bundle packaging with the normal
+  unmodified icon, appropriate bundle metadata, executable and runtime
+  layout, and packaged native dependencies. Update the release pipeline
+  for both `osx-x64` and `osx-arm64`, archive/package smoke checks and
+  [release packaging](release-packaging.md). Verify extracted bundles
+  launch from Finder, show the icon before launch and in the Dock and
+  application switcher, and preserve needed command-line launch and
+  native audio/MIDI/codec functionality. Keep the debug bundle distinct
+  from release packaging and preserve Windows/Linux release behavior.
 
 ## Sample storage
 

@@ -126,6 +126,47 @@ public sealed class PlaybackPositionTimelineTests
 		positions[^1].Should().BeNull();
 	}
 
+	[Test]
+	public async Task CoherentPresentationRetainsExactCursorStartAndRetiresAcrossEqualCoordinates()
+	{
+		SongDocument first = new(), second = new();
+		ObjectId id = first.AllocateObjectId();
+		first.Add(new DataPatternDefinition(id, "First"));
+		second.Add(new DataPatternDefinition(second.AllocateObjectId(), "Second"));
+		using var lazy = new LazySongPlaybackTransport(() => new SongPlaybackTransport(new TestBackend(), new TimelineFactory()));
+		int invalidations = 0;
+		lazy.PlaybackPresentationInvalidated += (_, _) => invalidations++;
+		Assert.That(lazy.CurrentPlaybackPresentation, Is.EqualTo(default(PlaybackPresentationState)));
+		await lazy.PlayFromCursorAsync(first, new PatternPlaybackStartLocation(id, 0), 101);
+		var initial = lazy.CurrentPlaybackPresentation;
+		Assert.Multiple(() =>
+		{
+			Assert.That(initial.Snapshot.SourceDocument, Is.SameAs(first));
+			Assert.That(initial.CursorStartId, Is.EqualTo(101));
+			Assert.That(initial.Position, Is.EqualTo(new PlaybackPatternPosition(id, 0, null, null)));
+		});
+		await lazy.PlayFromCursorAsync(second, new PatternPlaybackStartLocation(id, 0), 102);
+		var replaced = lazy.CurrentPlaybackPresentation;
+		Assert.Multiple(() =>
+		{
+			Assert.That(replaced.Snapshot.SourceDocument, Is.SameAs(second));
+			Assert.That(replaced.CursorStartId, Is.EqualTo(102));
+			Assert.That(replaced.TimelineId, Is.GreaterThan(initial.TimelineId));
+			Assert.That(replaced.Position, Is.EqualTo(initial.Position));
+			Assert.That(replaced.PositionVersion, Is.GreaterThan(initial.PositionVersion));
+		});
+		await lazy.StopAsync();
+		var stopped = lazy.CurrentPlaybackPresentation;
+		Assert.Multiple(() =>
+		{
+			Assert.That(stopped.Position, Is.Null);
+			Assert.That(stopped.CursorStartId, Is.Null);
+			Assert.That(stopped.Snapshot.IsActive, Is.False);
+			Assert.That(stopped.TimelineId, Is.GreaterThan(replaced.TimelineId));
+			Assert.That(invalidations, Is.GreaterThanOrEqualTo(4));
+		});
+	}
+
 	private sealed class TimelineFactory
 		: IBackgroundPlaybackSourceFactory,
 			IPlaybackPositionTimelineProvider

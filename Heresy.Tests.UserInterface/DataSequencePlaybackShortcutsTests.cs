@@ -47,6 +47,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         RecordingTransport transport = new();
         MainWindow window = new(transport);
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -85,6 +86,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         RecordingTransport transport = new();
         MainWindow window = new(transport);
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -180,6 +182,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         RecordingTransport transport = new();
         MainWindow window = new(transport);
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -199,7 +202,7 @@ public sealed class DataSequencePlaybackShortcutsTests
 
             transport.PublishPosition(
                 new PlaybackPatternPosition(pattern.Id, 3, sequence.Id, 23));
-            await Dispatcher.UIThread.InvokeAsync(() => { });
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             window.UpdateLayout();
             await Dispatcher.UIThread.InvokeAsync(() => { },
                 DispatcherPriority.Loaded);
@@ -210,7 +213,7 @@ public sealed class DataSequencePlaybackShortcutsTests
                 "the playing order should be scrolled into view");
 
             transport.PublishPosition(null);
-            await Dispatcher.UIThread.InvokeAsync(() => { });
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(rows[23].Background, Is.SameAs(Brushes.Transparent));
         }
         finally
@@ -221,11 +224,97 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     [AvaloniaTest]
+    public async Task HeldPositionBurstReconcilesLatestOccurrenceAndSnapshotOnlyChanges()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport);
+        DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
+        window.Show();
+        try
+        {
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 1);
+            var alternate = PatternDocumentEditor.CreateDataPattern(workspace, "B", 8, 1);
+            var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "A/B/A");
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 1, alternate.Id);
+            SequenceDocumentEditor.InsertEntry(workspace, sequence, 2, pattern.Id);
+            var editor = Open(window, sequence);
+            async Task Settle() => await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await Settle();
+            int before = transport.PresentationReads;
+            for (int i = 0; i < 10_000; i++)
+                transport.PublishPosition(new(pattern.Id, i % 8, sequence.Id, 0));
+            transport.PublishPosition(null);
+            transport.StartTimeline(workspace.Document);
+            transport.PublishPosition(new(pattern.Id, 7, sequence.Id, 2));
+            Assert.That(transport.PresentationReads, Is.EqualTo(before),
+                "publishing does not read/perform UI work, even on the UI thread");
+            await Settle();
+            Assert.That(transport.PresentationReads, Is.EqualTo(before + 1));
+            Assert.That(editor.EntryRowsForTesting[0].Background, Is.SameAs(Brushes.Transparent));
+            Assert.That(editor.EntryRowsForTesting[2].Background, Is.Not.SameAs(Brushes.Transparent));
+
+            // Compatibility can change with no row change or event.
+            transport.PublishCompatibility(AutomaticRevisionState.Incompatible);
+            await Settle();
+            Assert.That(editor.EntryRowsForTesting[2].Background, Is.SameAs(Brushes.Transparent));
+            transport.PublishCompatibility(AutomaticRevisionState.Current);
+            await Settle();
+            Assert.That(editor.EntryRowsForTesting[2].Background, Is.Not.SameAs(Brushes.Transparent));
+
+            // Equal IDs/coordinates from another document are not aliases.
+            transport.StartTimeline(new SongDocument());
+            transport.PublishPosition(new(pattern.Id, 7, sequence.Id, 2));
+            await Settle();
+            Assert.That(editor.EntryRowsForTesting[2].Background, Is.SameAs(Brushes.Transparent));
+            transport.StartTimeline(workspace.Document);
+            transport.PublishPosition(new(pattern.Id, 7, sequence.Id, 2));
+            // Switch editors without waiting and without another row event.
+            var replacement = Open(window, sequence);
+            Assert.That(replacement.EntryRowsForTesting[2].Background, Is.Not.SameAs(Brushes.Transparent));
+            await Settle();
+            Assert.That(editor.EntryRowsForTesting[2].Background, Is.SameAs(Brushes.Transparent));
+            Assert.That(replacement.EntryRowsForTesting[2].Background, Is.Not.SameAs(Brushes.Transparent));
+            transport.PublishPosition(null);
+            await Settle();
+            Assert.That(replacement.EntryRowsForTesting[2].Background, Is.SameAs(Brushes.Transparent));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task HeldCallbackAfterWindowClosureDoesNotReadDisposedTransport()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport);
+        var workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
+        window.Show();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 8, 1);
+        var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "S");
+        SequenceDocumentEditor.InsertEntry(workspace, sequence, 0, pattern.Id);
+        Open(window, sequence);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        transport.PublishPosition(new(pattern.Id, 0, sequence.Id, 0));
+        workspace.New();
+        window.Close();
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.That(transport.Disposed, Is.True);
+        Assert.That(transport.ReadsAfterDispose, Is.Zero);
+    }
+
+    [AvaloniaTest]
     public async Task FourAndEightInMainWindowForwardActualSequenceOccurrenceRowAndChannel()
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport);
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -271,6 +360,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -279,25 +369,24 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             async Task Settle()
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Center(int row) => Top(row) + headers[row].Bounds.Height / 2;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Center(int row) => Top(row) + editor.RowBounds(row).Height / 2;
             await Settle();
-            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * headers[0].Bounds.Height));
+            Assert.That(scroll.Viewport.Height, Is.GreaterThan(4 * editor.RowBounds(0).Height));
             const int first = 35;
             editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
             scroll.Offset = new Vector(50, Center(first) - scroll.Viewport.Height * 0.65);
             await Settle();
             Vector before = scroll.Offset;
             Assert.That(Center(first) - before.Y, Is.GreaterThan(scroll.Viewport.Height / 2));
-            Assert.That(Top(first + 1) + headers[first + 1].Bounds.Height,
+            Assert.That(Top(first + 1) + editor.RowBounds(first + 1).Height,
                 Is.LessThanOrEqualTo(before.Y + scroll.Viewport.Height));
             Assert.That(Press(editor, Key.F7).Handled, Is.True);
             Assert.That(transport.PlayPatternId, Is.EqualTo(pattern.Id));
@@ -332,10 +421,12 @@ public sealed class DataSequencePlaybackShortcutsTests
             Assert.That(Press(editor, Key.F7).Handled, Is.True);
             transport.PublishPosition(null);
             transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first + 2, null, null));
             await Settle();
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
-            Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first) - scroll.Viewport.Height).Within(0.5));
-            for (int row = first + 1; row <= first + 3; row++)
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
+            Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first + 2) - scroll.Viewport.Height).Within(0.5),
+                "policy A reveals the current row, not the skipped requested start");
+            for (int row = first + 3; row <= first + 5; row++)
             {
                 transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, row, null, null));
                 await Settle();
@@ -358,11 +449,58 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     [AvaloniaTest]
+    public async Task SupersededF7IntentCannotRevealUnrelatedEqualCoordinate()
+    {
+        RecordingTransport transport = new();
+        MainWindow window = new(transport) { Width = 1000, Height = 800 };
+        var workspace = window._workspace;
+        window.Show();
+        try
+        {
+            var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long", 72, 2);
+            window.ShowPatternEditor(PatternEditorContext.ForPattern(workspace.Document, pattern),
+                () => { }, "Back", "Testing", null, null);
+            var editor = (PatternEditorControl)window._mainContent.Content!;
+            const int row = 35;
+            editor.SetCursorPositionForTesting(row, 0, PatternCellField.Note);
+            window.UpdateLayout();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var header = editor.RowBounds(row);
+            double top = header.Top;
+            double center = header.Center.Y;
+            var scroll = editor._scroll;
+            scroll.Offset = new Vector(0, top - scroll.Viewport.Height - 5);
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(new(pattern.Id, row, null, null));
+            // The new timeline has no F7 provenance, even with equal coordinates.
+            transport.StartTimeline(workspace.Document);
+            transport.PublishPosition(new(pattern.Id, row, null, null));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(scroll.Offset.Y, Is.EqualTo(center - scroll.Viewport.Height / 2).Within(0.5));
+            // A temporary null lookup of a matching request must not consume F7.
+            scroll.Offset = new Vector(0, top - scroll.Viewport.Height - 5);
+            Assert.That(Press(editor, Key.F7).Handled, Is.True);
+            transport.PublishPosition(null);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            transport.PublishPosition(new(pattern.Id, row, null, null));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.That(scroll.Offset.Y,
+                Is.EqualTo(top + header.Height - scroll.Viewport.Height).Within(0.5));
+        }
+        finally
+        {
+            workspace.New();
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
     public async Task PreparationBarResizeKeepsPlaybackRowDockedToBottomThroughAdvance()
     {
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -373,16 +511,15 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             async Task Settle()
             {
                 window.UpdateLayout();
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
             await Settle();
             const int first = 35;
             editor.SetCursorPositionForTesting(first, 0, PatternCellField.Note);
@@ -393,7 +530,8 @@ public sealed class DataSequencePlaybackShortcutsTests
             Assert.That(Press(editor, Key.F7).Handled, Is.True);
             // Initial F7 reveal and external resize before the next
             // settled layout, exactly the race with the progress bar.
-            editor.SetPlaybackPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            transport.PublishPosition(new PlaybackPatternPosition(pattern.Id, first, null, null));
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             Assert.That(scroll.Offset.Y, Is.EqualTo(Bottom(first) - fullHeight).Within(0.5));
             indicator.IsVisible = true;
             await Settle();
@@ -446,6 +584,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         RecordingTransport transport = new();
         MainWindow window = new(transport) { Width = 1000, Height = 800 };
         DocumentWorkspace workspace = window._workspace;
+        transport.PresentationDocument = workspace.Document;
         window.Show();
         try
         {
@@ -455,8 +594,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             window.ShowPatternEditor(context, () => { }, "Back", "Testing", null, null);
             var editor = (PatternEditorControl)window._mainContent.Content!;
             var scroll = editor._scroll;
-            var headers = editor.RowHeadersForTesting;
-            var grid = editor.PatternGridForTesting!;
+
             var follow = editor._followCheckbox;
             async Task Settle()
             {
@@ -464,8 +602,8 @@ public sealed class DataSequencePlaybackShortcutsTests
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 window.UpdateLayout();
             }
-            double Top(int row) => headers[row].TranslatePoint(default, grid)!.Value.Y;
-            double Bottom(int row) => Top(row) + headers[row].Bounds.Height;
+            double Top(int row) => editor.RowBounds(row).Top;
+            double Bottom(int row) => Top(row) + editor.RowBounds(row).Height;
             double Center(int row) => (Top(row) + Bottom(row)) / 2;
             await Settle();
             const int playing = 35;
@@ -525,7 +663,8 @@ public sealed class DataSequencePlaybackShortcutsTests
     }
 
     private sealed class RecordingTransport :
-        ISongPlaybackTransport, IPlaybackPositionTransport, IManualPatternPlaybackTransport
+        ISongPlaybackTransport, IPlaybackPositionTransport, IPlaybackCursorStartTransport,
+        IPlaybackSnapshotTransport, IManualPatternPlaybackTransport
     {
         public List<(SongDocument Document, PatternEditorPlaybackCursor Cursor, long? Timestamp, int? SelectedChannel)> ManualRows { get; } = [];
         public int AdHocCalls { get; private set; }
@@ -541,14 +680,88 @@ public sealed class DataSequencePlaybackShortcutsTests
         public ObjectId? PlayPatternId { get; private set; }
         public int PlayPatternStartRow { get; private set; }
         public bool PlayPatternRepeat { get; private set; }
-        public PlaybackPatternPosition? CurrentPlaybackPosition { get; private set; }
+        private PlaybackPresentationState _presentation;
+        public SongDocument? PresentationDocument
+        {
+            get => _presentation.Snapshot.SourceDocument;
+            set => _presentation = _presentation with
+            {
+                Snapshot = new(_presentation.Snapshot.Generation + 1, value, value?.AudioRevision ?? 0),
+            };
+        }
+        public int PresentationReads { get; private set; }
+        public int ReadsAfterDispose { get; private set; }
+        public bool Disposed { get; private set; }
+        public PlaybackPresentationState CurrentPlaybackPresentation
+        {
+            get
+            {
+                PresentationReads++;
+                if (Disposed) ReadsAfterDispose++;
+                return _presentation;
+            }
+        }
+        public PlaybackSnapshotInfo CurrentPlaybackSnapshot => _presentation.Snapshot;
+        public PlaybackPatternPosition? CurrentPlaybackPosition => _presentation.Position;
         public event EventHandler<PlaybackPositionChangedEventArgs>? PlaybackPositionChanged;
+        public event EventHandler? PlaybackPresentationInvalidated;
+        public event EventHandler<PlaybackSnapshotChangedEventArgs>? PlaybackSnapshotChanged;
 
         public void PublishPosition(PlaybackPatternPosition? position)
         {
-            CurrentPlaybackPosition = position;
-            PlaybackPositionChanged?.Invoke(
-                this, new PlaybackPositionChangedEventArgs(position));
+            _presentation = _presentation with
+            {
+                Position = position,
+                PositionVersion = _presentation.PositionVersion + 1,
+            };
+            PlaybackPresentationInvalidated?.Invoke(this, EventArgs.Empty);
+            PlaybackPositionChanged?.Invoke(this, new PlaybackPositionChangedEventArgs(position));
+        }
+
+        public void PublishCompatibility(AutomaticRevisionState state)
+        {
+            _presentation = _presentation with
+            {
+                Snapshot = _presentation.Snapshot with
+                {
+                    Generation = _presentation.Snapshot.Generation + 1,
+                    AutomaticRevision = state,
+                },
+            };
+            PlaybackSnapshotChanged?.Invoke(this, new(_presentation.Snapshot));
+        }
+
+        public void StartTimeline(SongDocument document, long? cursorStartId = null)
+        {
+            PresentationDocument = document;
+            _presentation = _presentation with
+            {
+                TimelineId = _presentation.TimelineId + 1,
+                CursorStartId = cursorStartId,
+            };
+            PublishPosition(null);
+            PlaybackSnapshotChanged?.Invoke(this, new(_presentation.Snapshot));
+        }
+
+        public Task PlayFromCursorAsync(SongDocument document, PlaybackStartLocation start,
+            long cursorStartId)
+        {
+            // Model completion of preparation with a timeline installed,
+            // but presentation-clock lookup not yet available.
+            switch (start)
+            {
+                case SequencePlaybackStartLocation sequence:
+                    PlaySequenceId = sequence.SequenceId;
+                    PlaySequencePosition = new(sequence.Order, sequence.Row);
+                    break;
+                case PatternPlaybackStartLocation pattern:
+                    PlayPatternId = pattern.PatternId;
+                    PlayPatternStartRow = pattern.Row;
+                    PlayPatternRepeat = false;
+                    break;
+            }
+            StartTimeline(document, cursorStartId);
+            return Task.CompletedTask;
         }
 
         public Task PlaySongAsync(SongDocument document) => Task.CompletedTask;
@@ -559,6 +772,7 @@ public sealed class DataSequencePlaybackShortcutsTests
         {
             PlaySequenceId = sequenceId;
             PlaySequencePosition = startPosition;
+            StartTimeline(document);
             return Task.CompletedTask;
         }
 
@@ -569,6 +783,7 @@ public sealed class DataSequencePlaybackShortcutsTests
             PlayPatternId = patternId;
             PlayPatternStartRow = startRow;
             PlayPatternRepeat = repeat;
+            StartTimeline(document);
             return Task.CompletedTask;
         }
 
@@ -584,9 +799,12 @@ public sealed class DataSequencePlaybackShortcutsTests
 
         public Task StopAsync()
         {
+            PresentationDocument = null;
+            _presentation = _presentation with { TimelineId = _presentation.TimelineId + 1, CursorStartId = null };
             PublishPosition(null);
+            PlaybackSnapshotChanged?.Invoke(this, new(_presentation.Snapshot));
             return Task.CompletedTask;
         }
-        public void Dispose() { }
+        public void Dispose() => Disposed = true;
     }
 }

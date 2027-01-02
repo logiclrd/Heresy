@@ -1,0 +1,58 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- This project doesn't actually build anything of its own -->
+    <NoWarn>CS2008</NoWarn>
+    <!-- Create dummy app bundle folder structure -->
+    <BundleName>Heresy.app</BundleName>
+    <OutputPath>$(BundleName)\Contents\MacOS\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <!-- Ensure the main project is built as a prerequisite -->
+  <ItemGroup>
+    <ProjectReference Include="..\Heresy\Heresy.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- Necessary metadata -->
+  <ItemGroup>
+    <None Include="Metadata\*" Link="..\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Inject main build output -->
+  <Target Name="BundleMainApp" AfterTargets="Build">
+    <!-- Ask MSBuild to extract the canonical TargetPath for the main Heresy project -->
+    <MSBuild Projects="..\Heresy\Heresy.csproj" Targets="GetTargetPath"	Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" PropertyName="MainAppTargetPath" />
+    </MSBuild>
+
+    <!-- Include the entire subtree containing that TargetPath -->
+    <PropertyGroup>
+      <MainAppOutDir>$([System.IO.Path]::GetDirectoryName('$(MainAppTargetPath)'))\</MainAppOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <MainAppFiles Include="$(MainAppOutDir)**\*" />
+    </ItemGroup>
+
+    <!-- Inject into bundle -->
+    <Copy SourceFiles="@(MainAppFiles)"
+          DestinationFiles="@(MainAppFiles->'$(OutputPath)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+
+    <!-- Generate & inject application icon -->
+    <XmlPeek XmlInputPath="$(BundleName)\Contents\Info.plist"
+             Query="/plist/dict/key[.='CFBundleIconFile']/following-sibling::string[1]/text()"
+             ProhibitDtd="false">
+      <Output TaskParameter="Result" PropertyName="AppIconFileName" />
+    </XmlPeek>
+
+    <Exec Condition="'$(AppIconFileName)' != ''"
+          Command="dotnet run --file IconProcessor/CreateDebugIcon.cs -- ../Heresy.UserInterface/Images/Icon.png $(BundleName)/Contents/Resources/$(AppIconFileName)" />
+
+  </Target>
+
+</Project>

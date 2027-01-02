@@ -18,6 +18,7 @@ namespace Heresy.Playback;
 public sealed class LazySongPlaybackTransport
 	: ISongPlaybackTransport,
 		IPlaybackPositionTransport,
+		IPlaybackCursorStartTransport,
 		IPlaybackRuntimeDiagnosticsTransport,
 		IPlaybackAudioHealthTransport,
 		IPlaybackSnapshotTransport,
@@ -82,6 +83,7 @@ public sealed class LazySongPlaybackTransport
 	private readonly Func<ISongPlaybackTransport> _factory;
 	private ISongPlaybackTransport? _inner;
 	private EventHandler<PlaybackPositionChangedEventArgs>? _positionChanged;
+	private EventHandler? _presentationInvalidated;
 	private EventHandler<PlaybackRuntimeDiagnosticsEventArgs>? _runtimeDiagnostics;
 	private EventHandler<PlaybackAudioHealthChangedEventArgs>? _audioHealthChanged;
 	private EventHandler<PlaybackSnapshotChangedEventArgs>? _playbackSnapshotChanged;
@@ -120,6 +122,60 @@ public sealed class LazySongPlaybackTransport
 					positions.PlaybackPositionChanged -= value;
 			}
 		}
+	}
+
+	public event EventHandler? PlaybackPresentationInvalidated
+	{
+		add
+		{
+			lock (_gate)
+			{
+				ThrowIfDisposed();
+				_presentationInvalidated += value;
+				if (_inner is IPlaybackPositionTransport positions)
+					positions.PlaybackPresentationInvalidated += value;
+			}
+		}
+		remove
+		{
+			lock (_gate)
+			{
+				if (_disposed) return;
+				_presentationInvalidated -= value;
+				if (_inner is IPlaybackPositionTransport positions)
+					positions.PlaybackPresentationInvalidated -= value;
+			}
+		}
+	}
+
+	public PlaybackPresentationState CurrentPlaybackPresentation
+	{
+		get
+		{
+			lock (_gate)
+			{
+				ThrowIfDisposed();
+				return (_inner as IPlaybackPositionTransport)?.CurrentPlaybackPresentation ?? default;
+			}
+		}
+	}
+
+	// An alternative inner transport which cannot identify the cursor
+	// start still plays it, but never claims a provenance-bound reveal.
+	public Task PlayFromCursorAsync(SongDocument document, PlaybackStartLocation start,
+		long cursorStartId)
+	{
+		var inner = GetInner();
+		if (inner is IPlaybackCursorStartTransport tracked)
+			return tracked.PlayFromCursorAsync(document, start, cursorStartId);
+		return start switch
+		{
+			SequencePlaybackStartLocation sequence => inner.PlaySequenceAsync(document,
+				sequence.SequenceId, new SequencePlaybackPosition(sequence.Order, sequence.Row)),
+			PatternPlaybackStartLocation pattern => inner.PlayPatternAsync(document,
+				pattern.PatternId, pattern.Row, repeat: false),
+			_ => throw new ArgumentException("Unsupported cursor start.", nameof(start)),
+		};
 	}
 
 	public event EventHandler<PlaybackRuntimeDiagnosticsEventArgs>?
@@ -509,6 +565,9 @@ public sealed class LazySongPlaybackTransport
 					positions.PlaybackPositionChanged +=
 						_positionChanged;
 				}
+				if (_inner is IPlaybackPositionTransport presentation
+					&& _presentationInvalidated is not null)
+					presentation.PlaybackPresentationInvalidated += _presentationInvalidated;
 				if (_inner is IPlaybackRuntimeDiagnosticsTransport diagnostics
 					&& _runtimeDiagnostics is not null)
 					diagnostics.RuntimeDiagnostics += _runtimeDiagnostics;

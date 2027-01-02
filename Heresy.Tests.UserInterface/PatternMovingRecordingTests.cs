@@ -39,7 +39,7 @@ public sealed class PatternMovingRecordingTests
 {
 	// Admission/transport here is deliberately deterministic. The actual
 	// renderer and buffered queue contract have separate production tests.
-	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport, ISongPlaybackTransport
+	private sealed class Transport(ObjectId pattern) : IRecordingHeadTransport, ISongPlaybackTransport, IPlaybackPositionTransport
 	{
 		internal readonly List<string> Commands = [];
 		internal readonly List<RecordingPerformedNote> Performed = [];
@@ -52,6 +52,23 @@ public sealed class PatternMovingRecordingTests
 		internal RootRowVisit? PresentedOverride;
 		internal TaskCompletionSource? StopAcknowledgement;
 		internal TaskCompletionSource<bool>? BackingAcknowledgement;
+
+		public PlaybackPresentationState CurrentPlaybackPresentation { get; private set; }
+		public PlaybackPatternPosition? CurrentPlaybackPosition => CurrentPlaybackPresentation.Position;
+		public event EventHandler<PlaybackPositionChangedEventArgs>? PlaybackPositionChanged;
+		public event EventHandler? PlaybackPresentationInvalidated;
+		internal void PublishOrdinaryPosition(SongDocument document, PlaybackPatternPosition? position)
+		{
+			CurrentPlaybackPresentation = CurrentPlaybackPresentation with
+			{
+				Snapshot = new(1, document, document.AudioRevision),
+				Position = position,
+				TimelineId = 1,
+				PositionVersion = CurrentPlaybackPresentation.PositionVersion + 1,
+			};
+			PlaybackPresentationInvalidated?.Invoke(this, EventArgs.Empty);
+			PlaybackPositionChanged?.Invoke(this, new(position));
+		}
 
 		public Task<RecordingHeadHandle?> StartRecordingAsync(SongDocument document, ObjectId patternId, int row,
 			ObjectId? sequenceId = null, int? sequenceEntryIndex = null,
@@ -256,7 +273,7 @@ public sealed class PatternMovingRecordingTests
 				Assert.That(Button("Record").IsChecked, Is.True);
 				Assert.That(Button("Play + Record").IsChecked, Is.EqualTo(mode == PatternInputMode.PlayRecord));
 				Assert.That(Button("Play").IsChecked, Is.EqualTo(mode == PatternInputMode.PlayRecord));
-				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
+				Assert.That(editor.Surface().IsKeyboardFocusWithin, Is.True);
 				((InputElement)window.FocusManager!.GetFocusedElement()!).RaiseEvent(new KeyEventArgs
 				{
 					RoutedEvent = InputElement.KeyDownEvent, Key = Key.F8, PhysicalKey = PhysicalKey.F8,
@@ -420,7 +437,7 @@ public sealed class PatternMovingRecordingTests
 			async Task ShiftEscape()
 			{
 				var cursor = editor.CursorForTesting;
-				var cell = editor.CellBordersForTesting[(cursor.Row, cursor.Channel)];
+				var cell = editor.Surface();
 				cell.Focus();
 				cell.RaiseEvent(new KeyEventArgs
 				{
@@ -484,9 +501,9 @@ public sealed class PatternMovingRecordingTests
 				window.UpdateLayout();
 				await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 				var cursor = editor.CursorForTesting;
-				var cell = editor.CellBordersForTesting[(cursor.Row, cursor.Channel)];
+				var cell = editor.Surface();
 				cell.Focus();
-				Assert.That(editor.PatternGridForTesting!.IsKeyboardFocusWithin, Is.True);
+				Assert.That(editor.Surface().IsKeyboardFocusWithin, Is.True);
 				Assert.That(window.FocusManager!.GetFocusedElement(), Is.SameAs(cell));
 				var args = new KeyEventArgs
 				{
@@ -551,6 +568,66 @@ public sealed class PatternMovingRecordingTests
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
 			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayRecord),
 				"the stop fence must be released after acknowledgement");
+		}
+		finally
+		{
+			workspace.New();
+			window.Close();
+		}
+	}
+
+	[AvaloniaTest]
+	public async Task HeldPresentationDoesNotConflateRecordingGesturesOrStealMovingCursor()
+	{
+		var transport = new Transport(ObjectId.None);
+		var window = new MainWindow(transport) { Width = 1400, Height = 800 };
+		var workspace = window._workspace;
+		window.Show();
+		try
+		{
+			var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Record", 8, 2);
+			var sample = workspace.Document.AllocateObjectId();
+			workspace.Document.Add(new SampleDefinition(sample, "Source",
+				new ExternalAssetReference(Path.GetFullPath("not-loaded.wav"))));
+			window.ShowPatternEditor(PatternEditorContext.ForPattern(workspace.Document, pattern),
+				() => { }, "Back", "Testing", null, null);
+			var editor = (PatternEditorControl)window._mainContent.Content!;
+			editor.SetInputSourceForTesting(sample);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayRecord);
+			transport.Commands.Clear();
+			// All of these publications occur within one UI turn while the
+			// separate accepted gesture/actual visit authority progresses.
+			for (int i = 0; i < 10_000; i++)
+				transport.PublishOrdinaryPosition(workspace.Document, new(pattern.Id, i % 8, null, null));
+			transport.Target = 1;
+			await editor.HandleAsync(new PianoPreviewNoteOn(10, 0, 1, false)
+				{ MidiChannel = 0, MidiVelocity = 100, ExactOnsetPitch = 1 });
+			await editor.HandleAsync(new PianoPreviewNoteOff(10) { IsMidi = true });
+			transport.Target = 2;
+			await editor.HandleAsync(new PianoPreviewNoteOn(11, 4, 1.25, false)
+				{ MidiChannel = 0, MidiVelocity = 100, ExactOnsetPitch = 1.25 });
+			await editor.HandleAsync(new PianoPreviewNoteOff(11) { IsMidi = true });
+			transport.Presented = transport.Acquired = 3;
+			editor.ObserveRecordingForTesting();
+			transport.PublishOrdinaryPosition(workspace.Document, new(pattern.Id, 5, null, null));
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			Assert.Multiple(() =>
+			{
+				Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3));
+				Assert.That(editor.PlaybackPositionForTesting?.PatternRow, Is.EqualTo(3));
+				Assert.That(pattern.Grid[1, 0]!.Note, Is.EqualTo(new StartPatternNote(pitchMultiplier: 1)));
+				Assert.That(pattern.Grid[2, 0]!.Note, Is.EqualTo(new StartPatternNote(pitchMultiplier: 1.25)));
+				Assert.That(transport.Starts.Count, Is.EqualTo(2));
+				Assert.That(transport.Commands.Where(c => c.StartsWith("start-note:") || c.StartsWith("release:")),
+					Is.EqualTo(new[] { "start-note:0", "release:0:Off", "start-note:1", "release:1:Off" }));
+			});
+			// No fresh position notification after disarm. The suppressed
+			// current ordinary presentation must nevertheless be adopted.
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.PlayOnly);
+			await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+			Assert.That(editor.InputModeForTesting, Is.EqualTo(PatternInputMode.PlayOnly));
+			Assert.That(editor.PlaybackPositionForTesting?.PatternRow, Is.EqualTo(5));
+			Assert.That(editor.CursorForTesting.Row, Is.EqualTo(3), "ordinary highlighting is not the edit cursor");
 		}
 		finally
 		{
@@ -798,7 +875,7 @@ public sealed class PatternMovingRecordingTests
 	}
 
 	[AvaloniaTest]
-	public async Task LongPrefixRevealKeepsPreRealizedControlsAndOtherAliasesConcealed()
+	public async Task LongPrefixRevealKeepsSurfaceAndOtherAliasesConcealed()
 	{
 		var workspace = new DocumentWorkspace();
 		const int rows = 256;
@@ -818,10 +895,9 @@ public sealed class PatternMovingRecordingTests
 		{
 			window.UpdateLayout();
 			Assert.That(context.Rows.Count, Is.EqualTo(2));
-			var grid = editor.PatternGridForTesting;
-			var prefix = editor.RealizedOccurrenceCellForTesting(0, 0, 1);
-			var suffix = editor.RealizedOccurrenceCellForTesting(0, rows - 1, 1);
-			var alias = editor.RealizedOccurrenceCellForTesting(1, 0, 1);
+			var grid = editor.Surface();
+			var originalHeight = grid.Geometry.Extent.Height;
+			Assert.That(grid.Geometry.TryGetRowBounds(2, out _), Is.False);
 			Assert.That(editor.PrefixVisibleForTesting(0), Is.False);
 			Assert.That(editor.PrefixVisibleForTesting(1), Is.False);
 			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
@@ -831,16 +907,59 @@ public sealed class PatternMovingRecordingTests
 			window.UpdateLayout();
 			Assert.That(context.Rows.Count, Is.EqualTo(rows + 1));
 			Assert.That(editor.CursorForTesting.Row, Is.Zero);
-			Assert.That(editor.PatternGridForTesting, Is.SameAs(grid));
-			Assert.That(editor.CellBordersForTesting[(0, 1)], Is.SameAs(prefix));
-			Assert.That(editor.CellBordersForTesting[(rows - 1, 1)], Is.SameAs(suffix));
-			Assert.That(editor.RealizedOccurrenceCellForTesting(1, 0, 1), Is.SameAs(alias));
+			Assert.That(editor.Surface(), Is.SameAs(grid));
+			Assert.That(grid.Geometry.Extent.Height - originalHeight, Is.EqualTo((rows - 1) * PatternGridGeometry.RowHeight + PatternGridGeometry.PrefixSeparatorHeight));
+			Assert.That(context.GetRow(rows).SequenceEntryIndex, Is.EqualTo(1));
 			Assert.That(editor.PrefixVisibleForTesting(0), Is.True);
 			Assert.That(editor.PrefixVisibleForTesting(1), Is.False);
-			Assert.That(prefix.Bounds.Height, Is.EqualTo(suffix.Bounds.Height).Within(.01));
-			Assert.That(prefix.Bounds.Height, Is.GreaterThan(0));
+			Assert.That(editor.CellBounds(0, 1).Height, Is.EqualTo(editor.CellBounds(rows - 1, 1).Height));
 			Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(rows - 1));
-			TestContext.Out.WriteLine($"Reveal 255 prefix rows x 2 channels, existing grid and cells retained: {editor.LastPrefixRevealTimeForTesting.TotalMilliseconds:F2} ms (headless UI/layout).");
+			TestContext.Out.WriteLine($"Reveal 255 prefix rows x 2 channels, existing drawing surface retained: {editor.LastPrefixRevealTimeForTesting.TotalMilliseconds:F2} ms (headless UI/layout).");
+		}
+		finally { window.Close(); }
+	}
+
+	[AvaloniaTest]
+	public async Task DrawingSurfacePrefixRevealKeepsSurfaceAndOnlyRevealsPresentedOccurrence()
+	{
+		var workspace = new DocumentWorkspace();
+		const int rows = 256;
+		var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "Long prefix", rows, 2);
+		var sequence = new DataSequenceDefinition(workspace.Document.AllocateObjectId(), "Orders");
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		sequence.Entries.Add(new SequenceEntry(pattern.Id, rows - 1));
+		workspace.Document.Add(sequence);
+		var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+		var transport = new Transport(pattern.Id);
+		Window window = new() { Width = 1800, Height = 800 };
+		var editor = new PatternEditorControl(window, workspace, context, () => { }, _ => { },
+			recordingTransport: transport);
+		window.Content = editor;
+		window.Show();
+		try
+		{
+			window.UpdateLayout();
+			window.UpdateLayout();
+			var surface = editor.DrawingSurfaceForTesting!;
+			var geometry = surface.Geometry;
+			Assert.That(context.Rows.Count, Is.EqualTo(2));
+			Assert.That(surface.AnchorCount, Is.Zero);
+			await editor.SelectRecordingModeForTestingAsync(PatternInputMode.Record);
+			transport.PresentedOverride = new RootRowVisit(8, 42, 100, pattern.Id,
+				sequence.Id, 0, 0, rows, rows - 1, true, TimeSpan.Zero, null);
+			editor.ObserveRecordingForTesting();
+			window.UpdateLayout();
+			Assert.That(context.Rows.Count, Is.EqualTo(rows + 1));
+			Assert.That(editor.CursorForTesting.Row, Is.Zero);
+			Assert.That(editor.DrawingSurfaceForTesting, Is.SameAs(surface));
+			Assert.That(surface.Geometry, Is.Not.SameAs(geometry));
+			Assert.That(surface.Geometry.Extent.Height - geometry.Extent.Height,
+				Is.EqualTo((rows - 1) * PatternGridGeometry.RowHeight + PatternGridGeometry.PrefixSeparatorHeight).Within(.01));
+			Assert.That(context.Segments[0].VisibleStartRow, Is.Zero);
+			Assert.That(context.Segments[1].VisibleStartRow, Is.EqualTo(rows - 1));
+			Assert.That(context.GetRow(rows).SequenceEntryIndex, Is.EqualTo(1));
+			Assert.That(surface.AnchorCount, Is.Zero);
+			Assert.That(sequence.Entries[0].StartRow, Is.EqualTo(rows - 1));
 		}
 		finally { window.Close(); }
 	}
@@ -872,15 +991,14 @@ public sealed class PatternMovingRecordingTests
 		{
 			void AssertIdentityHighlight(int order, bool active)
 			{
-				var row = editor.ScriptIdentityRowForTesting(order);
-				Assert.That(Grid.GetRow(row), Is.EqualTo(1), "second placeholder row, containing identity");
-				Assert.That(((ISolidColorBrush)row.Background!).Color, Is.EqualTo(active
-					? configuration.PatternPlaybackRowHighlight : Colors.Transparent));
+				var state = editor.ObserveScript(order);
+				Assert.That((state.Highlight as ISolidColorBrush)?.Color, Is.EqualTo(active
+					? configuration.PatternPlaybackRowHighlight : (Color?)null));
 			}
 			void AssertDataHighlight(int order, int row, bool active)
 			{
 				int displayRow = context.FindPlaybackDisplayRows(data.Id, row, sequence.Id, order).Single();
-				var background = (editor.RowHeadersForTesting[displayRow].Background as ISolidColorBrush)?.Color;
+				var background = (editor.ObserveRowBackground(displayRow) as ISolidColorBrush)?.Color;
 				Assert.That(background == configuration.PatternPlaybackRowHighlight, Is.EqualTo(active));
 			}
 

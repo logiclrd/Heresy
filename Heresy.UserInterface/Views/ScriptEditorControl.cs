@@ -285,6 +285,7 @@ public sealed partial class ScriptEditorControl : UserControl, IScriptSourceEdit
 
 	public void SetPlaybackPosition(PlaybackPatternPosition? position)
 	{
+		if (_historyEnded) return;
 		IReadOnlyList<Heresy.Core.Sequences.SequenceCallsite> spans = [];
 		IReadOnlyList<Heresy.Core.Sequences.SequenceCallsite> activeNotes = [];
 		if (_sequence is not null

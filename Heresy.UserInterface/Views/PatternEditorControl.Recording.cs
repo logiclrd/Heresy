@@ -403,8 +403,7 @@ public sealed partial class PatternEditorControl
 		int display = _context.FindPlaybackDisplayRows(pattern, row, sequence, order).FirstOrDefault(-1);
 		if (display < 0) return;
 		int channel = Math.Min(_cursor.Channel, _context.GetRow(display).Pattern.ChannelCount - 1);
-		bool hadFocus = _cellBorders.TryGetValue((_cursor.Row, _cursor.Channel), out var old)
-			&& old.IsKeyboardFocusWithin;
+		bool hadFocus = GridHasKeyboardFocus;
 		_cursor.SetPosition(display, channel, PatternCellField.Note);
 		UpdateCurrentPatternControls();
 		RefreshCursorVisuals();
@@ -443,6 +442,10 @@ public sealed partial class PatternEditorControl
 		_recordingRevisionDirty = false;
 		_inputMode.Select(rest);
 		SetPlaybackPosition(null);
+		// A presentation pass may have been suppressed while this editor
+		// still owned the recording cursor. Reconcile after relinquishing
+		// it, even if ordinary playback remains on the very same row.
+		if (previous.HasValue) _invalidateOrdinaryPresentation?.Invoke();
 		RefreshInputModeControls();
 		if (preserveAdmitted && previous.HasValue
 			&& (_movingGestures.Count != 0 || _recordingFallbacks.Count != 0))

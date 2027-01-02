@@ -10,6 +10,7 @@ using Avalonia.Input;
 using Heresy.Core.Objects;
 using Heresy.Core.Patterns;
 using Heresy.UserInterface.Documents;
+using Heresy.UserInterface.Diagnostics;
 using Heresy.UserInterface.Keyboard;
 using Heresy.UserInterface.PatternEditing;
 
@@ -149,6 +150,7 @@ public sealed partial class PatternEditorControl
     private T EditPattern<T>(Func<T> mutation, EditorEditBoundary boundary = EditorEditBoundary.Inactivity,
         HistoryLocation? location = null)
     {
+        using var diagnosticEdit = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryEdit);
         if (_historyEnded || _historyReplaying || !ReferenceEquals(_historyDocument, _workspace.Document))
             throw new InvalidOperationException("The Pattern editing session is no longer current.");
         var target = location ?? CurrentHistoryLocation();
@@ -233,6 +235,7 @@ public sealed partial class PatternEditorControl
 
     public void ReplayHistory(bool redo)
     {
+        using var diagnosticReplay = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryReplay);
         if (_historyEnded || _historyReplaying) return;
         try
         {
@@ -266,6 +269,7 @@ public sealed partial class PatternEditorControl
                     _ = PublishMovingRevisionAsync();
                 }
                 _historyRevision = _historyDocument.DocumentRevision;
+                _logicalTargetGeneration++;
                 var focus = movingFocus ?? _historyLocation ?? CurrentHistoryLocation();
                 var changes = _historyChanges!;
                 int row = changes.RequiresGridRebuild ? _context.Refresh(focus.Row)
@@ -341,17 +345,14 @@ public sealed partial class PatternEditorControl
 
     private void ScrollHistoryRegion(HashSet<(int Row, int Channel)> addresses, Vector previous)
     {
-        if (_patternGrid is not Grid grid) return;
+        if (_drawingSurface is not { } surface) return;
         Rect? region = null;
         // Layout-only/name-only replay falls back to the logical cell.
         if (addresses.Count == 0 && _context.Rows.Count != 0)
             addresses.Add((_cursor.Row, _cursor.Channel));
         foreach (var address in addresses)
         {
-            if (!_cellBorders.TryGetValue(address, out Border? border)
-                || border.TranslatePoint(default, grid) is not Point topLeft)
-                continue;
-            Rect bounds = new(topLeft, border.Bounds.Size);
+            if (!surface.Geometry.TryGetCellBounds(address.Row, address.Channel, out Rect bounds)) continue;
             region = region is Rect existing ? existing.Union(bounds) : bounds;
         }
         if (region is not Rect area) return;
@@ -375,10 +376,17 @@ public sealed partial class PatternEditorControl
     internal void EndHistorySession()
     {
         if (_historyEnded) return;
+        using var diagnosticClose = Ui1Diagnostics.BeginEditorPhase(DiagnosticId, Ui1Diagnostics.EditorPhase.HistoryClose);
         FlushPatternHistory();
         _historyEnded = true;
+        RetireDrawingSurface();
+        RetireEffectMenus();
+        CancelInitialPlaybackFollow();
+        _invalidateOrdinaryPresentation = null;
+        _isCurrentF7Presentation = null;
         _history?.Dispose();
         _history = null;
         NotifyPatternHistory();
+        Ui1Diagnostics.EditorMilestone(DiagnosticId, Ui1Diagnostics.EditorLife.HistoryEnded);
     }
 }

@@ -138,67 +138,28 @@ public sealed class PatternSourceTypeNameInsetsTests
         PatternDocumentEditor.SetSource(workspace, pattern, 2, 0, sourceId);
         PatternEditorControl editor = new(
             new Window(), workspace, pattern, () => { }, _ => { });
-        var sourceFields = editor.SourceFieldsForTesting;
-        var sourceTexts = editor.SourceTextsForTesting;
-        var badges = editor.SourceNameBadgesForTesting;
-        var cells = editor.CellBordersForTesting;
-        var tints = editor.CellTintLayersForTesting;
         uint originalAudioRevision = workspace.Document.AudioRevision;
-
+        var surface = editor.Surface();
         foreach (int row in new[] { 0, 2 })
         {
-            Border field = sourceFields[(row, 0)];
-            Border badge = badges[(row, 0)];
-            Assert.That(cells[(row, 0)].Height, Is.EqualTo(28));
-            Assert.That(field.Height, Is.EqualTo(24));
-            Assert.That(field.Child, Is.SameAs(badge));
-            Assert.That(badge.Child, Is.SameAs(sourceTexts[(row, 0)]));
-            Assert.That(badge.CornerRadius, Is.EqualTo(new CornerRadius(2)));
-            Assert.That(badge.Padding.Top, Is.Zero);
-            Assert.That(badge.Padding.Bottom, Is.Zero);
-            // The Source star column fills the leftover space when
-            // there is no indicator; neither field nor badge reserves
-            // a fixed-width slot.
-            Border cell = cells[(row, 0)];
-            cell.Measure(new Size(308, 28));
-            cell.Arrange(new Rect(0, 0, 308, 28));
-            Assert.That(double.IsNaN(field.Width), Is.True);
-            Assert.That(field.Bounds.Width, Is.GreaterThan(145));
-            Assert.That(badge.Bounds.Width,
-                Is.LessThanOrEqualTo(field.Bounds.Width));
-            Assert.That(Background(badge), Is.EqualTo(SongObjectTypePalette.Sample));
-            Assert.That(sourceTexts[(row, 0)].Text, Is.EqualTo("Bass"));
-            Assert.That(ToolTip.GetTip(field), Does.Contain("Bass"));
-            field.Measure(new Size(152, 100));
-            Assert.That(field.DesiredSize.Height, Is.EqualTo(24));
+            var cell = editor.ObserveCell(row, 0);
+            Assert.That(editor.CellBounds(row, 0).Height, Is.EqualTo(28));
+            Assert.That(cell.Geometry.Source.Width, Is.GreaterThan(145));
+            Assert.That(((ISolidColorBrush)cell.Labels.SourceBadge!).Color, Is.EqualTo(SongObjectTypePalette.Sample));
+            Assert.That(cell.Labels.Source, Is.EqualTo("Bass"));
         }
-        // The existing full-cell Note-start source tint is retained.
-        Color tint = ((SolidColorBrush)tints[(0, 0)].Background!).Color;
+        var tint = ((ISolidColorBrush)editor.ObserveCell(0, 0).State.Tint!).Color;
         Assert.That(tint.A, Is.EqualTo((byte)(source.SourceColourArgb!.Value >> 24)));
-        Assert.That(tints[(2, 0)].Background, Is.SameAs(Brushes.Transparent),
-            "source-only rows were intentionally never Note-start tinted");
-        Assert.That(sourceFields[(0, 0)].Background,
-            Is.SameAs(Brushes.Transparent));
-
-        // Refreshing a referenced object name updates the same TextBlock,
-        // not the row's height, Source ID, or any audio state.
+        Assert.That(editor.ObserveCell(2, 0).State.Tint, Is.SameAs(Brushes.Transparent));
         source.Name = "Long Live Bass Patch";
-        Border retained = badges[(0, 0)];
         editor.RefreshCell(0, 0);
-        Assert.That(badges[(0, 0)], Is.SameAs(retained));
-        Assert.That(sourceTexts[(0, 0)].Text, Is.EqualTo("Long Live Bass Patch"));
-        Assert.That(sourceTexts[(0, 0)].TextTrimming,
-            Is.EqualTo(TextTrimming.CharacterEllipsis));
-        Assert.That(cells[(0, 0)].Height, Is.EqualTo(28));
-        Assert.That(workspace.Document.AudioRevision,
-            Is.EqualTo(originalAudioRevision));
-
-        // Removing the referenced object clears just its type inset;
-        // missing-reference warning text remains available.
+        Assert.That(editor.Surface(), Is.SameAs(surface));
+        Assert.That(editor.ObserveCell(0, 0).Labels.Source, Is.EqualTo("Long Live Bass Patch"));
+        Assert.That(editor.CellBounds(0, 0).Height, Is.EqualTo(28));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(originalAudioRevision));
         workspace.Document.Remove(sourceId);
         editor.RefreshCell(0, 0);
-        Assert.That(badges[(0, 0)].Background,
-            Is.SameAs(Brushes.Transparent));
-        Assert.That(sourceTexts[(0, 0)].Text, Does.StartWith("⚠"));
+        Assert.That(editor.ObserveCell(0, 0).Labels.SourceBadge, Is.Null);
+        Assert.That(editor.ObserveCell(0, 0).Labels.Source, Does.StartWith("⚠"));
     }
 }

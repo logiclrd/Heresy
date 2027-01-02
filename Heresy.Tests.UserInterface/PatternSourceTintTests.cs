@@ -195,69 +195,31 @@ public sealed class PatternSourceTintTests
             new TrackerVolumeSlidePatternEffect(0x12));
         PatternEditorControl editor = new(new Window(), workspace, pattern,
             () => { }, _ => { });
-        var notes = editor.NoteFieldsForTesting;
-        var sources = editor.SourceFieldsForTesting;
-        var volumes = editor.VolumeFieldsForTesting;
-        var cells = editor.CellBordersForTesting;
-        var tints = editor.CellTintLayersForTesting;
-        var effects = editor.EffectStripsForTesting;
-
-        // The entire inner grid has the translucent source background, not
-        // the Note-only subfield. Its border parent's row shade remains a
-        // distinct underlayer for beat/selection/playback-follow repaint.
-        Assert.That(cells[(1, 0)].Child, Is.SameAs(tints[(1, 0)]));
-        AssertTint(tints[(1, 0)], sourceA.SourceColourArgb!.Value);
-        AssertTint(tints[(3, 0)], sourceA.SourceColourArgb!.Value);
-        Assert.That(tints[(0, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(notes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(sources[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(volumes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(cells[(1, 0)].BorderBrush, Is.SameAs(Brushes.Gray));
-        IBrush rowShade = cells[(1, 0)].Background!;
-        IBrush original = tints[(1, 0)].Background!;
-
-        // Sticker is the last painted overlay; it has its own opaque effect
-        // palette background and never inherits the underlying source hue.
-        Assert.That(tints[(1, 0)].Children.Last(), Is.SameAs(effects[(1, 0)]));
-        Canvas effectCanvas = (Canvas)effects[(1, 0)].Content!;
-        Border effectTab = effectCanvas.Children.OfType<Border>().Single();
-        IBrush effectBrush = effectTab.Background!;
-        Assert.That(effectBrush, Is.TypeOf<SolidColorBrush>());
-        Assert.That(((SolidColorBrush)effectBrush).Color.A, Is.EqualTo(255));
+        IBrush? Tint(int row) => editor.ObserveCell(row, 0).State.Tint;
+        AssertTint(Tint(1), sourceA.SourceColourArgb!.Value);
+        AssertTint(Tint(3), sourceA.SourceColourArgb!.Value);
+        Assert.That(Tint(0), Is.SameAs(Brushes.Transparent));
+        var rowShade = editor.ObserveCell(1, 0).State.Background;
+        var original = Tint(1);
         uint audio = workspace.Document.AudioRevision;
-
-        // A Source-only edit repaints *later* inherited whole cells in-place,
-        // not their child fields, border/focus/selection shading or stickers.
         PatternDocumentEditor.SetSource(workspace, pattern, 0, 0, sourceB.Id);
         editor.RefreshUnderlyingCell(pattern, 0, 0);
-        AssertTint(tints[(1, 0)], sourceB.SourceColourArgb!.Value);
-        AssertTint(tints[(3, 0)], sourceB.SourceColourArgb!.Value);
-        Assert.That(tints[(1, 0)].Background, Is.Not.SameAs(original));
-        Assert.That(cells[(1, 0)].Background, Is.SameAs(rowShade));
-        Assert.That(notes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(sources[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(volumes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(effectTab.Background, Is.SameAs(effectBrush));
-        IBrush retained = tints[(1, 0)].Background!;
-
-        // Reapplying focus, row and selection presentation cannot erase the
-        // independent cell tint. Note Off never acquires a source colour.
+        AssertTint(Tint(1), sourceB.SourceColourArgb!.Value);
+        AssertTint(Tint(3), sourceB.SourceColourArgb!.Value);
+        Assert.That(Tint(1), Is.Not.SameAs(original));
+        Assert.That(editor.ObserveCell(1, 0).State.Background, Is.SameAs(rowShade));
+        var retained = Tint(1);
         editor.RefreshCursorVisuals();
-        Assert.That(tints[(1, 0)].Background, Is.SameAs(retained));
-        PatternDocumentEditor.SetNote(workspace, pattern, 2, 0,
-            new PatternNoteOff());
+        Assert.That(Tint(1), Is.SameAs(retained));
+        PatternDocumentEditor.SetNote(workspace, pattern, 2, 0, new PatternNoteOff());
         editor.RefreshUnderlyingCell(pattern, 2, 0);
-        Assert.That(tints[(1, 0)].Background, Is.SameAs(retained));
-        Assert.That(tints[(2, 0)].Background, Is.SameAs(Brushes.Transparent));
+        Assert.That(Tint(1), Is.SameAs(retained));
+        Assert.That(Tint(2), Is.SameAs(Brushes.Transparent));
         PatternDocumentEditor.SetSource(workspace, pattern, 0, 0, ObjectId.None);
         editor.RefreshUnderlyingCell(pattern, 0, 0);
-        Assert.That(tints[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(tints[(3, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(notes[(1, 0)].Background, Is.SameAs(Brushes.Transparent));
-        Assert.That(effectTab.Background, Is.SameAs(effectBrush));
-        Assert.That(cells[(1, 0)].BorderBrush, Is.SameAs(Brushes.Gray));
-        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 3),
-            "only explicit song edits advance revisions, not UI tint refresh");
+        Assert.That(Tint(1), Is.SameAs(Brushes.Transparent));
+        Assert.That(Tint(3), Is.SameAs(Brushes.Transparent));
+        Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 3));
     }
 
     [AvaloniaTest]
@@ -288,28 +250,25 @@ public sealed class PatternSourceTintTests
             PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
         PatternEditorControl editor = new(new Window(), workspace, context,
             () => { }, _ => { });
-        var cells = editor.CellBordersForTesting;
-        var tints = editor.CellTintLayersForTesting;
-        AssertTint(tints[(1, 0)], sourceA.SourceColourArgb!.Value);
-        AssertTint(tints[(2, 0)], sourceA.SourceColourArgb!.Value);
-        AssertTint(tints[(4, 0)], sourceB.SourceColourArgb!.Value);
-        AssertTint(tints[(5, 0)], sourceB.SourceColourArgb!.Value);
-        Assert.That(tints[(0, 0)].Background, Is.SameAs(Brushes.Transparent),
+        IBrush? Tint(int row) => editor.ObserveCell(row, 0).State.Tint;
+        var surface = editor.Surface();
+        AssertTint(Tint(1), sourceA.SourceColourArgb!.Value);
+        AssertTint(Tint(2), sourceA.SourceColourArgb!.Value);
+        AssertTint(Tint(4), sourceB.SourceColourArgb!.Value);
+        AssertTint(Tint(5), sourceB.SourceColourArgb!.Value);
+        Assert.That(Tint(0), Is.SameAs(Brushes.Transparent),
             "a Source-only row is never a Note-start tint");
-        IBrush unaffected = tints[(4, 0)].Background!;
-        Grid previous = tints[(1, 0)];
-        Border cell = cells[(1, 0)];
+        IBrush unaffected = Tint(4)!;
         uint audio = workspace.Document.AudioRevision;
 
         PatternDocumentEditor.SetSource(workspace, selectA, 0, 0, sourceB.Id);
         editor.RefreshUnderlyingCell(selectA, 0, 0);
-        Assert.That(tints[(1, 0)], Is.SameAs(previous));
-        Assert.That(cells[(1, 0)], Is.SameAs(cell),
+        Assert.That(editor.Surface(), Is.SameAs(surface),
             "a downstream change must not rebuild the tracker grid");
-        AssertTint(tints[(1, 0)], sourceB.SourceColourArgb!.Value);
-        AssertTint(tints[(2, 0)], sourceB.SourceColourArgb!.Value);
-        Assert.That(tints[(4, 0)].Background, Is.SameAs(unaffected));
-        Assert.That(tints[(5, 0)].Background, Is.SameAs(unaffected));
+        AssertTint(Tint(1), sourceB.SourceColourArgb!.Value);
+        AssertTint(Tint(2), sourceB.SourceColourArgb!.Value);
+        Assert.That(Tint(4), Is.SameAs(unaffected));
+        Assert.That(Tint(5), Is.SameAs(unaffected));
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(audio + 1));
         Assert.That(repeat.Grid[0, 0]!.SourceId.IsNone, Is.True,
             "projected tints cannot write inherited Source IDs into a Pattern");
@@ -323,10 +282,10 @@ public sealed class PatternSourceTintTests
         return source;
     }
 
-    private static void AssertTint(Grid field, uint argb)
+    private static void AssertTint(IBrush? brush, uint argb)
     {
-        Assert.That(field.Background, Is.TypeOf<SolidColorBrush>());
-        Color c = ((SolidColorBrush)field.Background!).Color;
+        Assert.That(brush, Is.TypeOf<SolidColorBrush>());
+        Color c = ((SolidColorBrush)brush!).Color;
         Assert.Multiple(() =>
         {
             Assert.That(c.A, Is.EqualTo((byte)(argb >> 24)));

@@ -2,7 +2,12 @@ using System;
 using System.IO;
 using System.Linq;
 
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avalonia.Headless.NUnit;
 
 using Heresy.Core.Objects;
@@ -21,9 +26,10 @@ namespace Heresy.Tests.UserInterface;
 public sealed class PatternSourcePopupFlyoutTests
 {
     private static Flyout OpenSource(
-        PatternEditorControl editor, Border placementTarget)
+        PatternEditorControl editor)
     {
-        editor.OpenSourcePopup(0, 0, placementTarget);
+        editor.SetCursorPositionForTesting(0, 0, PatternCellField.Source);
+        editor.OnCellKeyDownAsync(0, 0, new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.Down, KeyModifiers = Avalonia.Input.KeyModifiers.Alt }).GetAwaiter().GetResult();
         return editor.SourceFlyoutForTesting!;
     }
 
@@ -32,7 +38,6 @@ public sealed class PatternSourcePopupFlyoutTests
         DocumentWorkspace Workspace,
         DataPatternDefinition Pattern,
         PatternEditorControl Editor,
-        Border Target,
         ObjectId First,
         ObjectId Second) Setup()
     {
@@ -52,9 +57,7 @@ public sealed class PatternSourcePopupFlyoutTests
         owner.Content = editor;
         owner.Show();
         owner.UpdateLayout();
-        Border target =
-            editor.SourceFieldsForTesting[(0, 0)];
-        return (owner, workspace, pattern, editor, target, first, second);
+        return (owner, workspace, pattern, editor, first, second);
     }
 
     [AvaloniaTest]
@@ -63,7 +66,7 @@ public sealed class PatternSourcePopupFlyoutTests
         var test = Setup();
         try
         {
-            Flyout flyout = OpenSource(test.Editor, test.Target);
+            Flyout flyout = OpenSource(test.Editor);
             Assert.Multiple(() =>
             {
                 Assert.That(flyout.IsOpen, Is.True);
@@ -96,33 +99,41 @@ public sealed class PatternSourcePopupFlyoutTests
     }
 
     [AvaloniaTest]
-    public void SourcePickerSelectionAndDismissalPreserveExistingSemantics()
+    public void SourcePickerKeyboardNavigatesProvisionallyAndExplicitlyCommitsOrCancels()
     {
         var test = Setup();
         try
         {
-            Flyout first = OpenSource(test.Editor, test.Target);
+            Flyout first = OpenSource(test.Editor);
             Border container = (Border)first.Content!;
             ListBox list = (ListBox)container.Child!;
-            PatternSourceOption[] options =
-                (PatternSourceOption[])list.ItemsSource!;
-            list.SelectedItem = options.Single(x => x.Id == test.Second);
-
-            Assert.That(test.Pattern.Grid[0, 0]!.SourceId,
-                Is.EqualTo(test.Second));
-            Assert.That(first.IsOpen, Is.False,
-                "a selection should close the Source picker");
+            uint before = test.Workspace.Document.AudioRevision;
+            // Use the focus established by OpenSourcePopup and Avalonia's
+            // routed ListBox navigation. Headless popup roots do not reliably
+            // receive simulated raw keyboard ingress; native testing covers it.
+            TopLevel popupRoot = TopLevel.GetTopLevel(list)!;
+            var focused = popupRoot.FocusManager.GetFocusedElement();
+            Assert.That(focused, Is.SameAs(list.ContainerFromItem(list.SelectedItem!)));
+            ((InputElement)focused!).RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Down, PhysicalKey = PhysicalKey.ArrowDown });
+            Assert.That(((PatternSourceOption)list.SelectedItem!).Id, Is.EqualTo(test.Second));
+            Assert.That(first.IsOpen, Is.True);
+            Assert.That(test.Pattern.Grid[0, 0]!.SourceId, Is.EqualTo(test.First));
+            Assert.That(test.Workspace.Document.AudioRevision, Is.EqualTo(before));
+            list.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Assert.That(test.Pattern.Grid[0, 0]!.SourceId, Is.EqualTo(test.Second));
+            Assert.That(first.IsOpen, Is.False);
+            Assert.That(test.Workspace.Document.AudioRevision, Is.EqualTo(before + 1));
 
             // A new popup preselects the committed Source, and cancelling
             // with light-dismiss/Hide must not edit the document again.
-            Border target =
-                test.Editor.SourceFieldsForTesting[(0, 0)];
-            Flyout second = OpenSource(test.Editor, target);
+            Flyout second = OpenSource(test.Editor);
             ListBox secondList = (ListBox)((Border)second.Content!).Child!;
             Assert.That(((PatternSourceOption)secondList.SelectedItem!).Id,
                 Is.EqualTo(test.Second));
             uint revision = test.Workspace.Document.AudioRevision;
-            second.Hide();
+            secondList.SelectedItem = ((PatternSourceOption[])secondList.ItemsSource!).Single(x => x.Id == test.First);
+            secondList.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
             Assert.Multiple(() =>
             {
                 Assert.That(second.IsOpen, Is.False);
@@ -138,5 +149,29 @@ public sealed class PatternSourcePopupFlyoutTests
         {
             test.Owner.Close();
         }
+    }
+
+    [AvaloniaTest]
+    public void SourcePickerClickCommitsTheActualItemAndCloses()
+    {
+        var test = Setup();
+        try
+        {
+            Flyout popup = OpenSource(test.Editor);
+            ListBox list = (ListBox)((Border)popup.Content!).Child!;
+            test.Owner.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var item = list.GetVisualDescendants().OfType<ListBoxItem>()
+                .Single(x => x.Content is PatternSourceOption option && option.Id == test.Second);
+            var root = TopLevel.GetTopLevel(item)!;
+            Point point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, root)!.Value;
+            root.MouseMove(point);
+            root.MouseDown(point, MouseButton.Left);
+            root.MouseUp(point, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.That(test.Pattern.Grid[0, 0]!.SourceId, Is.EqualTo(test.Second));
+            Assert.That(popup.IsOpen, Is.False);
+        }
+        finally { test.Owner.Close(); }
     }
 }

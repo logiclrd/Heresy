@@ -2,7 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Heresy.UserInterface.Diagnostics;
 using Avalonia.Headless.NUnit;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -60,74 +64,104 @@ public sealed class TrackerEffectPickerTests
     public void EmptyEffectMenuOffersDirectInPlacePickerWithStickerColours()
     {
         List<(int? Index, bool After, char Command)> called = [];
-        PatternEffectStripControl strip = NewStrip((i, after, command) =>
-            called.Add((i, after, command)));
-        strip.SetEffects([]);
-        ContextMenu menu = strip.ContextMenu!;
-        MenuItem picker = Items(menu).Single(x =>
-            (string?)x.Header == "Insert Tracker Effect...");
-        Assert.That(Items(picker).Length, Is.EqualTo(26));
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Insert Native Effect..."), Is.True);
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Paste Effect Stack"), Is.True);
-
-        foreach (TrackerEffectCommand choice in PatternEffectCodec.TrackerCommands)
+        Border anchor = new();
+        ContextMenu menu = new();
+        Window window = new() { Width = 500, Height = 300, Content = anchor };
+        window.Show();
+        try
         {
-            MenuItem item = Items(picker).Single(x =>
-                (string?)x.Header == choice.DisplayName);
-            Border swatch = (Border)item.Icon!;
-            Assert.That(swatch.Width, Is.EqualTo(12));
-            SolidColorBrush color = (SolidColorBrush)swatch.Background!;
-            PatternEffectViewModel sticker = PatternEffectViewModel.Create(
-                choice.Create(0));
-            Assert.That(color.Color,
-                Is.EqualTo(StickerColor(sticker.ColorKey)));
+            Assert.That(menu.ItemsSource, Is.Null);
+            using (var work = Ui1Diagnostics.ObserveWorkForTesting())
+            {
+                menu.ItemsSource = PatternEffectMenuItems.BuildEmptyContextMenuItems(
+                    MenuActions((i, after, command) => called.Add((i, after, command))), () => true);
+                menu.Open(anchor);
+                Assert.That(menu.IsOpen, Is.True);
+                Assert.That(work.Counts.Menus, Is.EqualTo(1));
+                Assert.That(work.Counts.Choices, Is.EqualTo(26));
+            }
+            MenuItem picker = Items(menu).Single(x =>
+                (string?)x.Header == "Insert Tracker Effect...");
+            Assert.That(Items(picker).Length, Is.EqualTo(26));
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Insert Native Effect..."), Is.True);
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Paste Effect Stack"), Is.True);
+
+            foreach (TrackerEffectCommand choice in PatternEffectCodec.TrackerCommands)
+            {
+                MenuItem item = Items(picker).Single(x =>
+                    (string?)x.Header == choice.DisplayName);
+                Border swatch = (Border)item.Icon!;
+                Assert.That(swatch.Width, Is.EqualTo(12));
+                SolidColorBrush color = (SolidColorBrush)swatch.Background!;
+                PatternEffectViewModel sticker = PatternEffectViewModel.Create(
+                    choice.Create(0));
+                Assert.That(color.Color,
+                    Is.EqualTo(StickerColor(sticker.ColorKey)));
+            }
+            Click(Items(picker).Single(x => (string?)x.Header ==
+                PatternEffectCodec.TrackerCommands[6].DisplayName));
+            Assert.That(called, Is.EqualTo(
+                new[] { ((int?)null, false, 'G') }));
         }
-        Click(Items(picker).Single(x => (string?)x.Header ==
-            PatternEffectCodec.TrackerCommands[6].DisplayName));
-        Assert.That(called, Is.EqualTo(
-            new[] { ((int?)null, false, 'G') }));
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]
     public void PopulatedEffectMenuRetainsLegacyActionsAndTargetsClickedIndex()
     {
         List<(int? Index, bool After, char Command)> called = [];
-        PatternEffectStripControl strip = NewStrip((i, after, command) =>
-            called.Add((i, after, command)));
-        PatternEffectViewModel tracker = PatternEffectViewModel.Create(
-            new TonePortamentoPatternEffect(0x11));
-        PatternEffectViewModel native = PatternEffectViewModel.Create(
-            new SetPlaybackFrequencyPatternEffect(440));
-        strip.SetEffects(new[] { tracker, native });
+        var native = PatternEffectViewModel.Create(new SetPlaybackFrequencyPatternEffect(440));
+        Border anchor = new();
+        ContextMenu menu = new();
+        Window window = new() { Width = 500, Height = 300, Content = anchor };
+        window.Show();
+        try
+        {
+            Assert.That(menu.ItemsSource, Is.Null);
+            using (var work = Ui1Diagnostics.ObserveWorkForTesting())
+            {
+                menu.ItemsSource = PatternEffectMenuItems.BuildContextMenuItems(
+                    MenuActions((i, after, command) => called.Add((i, after, command))), 1, native, () => true);
+                menu.Open(anchor);
+                Assert.That(menu.IsOpen, Is.True);
+                Assert.That(work.Counts.Menus, Is.EqualTo(1));
+                Assert.That(work.Counts.Choices, Is.EqualTo(52));
+            }
+            MenuItem picker = Items(menu).Single(x =>
+                (string?)x.Header == "Insert Tracker Effect...");
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Insert Tracker Slot Before"), Is.True);
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Insert Tracker Slot After"), Is.True);
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Insert Native Effect Before..."), Is.True);
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Insert Native Effect After..."), Is.True);
+            Assert.That(Items(menu).Any(x =>
+                (string?)x.Header == "Edit Parameters..."), Is.True);
+            MenuItem before = Items(picker).Single(x =>
+                (string?)x.Header == "Before selected");
+            MenuItem after = Items(picker).Single(x =>
+                (string?)x.Header == "After selected");
+            Assert.That(Items(before).Length, Is.EqualTo(26));
+            Assert.That(Items(after).Length, Is.EqualTo(26));
 
-        ContextMenu menu = strip.BuildContextMenu(1, native);
-        MenuItem picker = Items(menu).Single(x =>
-            (string?)x.Header == "Insert Tracker Effect...");
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Insert Tracker Slot Before"), Is.True);
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Insert Tracker Slot After"), Is.True);
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Insert Native Effect Before..."), Is.True);
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Insert Native Effect After..."), Is.True);
-        Assert.That(Items(menu).Any(x =>
-            (string?)x.Header == "Edit Parameters..."), Is.True);
-        MenuItem before = Items(picker).Single(x =>
-            (string?)x.Header == "Before selected");
-        MenuItem after = Items(picker).Single(x =>
-            (string?)x.Header == "After selected");
-        Assert.That(Items(before).Length, Is.EqualTo(26));
-        Assert.That(Items(after).Length, Is.EqualTo(26));
-
-        Click(Items(before).Single(x => (string?)x.Header ==
-            PatternEffectCodec.TrackerCommands[7].DisplayName));
-        Click(Items(after).Single(x => (string?)x.Header ==
-            PatternEffectCodec.TrackerCommands[18].DisplayName));
-        Assert.That(called, Is.EqualTo(
-            new[] { ((int?)1, false, 'H'), ((int?)1, true, 'S') }));
+            Click(Items(before).Single(x => (string?)x.Header ==
+                PatternEffectCodec.TrackerCommands[7].DisplayName));
+            if (!menu.IsOpen)
+            {
+                menu.Open(anchor);
+                after = Items(Items(menu).Single(x => (string?)x.Header == "Insert Tracker Effect..."))
+                    .Single(x => (string?)x.Header == "After selected");
+            }
+            Click(Items(after).Single(x => (string?)x.Header ==
+                PatternEffectCodec.TrackerCommands[18].DisplayName));
+            Assert.That(called, Is.EqualTo(
+                new[] { ((int?)1, false, 'H'), ((int?)1, true, 'S') }));
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]
@@ -190,21 +224,84 @@ public sealed class TrackerEffectPickerTests
         Assert.That(workspace.Document.AudioRevision, Is.EqualTo(revision + 1));
     }
 
-    private static PatternEffectStripControl NewStrip(
-        Action<int?, bool, char> insert)
-        => new(
-            viewportWidth: 280, collapsedWidth: 54, rowHeight: 26,
-            requestExpansion: () => { },
-            requestSelection: (_, _) => { },
-            requestEditNative: _ => { },
-            requestInsertNative: (_, _) => { },
-            requestInsertNativeEmpty: () => { },
-            requestCopyStack: () => { },
-            requestPasteStack: () => { },
-            requestDelete: _ => { },
-            requestInsert: (_, _) => { },
-            requestReorder: (_, _) => { },
-            requestInsertTracker: insert);
+    [AvaloniaTest]
+    public void ContextRequestTargetsInactiveDisplayedOccurrenceAndRejectsRetiredItems()
+    {
+        DocumentWorkspace workspace = new();
+        var a = PatternDocumentEditor.CreateDataPattern(workspace, "A", 2, 1);
+        var b = PatternDocumentEditor.CreateDataPattern(workspace, "B", 2, 1);
+        PatternCell cell = a.Grid.GetOrCreateCell(0, 0);
+        cell.Effects.Add(new TonePortamentoPatternEffect(0x17));
+        cell.Effects.Add(new TonePortamentoPatternEffect(0x17)); // equal, distinct instances
+        DataSequenceDefinition sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "ABA");
+        sequence.Entries.Add(new SequenceEntry(a.Id));
+        sequence.Entries.Add(new SequenceEntry(b.Id));
+        sequence.Entries.Add(new SequenceEntry(a.Id));
+        var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 1);
+        Window window = new() { Width = 1000, Height = 700 };
+        PatternEditorControl editor = new(window, workspace, context, () => { }, _ => { });
+        window.Content = editor;
+        window.Show();
+        try
+        {
+            editor.FocusSurface();
+            window.UpdateLayout();
+            Point point = editor.TabPoint(window, 4, 0, 2, 1, 10);
+            // Open through Avalonia's real context request (right button).
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            window.UpdateLayout();
+            // Moving the pointer may expand the stack before the request.
+            ContextMenu menu = editor.SurfaceMenuForTesting!;
+            Assert.That(menu.IsOpen, Is.True);
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(2));
+            var picker = Items(menu).Single(x => (string?)x.Header == "Insert Tracker Effect...");
+            var before = Items(picker).Single(x => (string?)x.Header == "Before selected");
+            MenuItem old = Items(before).Single(x => (string?)x.Header == PatternEffectCodec.TrackerCommands[7].DisplayName);
+            Click(old);
+            Assert.That(cell.Effects, Is.EqualTo(new PatternEffect[]
+            {
+                new TonePortamentoPatternEffect(0x17), new VibratoPatternEffect(0),
+                new TonePortamentoPatternEffect(0x17)
+            }));
+            Assert.That(b.Grid[0, 0], Is.Null);
+            Assert.That(editor.CursorForTesting.Row, Is.EqualTo(4));
+            Click(old); // menu belonged to the pre-insert stack
+            Assert.That(cell.Effects.Count, Is.EqualTo(3));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void AwaitedEffectActionIsBoundToLogicalOccurrenceAndGeneration()
+    {
+        DocumentWorkspace workspace = new();
+        var pattern = PatternDocumentEditor.CreateDataPattern(workspace, "A", 4, 1);
+        var cell = pattern.Grid.GetOrCreateCell(2, 0);
+        cell.Effects.Add(new TonePortamentoPatternEffect(0x17));
+        var sequence = SequenceDocumentEditor.CreateDataSequence(workspace, "AA");
+        sequence.Entries.Add(new SequenceEntry(pattern.Id));
+        sequence.Entries.Add(new SequenceEntry(pattern.Id));
+        var context = PatternEditorContext.ForSequence(workspace.Document, sequence, 0);
+        var editor = new PatternEditorControl(new Window(), workspace, context, () => { }, _ => { });
+
+        var original = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(original(), Is.True);
+        cell.Effects[0] = new TonePortamentoPatternEffect(0x17);
+        Assert.That(original(), Is.False, "equal-looking replacement is a different effect");
+        var beforeRebuild = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(beforeRebuild(), Is.True);
+        editor.RefreshGrid();
+        Assert.That(beforeRebuild(), Is.False);
+        var beforeClose = editor.CaptureEffectActionTarget(6, 0);
+        Assert.That(beforeClose(), Is.True);
+        editor.EndHistorySession();
+        Assert.That(beforeClose(), Is.False);
+    }
+
+    private static EffectMenuActions MenuActions(Action<int?, bool, char> insert)
+        => new((_, _) => { }, _ => { }, (_, _) => { }, () => { }, () => { },
+            () => { }, _ => { }, (_, _) => { }, insert);
 
     private static MenuItem[] Items(ContextMenu menu)
         => menu.ItemsSource!.Cast<object>().OfType<MenuItem>().ToArray();
@@ -217,7 +314,7 @@ public sealed class TrackerEffectPickerTests
 
     private static Avalonia.Media.Color StickerColor(int key)
     {
-        var palette = PatternEffectStripControl.PaletteForTesting;
+        var palette = PatternEffectAppearance.PaletteForTesting;
         return palette[Math.Abs(key % palette.Count)];
     }
 
