@@ -13,6 +13,7 @@ using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 using Avalonia.Controls.Templates;
 using Avalonia.Styling;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -4145,17 +4146,29 @@ public sealed class MainWindow : Window
 			UpdateWindowTitle();
 	}
 
-	// Orca explicitly pronounces the em dash; an ordinary hyphen is
-	// less distracting. Only substitute our title separator, not names
-	// supplied by the user.
-	private static string WindowTitleSeparator => OperatingSystem.IsLinux() ? "-" : "—";
+	// WindowAutomationPeer normally ignores AutomationProperties.Name and
+	// returns Window.Title. Keep the native title unchanged, but expose a
+	// pronunciation-friendly title through Linux accessibility.
+	protected override AutomationPeer OnCreateAutomationPeer()
+		=> OperatingSystem.IsLinux() ? new SpokenTitleWindowPeer(this) : base.OnCreateAutomationPeer();
+
+	private sealed class SpokenTitleWindowPeer(Window owner) : WindowAutomationPeer(owner)
+	{
+		protected override string? GetNameCore() => base.GetNameCore()?.Replace('—', '-');
+	}
+
+	private sealed class SpokenTitleWindow : Window
+	{
+		protected override AutomationPeer OnCreateAutomationPeer()
+			=> OperatingSystem.IsLinux() ? new SpokenTitleWindowPeer(this) : base.OnCreateAutomationPeer();
+	}
 
 	private void UpdateWindowTitle()
 	{
 		Title =
 			_workspace.IsModified
-				? $"{_workspace.DisplayName} * {WindowTitleSeparator} Heresy"
-				: $"{_workspace.DisplayName} {WindowTitleSeparator} Heresy";
+				? $"{_workspace.DisplayName} * — Heresy"
+				: $"{_workspace.DisplayName} — Heresy";
 	}
 
 	/// <summary>Resolve the command tier from the active view, not from
@@ -5069,9 +5082,9 @@ public sealed class MainWindow : Window
 		DockPanel.SetDock(clear, Dock.Bottom);
 		layout.Children.Add(clear);
 		layout.Children.Add(_runtimeDiagnosticsList);
-		Window dialog = new()
+		Window dialog = new SpokenTitleWindow()
 		{
-			Title = $"Heresy {WindowTitleSeparator} Runtime Diagnostics",
+			Title = "Heresy — Runtime Diagnostics",
 			Width = 850,
 			Height = 380,
 			MinWidth = 450,
