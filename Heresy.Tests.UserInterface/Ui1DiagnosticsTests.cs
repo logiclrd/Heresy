@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -10,6 +11,18 @@ namespace Heresy.Tests.UserInterface;
 [TestFixture]
 public sealed class Ui1DiagnosticsTests
 {
+    [TestCase(null, 32768, 180)]
+    [TestCase("", 32768, 180)]
+    [TestCase("0", 32768, 180)]
+    [TestCase("1", 262144, 600)]
+    public void CaptureProfilesAreExplicitAndBounded(string? value, int capacity, int seconds)
+        => Assert.That(Ui1Diagnostics.CaptureLimits(value), Is.EqualTo((capacity, seconds)));
+
+    [TestCase("2")]
+    [TestCase("600")]
+    public void InvalidCaptureProfileIsRejected(string value)
+        => Assert.Throws<ArgumentException>(() => Ui1Diagnostics.CaptureLimits(value));
+
     [Test]
     public void JournalIsBoundedAndNeverOverwritesCommittedRecords()
     {

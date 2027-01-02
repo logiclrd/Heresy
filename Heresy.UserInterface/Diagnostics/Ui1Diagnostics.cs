@@ -83,6 +83,17 @@ internal static partial class Ui1Diagnostics
 
     private static bool Enabled => Log is not null && !_expired;
 
+    // UI5's sustained trial needs more than the original three-minute
+    // capture window. Both profiles are finite, allocated once at startup;
+    // the default (including its memory footprint) is unchanged.
+    internal static (int Capacity, int DurationSeconds) CaptureLimits(string? sustained)
+        => sustained switch
+        {
+            null or "" or "0" => (32768, 180),
+            "1" => (262144, 600),
+            _ => throw new ArgumentException("HERESY_UI1_SUSTAINED must be 0 or 1.")
+        };
+
     private static Journal? Start()
     {
         string? path = Environment.GetEnvironmentVariable("HERESY_UI1_CSV");
@@ -91,10 +102,11 @@ internal static partial class Ui1Diagnostics
         {
             // Exclusive, never truncate an existing trace. All allocation
             // happens during MainWindow startup, before position subscription.
-            Journal result = new(32768);
+            var limits = CaptureLimits(Environment.GetEnvironmentVariable("HERESY_UI1_SUSTAINED"));
+            Journal result = new(limits.Capacity);
             StreamWriter writer = new(new FileStream(path, FileMode.CreateNew,
                 FileAccess.Write, FileShare.Read));
-            Thread thread = new(() => Drain(result, writer))
+            Thread thread = new(() => Drain(result, writer, limits.DurationSeconds))
             {
                 IsBackground = true,
                 Name = "Heresy UI1 diagnostics",
@@ -109,19 +121,19 @@ internal static partial class Ui1Diagnostics
         }
     }
 
-    private static void Drain(Journal journal, StreamWriter writer)
+    private static void Drain(Journal journal, StreamWriter writer, int durationSeconds)
     {
         try
         {
             using (writer)
             {
-                writer.WriteLine(FormattableString.Invariant($"# schema=5,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds=180"));
+                writer.WriteLine(FormattableString.Invariant($"# schema=5,frequency={Stopwatch.Frequency},capacity={journal.Capacity},durationLimitSeconds={durationSeconds}"));
                 writer.WriteLine("index,ticks,thread,kind,id,a,b,c,d,e,f,g,h,i,j");
                 long start = Stopwatch.GetTimestamp();
                 int index = 0;
                 while (true)
                 {
-                    bool expired = Stopwatch.GetElapsedTime(start) >= TimeSpan.FromSeconds(180);
+                    bool expired = Stopwatch.GetElapsedTime(start) >= TimeSpan.FromSeconds(durationSeconds);
                     if (expired) _expired = true;
                     while (journal.TryRead(index, out Entry e))
                     {
@@ -130,7 +142,7 @@ internal static partial class Ui1Diagnostics
                         index++;
                     }
                     writer.WriteLine(FormattableString.Invariant(
-                        $"# reserved={journal.Reserved},dropped={journal.Dropped},flushed={index}"));
+                        $"# reserved={journal.Reserved},dropped={journal.Dropped},flushed={index},expired={(expired ? 1 : 0)}"));
                     writer.Flush();
                     if (expired) break;
                     Thread.Sleep(200);
