@@ -95,6 +95,8 @@ public sealed class PatternGridSurfaceInputTests
                 ? AutomationControlType.Custom : AutomationControlType.DataGrid));
             Assert.That(peer.GetLocalizedControlType(), Is.EqualTo(OperatingSystem.IsWindows()
                 ? "pattern grid" : "data grid"));
+            Assert.That(peer.GetLiveSetting(), Is.EqualTo(OperatingSystem.IsLinux()
+                ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Off));
             Assert.That(peer.GetName(), Is.EqualTo("Pattern Accessible, Row 0, Channel 1: empty"));
             int count = test.Editor.DrawingPainterForTesting!.RetainedCells;
             test.Editor.SetCursorPositionForTesting(127,7,PatternCellField.Octave);

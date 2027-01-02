@@ -4145,12 +4145,17 @@ public sealed class MainWindow : Window
 			UpdateWindowTitle();
 	}
 
+	// Orca explicitly pronounces the em dash; an ordinary hyphen is
+	// less distracting. Only substitute our title separator, not names
+	// supplied by the user.
+	private static string WindowTitleSeparator => OperatingSystem.IsLinux() ? "-" : "—";
+
 	private void UpdateWindowTitle()
 	{
 		Title =
 			_workspace.IsModified
-				? $"{_workspace.DisplayName} * — Heresy"
-				: $"{_workspace.DisplayName} — Heresy";
+				? $"{_workspace.DisplayName} * {WindowTitleSeparator} Heresy"
+				: $"{_workspace.DisplayName} {WindowTitleSeparator} Heresy";
 	}
 
 	/// <summary>Resolve the command tier from the active view, not from
@@ -5066,7 +5071,7 @@ public sealed class MainWindow : Window
 		layout.Children.Add(_runtimeDiagnosticsList);
 		Window dialog = new()
 		{
-			Title = "Heresy — Runtime Diagnostics",
+			Title = $"Heresy {WindowTitleSeparator} Runtime Diagnostics",
 			Width = 850,
 			Height = 380,
 			MinWidth = 450,

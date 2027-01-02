@@ -79,6 +79,16 @@ internal sealed class PatternGridSurface : Control, IDisposable
         protected override string GetLocalizedControlTypeCore()
             => OperatingSystem.IsWindows() ? "pattern grid" : base.GetLocalizedControlTypeCore();
 
+        // Orca does not speak accessible-name property changes alone.
+        // Avalonia PR #22863 adds AT-SPI Object:Announcement for live peers.
+        // Use assertive on Linux so a later cursor move supersedes stale
+        // speech rather than queuing a history of cursor positions. This
+        // is inert in 12.1.5; a fixed Avalonia bridge is still required.
+        // Avoid additional live announcements on the already verified
+        // Narrator and VoiceOver paths.
+        protected override AutomationLiveSetting GetLiveSettingCore()
+            => OperatingSystem.IsLinux() ? AutomationLiveSetting.Assertive : base.GetLiveSettingCore();
+
         protected override string GetNameCore()
         {
             EnsureInitialized();

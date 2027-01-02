@@ -205,7 +205,7 @@ public sealed class MainWindowSongUndoTests
                 var task = window.SaveDocumentAsync();
                 Assert.That(await task, Is.True);
                 Assert.That(work.IsModified, Is.False);
-                Assert.That(window.Title, Does.Not.Contain(" *"));
+                Assert.That(window.Title, Is.EqualTo($"{work.DisplayName} {(OperatingSystem.IsLinux() ? "-" : "—")} Heresy"));
             }
 
             var editorA = await Open(first);
@@ -232,7 +232,7 @@ public sealed class MainWindowSongUndoTests
             KeyChord(true);
             Assert.That(first.Source, Is.EqualTo("0.25"));
             Assert.That(work.IsModified, Is.True);
-            Assert.That(window.Title, Does.Contain(" *"));
+            Assert.That(window.Title, Is.EqualTo($"{work.DisplayName} * {(OperatingSystem.IsLinux() ? "-" : "—")} Heresy"));
             await Save();
             Assert.That(editorA.CanUndo, Is.True);
 
