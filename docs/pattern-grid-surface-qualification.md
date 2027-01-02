@@ -409,3 +409,118 @@ diagnostics-disabled smoke (prior traces include considerable scrolling
 but not explicit evidence of every specified gesture, particularly
 resize, drag to far horizontal extent, prefix/ghost and focus/reveal);
 T5 Linux and T6 Windows/macOS native acceptance remain outstanding.
+
+## Final native qualification and acceptance — 2027-01-02
+
+The owner completed the remaining testing and explicitly accepted closure
+with the outstanding framework-dependent accessibility/keyboard exceptions
+below. The earlier outstanding lists above are historical snapshots, not
+current blockers. Tests were performed on successive implementation
+revisions; there is no claim of a full repeat of every native gesture
+on the last code commit.
+
+### T4e and T5 (Linux/KDE)
+
+The owner supplied the private T4e schema-5 CSV and sampled RSS log.
+This was a finite warm gesture/retirement exercise (approximately 151 s,
+23.9k records, zero reported trace drops). Warm DrawCollection median
+was approximately 0.76 ms (maximum approximately 10.83 ms), with
+approximately 83 KiB median allocated UI bytes per collection; sampled
+process HWM approximately 318 MiB. These figures characterize this
+particular run only. They do not establish end-to-end latency,
+zero allocation, indefinitely bounded process working set or audio
+underrun immunity. The trace includes changed viewport geometry and
+visible work; it is not a per-gesture physical timing oracle.
+The explicit evidence for quiet same-instance reuse and a separate
+diagnostics-disabled T4e smoke is not independently recorded; the
+owner accepts overall completion and deterministic lifetime coverage
+remains in the test suite.
+
+T5a–e completed with pass: visual and field parity, overlays and
+highlights, headers and endpoints, both-axis resizing and scrolling,
+keyboard field stops/page/channel navigation, Skip, focus return,
+editing (including pending volume digit), held preview, offscreen
+cursor/reveal, single/multiple expanded effects and transient menus,
+native details, clipboard/undo/redo, Escape/Source picker, tooltips,
+simultaneous visible aliases (including channel/row mutations),
+F5/F6/F7 occurrence targeting and Follow. The owner also verified the
+earlier modifier/Source fixes; intermittent Ctrl+Q was no longer
+reproduced.
+
+T5f was exercised through KDE Accessibility Inspector and a direct
+AT-SPI D-Bus monitor. The grid is one focusable surface, with a
+current accessible name, not a per-cell visual or automation tree.
+Name change messages arrive immediately on each changed cursor
+selection; the inspector imports those into its tree rather than
+listing them in the Events view. Application.Name is now Heresy.
+Orca does **not** speak the cursor-change notifications in the
+currently shipped Avalonia version. This is an accepted **non-pass**
+for speech, not a claim that publishing Name changes demonstrates
+speech. Linux requests Assertive live announcements; the framework's
+AT-SPI announcement support (Avalonia
+[#22863](https://github.com/AvaloniaUI/Avalonia/pull/22863)) is upstream
+and not in the version used here. Requalify with Orca after using a
+release that includes it. The final Linux automation window peer
+supplies a plain hyphen to the accessible name while preserving the
+visual em dash; the owner physically confirmed this works.
+
+### T6 (macOS and Windows)
+
+macOS T6-a–f complete. Visual/ordinary keyboard and mouse focus
+operations, Skip, cursor reveal and VoiceOver contextual speech
+were exercised. Reveal calculations exclude actual overlay scrollbar
+space without changing draw/scroll extent. The owner added a
+debug-only launchable macOS app bundle to make accessibility
+inspection possible. VoiceOver sometimes initially says “updated
+items” and subsequently enumerates them after a delay; focus entry
+can duplicate the full contextual description. Follow-up contextual
+speech tests passed apart from this verbosity.
+
+Two accepted **non-passes** for macOS keyboard input:
+- Option+D/L on Dvorak may be translated to the QWERTY physical
+  key rather than the intended logical key. The corresponding
+  QWERTY key triggers the command; the owner verified its cause and
+  the fix in Avalonia ControlCatalog.Desktop using upstream PR
+  [#23418](https://github.com/AvaloniaUI/Avalonia/pull/23418).
+- Control+Tab/Control+Shift+Tab cannot leave the grid: the Tab
+  KeyDown never reaches the root tunnel or the MainWindow handler.
+  Ordinary Tab into the grid and mouse focus transfer work.
+  Known upstream issue
+  [#23186](https://github.com/AvaloniaUI/Avalonia/issues/23186)
+  was already tracked by PR #115; retain the existing policy of
+  waiting for an upstream fix rather than inventing a KeyUp shortcut.
+
+T6 Windows completed. Narrator initially repeated the framework's
+zero-row/zero-column DataGrid description after every movement.
+The Windows-only Custom role/localized control type now says
+“pattern grid”; the owner verified the changed readout and the
+spoken word “sharp”. Visual ASCII # and the original note split
+geometry are restored on all platforms; speech is independently
+formatted, using the word “sharp” rather than assuming a Unicode
+music symbol will be pronounced. Contextual announcements distinguish
+focus entry, field, effect, channel and row changes, and bounded
+effect-stack summaries. The stable full context remains available
+as HelpText; no per-cell automation peer tree or audio-path change
+was introduced. Windows and macOS native tests are complete, with
+the macOS exceptions above explicitly accepted.
+
+### Final automated qualification and handoff
+
+Final code revision
+`d375fed0cd313fc3c0e548010d22f54e10dbdc46` passed all six jobs in
+[CI run 53271744057](https://github.com/logiclrd/Heresy/actions/runs/53271744057):
+Debug and Release builds, six NUnit assemblies (6,997 tests:
+6,974 passed, 23 skipped, zero failures; UI 2,529 passed, five
+skipped), Linux ARM64 and Windows/macOS x64/ARM64 native build/smoke
+jobs. These automated platform jobs are not substitutes for the
+native manual accessibility checks. The skips are reported, not
+counted as passes. The subsequent qualification-record update is
+documentation-only.
+
+**UI4b qualification is complete with owner-accepted exceptions.**
+Keep PR #159 draft for Arc Direction. Do not merge, close the arc,
+or commence UI5 as part of this handoff. Requalify the three
+framework-dependent non-passes when a suitable Avalonia release
+lands. UI5 integrated performance/overload work remains necessary;
+#160/#161 and suspended Q1 work remain independent. No raw private
+trace, recording, or fixture is committed.
